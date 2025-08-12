@@ -1,0 +1,16 @@
+# megakernel
+
+## 组件
+### fake
+* aicpu_scheduler：伪装的aicpu_scheduler，目的是加载动态链接库
+* sha256sum：伪装sha256sum，目的是绕过aicpu_scheduler的校验码检测机制
+### mod
+* test.ko：后续用于透传aicore寄存器给aicpu
+### test_lib.c
+用于实现aicpu算子
+
+## 执行方式
+
+./prepare.sh #只需要执行一次
+
+./bld.sh 
