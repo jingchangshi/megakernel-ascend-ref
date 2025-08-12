@@ -1,7 +1,8 @@
-#include <experiment/runtime/runtime/kernel.h>
+
 #include <acl/acl.h>
 #include <iostream>
 #include <cstring>
+#include "megakernel.h"
 using std::cout;
 using std::endl;
 
@@ -24,22 +25,8 @@ int main()
     aclrtStream stm = nullptr;
     CHECK_ACL(aclrtCreateStream(&stm));
 
-
-    struct Args{
-        const char kernelName[32] = {"testFunc"};
-        const char soName[32] = {"test_lib.so"};
-    }args;
-
-    rtAicpuArgsEx_t rtArgs;
-    memset(&rtArgs, 0, sizeof(rtArgs));
-    rtArgs.args = &args;
-    rtArgs.argsSize = sizeof(args);
-    rtArgs.kernelNameAddrOffset = offsetof(struct Args, kernelName);
-    rtArgs.soNameAddrOffset = offsetof(struct Args, soName);
-
-    ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", 5, &rtArgs, NULL, (rtStream_t)stm, 0);
-    //while(1);
-    cout<<"aicpu launch "<<ret<<endl;
+    OpHandle op[0];
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 24, 3, stm, NULL, NULL));
     
     CHECK_ACL(aclrtSynchronizeStream(stm));
     CHECK_ACL(aclrtDestroyStream(stm));
