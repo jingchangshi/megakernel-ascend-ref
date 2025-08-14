@@ -8,5 +8,5 @@
 
 extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData){
     WkrCtx *ctx = (WkrCtx *)ctxData;
-    ctx->a++;
+    //ctx->a++;
 }
