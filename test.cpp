@@ -20,7 +20,7 @@ int main()
 
     // 初始化
     CHECK_ACL(aclInit(nullptr));
-    int32_t deviceId = 0;
+    int32_t deviceId = 1;
     CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stm = nullptr;
     CHECK_ACL(aclrtCreateStream(&stm));

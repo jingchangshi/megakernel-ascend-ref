@@ -8,6 +8,8 @@
 * test.ko：后续用于透传aicore寄存器给aicpu
 ### test_lib.c
 用于实现aicpu算子
+### libmega.so
+megakernel接口实现
 
 ## 执行方式
 
