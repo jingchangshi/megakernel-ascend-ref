@@ -6,6 +6,8 @@
 #include <pthread.h>
 #include <mutex>
 
+typedef void * DevPtr;
+
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
         aclError __ret = x;                                                                 \
@@ -22,6 +24,7 @@ std::mutex g_mutex;
 
 pthread_once_t g_init_ctrl = PTHREAD_ONCE_INIT;
 void *g_hdl = NULL;
+DevPtr aicCtx = NULL;
 aclrtStream g_aicStreamArr[16];
 
 int mega_register_kernel(void **hdl){
@@ -49,6 +52,8 @@ void mega_init_routine(){
         printf("mega init wrong! too many device\n");
     }
     memset(g_aicStreamArr, 0, sizeof(g_aicStreamArr));
+
+    CHECK_ACL(aclrtMalloc(&aicCtx, sizeof(struct AicCtx), ACL_MEM_MALLOC_HUGE_FIRST));
 }
 
 int mega_launch_aicpu(uint32_t aicpuBlockDim, aclrtStream aicpuStream){
@@ -71,7 +76,7 @@ int mega_launch_aicpu(uint32_t aicpuBlockDim, aclrtStream aicpuStream){
     return 0;
 }
 
-int mega_launch_aicore(int32_t devId, uint32_t blockDim){
+int mega_launch_aicore(int32_t devId, uint32_t blockDim, int64_t ctxData){
     int ret;
     aclrtStream &stm = g_aicStreamArr[devId];
     if(stm == NULL && (ret = aclrtCreateStream(&stm)) != 0){
@@ -79,25 +84,21 @@ int mega_launch_aicore(int32_t devId, uint32_t blockDim){
         return ret;
     }
 
-    struct Args {
-        int64_t *inputs = nullptr;
-        int64_t *outputs = nullptr;
-        int64_t *workspace = nullptr;
-        int64_t *logBuf = nullptr;
-    } args;
-
     rtArgsEx_t rtArgs;
     memset(&rtArgs, 0, sizeof(rtArgs));
-    rtArgs.args = &args;
-    rtArgs.argsSize = sizeof(args);
+    rtArgs.args = &ctxData;
+    rtArgs.argsSize = sizeof(ctxData);
 
     if((ret = rtKernelLaunchWithHandleV2(g_hdl, 0, blockDim, &rtArgs, NULL, (rtStream_t)stm, NULL))){
         printf("%s launch error\n", __func__);
         return ret;
     }
-
-    //just for test
+    //test only
     CHECK_ACL(aclrtSynchronizeStream(stm));
+    return 0;
+}
+
+int mega_init_ctx(DevPtr aicCtx){
     return 0;
 }
 
@@ -114,9 +115,14 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega get devID wrong\n");
         return ret;
     }
+    //init ctx
+    if((ret = mega_init_ctx(aicCtx))){
+        printf("mega init ctx wrong\n");
+        return ret;
+    }
 
     //launch aicore
-    if((ret = mega_launch_aicore(devId, blockDim))){
+    if((ret = mega_launch_aicore(devId, blockDim, (int64_t)aicCtx))){
         printf("mega launch aicore error\n");
         return ret;
     }

@@ -25,8 +25,13 @@ int main()
     aclrtStream stm = nullptr;
     CHECK_ACL(aclrtCreateStream(&stm));
 
+
+
+
+
+
     OpHandle op[0];
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 24, 3, stm, NULL, NULL));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, NULL, NULL));
     
     CHECK_ACL(aclrtSynchronizeStream(stm));
     CHECK_ACL(aclrtDestroyStream(stm));

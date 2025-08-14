@@ -1,5 +1,5 @@
 #pragma once
 // inner use
-struct WkrCtx{
-    int a;
+struct AicCtx{
+    int test;
 };
