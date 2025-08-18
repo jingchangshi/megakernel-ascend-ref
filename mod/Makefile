@@ -3,7 +3,7 @@ KDIR ?= /lib/modules/$(shell uname -r)/build
 # 定义当前目录
 PWD := $(shell pwd)
 # 目标模块名称（需与源码中的模块名一致）
-obj-m := test.o
+obj-m := aicore_reg_handler.o
 
 # 默认编译规则
 all:
@@ -11,5 +11,5 @@ all:
 
 # 清理规则
 clean:
-	$(MAKE) -C $(KDIR) M=$(PWD) clean
+	rm -f *.ko *.o *.mod.o *.mod.c .*.cmd *.symvers modul* *.mod
 
