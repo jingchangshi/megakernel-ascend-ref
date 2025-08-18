@@ -1,5 +1,5 @@
 #!/bin/bash
-export DEVICE_ID=1
+export DEVICE_ID=2
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 dev_cmd(){
   sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP "$@"
@@ -13,4 +13,6 @@ bash bld_mega.sh
 #build a.out
 ccec -g -O0 --cce-aicore-arch=dav-c220-vec -xcce -std=c++17  \
 -I"/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include"  \
+-I"/usr/local/Ascend/ascend-toolkit/latest/tools/tikicpulib/lib/include"  \
+-I"/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include/experiment/msprof" \
 test.cpp -L /usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/lib64 -lascendcl -lruntime -lstdc++ -L . -lmega && ./a.out

@@ -1,10 +1,15 @@
 #include "megakernel.h"
 #include "utils.h"
 #include <experiment/runtime/runtime/kernel.h>
+#include <experiment/runtime/runtime/dev.h>
+#include <experiment/ascend_hal/driver/ascend_hal.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
+#include <unordered_map>
 #include <mutex>
+
+extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 typedef void * DevPtr;
 
@@ -22,10 +27,22 @@ extern char _binary_kernel_o_end[];
 
 std::mutex g_mutex;
 
-pthread_once_t g_init_ctrl = PTHREAD_ONCE_INIT;
-void *g_hdl = NULL;
-DevPtr aicCtx = NULL;
-aclrtStream g_aicStreamArr[16];
+char g_aicCopyBuf[MEGA_MAX_AIC_CTX_SIZE];
+
+struct DevEnv{
+    aclrtStream aicStream = NULL;
+    std::unordered_map<std::string, int> cbMap;
+
+    void *aicHdl = NULL;
+    DevPtr aicCtx = NULL;
+    DevPtr aicLocal = NULL;
+
+    int64_t aicpuDim, aicDim, aivDim;
+
+    bool inited = false;
+    DevEnv(){
+    }
+}g_devEnv[16];
 
 int mega_register_kernel(void **hdl){
     int ret;
@@ -42,18 +59,33 @@ int mega_register_kernel(void **hdl){
     return 0;
 }
 
+/*
 void mega_init_routine(){
     printf("mega init routine...\n");
     mega_register_kernel(&g_hdl);
 
     uint32_t devCnt = 0;
     aclrtGetDeviceCount(&devCnt);
-    if(devCnt > sizeof(g_aicStreamArr)/sizeof(g_aicStreamArr[0])){
+    if(devCnt > sizeof(g_devEnv)/sizeof(g_devEnv[0])){
         printf("mega init wrong! too many device\n");
     }
-    memset(g_aicStreamArr, 0, sizeof(g_aicStreamArr));
+}*/
+int mega_init_device(uint32_t devId){
+    p_assert(devId < sizeof(g_devEnv)/sizeof(g_devEnv[0]));
+    auto &env = g_devEnv[devId];
+    if(env.inited)return 0;
+    mega_register_kernel(&env.aicHdl);
 
-    CHECK_ACL(aclrtMalloc(&aicCtx, sizeof(struct AicCtx), ACL_MEM_MALLOC_HUGE_FIRST));
+    p_assert(0 == aclrtCreateStream(&env.aicStream));
+    p_assert(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
+    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_SYSTEM, INFO_TYPE_CORE_NUM, &env.aicpuDim));
+    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_SYSTEM, INFO_TYPE_CORE_NUM, &env.aicDim));
+    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_SYSTEM, INFO_TYPE_CORE_NUM, &env.aivDim));
+    printf("Device %d aicpu %d aic %d aiv %d\n", env.aicpuDim, env.aicDim, env.aivDim);
+    // malloc aicore local hbm
+    //p_assert(0 == aclrtMalloc());
+    env.inited = true;
+    return 0;
 }
 
 int mega_launch_aicpu(uint32_t aicpuBlockDim, aclrtStream aicpuStream){
@@ -76,53 +108,81 @@ int mega_launch_aicpu(uint32_t aicpuBlockDim, aclrtStream aicpuStream){
     return 0;
 }
 
-int mega_launch_aicore(int32_t devId, uint32_t blockDim, int64_t ctxData){
+int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
     int ret;
-    aclrtStream &stm = g_aicStreamArr[devId];
-    if(stm == NULL && (ret = aclrtCreateStream(&stm)) != 0){
-        printf("%s create stream error\n", __func__);
-        return ret;
-    }
 
     rtArgsEx_t rtArgs;
     memset(&rtArgs, 0, sizeof(rtArgs));
-    rtArgs.args = &ctxData;
-    rtArgs.argsSize = sizeof(ctxData);
+    rtArgs.args = (void *)&env.aicCtx;
+    rtArgs.argsSize = sizeof(void *);
 
-    if((ret = rtKernelLaunchWithHandleV2(g_hdl, 0, blockDim, &rtArgs, NULL, (rtStream_t)stm, NULL))){
+    if((ret = rtKernelLaunchWithHandleV2(env.aicHdl, 0, blockDim, &rtArgs, NULL, (rtStream_t)env.aicStream, NULL))){
         printf("%s launch error\n", __func__);
         return ret;
     }
     //test only
-    CHECK_ACL(aclrtSynchronizeStream(stm));
+    //CHECK_ACL(aclrtSynchronizeStream(env.aicStream));
     return 0;
 }
 
-int mega_init_ctx(DevPtr aicCtx){
+int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::string &cb, void *cbCtx, aclrtStream stm){
+    int ret;
+    AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
+    memset(ctx, 0, offsetof(AicCtx, opCtx));
+    ctx->opLen = opLen;
+    char *args_start = (char *)&ctx->opCtx[opLen];
+    args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
+
+    for(size_t i = 0;i<opLen;i++){
+        const OpHandle &x = oh[i];
+        OpCtx &y = ctx->opCtx[i];
+        void *stubFunc;
+        if((ret = rtGetFunctionByName(x.kernel_name, &stubFunc))){
+            printf("%s can't find %s\n", __func__, x.kernel_name);
+            return ret;
+        }
+        printf("kernel %s stub %lx \n", stubFunc);
+
+        y.addr = stubFunc;
+        y.args_offset = args_start - g_aicCopyBuf;
+
+        p_assert(y.args_offset + x.args_size <= MEGA_MAX_AIC_CTX_SIZE);
+        memcpy(args_start, x.args, x.args_size);
+        args_start += x.args_size;
+        args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
+    }
+
+    p_assert(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
+                                   ACL_MEMCPY_HOST_TO_DEVICE, stm));
     return 0;
 }
 
 int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
-                    aclrtStream aicpuStream, TileCallback cb, void *cbCtx){
+                    aclrtStream aicpuStream, const std::string &cb, void *cbCtx){
     int ret;
     std::lock_guard<std::mutex> lk(g_mutex);
-
-    pthread_once(&g_init_ctrl, mega_init_routine);
 
     int32_t devId;
     if((ret = aclrtGetDevice(&devId))){
         printf("mega get devID wrong\n");
         return ret;
     }
+    //init device
+    if((ret = mega_init_device(devId))){
+        printf("mega init device wrong\n");
+        return ret;
+    }
+    const DevEnv &env = g_devEnv[devId];
+
     //init ctx
-    if((ret = mega_init_ctx(aicCtx))){
+    if((ret = mega_init_ctx(env, oh, opLen, cb,cbCtx, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
     }
 
     //launch aicore
-    if((ret = mega_launch_aicore(devId, blockDim, (int64_t)aicCtx))){
+    if((ret = mega_launch_aicore(env, blockDim))){
         printf("mega launch aicore error\n");
         return ret;
     }
@@ -132,5 +192,12 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega launch aicore error\n");
         return ret;
     }
+
+if(0){
+    CHECK_ACL(aclrtSynchronizeStream(g_devEnv[devId].aicStream));
+    AicCtx tmp;
+    //aclrtMemcpy(&tmp, sizeof(tmp), g_aicCtx, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
+    //std::cout<<"DBG: "<<tmp.dfsSts<<std::endl;
+}
     return ret;
 }

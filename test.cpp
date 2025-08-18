@@ -1,4 +1,6 @@
-
+#include <experiment/runtime/runtime/kernel.h>
+#include <unistd.h>
+#include <vector>
 #include <acl/acl.h>
 #include <iostream>
 #include <cstring>
@@ -20,20 +22,62 @@ int main()
 
     // 初始化
     CHECK_ACL(aclInit(nullptr));
-    int32_t deviceId = 1;
+    int32_t deviceId = 2;
     CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stm = nullptr;
     CHECK_ACL(aclrtCreateStream(&stm));
 
+    if(1){
+        printf("start %ld \n", (long)getpid());
+        void *buf = NULL;
+        long size = 0;
+        FILE *fp = fopen("./old/kernel_test.o", "r");
+        fseek(fp, 0, SEEK_END);
+        buf = malloc(size = ftell(fp));
+        fseek(fp, 0, SEEK_SET);
+        fread(buf, size, 1, fp);
+        fclose(fp);
+
+        rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF,.version=0,
+                             .data = buf, .length = (uint64_t)size,  };
+        void *binHdl = NULL;
+        CHECK_ACL(rtDevBinaryRegister(&binary, &binHdl));
+
+        const size_t ms =  8 * 2048 * sizeof(uint16_t);
+        void *arr[3];
+        CHECK_ACL(aclrtMalloc(arr,  ms, ACL_MEM_MALLOC_HUGE_FIRST) && aclrtMemset(arr[0], ms, 1, ms));
+        CHECK_ACL(aclrtMalloc(arr+1,  ms, ACL_MEM_MALLOC_HUGE_FIRST) && aclrtMemset(arr[1], ms, 2, ms));
+        CHECK_ACL(aclrtMalloc(arr+2,  ms, ACL_MEM_MALLOC_HUGE_FIRST));
+        std::vector<void *> args(std::begin(arr), std::end(arr));
+        const char *fn = "add_custom";
+        CHECK_ACL(rtFunctionRegister(binHdl, fn ,fn, fn , 0));
+        CHECK_ACL(rtKernelLaunch(fn, 10,args.data(), args.size() * sizeof(args[0]), NULL, stm));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
+
+        /*char* result = (char *)malloc(ms);
+        CHECK_ACL(aclrtMemcpy(result, ms, arr[2], ms, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+        printf("result %d\n", (int)result[0]);*/
+    }
 
 
+    void *add_cust_args[3];
+    CHECK_ACL(aclrtMalloc(&add_cust_args[0], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&add_cust_args[1], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&add_cust_args[2], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
 
+    OpHandle op[] = {
+            {
+                    .kernel_name = "add_custom",
+                    .args = add_cust_args,
+                    .args_size = sizeof(add_cust_args),
+            }
+    };
 
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/libcb.so:cbFunc", NULL));
 
-    OpHandle op[0];
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, NULL, NULL));
-    
     CHECK_ACL(aclrtSynchronizeStream(stm));
+    while(1);
+
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());

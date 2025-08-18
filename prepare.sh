@@ -1,7 +1,7 @@
 #!/bin/bash
 #set -x
 
-DEVICE_ID=1
+DEVICE_ID=2
 DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 
 echo "prepare for device $DEVICE_ID, IP=$DEVICE_IP"
