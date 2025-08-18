@@ -17,12 +17,13 @@ inline [aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val){
 }
 
 extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData){
+    auto ctx = (__gm__ AicCtx *)ctxData;
 #if defined(__AIV__) and defined(__MIX__)
     blockIdx = get_block_idx() * get_subblockdim() + get_subblockid() + get_block_num();
+    auto lctx = &(ctx->local)[get_block_idx() + blockIdx];
 #else
     blockIdx = get_block_idx();
+    auto lctx = &(ctx->local)[blockIdx];
 #endif
-    auto ctx = (__gm__ AicCtx *)ctxData;
-    auto lctx = (__gm__ AicLocal *)(ctx->local);
     SetStatus(lctx, STAGE_START);
 }

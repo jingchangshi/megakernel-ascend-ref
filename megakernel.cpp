@@ -33,11 +33,13 @@ struct DevEnv{
     aclrtStream aicStream = NULL;
     std::unordered_map<std::string, int> cbMap;
 
+    aclrtEvent ev;
+
     void *aicHdl = NULL;
     DevPtr aicCtx = NULL;
     DevPtr aicLocal = NULL;
 
-    int64_t aicpuDim, aicDim, aivDim;
+    int64_t aicDim, aivDim;
 
     bool inited = false;
     DevEnv(){
@@ -78,18 +80,23 @@ int mega_init_device(uint32_t devId){
 
     p_assert(0 == aclrtCreateStream(&env.aicStream));
     p_assert(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
-    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_SYSTEM, INFO_TYPE_CORE_NUM, &env.aicpuDim));
-    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_SYSTEM, INFO_TYPE_CORE_NUM, &env.aicDim));
-    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_SYSTEM, INFO_TYPE_CORE_NUM, &env.aivDim));
-    printf("Device %d aicpu %d aic %d aiv %d\n", env.aicpuDim, env.aicDim, env.aivDim);
-    // malloc aicore local hbm
-    //p_assert(0 == aclrtMalloc());
+    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
+    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
+    printf("Device %d aic %d aiv %d\n", devId, env.aicDim, env.aivDim);
+    p_assert(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
+
+    p_assert(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
     env.inited = true;
     return 0;
 }
 
-int mega_launch_aicpu(uint32_t aicpuBlockDim, aclrtStream aicpuStream){
+int mega_launch_aicpu(const DevEnv&env,uint32_t aicpuBlockDim, aclrtStream aicpuStream){
     int ret;
+
+    p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
+    //ret = aclrtResetEvent(env.ev, aicpuStream);
+    //p_err_assert(0 == ret, "ret %d", ret);
+
     struct Args{
         const char kernelName[32] = {"testFunc"};
         const char soName[32] = {"test_lib.so"};
@@ -120,16 +127,15 @@ int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
         printf("%s launch error\n", __func__);
         return ret;
     }
-    //test only
-    //CHECK_ACL(aclrtSynchronizeStream(env.aicStream));
     return 0;
 }
 
-int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::string &cb, void *cbCtx, aclrtStream stm){
+int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::string &cb, void *cbCtx){
     int ret;
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
     memset(ctx, 0, offsetof(AicCtx, opCtx));
     ctx->opLen = opLen;
+    ctx->local = (AicLocal *)env.aicLocal;
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
 
@@ -152,8 +158,16 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::str
         args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
     }
 
+    size_t clearSize =  (env.aicDim + env.aivDim) * sizeof(AicLocal);
+    p_assert(0 == aclrtMemsetAsync(env.aicLocal,clearSize, 0, clearSize, env.aicStream));
     p_assert(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
-                                   ACL_MEMCPY_HOST_TO_DEVICE, stm));
+                                   ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
+    p_assert(0 == aclrtRecordEvent(env.ev, env.aicStream));
+
+    if(env.cbMap.find(cb) == env.cbMap.end()){
+        // 第一次调用
+
+    }
     return 0;
 }
 
@@ -176,7 +190,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     const DevEnv &env = g_devEnv[devId];
 
     //init ctx
-    if((ret = mega_init_ctx(env, oh, opLen, cb,cbCtx, aicpuStream))){
+    if((ret = mega_init_ctx(env, oh, opLen, cb,cbCtx))){
         printf("mega init ctx wrong\n");
         return ret;
     }
@@ -188,14 +202,15 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     }
 
     //launch aicpu
-    if((ret = mega_launch_aicpu(aicpuBlockDim, aicpuStream))){
+    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream))){
         printf("mega launch aicore error\n");
         return ret;
     }
 
-if(0){
+if(1){
     CHECK_ACL(aclrtSynchronizeStream(g_devEnv[devId].aicStream));
-    AicCtx tmp;
+    //int vd =
+    AicLocal tmp;
     //aclrtMemcpy(&tmp, sizeof(tmp), g_aicCtx, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
     //std::cout<<"DBG: "<<tmp.dfsSts<<std::endl;
 }

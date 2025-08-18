@@ -20,6 +20,7 @@ struct OpCtx{
 struct AicCtx{
     __gm__ AicLocal* local;
     uint32_t opLen;
+    uint32_t cbId;
     OpCtx opCtx[0];
 };
 

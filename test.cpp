@@ -73,9 +73,13 @@ int main()
             }
     };
 
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/libcb.so:cbFunc", NULL));
-
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/test_lib.so:cbFunc", NULL));
     CHECK_ACL(aclrtSynchronizeStream(stm));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/libcb.so:cbFunc", NULL));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/libcb.so:cbFunc", NULL));
+    CHECK_ACL(aclrtSynchronizeStream(stm));
+
+
     while(1);
 
     CHECK_ACL(aclrtDestroyStream(stm));
