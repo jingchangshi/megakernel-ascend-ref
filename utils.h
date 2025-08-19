@@ -21,6 +21,7 @@ struct AicCtx{
     __gm__ struct AicLocal* local;
     size_t cbHash;
     uint32_t opLen;
+    uint32_t blockDim;
     struct OpCtx opCtx[0];
 };
 
@@ -56,6 +57,14 @@ struct CbLoadArgs{
     size_t hash;
     size_t bufSize;
     char soBuf[0];
+};
+
+struct AicpuCtxArgs{
+    char kernelName[32];
+    char soName[32];
+    void *cbData;
+    int32_t aicpuDim;
+    AicCtx *ctx;
 };
 
 #endif

@@ -7,6 +7,8 @@
 #include <time.h>
 #include <string>
 #include <unordered_map>
+#include <mutex>
+#include <pthread.h>
 #include "utils.h"
 
 FILE *g_logfp = NULL;
@@ -59,9 +61,25 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char **argv){
 //from megakernel.h
 typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 std::unordered_map<size_t, TileCallback> g_funcMap;
-
+std::mutex g_lk;
+bool g_inited = false;
+pthread_barrier_t g_barrier;
 extern "C" int testFunc(void *ctx){
     p_info("testFunc start");
+    auto args = (AicpuCtxArgs *)ctx;
+    int tid = -1, totalThread = args->aicpuDim;
+    p_assert(0 == pthread_barrier_init(&g_barrier, NULL, totalThread));
+    // scheduler初始化
+    {
+        static int initId;
+        g_lk.lock();
+        if(g_inited == false){
+            initId = 0;
+            g_inited = true;
+        }
+        tid = initId++;
+        g_lk.unlock();
+    }
     return 0;
 }
 

@@ -91,23 +91,24 @@ int mega_init_device(uint32_t devId){
     return 0;
 }
 
-int mega_launch_aicpu(const DevEnv&env,uint32_t aicpuBlockDim, aclrtStream aicpuStream){
+int mega_launch_aicpu(const DevEnv&env,uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData){
     int ret;
 
     p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
     //ret = aclrtResetEvent(env.ev, aicpuStream);
     //p_err_assert(0 == ret, "ret %d", ret);
-
-    struct Args{
-        const char kernelName[32] = {"testFunc"};
-        const char soName[32] = {"test_lib.so"};
-    }args;
+    AicpuCtxArgs args;
+    strcpy(args.kernelName, "testFunc");
+    strcpy(args.soName, "test_lib.so");
+    args.cbData = cbData;
+    args.ctx = (AicCtx *)env.aicCtx;
+    args.aicpuDim = aicpuBlockDim;
     rtAicpuArgsEx_t rtArgs;
     memset(&rtArgs, 0, sizeof(rtArgs));
     rtArgs.args = &args;
     rtArgs.argsSize = sizeof(args);
-    rtArgs.kernelNameAddrOffset = offsetof(struct Args, kernelName);
-    rtArgs.soNameAddrOffset = offsetof(struct Args, soName);
+    rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
+    rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
     if(ret){
         printf("%s aicpu launch error\n", __func__);
@@ -131,13 +132,14 @@ int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
     return 0;
 }
 
-int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::string &cb, void *cbCtx, aclrtStream aicpuStream){
+int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, aclrtStream aicpuStream){
     int ret;
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
     memset(ctx, 0, offsetof(AicCtx, opCtx));
     ctx->opLen = opLen;
     ctx->local = (AicLocal *)env.aicLocal;
     ctx->cbHash = std::hash<std::string>()(cb);
+    ctx->blockDim = blockDim;
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
 
@@ -197,7 +199,7 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::str
 
 int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
-                    aclrtStream aicpuStream, const std::string &cb, void *cbCtx){
+                    aclrtStream aicpuStream, const std::string &cb, void *cbData){
     int ret;
     std::lock_guard<std::mutex> lk(g_mutex);
 
@@ -214,7 +216,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     const DevEnv &env = g_devEnv[devId];
 
     //init ctx
-    if((ret = mega_init_ctx(env, oh, opLen, cb,cbCtx, aicpuStream))){
+    if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
     }
@@ -226,7 +228,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     }
 
     //launch aicpu
-    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream))){
+    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData))){
         printf("mega launch aicore error\n");
         return ret;
     }
