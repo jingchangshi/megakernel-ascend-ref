@@ -10,6 +10,9 @@ dev_cmd(){
 # build megakernel
 bash bld_mega.sh
 
+# build cb
+gcc -fPIC -shared cb.cpp -o libcb.so
+
 #build a.out
 ccec -g -O0 --cce-aicore-arch=dav-c220-vec -xcce -std=c++17  \
 -I"/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include"  \

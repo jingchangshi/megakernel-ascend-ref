@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <unordered_map>
 #include <mutex>
+#include <vector>
 
 extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
@@ -130,7 +131,7 @@ int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
     return 0;
 }
 
-int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::string &cb, void *cbCtx){
+int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::string &cb, void *cbCtx, aclrtStream aicpuStream){
     int ret;
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
     memset(ctx, 0, offsetof(AicCtx, opCtx));
@@ -166,7 +167,34 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::str
 
     if(env.cbMap.find(cb) == env.cbMap.end()){
         // 第一次调用
+        auto pos = cb.find(':');
+        p_err_assert(pos != std::string::npos, "format wrong %s", cb.c_str());
+        const std::string path = cb.substr(0, pos);
+        const std::string fn = cb.substr(pos + 1);
+        p_err_assert(path.size() && fn.size(), "format wrong %s %s",path.c_str(), fn.c_str());
+        p_err_assert(fn.size() < 32, "fn size too long");
 
+        FILE *fp = fopen(path.c_str(), "r");
+        p_assert(fp);
+        fseek(fp, 0, SEEK_END);
+        size_t size;
+        size = ftell(fp);
+        CbLoadArgs *args = (CbLoadArgs *)malloc(sizeof(CbLoadArgs) + size);
+        args->bufSize = size;
+        fseek(fp, 0, SEEK_SET);
+        fread(args->soBuf, size, 1, fp);
+        fclose(fp);
+
+        strcpy(args->kernelName, "loadCb");
+        strcpy(args->soName, "test_lib.so");
+        strcpy(args->cbName, fn.c_str());
+        rtAicpuArgsEx_t rtArgs;
+        memset(&rtArgs, 0, sizeof(rtArgs));
+        rtArgs.args = args;
+        rtArgs.argsSize = sizeof(CbLoadArgs) + size;
+        rtArgs.kernelNameAddrOffset = offsetof(struct CbLoadArgs, kernelName);
+        rtArgs.soNameAddrOffset = offsetof(struct CbLoadArgs, soName);
+        ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "LOADCB_AICPU", 1, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
     }
     return 0;
 }
@@ -190,7 +218,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     const DevEnv &env = g_devEnv[devId];
 
     //init ctx
-    if((ret = mega_init_ctx(env, oh, opLen, cb,cbCtx))){
+    if((ret = mega_init_ctx(env, oh, opLen, cb,cbCtx, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
     }

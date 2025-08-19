@@ -37,5 +37,5 @@ ld -shared -o libmega.so libmega_cpu.o kernel_host.o \
 -lascendcl -lstdc++ -lruntime
 
 # build card testlib
-gcc -fPIC -shared test_lib.c -o test_lib.so &&
+g++ -fPIC -shared test_lib.cpp -o test_lib.so &&
 sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ./test_lib.so HwHiAiUser@${DEVICE_IP}:~/

@@ -1,0 +1,68 @@
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <fcntl.h>
+#include <time.h>
+#include <unordered_map>
+#include "utils.h"
+
+FILE *g_logfp = NULL;
+
+#define TM_STR_LEN 30
+static inline void get_now_time_str(char ts[TM_STR_LEN]) {
+    time_t now_time;
+    time(&now_time);
+    ctime_r(&now_time, ts);
+    for(int i=0;i<TM_STR_LEN;i++)if(ts[i] == '\n')ts[i] = '\0';
+}
+#ifdef p_err_assert
+#undef p_err_assert
+#endif
+#define p_err_assert(b, fmt, ...)                                              \
+  {                                                                            \
+    if (unlikely(!(b))) {                                                      \
+      if(g_logfp){                                                             \
+      char ts[TM_STR_LEN]="";                                                     \
+      get_now_time_str(ts);\
+      fprintf(g_logfp, "PK Error %s  " " %s:%d " fmt "\n",                                 \
+               ts, __FILE__, __LINE__, ##__VA_ARGS__);                             \
+               fflush(g_logfp);                                                                \
+               }                            \
+      abort();                                                                 \
+    }                                                                          \
+  }
+
+#ifdef p_assert
+#undef p_assert
+#endif
+
+#define p_assert(b) p_err_assert(b, "")
+#define p_info(fmt, ...) \
+{                        \
+if(g_logfp){             \
+  char ts[TM_STR_LEN];   \
+  get_now_time_str(ts);  \
+  fprintf(g_logfp, "PK info %s  " "%s:%d     " fmt "\n", \
+  ts, __FILE__, __LINE__, ##__VA_ARGS__);            \
+  fflush(g_logfp);\
+}\
+}
+extern "C" __attribute__((constructor)) void preload(int32_t argc, char **argv){
+    g_logfp = fopen("/tmp/pk_log.log", "a+");
+    //if(g_logfp == NULL)abort();
+    p_info("\n\n\n");
+    p_info("preload start %s", argv[0]);
+}
+//from megakernel.h
+typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
+std::unordered_map<int, TileCallback> g_funcMap;
+
+extern "C" int testFunc(void *ctx){
+    p_info("testFunc start");
+    return 0;
+}
+
+extern "C" int loadCb(void *ctx){
+    p_info("loadCb start %s", (char *)ctx);
+    return 0;
+}
