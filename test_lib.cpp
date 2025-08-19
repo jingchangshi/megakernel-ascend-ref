@@ -2,7 +2,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <unistd.h>
+#include <dlfcn.h>
 #include <time.h>
+#include <string>
 #include <unordered_map>
 #include "utils.h"
 
@@ -55,7 +58,7 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char **argv){
 }
 //from megakernel.h
 typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
-std::unordered_map<int, TileCallback> g_funcMap;
+std::unordered_map<size_t, TileCallback> g_funcMap;
 
 extern "C" int testFunc(void *ctx){
     p_info("testFunc start");
@@ -64,5 +67,25 @@ extern "C" int testFunc(void *ctx){
 
 extern "C" int loadCb(void *ctx){
     p_info("loadCb start %s", (char *)ctx);
+    CbLoadArgs *args = (CbLoadArgs *)ctx;
+    std::string fn = "/tmp/" + std::to_string(args->hash) + ".so";
+    // write so
+    {
+        int fd = open(fn.c_str(), O_WRONLY | O_CREAT, 0700);
+        p_assert(fd >= 0);
+        p_assert(args->bufSize == write(fd, args->soBuf, args->bufSize));
+        close(fd);
+    }
+    // load func
+    {
+        void *hdl = dlopen(fn.c_str(), RTLD_LAZY | RTLD_LOCAL);
+        void *sym = NULL;
+        p_assert(hdl);
+        sym = dlsym(hdl, "cbFunc");
+        p_assert(sym);
+        dlclose(hdl);
+        g_funcMap[args->hash] = (TileCallback)sym;
+    }
+    p_info("load %s -> cbFunc", fn.c_str());
     return 0;
 }

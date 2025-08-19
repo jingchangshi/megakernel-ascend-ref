@@ -137,6 +137,7 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::str
     memset(ctx, 0, offsetof(AicCtx, opCtx));
     ctx->opLen = opLen;
     ctx->local = (AicLocal *)env.aicLocal;
+    ctx->cbHash = std::hash<std::string>()(cb);
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
 
@@ -167,14 +168,7 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::str
 
     if(env.cbMap.find(cb) == env.cbMap.end()){
         // 第一次调用
-        auto pos = cb.find(':');
-        p_err_assert(pos != std::string::npos, "format wrong %s", cb.c_str());
-        const std::string path = cb.substr(0, pos);
-        const std::string fn = cb.substr(pos + 1);
-        p_err_assert(path.size() && fn.size(), "format wrong %s %s",path.c_str(), fn.c_str());
-        p_err_assert(fn.size() < 32, "fn size too long");
-
-        FILE *fp = fopen(path.c_str(), "r");
+        FILE *fp = fopen(cb.c_str(), "r");
         p_assert(fp);
         fseek(fp, 0, SEEK_END);
         size_t size;
@@ -187,7 +181,7 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::str
 
         strcpy(args->kernelName, "loadCb");
         strcpy(args->soName, "test_lib.so");
-        strcpy(args->cbName, fn.c_str());
+        args->hash = std::hash<std::string>()(cb);
         rtAicpuArgsEx_t rtArgs;
         memset(&rtArgs, 0, sizeof(rtArgs));
         rtArgs.args = args;
@@ -195,7 +189,9 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, const std::str
         rtArgs.kernelNameAddrOffset = offsetof(struct CbLoadArgs, kernelName);
         rtArgs.soNameAddrOffset = offsetof(struct CbLoadArgs, soName);
         ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "LOADCB_AICPU", 1, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
+        free(args);
     }
+
     return 0;
 }
 

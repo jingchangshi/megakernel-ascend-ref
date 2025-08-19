@@ -19,8 +19,8 @@ struct OpCtx{
 };
 struct AicCtx{
     __gm__ struct AicLocal* local;
+    size_t cbHash;
     uint32_t opLen;
-    uint32_t cbId;
     struct OpCtx opCtx[0];
 };
 
@@ -53,7 +53,7 @@ struct AicCtx{
 struct CbLoadArgs{
     char kernelName[32];
     char soName[32];
-    char cbName[32];
+    size_t hash;
     size_t bufSize;
     char soBuf[0];
 };
