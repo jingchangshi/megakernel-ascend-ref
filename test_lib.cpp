@@ -13,6 +13,12 @@
 
 FILE *g_logfp = NULL;
 
+#define rmb() asm volatile("dmb ishld" : : : "memory")
+#define wmb() asm volatile("dmb ishst" : : : "memory")
+#define mb() asm volatile("dmb ish" : : : "memory")
+#define cpu_relax() asm volatile("yield" ::: "memory")
+
+
 #define TM_STR_LEN 30
 static inline void get_now_time_str(char ts[TM_STR_LEN]) {
     time_t now_time;
@@ -64,11 +70,43 @@ std::unordered_map<size_t, TileCallback> g_funcMap;
 std::mutex g_lk;
 bool g_inited = false;
 pthread_barrier_t g_barrier;
-extern "C" int testFunc(void *ctx){
+struct AicpuLocal{
+
+} g_lctx;
+
+void handShakeAic(AicCtx *ctx, int totalDim){
+    const int vdc = ctx->aivCnt / ctx->aicCnt;
+    const int totalHSCnt = totalDim + totalDim * vdc;
+    const int totalCnt = ctx->aivCnt + ctx->aicCnt;
+    auto lctx = ctx->local;
+    //handshake aic
+    int HSCnt = 0;
+    p_info("start handshake, totalHSCnt %d, totalCnt %d", totalHSCnt, totalCnt);
+    for(;HSCnt < totalHSCnt;){
+        for (int i = 0; i < totalCnt; i++) {
+            auto &x = lctx[i];
+            uint32_t dfxVal;
+            if(((dfxVal = __atomic_load_n(&x.dfxSts, __ATOMIC_RELAXED)) &  DFX_STS_MASK)== STAGE_START){
+                p_info("NUM %d  handShake %s BID %d CID %d SBID %d GID %d at idx %d",
+                       HSCnt, (dfxVal & DFX_AIV_FLAG) ? "AIV" : "AIC",
+                       (int)x.blockID, (int)x.coreID, (int)x.subBlockID, (int)x.globalBlockID, i);
+                mb();
+                /*
+                 * issue遗留：cache冲突问题，会带来哪些未知BUG？
+                 */
+                __atomic_store_n(&x.dfxSts, STAGE_AICPU_HS, __ATOMIC_RELAXED);
+                ++HSCnt;
+            }
+        }
+    }
+    p_info("handshake done");
+}
+
+extern "C" int testFunc(void *_args){
     p_info("testFunc start");
-    auto args = (AicpuCtxArgs *)ctx;
-    int tid = -1, totalThread = args->aicpuDim;
-    p_assert(0 == pthread_barrier_init(&g_barrier, NULL, totalThread));
+    auto args = (AicpuCtxArgs *)_args;
+    auto ctx = (AicCtx *)args->ctx;
+    int tid = -1, totalThread = args->aicpuDim, totalDim = ctx->blockDim;
     // scheduler初始化
     {
         static int initId;
@@ -76,9 +114,14 @@ extern "C" int testFunc(void *ctx){
         if(g_inited == false){
             initId = 0;
             g_inited = true;
+            p_assert(0 == pthread_barrier_init(&g_barrier, NULL, totalThread));
         }
         tid = initId++;
         g_lk.unlock();
+        if(!tid){
+            handShakeAic(ctx, totalDim);
+        }
+        pthread_barrier_wait(&g_barrier);
     }
     return 0;
 }

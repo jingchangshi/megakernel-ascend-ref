@@ -5,12 +5,20 @@
 #endif
 
 #define MEGA_MAX_AIC_CTX_SIZE (2UL<<20)
-enum AicDfsSts{
+#define DFX_AIV_FLAG (1<<16)
+#define DFX_AIC_FLAG (2<<16)
+#define DFX_STS_MASK 0xffff
+enum AicDfxSts{
     STAGE_INIT = 0,
     STAGE_START,
+    STAGE_AICPU_HS,
 };
-struct AicLocal{
-    uint32_t dfsSts;
+struct __attribute__((aligned(64))) AicLocal{
+    uint16_t blockID;
+    uint16_t coreID;
+    uint16_t subBlockID;
+    uint16_t globalBlockID;
+    volatile uint32_t dfxSts; //for dfx and handshake
 };
 struct OpCtx{
     void *addr;
@@ -22,6 +30,7 @@ struct AicCtx{
     size_t cbHash;
     uint32_t opLen;
     uint32_t blockDim;
+    uint16_t aicCnt, aivCnt;
     struct OpCtx opCtx[0];
 };
 

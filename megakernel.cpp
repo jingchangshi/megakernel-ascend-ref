@@ -7,6 +7,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <mutex>
 #include <vector>
 
@@ -32,7 +33,7 @@ char g_aicCopyBuf[MEGA_MAX_AIC_CTX_SIZE];
 
 struct DevEnv{
     aclrtStream aicStream = NULL;
-    std::unordered_map<std::string, int> cbMap;
+    std::unordered_set<std::string> cbMap;
 
     aclrtEvent ev;
 
@@ -132,7 +133,7 @@ int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
     return 0;
 }
 
-int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, aclrtStream aicpuStream){
+int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, aclrtStream aicpuStream){
     int ret;
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
     memset(ctx, 0, offsetof(AicCtx, opCtx));
@@ -140,6 +141,8 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, uint32_t block
     ctx->local = (AicLocal *)env.aicLocal;
     ctx->cbHash = std::hash<std::string>()(cb);
     ctx->blockDim = blockDim;
+    ctx->aicCnt = env.aicDim;
+    ctx->aivCnt = env.aivDim;
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
 
@@ -192,6 +195,7 @@ int mega_init_ctx(const DevEnv &env, OpHandle oh[], size_t opLen, uint32_t block
         rtArgs.soNameAddrOffset = offsetof(struct CbLoadArgs, soName);
         ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "LOADCB_AICPU", 1, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
         free(args);
+        env.cbMap.insert(cb);
     }
 
     return 0;
@@ -213,7 +217,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega init device wrong\n");
         return ret;
     }
-    const DevEnv &env = g_devEnv[devId];
+    DevEnv &env = g_devEnv[devId];
 
     //init ctx
     if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, aicpuStream))){
