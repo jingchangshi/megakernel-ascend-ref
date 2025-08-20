@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <atomic>
 #include <stdint.h>
 #include <stdlib.h>
 #include <fcntl.h>
@@ -9,6 +10,8 @@
 #include <unordered_map>
 #include <mutex>
 #include <pthread.h>
+#include <sys/mman.h>
+#include <sys/ioctl.h>
 #include "utils.h"
 
 FILE *g_logfp = NULL;
@@ -69,7 +72,10 @@ typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 std::unordered_map<size_t, TileCallback> g_funcMap;
 std::mutex g_lk;
 bool g_inited = false;
+std::atomic<int32_t> g_devId{-1};
+void *g_aicRegBase = NULL;
 pthread_barrier_t g_barrier;
+
 struct AicpuLocal{
 
 } g_lctx;
@@ -102,10 +108,40 @@ void handShakeAic(AicCtx *ctx, int totalDim){
     p_info("handshake done");
 }
 
+pthread_once_t g_doOnce = PTHREAD_ONCE_INIT;
+void onceRoutine(){
+    int32_t devId = g_devId.load();
+    p_assert(devId != -1);
+
+    {//set mmap
+        struct set_dev_id_arg {
+            uint32_t dev_id;
+        }arg;
+#define IOCTRL_SET_DEV_ID _IOWR('D', 1, set_dev_id_arg)
+#define MB (1UL<<20)
+#define MMAP_SIZE 200
+        arg.dev_id = devId;
+        int fd = open("/dev/aic-pt", O_RDWR);
+        p_err_assert(fd >= 0, "%d %d", fd, errno);
+        p_assert(0 == ioctl(fd, IOCTRL_SET_DEV_ID, &arg));
+        g_aicRegBase = mmap(NULL, MMAP_SIZE * MB, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 1<<12);
+        p_assert(g_aicRegBase != MAP_FAILED);
+        close(fd);
+        p_info("set mmap at %lx", (unsigned long)g_aicRegBase);
+    }
+}
 extern "C" int testFunc(void *_args){
     p_info("testFunc start");
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
+
+    //初始化地址空间
+    {
+        int32_t tmp_val = -1;
+        g_devId.compare_exchange_weak(tmp_val, ctx->devId);
+        pthread_once(&g_doOnce, onceRoutine);
+    }
+
     int tid = -1, totalThread = args->aicpuDim, totalDim = ctx->blockDim;
     // scheduler初始化
     {

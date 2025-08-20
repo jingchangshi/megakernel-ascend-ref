@@ -28,9 +28,10 @@ struct OpCtx{
 struct AicCtx{
     __gm__ struct AicLocal* local;
     size_t cbHash;
-    uint32_t opLen;
-    uint32_t blockDim;
+    uint16_t opLen;
+    uint16_t blockDim;
     uint16_t aicCnt, aivCnt;
+    uint16_t devId;
     struct OpCtx opCtx[0];
 };
 

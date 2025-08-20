@@ -7,7 +7,7 @@
 #define AICORE_REG_BASE (0x900000000ULL)    // AICore物理基地址
 #define CHIP_ADDR_OFFSET (0x80000000000ULL) // 单卡物理地址偏移，卡N对应的物理地址为 N * CHIP_ADDR_OFFSET + AICORE_REG_BASE
 #define MAX_CHIP_NUM 8                      // 假设每节点最多8卡
-#define DEVICE_NAME "ai-cores-handler"
+#define DEVICE_NAME "aic-pt"
 #define MB (0x00100000UL)
 #define MMAP_SIZE 200
 
@@ -41,7 +41,7 @@ static long ioctl_set_dev_id(struct file *filp, const void __user *from)
     }
     // 设置device id
     G_CHIP_ID = arg.dev_id;
-    printk("Set device id %ld\n", G_CHIP_ID);
+    printk("Set device id %ld\n", (long int)G_CHIP_ID);
     return 0;
 }
 
@@ -77,6 +77,7 @@ static struct miscdevice aicore_misc_device = {
     .minor = MISC_DYNAMIC_MINOR,
     .name = DEVICE_NAME,
     .fops = &aicore_fops,
+    .mode = 0777,
 };
 
 static int __init aicore_init(void)

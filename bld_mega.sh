@@ -39,3 +39,8 @@ ld -shared -o libmega.so libmega_cpu.o kernel_host.o \
 # build card testlib
 g++ -fPIC -shared test_lib.cpp -o test_lib.so &&
 sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ./test_lib.so HwHiAiUser@${DEVICE_IP}:~/
+
+#build ko
+sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no mod/aic_pt_sig.ko HwHiAiUser@${DEVICE_IP}:~/
+sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'echo Huawei12#$ | su root  -c "insmod aic_pt_sig.ko"'
+echo

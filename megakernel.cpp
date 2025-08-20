@@ -42,6 +42,7 @@ struct DevEnv{
     DevPtr aicLocal = NULL;
 
     int64_t aicDim, aivDim;
+    uint32_t devId;
 
     bool inited = false;
     DevEnv(){
@@ -80,6 +81,7 @@ int mega_init_device(uint32_t devId){
     if(env.inited)return 0;
     mega_register_kernel(&env.aicHdl);
 
+    env.devId = devId;
     p_assert(0 == aclrtCreateStream(&env.aicStream));
     p_assert(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
@@ -143,6 +145,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     ctx->blockDim = blockDim;
     ctx->aicCnt = env.aicDim;
     ctx->aivCnt = env.aivDim;
+    ctx->devId = env.devId;
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
 
