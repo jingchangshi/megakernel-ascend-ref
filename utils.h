@@ -12,6 +12,7 @@ enum AicDfxSts{
     STAGE_INIT = 0,
     STAGE_START,
     STAGE_AICPU_HS,
+    STAGE_READY,
 };
 struct __attribute__((aligned(64))) AicLocal{
     uint16_t blockID;
@@ -19,6 +20,7 @@ struct __attribute__((aligned(64))) AicLocal{
     uint16_t subBlockID;
     uint16_t globalBlockID;
     volatile uint32_t dfxSts; //for dfx and handshake
+    uint64_t _tmp;
 };
 struct OpCtx{
     void *addr;
@@ -53,7 +55,7 @@ struct AicCtx{
   {                                                                            \
     if (unlikely(!(b))) {                                                      \
       fflush(stdout);                                                          \
-      fprintf(stderr, "MEGA" " %s:%d " fmt "\n",          \
+      fprintf(stderr, "MEGA Error " " %s:%d " fmt "\n",          \
                __FILE__, __LINE__, ##__VA_ARGS__);         \
       abort();                                                                 \
     }                                                                          \

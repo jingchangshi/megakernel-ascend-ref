@@ -19,7 +19,7 @@ static int aicore_mmap(struct file *file, struct vm_area_struct *vma)
     printk("aicore_mmap physical_addr %llx\n", physical_addr);
     vma->vm_flags |= VM_IO | VM_DONTEXPAND | VM_DONTDUMP;
     vma->vm_page_prot = pgprot_device(vma->vm_page_prot);
-    return remap_pfn_range(vma, vma->vm_start, physical_addr >> PAGE_SHIFT, MMAP_SIZE * MB, vma->vm_page_prot);
+    return remap_pfn_range(vma, vma->vm_start, physical_addr >> PAGE_SHIFT, MMAP_SIZE * MB, pgprot_noncached(vma->vm_page_prot));
 }
 
 

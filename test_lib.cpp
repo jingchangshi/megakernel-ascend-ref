@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <atomic>
+#include <vector>
 #include <stdint.h>
 #include <stdlib.h>
 #include <fcntl.h>
@@ -69,6 +70,13 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char **argv){
 }
 //from megakernel.h
 typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
+
+#define REG_AIC_CORE_ADDR_OFFSET (0x400000ULL + 0x400000ULL)
+#define REG_AIC_CORE_CUBE_VECTOR_OFFSET 0x100000ULL
+#define SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG 0xA0
+#define SOC_AIC_SC_REG_COND_SPR_0_REG 0x4C8
+#define PHYSICAL_AICORE_CNT 25
+
 std::unordered_map<size_t, TileCallback> g_funcMap;
 std::mutex g_lk;
 bool g_inited = false;
@@ -77,18 +85,72 @@ void *g_aicRegBase = NULL;
 pthread_barrier_t g_barrier;
 
 struct AicpuLocal{
-
+    struct CoreInfo{
+        uint16_t blockID;
+        uint16_t coreID;
+        uint16_t subBlockID;
+        uint16_t globalBlockID;
+        void *regBase;
+    };
+    int cpuDim, blockDim;
+    // aivCnt divide by aicCnt
+    int vdc;
+    std::vector<CoreInfo> coreInfo;
 } g_lctx;
 
+void *getRegBase(bool isAic, uint16_t cid){
+    int coreId;
+    if(isAic){
+        coreId = cid;
+        return (char *)g_aicRegBase + coreId * REG_AIC_CORE_ADDR_OFFSET;
+    }else{
+        coreId = cid - PHYSICAL_AICORE_CNT;
+        return (char *)g_aicRegBase +
+               (coreId / g_lctx.vdc) * REG_AIC_CORE_ADDR_OFFSET +
+               (coreId % g_lctx.vdc + 1ULL) * REG_AIC_CORE_CUBE_VECTOR_OFFSET;
+    }
+}
+
+void setReg(uint32_t globalBlockID, uint32_t reg, uint64_t val){
+    auto &ci = g_lctx.coreInfo[globalBlockID];
+    auto d = (volatile uint64_t *)((char *)ci.regBase + reg);
+    *d = val;
+
+    uint64_t aligned_addr = ALIGN_DOWN((uint64_t)d, 64);
+    asm volatile(
+            "dc civac, %[ptr]\n\t"  // 清理指定地址的数据缓存
+            "dsb ish\n\t"          // 内存屏障：等待清理操作完成
+            "isb"                  // 指令屏障：确保后续指令取指正确
+            :
+            : [ptr] "r" (aligned_addr)
+    : "memory"
+    );
+}
+uint64_t getReg(uint32_t globalBlockID, uint32_t reg){
+    auto &ci = g_lctx.coreInfo[globalBlockID];
+    auto d = (volatile uint64_t *)((char *)ci.regBase + reg);
+    return *d;
+}
+
+void resetAllDataMainBase(){
+    for(const auto &x : g_lctx.coreInfo){
+        setReg(x.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, -1);
+    }
+}
+
 void handShakeAic(AicCtx *ctx, int totalDim){
-    const int vdc = ctx->aivCnt / ctx->aicCnt;
+    const int vdc = g_lctx.vdc;
     const int totalHSCnt = totalDim + totalDim * vdc;
     const int totalCnt = ctx->aivCnt + ctx->aicCnt;
+    g_lctx.coreInfo.resize(0);
+    g_lctx.coreInfo.resize(totalHSCnt);
+
     auto lctx = ctx->local;
     //handshake aic
     int HSCnt = 0;
     p_info("start handshake, totalHSCnt %d, totalCnt %d", totalHSCnt, totalCnt);
     for(;HSCnt < totalHSCnt;){
+        p_info("FUCK HSCNT %d", HSCnt);
         for (int i = 0; i < totalCnt; i++) {
             auto &x = lctx[i];
             uint32_t dfxVal;
@@ -96,6 +158,19 @@ void handShakeAic(AicCtx *ctx, int totalDim){
                 p_info("NUM %d  handShake %s BID %d CID %d SBID %d GID %d at idx %d",
                        HSCnt, (dfxVal & DFX_AIV_FLAG) ? "AIV" : "AIC",
                        (int)x.blockID, (int)x.coreID, (int)x.subBlockID, (int)x.globalBlockID, i);
+                auto &ci = g_lctx.coreInfo[x.globalBlockID];
+                ci.blockID = x.blockID;
+                ci.coreID = x.coreID;
+                ci.subBlockID = x.subBlockID;
+                ci.globalBlockID = x.globalBlockID;
+                if(dfxVal & DFX_AIC_FLAG){
+                    p_assert(ci.globalBlockID < totalDim);
+                }
+                if(dfxVal & DFX_AIV_FLAG){
+                    p_assert(ci.globalBlockID >= totalDim && ci.globalBlockID < totalHSCnt);
+                }
+                ci.regBase = getRegBase(!!(dfxVal & DFX_AIC_FLAG),ci.coreID);
+                setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
                 mb();
                 /*
                  * issue遗留：cache冲突问题，会带来哪些未知BUG？
@@ -155,10 +230,15 @@ extern "C" int testFunc(void *_args){
         tid = initId++;
         g_lk.unlock();
         if(!tid){
+            // init local ctx
+            g_lctx.blockDim = totalDim;
+            g_lctx.cpuDim = totalThread;
+            g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
             handShakeAic(ctx, totalDim);
         }
         pthread_barrier_wait(&g_barrier);
     }
+
     return 0;
 }
 
@@ -168,7 +248,7 @@ extern "C" int loadCb(void *ctx){
     std::string fn = "/tmp/" + std::to_string(args->hash) + ".so";
     // write so
     {
-        int fd = open(fn.c_str(), O_WRONLY | O_CREAT, 0700);
+        int fd = open(fn.c_str(), O_WRONLY | O_CREAT , 0700);
         p_assert(fd >= 0);
         p_assert(args->bufSize == write(fd, args->soBuf, args->bufSize));
         close(fd);

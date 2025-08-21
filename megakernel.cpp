@@ -7,6 +7,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <unordered_map>
+#include <iostream>
 #include <unordered_set>
 #include <mutex>
 #include <vector>
@@ -14,15 +15,6 @@
 extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 typedef void * DevPtr;
-
-#define CHECK_ACL(x)                                                                        \
-    do {                                                                                    \
-        aclError __ret = x;                                                                 \
-        if (__ret != ACL_ERROR_NONE) {                                                      \
-          fprintf(stderr,"%s:%d aclError: %d\n", __FILE__, __LINE__, __ret); \
-        }                                                                                   \
-    } while (0);
-
 
 extern char _binary_kernel_o_start[];
 extern char _binary_kernel_o_end[];
@@ -241,11 +233,13 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     }
 
 if(1){
-    CHECK_ACL(aclrtSynchronizeStream(g_devEnv[devId].aicStream));
+    p_assert(0 == aclrtSynchronizeStream(g_devEnv[devId].aicStream));
     //int vd =
-    AicLocal tmp;
-    //aclrtMemcpy(&tmp, sizeof(tmp), g_aicCtx, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
-    //std::cout<<"DBG: "<<tmp.dfsSts<<std::endl;
+    AicLocal tmp[60];
+    aclrtMemcpy(&tmp, sizeof(tmp), g_devEnv[devId].aicLocal, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
+    for(auto &x : tmp){
+        printf("%d %x %lx\n",x.globalBlockID,  x.dfxSts, x._tmp);
+    }
 }
     return ret;
 }

@@ -19,6 +19,33 @@ inline [aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val){
 #endif
     dcci(&lctx->dfxSts, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
+inline [aicore] uint32_t GetStatus(__gm__ AicLocal *lctx){
+    dcci(&lctx->dfxSts, SINGLE_CACHE_LINE, CACHELINE_OUT);
+    return lctx->dfxSts;
+}
+
+inline [aicore] void PipeSync() {
+#if defined(__AIV__)
+    //set_flag(PIPE_ALL, PIPE_ALL, EVENT_ID7);
+    //wait_flag(PIPE_ALL, PIPE_ALL, EVENT_ID7);
+    //pipe_barrier(PIPE_S);
+    pipe_barrier(PIPE_V);
+    //pipe_barrier(PIPE_M);
+    //pipe_barrier(PIPE_MTE1);
+    pipe_barrier(PIPE_MTE2);
+    pipe_barrier(PIPE_MTE3);
+    pipe_barrier(PIPE_ALL);
+    //pipe_barrier(PIPE_MTE4);
+    //pipe_barrier(PIPE_MTE5);
+    //pipe_barrier(PIPE_V2);
+    //pipe_barrier(PIPE_FIX);
+    set_flag(PIPE_S, PIPE_V, EVENT_ID7);
+    wait_flag(PIPE_S, PIPE_V, EVENT_ID7);
+#else
+    set_flag(PIPE_FIX, PIPE_S, EVENT_ID7);
+    wait_flag(PIPE_FIX, PIPE_S, EVENT_ID7);
+#endif
+}
 
 extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData){
     auto ctx = (__gm__ AicCtx *)ctxData;
@@ -39,6 +66,16 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData){
 
     //reset register
     set_cond(-1);
-    SetStatus(lctx, STAGE_START);
 
+    SetStatus(lctx, STAGE_START);
+    for(;;){
+        auto sts = GetStatus(lctx);
+        if(sts == STAGE_AICPU_HS)break;
+    }
+    SetStatus(lctx, STAGE_READY);
+    PipeSync();
+    for(;get_data_main_base() != 0x343;);
+    lctx->_tmp = get_data_main_base();
+    dcci(&lctx->_tmp, SINGLE_CACHE_LINE, CACHELINE_OUT);
+    PipeSync();
 }
