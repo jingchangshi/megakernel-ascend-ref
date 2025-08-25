@@ -3,8 +3,9 @@
 
 # build aic/aiv
 AICORE_FLAGS="
--c -O3 -g -x cce -std=c++17
+-c -O0 -g -x cce -std=c++17
     --cce-aicore-only
+    -fno-finite-loops
     -mllvm -cce-aicore-stack-size=0x8000
     -mllvm -cce-aicore-function-stack-size=0x8000
     -mllvm -cce-aicore-record-overflow=false

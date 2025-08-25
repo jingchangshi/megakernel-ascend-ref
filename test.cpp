@@ -49,7 +49,7 @@ int main()
         CHECK_ACL(aclrtMalloc(arr+1,  ms, ACL_MEM_MALLOC_HUGE_FIRST) && aclrtMemset(arr[1], ms, 2, ms));
         CHECK_ACL(aclrtMalloc(arr+2,  ms, ACL_MEM_MALLOC_HUGE_FIRST));
         std::vector<void *> args(std::begin(arr), std::end(arr));
-        const char *fn = "add_custom";
+        const char *fn = "add_custom2";
         CHECK_ACL(rtFunctionRegister(binHdl, fn ,fn, fn , 0));
         CHECK_ACL(rtKernelLaunch(fn, 10,args.data(), args.size() * sizeof(args[0]), NULL, stm));
         CHECK_ACL(aclrtSynchronizeStream(stm));
@@ -67,9 +67,10 @@ int main()
 
     OpHandle op[] = {
             {
-                    .kernel_name = "add_custom",
+                    .kernel_name = "add_custom2",
                     .args = add_cust_args,
                     .args_size = sizeof(add_cust_args),
+                    .type = 0,
             }
     };
 

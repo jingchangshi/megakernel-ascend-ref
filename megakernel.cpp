@@ -153,6 +153,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
         y.addr = stubFunc;
         y.args_offset = args_start - g_aicCopyBuf;
+        y.type = x.type == 0 ? OP_TYPE_CUBE : OP_TYPE_VEC;
 
         p_assert(y.args_offset + x.args_size <= MEGA_MAX_AIC_CTX_SIZE);
         memcpy(args_start, x.args, x.args_size);
@@ -232,14 +233,17 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
 
-if(1){
-    p_assert(0 == aclrtSynchronizeStream(g_devEnv[devId].aicStream));
-    //int vd =
-    AicLocal tmp[60];
-    aclrtMemcpy(&tmp, sizeof(tmp), g_devEnv[devId].aicLocal, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
-    for(auto &x : tmp){
-        printf("%d %x %lx\n",x.globalBlockID,  x.dfxSts, x._tmp);
+
+#if 1
+    {
+        ret = aclrtSynchronizeStream(g_devEnv[devId].aicStream);
+        AicLocal tmp[60];
+        aclrtMemcpy(&tmp, sizeof(tmp), g_devEnv[devId].aicLocal, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
+        for(auto &x : tmp){
+            printf("%d %x\n",x.globalBlockID,  x.dfxSts);
+        }
+        p_err_assert(ret == 0, "%d", ret);
     }
-}
+#endif
     return ret;
 }

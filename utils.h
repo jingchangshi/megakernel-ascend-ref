@@ -10,21 +10,41 @@
 #define DFX_STS_MASK 0xffff
 enum AicDfxSts{
     STAGE_INIT = 0,
-    STAGE_START,
-    STAGE_AICPU_HS,
-    STAGE_READY,
+    STAGE_START, //1
+    STAGE_AICPU_HS, //2
+    STAGE_READY, //3
+    STAGE_START_LOOP,
+    STAGE_QUIT,
 };
+
+#define QUIT_OPCODE ((uint16_t)(-1))
+#define TASK_RING_SIZE 128
+union TaskEle{
+    struct { ;
+        uint16_t opId, tileId, tileCnt;
+    };
+    uint64_t val;
+};
+
 struct __attribute__((aligned(64))) AicLocal{
     uint16_t blockID;
     uint16_t coreID;
     uint16_t subBlockID;
     uint16_t globalBlockID;
     volatile uint32_t dfxSts; //for dfx and handshake
-    uint64_t _tmp;
+    uint32_t tileCnt; //for dfx and handshake
+    TaskEle ring[TASK_RING_SIZE]; //aicore read-only, or will have data inconsistency
 };
+
+enum{
+    OP_TYPE_CUBE = 101,
+    OP_TYPE_VEC,
+};
+
 struct OpCtx{
     void *addr;
     uint32_t args_offset;
+    uint32_t type;
     char _end_pos[0];
 };
 struct AicCtx{
@@ -37,7 +57,10 @@ struct AicCtx{
     struct OpCtx opCtx[0];
 };
 
+
+
 #ifndef __CCE_AICORE__
+#include <vector>
 #include <stdint.h>
 #include <execinfo.h>
 #include <stddef.h>
@@ -63,6 +86,7 @@ struct AicCtx{
 
 #define p_assert(b) p_err_assert(b, "")
 
+
 struct CbLoadArgs{
     char kernelName[32];
     char soName[32];
@@ -78,5 +102,4 @@ struct AicpuCtxArgs{
     int32_t aicpuDim;
     AicCtx *ctx;
 };
-
 #endif

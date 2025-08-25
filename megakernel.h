@@ -9,6 +9,7 @@ struct OpHandle{
     const char *kernel_name;
     void *args;
     size_t args_size;
+    int type; //0:cube, 1:vec
 };
 typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 

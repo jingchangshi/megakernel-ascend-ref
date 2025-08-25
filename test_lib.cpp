@@ -1,5 +1,7 @@
 #include <stdio.h>
+#include <condition_variable>
 #include <atomic>
+#include <queue>
 #include <vector>
 #include <stdint.h>
 #include <stdlib.h>
@@ -62,6 +64,14 @@ if(g_logfp){             \
   fflush(g_logfp);\
 }\
 }
+#define p_err(fmt, ...)                                                        \
+  {                                                                            \
+  if(g_logfp)fprintf(g_logfp, "PK Error %s:%d  "  fmt "\n",           \
+          __FILE__, __LINE__, ##__VA_ARGS__);              \
+}
+
+#include "ring.h"
+
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char **argv){
     g_logfp = fopen("/tmp/pk_log.log", "a+");
     //if(g_logfp == NULL)abort();
@@ -75,6 +85,9 @@ typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 #define REG_AIC_CORE_CUBE_VECTOR_OFFSET 0x100000ULL
 #define SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG 0xA0
 #define SOC_AIC_SC_REG_COND_SPR_0_REG 0x4C8
+#define REG_SPR_FAST_PATH_ENABLE 0x18
+#define REG_SPR_FAST_PATH_OPEN  0xE
+#define REG_SPR_FAST_PATH_CLOSE  0xF
 #define PHYSICAL_AICORE_CNT 25
 
 std::unordered_map<size_t, TileCallback> g_funcMap;
@@ -84,6 +97,9 @@ std::atomic<int32_t> g_devId{-1};
 void *g_aicRegBase = NULL;
 pthread_barrier_t g_barrier;
 
+// first version queue, TODO: lockfree
+struct rte_ring *g_taskQueue;
+
 struct AicpuLocal{
     struct CoreInfo{
         uint16_t blockID;
@@ -91,13 +107,38 @@ struct AicpuLocal{
         uint16_t subBlockID;
         uint16_t globalBlockID;
         void *regBase;
+        AicLocal *al;
+        uint64_t finishedIdx, lastDMB;//DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
+    };
+    struct __attribute__((aligned(64))) ThreadInfo{
+        uint32_t startBID, endBID;
+        uint64_t seed;
     };
     int cpuDim, blockDim;
     // aivCnt divide by aicCnt
     int vdc;
-    std::vector<CoreInfo> coreInfo;
-} g_lctx;
+    std::vector<CoreInfo> coreInfo; //0-blockDim:cube ;blockDim-blockDim*3:vec
+    std::vector<ThreadInfo> tInfo;
 
+    std::atomic<long> tileLaunchedCnt, tileFinishedCnt;
+} g_lctx;
+/*
+ * 通路A：AICPU-(mmio r/w)-CHI总线？-(register)-AICore
+通路B：AICPU-(HBM r/w)-HBM-(HBM r/w)-AICore
+
+情况1：需要A通路实现fence
+	线程1： wA1 wB1
+	线程2： rB1 rA1
+
+情况2：需要B通路实现fence
+	线程1： wB1 wA1
+	线程2： rA1 rB1
+实际情况：现在只有通路B实现fence
+
+实现AICPU/AICore同步两种方式：
+1. 基于情况2实现
+2. 全部基于通路B实现
+ */
 void *getRegBase(bool isAic, uint16_t cid){
     int coreId;
     if(isAic){
@@ -110,12 +151,12 @@ void *getRegBase(bool isAic, uint16_t cid){
                (coreId % g_lctx.vdc + 1ULL) * REG_AIC_CORE_CUBE_VECTOR_OFFSET;
     }
 }
-
 void setReg(uint32_t globalBlockID, uint32_t reg, uint64_t val){
+    //p_info("set block %u reg %u to %lu", globalBlockID, reg, val);
     auto &ci = g_lctx.coreInfo[globalBlockID];
     auto d = (volatile uint64_t *)((char *)ci.regBase + reg);
     *d = val;
-
+#if 0
     uint64_t aligned_addr = ALIGN_DOWN((uint64_t)d, 64);
     asm volatile(
             "dc civac, %[ptr]\n\t"  // 清理指定地址的数据缓存
@@ -125,17 +166,23 @@ void setReg(uint32_t globalBlockID, uint32_t reg, uint64_t val){
             : [ptr] "r" (aligned_addr)
     : "memory"
     );
+#endif
+}
+void setReg32(uint32_t globalBlockID, uint32_t reg, uint32_t val){
+    //p_info("set block %u reg %u to %lu", globalBlockID, reg, val);
+    auto &ci = g_lctx.coreInfo[globalBlockID];
+    auto d = (volatile uint32_t *)((char *)ci.regBase + reg);
+    *d = val;
 }
 uint64_t getReg(uint32_t globalBlockID, uint32_t reg){
     auto &ci = g_lctx.coreInfo[globalBlockID];
     auto d = (volatile uint64_t *)((char *)ci.regBase + reg);
     return *d;
 }
-
-void resetAllDataMainBase(){
-    for(const auto &x : g_lctx.coreInfo){
-        setReg(x.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, -1);
-    }
+uint64_t getReg32(uint32_t globalBlockID, uint32_t reg){
+    auto &ci = g_lctx.coreInfo[globalBlockID];
+    auto d = (volatile uint32_t *)((char *)ci.regBase + reg);
+    return *d;
 }
 
 void handShakeAic(AicCtx *ctx, int totalDim){
@@ -145,14 +192,13 @@ void handShakeAic(AicCtx *ctx, int totalDim){
     g_lctx.coreInfo.resize(0);
     g_lctx.coreInfo.resize(totalHSCnt);
 
-    auto lctx = ctx->local;
+    auto al = ctx->local;
     //handshake aic
     int HSCnt = 0;
     p_info("start handshake, totalHSCnt %d, totalCnt %d", totalHSCnt, totalCnt);
     for(;HSCnt < totalHSCnt;){
-        p_info("FUCK HSCNT %d", HSCnt);
         for (int i = 0; i < totalCnt; i++) {
-            auto &x = lctx[i];
+            auto &x = al[i];
             uint32_t dfxVal;
             if(((dfxVal = __atomic_load_n(&x.dfxSts, __ATOMIC_RELAXED)) &  DFX_STS_MASK)== STAGE_START){
                 p_info("NUM %d  handShake %s BID %d CID %d SBID %d GID %d at idx %d",
@@ -163,6 +209,8 @@ void handShakeAic(AicCtx *ctx, int totalDim){
                 ci.coreID = x.coreID;
                 ci.subBlockID = x.subBlockID;
                 ci.globalBlockID = x.globalBlockID;
+                ci.finishedIdx = 0;
+                ci.lastDMB = 0;
                 if(dfxVal & DFX_AIC_FLAG){
                     p_assert(ci.globalBlockID < totalDim);
                 }
@@ -170,7 +218,9 @@ void handShakeAic(AicCtx *ctx, int totalDim){
                     p_assert(ci.globalBlockID >= totalDim && ci.globalBlockID < totalHSCnt);
                 }
                 ci.regBase = getRegBase(!!(dfxVal & DFX_AIC_FLAG),ci.coreID);
-                setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
+                ci.al = &al[i];
+                setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
+                setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
                 mb();
                 /*
                  * issue遗留：cache冲突问题，会带来哪些未知BUG？
@@ -181,8 +231,8 @@ void handShakeAic(AicCtx *ctx, int totalDim){
         }
     }
     p_info("handshake done");
+    for(;;);
 }
-
 pthread_once_t g_doOnce = PTHREAD_ONCE_INIT;
 void onceRoutine(){
     int32_t devId = g_devId.load();
@@ -205,11 +255,95 @@ void onceRoutine(){
         p_info("set mmap at %lx", (unsigned long)g_aicRegBase);
     }
 }
+int getCIDToLaunch(int tid, uint32_t type){
+    auto doGet = [&] {
+        auto &ti = g_lctx.tInfo[tid];
+        uint64_t r = wyrand(&ti.seed);
+        int aicoreId = ti.startBID + r % (ti.endBID - ti.startBID);
+        switch (type) {
+            case OP_TYPE_CUBE:
+                return aicoreId;
+            case OP_TYPE_VEC:
+                return g_lctx.blockDim + aicoreId * (int)g_lctx.vdc + (int)(wyrand(&ti.seed) % g_lctx.vdc);
+            default: p_assert(0);
+                return -1;
+        }
+    };
+    for(;;){
+        int cid = doGet();
+        auto &ci = g_lctx.coreInfo[cid];
+        // maybe dead loop, TODO:fix it
+        if(ci.lastDMB - ci.finishedIdx >= TASK_RING_SIZE)
+            continue;
+        return cid;
+    }
+    p_assert(0);
+}
+int doLaunch(int cid, const TaskEle &ele){
+    p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
+    auto &ci = g_lctx.coreInfo[cid];
+    p_assert(ci.lastDMB - ci.finishedIdx < TASK_RING_SIZE);
+    int idx = ci.lastDMB % TASK_RING_SIZE;
+    TaskEle *tgt = &ci.al->ring[idx];
+    *tgt = ele;
+    uint64_t cl = ALIGN_DOWN((uint64_t)tgt, 64);
+    asm volatile("dc civac, %[ptr]" : : [ptr] "r" (cl) : "memory");
+    wmb();
+    setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
+    return 0;
+}
+void checkComplete(int cid, TileCallback cb, void *cbCtx){
+    auto &ci = g_lctx.coreInfo[cid];
+    uint64_t cond = getReg(ci.globalBlockID, SOC_AIC_SC_REG_COND_SPR_0_REG);
+    uint64_t lastcl = 0;
+
+    if(cond == ci.finishedIdx)
+        return ;
+    std::vector<TaskEle> v;
+    v.reserve(cond - ci.finishedIdx);
+    for(int i = ci.finishedIdx; i < cond; ++i){
+        int idx = i % TASK_RING_SIZE;
+        uint64_t cl = ALIGN_DOWN((uint64_t)&ci.al->ring[idx], 64);
+        if(cl != lastcl){
+            asm volatile("dc civac, %[ptr]" : : [ptr] "r" (cl) : "memory");
+            rmb();
+            lastcl = cl;
+        }
+        v.push_back(ci.al->ring[idx]);
+    }
+    p_info("finIdx %llu -> cond %llu", ci.finishedIdx, cond);
+    g_lctx.tileFinishedCnt += v.size();
+    ci.finishedIdx = cond;
+    for(auto &ele : v){
+        cb(cbCtx, ele.opId, ele.tileId, ele.tileCnt);
+    }
+}
+
+extern "C" int tileLaunch(int opCode, int tileId, int tileCnt){
+    p_info("tileLaunch op%d t%d cnt %d", opCode, tileId, tileCnt);
+    TaskEle ele;
+    ele.opId = opCode;
+    ele.tileId = tileId;
+    ele.tileCnt = tileCnt;
+    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
+    ++g_lctx.tileLaunchedCnt;
+    return 0;
+}
+
 extern "C" int testFunc(void *_args){
+    BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
     p_info("testFunc start");
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
-
+    TileCallback cb;
+    void *cbData;
+    // get callback
+    {
+        auto it = g_funcMap.find(ctx->cbHash);
+        p_assert(it != g_funcMap.end());
+        cb = it->second;
+        cbData = args->cbData;
+    }
     //初始化地址空间
     {
         int32_t tmp_val = -1;
@@ -235,9 +369,71 @@ extern "C" int testFunc(void *_args){
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
             handShakeAic(ctx, totalDim);
+
+            g_taskQueue = rte_ring_create(4096, 0);
+            g_lctx.tileLaunchedCnt = 0;
+            g_lctx.tileFinishedCnt = 0;
+
+            // thread info init
+            {
+                uint32_t perThreadCnt = (g_lctx.blockDim + totalThread - 1) / totalThread;
+                g_lctx.tInfo.resize(0);
+                g_lctx.tInfo.resize(totalThread);
+                for(int i=0;i<totalThread;i++){
+                    auto &x = g_lctx.tInfo[i];
+                    x.startBID = i * perThreadCnt;
+                    x.endBID = std::min(x.startBID + perThreadCnt, (uint32_t)totalDim);
+                    x.seed = i * 10000;
+                    p_info("thread %d startBID %u endBID %u", x.startBID, x.endBID);
+                }
+            }
         }
-        pthread_barrier_wait(&g_barrier);
     }
+    pthread_barrier_wait(&g_barrier);
+    //p_info("barrier done cb %llx", (unsigned long long)cb);
+
+    auto checkFinish = [&]{
+        long tfc = g_lctx.tileFinishedCnt.load();
+        rmb();
+        long tlc = g_lctx.tileLaunchedCnt.load();
+        if(tlc == tfc)return true;
+        return false;
+    };
+
+    auto &ci = g_lctx.tInfo[tid];
+    // 调度主逻辑
+    if(!tid){
+        p_info("cb %llx", (unsigned long long)cb);
+        cb(args->cbData, -1, 0, 1);
+    }
+    pthread_barrier_wait(&g_barrier);
+
+    for(;checkFinish() == false;) {
+        // polling completeQueue
+        for(int bid = ci.startBID; bid < ci.endBID; ++bid){
+            checkComplete(bid, cb, cbData);
+            for(int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
+                checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData);
+            }
+        }
+        // polling taskQueue
+        {
+            TaskEle ele;
+            if(0 == rte_ring_dequeue(g_taskQueue, (void **)&ele.val)){
+                auto &opCtx = ctx->opCtx[ele.opId];
+                int cid = getCIDToLaunch(tid, opCtx.type);
+                p_assert(0 == doLaunch(cid, ele));
+            }
+        }
+    }
+    TaskEle quitEle; quitEle.opId = QUIT_OPCODE;
+    for(int bid = ci.startBID; bid < ci.endBID; ++bid){
+        doLaunch(bid, quitEle);
+        for(int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
+            doLaunch(totalDim + bid * g_lctx.vdc + sbid, quitEle);
+        }
+    }
+    //quit all aicore
 
     return 0;
 }
@@ -260,7 +456,7 @@ extern "C" int loadCb(void *ctx){
         p_assert(hdl);
         sym = dlsym(hdl, "cbFunc");
         p_assert(sym);
-        dlclose(hdl);
+        //dlclose(hdl);
         g_funcMap[args->hash] = (TileCallback)sym;
     }
     p_info("load %s -> cbFunc", fn.c_str());

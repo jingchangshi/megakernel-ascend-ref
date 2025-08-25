@@ -18,37 +18,39 @@ inline [aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val){
     lctx->dfxSts = val | DFX_AIC_FLAG;
 #endif
     dcci(&lctx->dfxSts, SINGLE_CACHE_LINE, CACHELINE_OUT);
+    __asm__ __volatile__("");//barrier
 }
 inline [aicore] uint32_t GetStatus(__gm__ AicLocal *lctx){
     dcci(&lctx->dfxSts, SINGLE_CACHE_LINE, CACHELINE_OUT);
     return lctx->dfxSts;
 }
-
+/*
 inline [aicore] void PipeSync() {
 #if defined(__AIV__)
     //set_flag(PIPE_ALL, PIPE_ALL, EVENT_ID7);
     //wait_flag(PIPE_ALL, PIPE_ALL, EVENT_ID7);
     //pipe_barrier(PIPE_S);
-    pipe_barrier(PIPE_V);
+    //pipe_barrier(PIPE_V);
     //pipe_barrier(PIPE_M);
     //pipe_barrier(PIPE_MTE1);
-    pipe_barrier(PIPE_MTE2);
-    pipe_barrier(PIPE_MTE3);
+    //pipe_barrier(PIPE_MTE2);
+    //pipe_barrier(PIPE_MTE3);
     pipe_barrier(PIPE_ALL);
     //pipe_barrier(PIPE_MTE4);
     //pipe_barrier(PIPE_MTE5);
     //pipe_barrier(PIPE_V2);
     //pipe_barrier(PIPE_FIX);
-    set_flag(PIPE_S, PIPE_V, EVENT_ID7);
-    wait_flag(PIPE_S, PIPE_V, EVENT_ID7);
+    //set_flag(PIPE_S, PIPE_V, EVENT_ID7);
+    //wait_flag(PIPE_S, PIPE_V, EVENT_ID7);
 #else
     set_flag(PIPE_FIX, PIPE_S, EVENT_ID7);
     wait_flag(PIPE_FIX, PIPE_S, EVENT_ID7);
 #endif
-}
+}*/
 
-extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData){
-    auto ctx = (__gm__ AicCtx *)ctxData;
+extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
+    auto ctx = (__gm__ AicCtx *) ctxData;
+
 #if defined(__AIV__) and defined(__MIX__)
     blockIdx = get_block_idx() * get_subblockdim() + get_subblockid() + get_block_num();
 #else
@@ -65,17 +67,41 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData){
     dcci(lctx, SINGLE_CACHE_LINE, CACHELINE_OUT);
 
     //reset register
-    set_cond(-1);
+    set_cond(0);
 
     SetStatus(lctx, STAGE_START);
+
     for(;;){
         auto sts = GetStatus(lctx);
         if(sts == STAGE_AICPU_HS)break;
     }
     SetStatus(lctx, STAGE_READY);
-    PipeSync();
-    for(;get_data_main_base() != 0x343;);
-    lctx->_tmp = get_data_main_base();
-    dcci(&lctx->_tmp, SINGLE_CACHE_LINE, CACHELINE_OUT);
-    PipeSync();
+    for(;get_data_main_base() != 0;);
+
+    //for loop
+    uint64_t lastCond = 0, lastDMB = 0, idx;
+    void (*func)(void) = NULL;
+    TaskEle ele;
+
+    SetStatus(lctx, STAGE_START_LOOP);
+    while(true)
+    {
+        if(lastCond == lastDMB){
+            //lastDMB = get_data_main_base();
+            __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(lastDMB));
+            continue;
+        }
+        //(*func)();
+        break;
+        idx = lastCond % TASK_RING_SIZE;
+        dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
+        ele.val = lctx->ring[idx].val;
+        if(ele.opId == QUIT_OPCODE)
+            break;
+        __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
+        func = (void (*)(void))oc->addr;
+        //func();
+        set_cond(++lastCond);
+    }
+    SetStatus(lctx, STAGE_QUIT);
 }
