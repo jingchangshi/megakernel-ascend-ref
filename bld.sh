@@ -14,8 +14,12 @@ bash bld_mega.sh
 gcc -fPIC -shared cb.cpp -o libcb.so
 
 #build a.out
+#LD_LIBRARY_PATH=/home/yhm/mega_demo/runtime/build/feature:$LD_LIBRARY_PATH
 ccec -g -O0 --cce-aicore-arch=dav-c220-vec -xcce -std=c++17  \
 -I"/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include"  \
 -I"/usr/local/Ascend/ascend-toolkit/latest/tools/tikicpulib/lib/include"  \
 -I"/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include/experiment/msprof" \
-test.cpp -L /usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/lib64 -lascendcl -lruntime -lstdc++ -L . -lmega && ./a.out
+test.cpp -L /usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/lib64 -lascendcl -lruntime -lstdc++ -L . -lmega &&  ./a.out
+
+
+#LD_LIBRARY_PATH=/home/yhm/mega_demo/runtime/build/feature:$LD_LIBRARY_PATH ./a.out

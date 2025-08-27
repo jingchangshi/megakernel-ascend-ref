@@ -87,6 +87,7 @@ int main()
     //CHECK_ACL(aclrtSynchronizeStream(stm));
     //while(1);
 
+    for(;;);
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());

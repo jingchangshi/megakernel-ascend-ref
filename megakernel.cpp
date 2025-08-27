@@ -150,13 +150,17 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
             return ret;
         }
         void *faddr = NULL;
-        if((ret = rtGetAddrByFun(stubFunc, &faddr))){
-            printf("cannot get addr by fun\n");
-            return ret;
-        }
-        printf("kernel %s stub %lx addr %lx \n",  stubFunc, (unsigned long)faddr);
+        printf("ready to get func\n");
 
-        y.addr = stubFunc;
+        if((ret = rtGetAddrByFun((void *)((char *)stubFunc), &faddr))){
+            printf("cannot get addr by fun\n");
+            abort();
+        }
+        printf("kernel %s stub %lx addr %lx \n", x.kernel_name, stubFunc, (unsigned long)faddr);
+        //for(;;);
+        //stubFunc = (void *)0x12c0c002e09c;
+
+        y.addr = faddr;
         y.args_offset = args_start - g_aicCopyBuf;
         y.type = x.type == 0 ? OP_TYPE_CUBE : OP_TYPE_VEC;
 
