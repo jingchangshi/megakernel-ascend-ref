@@ -75,15 +75,16 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         auto sts = GetStatus(lctx);
         if(sts == STAGE_AICPU_HS)break;
     }
-    SetStatus(lctx, STAGE_READY);
-    for(;get_data_main_base() != 0;);
 
+    SetStatus(lctx, STAGE_READY);
     //for loop
     uint64_t lastCond = 0, lastDMB = 0, idx;
     void (*func)(void) = NULL;
     TaskEle ele;
 
+
     SetStatus(lctx, STAGE_START_LOOP);
+    for(;get_data_main_base() == 0;);
     while(true)
     {
         if(lastCond == lastDMB){
@@ -91,8 +92,6 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(lastDMB));
             continue;
         }
-        //(*func)();
-        break;
         idx = lastCond % TASK_RING_SIZE;
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
         ele.val = lctx->ring[idx].val;
@@ -103,5 +102,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         //func();
         set_cond(++lastCond);
     }
+    lctx->_lastInfo = lastDMB;
+    dcci(&lctx->_lastInfo, SINGLE_CACHE_LINE, CACHELINE_OUT);
     SetStatus(lctx, STAGE_QUIT);
 }

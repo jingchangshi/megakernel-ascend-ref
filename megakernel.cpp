@@ -149,7 +149,12 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
             printf("%s can't find %s\n", __func__, x.kernel_name);
             return ret;
         }
-        printf("kernel %s stub %lx \n", stubFunc);
+        void *faddr = NULL;
+        if((ret = rtGetAddrByFun(stubFunc, &faddr))){
+            printf("cannot get addr by fun\n");
+            return ret;
+        }
+        printf("kernel %s stub %lx addr %lx \n",  stubFunc, (unsigned long)faddr);
 
         y.addr = stubFunc;
         y.args_offset = args_start - g_aicCopyBuf;
@@ -240,7 +245,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         AicLocal tmp[60];
         aclrtMemcpy(&tmp, sizeof(tmp), g_devEnv[devId].aicLocal, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
         for(auto &x : tmp){
-            printf("%d %x\n",x.globalBlockID,  x.dfxSts);
+            printf("%d %x  last %llu\n",x.globalBlockID,  x.dfxSts, x._lastInfo);
         }
         p_err_assert(ret == 0, "%d", ret);
     }

@@ -21,10 +21,13 @@ int main()
     int ret = 0;
 
     // 初始化
+    printf("start init\n");
     CHECK_ACL(aclInit(nullptr));
-    int32_t deviceId = 2;
+    int32_t deviceId = 1;
+    printf("set device %d\n", deviceId);
     CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stm = nullptr;
+    printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
 
     if(1){
@@ -57,6 +60,7 @@ int main()
         /*char* result = (char *)malloc(ms);
         CHECK_ACL(aclrtMemcpy(result, ms, arr[2], ms, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
         printf("result %d\n", (int)result[0]);*/
+        printf("if(1) done\n");
     }
 
 

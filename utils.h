@@ -27,13 +27,13 @@ union TaskEle{
 };
 
 struct __attribute__((aligned(64))) AicLocal{
+    volatile uint64_t _lastInfo; // for debug
     uint16_t blockID;
     uint16_t coreID;
     uint16_t subBlockID;
     uint16_t globalBlockID;
     volatile uint32_t dfxSts; //for dfx and handshake
-    uint32_t tileCnt; //for dfx and handshake
-    TaskEle ring[TASK_RING_SIZE]; //aicore read-only, or will have data inconsistency
+    TaskEle ring[TASK_RING_SIZE]__attribute__((aligned(64))); //aicore read-only, or will have data inconsistency
 };
 
 enum{

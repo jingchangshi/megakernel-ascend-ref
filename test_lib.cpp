@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
+#include <csignal>
 #include "utils.h"
 
 FILE *g_logfp = NULL;
@@ -72,12 +73,57 @@ if(g_logfp){             \
 
 #include "ring.h"
 
+class Cleaner{
+    static std::mutex lk;
+    static std::vector<std::pair<volatile uint32_t*, uint32_t>> reg32Set;
+public:
+    static void addReg32Set(volatile uint32_t *a, uint32_t v){
+        p_info("addreg32Set %llx - %x", (unsigned long long)a, v);
+        std::unique_lock<std::mutex> ul(lk);
+        reg32Set.push_back(std::make_pair(a,v));
+    }
+    static void clean(){
+        return;//TODO
+        std::unique_lock<std::mutex> ul(lk);
+        for(auto x:reg32Set){
+            p_info("do clear set %llx to %x", (unsigned long long)x.first, x.second);
+            *(volatile uint32_t *)x.first = x.second;
+        }
+        reg32Set.clear();
+        ul.unlock();
+        mb();
+    }
+    ~Cleaner(){
+        p_info("do cleaner");
+        clean();
+    }
+}g_cleaner;
+
+
+std::mutex Cleaner::lk;
+std::vector<std::pair<volatile uint32_t*, uint32_t>> Cleaner::reg32Set;
+
+void sigHandler(int signum){
+    p_info("sighandler %d", signum);
+    exit(signum);
+}
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char **argv){
     g_logfp = fopen("/tmp/pk_log.log", "a+");
     //if(g_logfp == NULL)abort();
     p_info("\n\n\n");
     p_info("preload start %s", argv[0]);
+
+    struct sigaction sa;
+    sa.sa_handler = sigHandler;
+    sigemptyset(&sa.sa_mask);  // 清空屏蔽集
+    sa.sa_flags = 0;
+
+    /*sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGABRT, &sa, nullptr);
+    sigaction(SIGKILL, &sa, nullptr);*/
 }
+
 //from megakernel.h
 typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 
@@ -168,11 +214,13 @@ void setReg(uint32_t globalBlockID, uint32_t reg, uint64_t val){
     );
 #endif
 }
-void setReg32(uint32_t globalBlockID, uint32_t reg, uint32_t val){
+void setReg32(uint32_t globalBlockID, uint32_t reg, uint32_t val, bool addClean = false, uint32_t cleanVal = 0){
     //p_info("set block %u reg %u to %lu", globalBlockID, reg, val);
     auto &ci = g_lctx.coreInfo[globalBlockID];
     auto d = (volatile uint32_t *)((char *)ci.regBase + reg);
     *d = val;
+    if(addClean)
+        Cleaner::addReg32Set(d, cleanVal);
 }
 uint64_t getReg(uint32_t globalBlockID, uint32_t reg){
     auto &ci = g_lctx.coreInfo[globalBlockID];
@@ -219,8 +267,10 @@ void handShakeAic(AicCtx *ctx, int totalDim){
                 }
                 ci.regBase = getRegBase(!!(dfxVal & DFX_AIC_FLAG),ci.coreID);
                 ci.al = &al[i];
-                setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
+                setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN, true, REG_SPR_FAST_PATH_CLOSE);
                 setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
+                //setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
+                setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
                 mb();
                 /*
                  * issue遗留：cache冲突问题，会带来哪些未知BUG？
@@ -231,7 +281,6 @@ void handShakeAic(AicCtx *ctx, int totalDim){
         }
     }
     p_info("handshake done");
-    for(;;);
 }
 pthread_once_t g_doOnce = PTHREAD_ONCE_INIT;
 void onceRoutine(){
@@ -280,7 +329,9 @@ int getCIDToLaunch(int tid, uint32_t type){
     p_assert(0);
 }
 int doLaunch(int cid, const TaskEle &ele){
-    p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
+    if(ele.opId != QUIT_OPCODE){
+        p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
+    }
     auto &ci = g_lctx.coreInfo[cid];
     p_assert(ci.lastDMB - ci.finishedIdx < TASK_RING_SIZE);
     int idx = ci.lastDMB % TASK_RING_SIZE;
@@ -289,7 +340,10 @@ int doLaunch(int cid, const TaskEle &ele){
     uint64_t cl = ALIGN_DOWN((uint64_t)tgt, 64);
     asm volatile("dc civac, %[ptr]" : : [ptr] "r" (cl) : "memory");
     wmb();
+    setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
     setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
+    //setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
+    setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
     return 0;
 }
 void checkComplete(int cid, TileCallback cb, void *cbCtx){
@@ -370,6 +424,17 @@ extern "C" int testFunc(void *_args){
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
             handShakeAic(ctx, totalDim);
 
+            if(0&& tid == 0){
+                for(int j=0;j<100000;j++)
+
+                for(int i=0;i<60;i++){
+                    auto &ci = g_lctx.coreInfo[i];
+                    setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
+                    setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 1);
+                    setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
+                }
+            }
+
             g_taskQueue = rte_ring_create(4096, 0);
             g_lctx.tileLaunchedCnt = 0;
             g_lctx.tileFinishedCnt = 0;
@@ -390,7 +455,7 @@ extern "C" int testFunc(void *_args){
         }
     }
     pthread_barrier_wait(&g_barrier);
-    //p_info("barrier done cb %llx", (unsigned long long)cb);
+    p_info("barrier done");
 
     auto checkFinish = [&]{
         long tfc = g_lctx.tileFinishedCnt.load();
@@ -406,6 +471,7 @@ extern "C" int testFunc(void *_args){
         p_info("cb %llx", (unsigned long long)cb);
         cb(args->cbData, -1, 0, 1);
     }
+
     pthread_barrier_wait(&g_barrier);
 
     for(;checkFinish() == false;) {
