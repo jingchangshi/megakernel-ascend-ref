@@ -13,6 +13,11 @@ bash bld_mega.sh
 # build cb
 gcc -fPIC -shared cb.cpp -o libcb.so
 
+# build add_test.cpp
+#cd old
+#bash bld_test.sh
+#cd -
+
 #build a.out
 #LD_LIBRARY_PATH=/home/yhm/mega_demo/runtime/build/feature:$LD_LIBRARY_PATH
 ccec -g -O0 --cce-aicore-arch=dav-c220-vec -xcce -std=c++17  \

@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <mutex>
 #include <vector>
+#include <sstream>
 
 extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
@@ -127,6 +128,60 @@ int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
     return 0;
 }
 
+bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
+{
+    std::string command = "nm -C " + std::string(handle.obj_name) + " | grep " + std::string(handle.kernel_name);
+    FILE *pipe = popen(command.c_str(), "r");
+    if (!pipe) {
+        printf("Failed to execute command: %s\n", command.c_str());
+        return false;
+    }
+
+    char buffer[128];
+    std::string result;
+    while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
+        result += buffer;
+    }
+    pclose(pipe);
+    if (result.empty()) {
+        std::cerr << "No output received from nm command." << std::endl;
+        return false;
+    }
+
+    std::istringstream stream(result);
+    std::string line;
+    uint64_t baseAddr = 0;
+    uint64_t implAddr = 0;
+    auto postfix = "_impl.cube";
+    if (handle.type == 1) {
+        postfix = "_impl.vector";
+    }
+    std::string implFuncName = std::string(handle.kernel_name) + postfix;
+    while (std::getline(stream, line)) {
+        std::istringstream iss(line);
+        std::string addrStr, flagStr, symbolStr;
+        if (!(iss >> addrStr)) continue;
+        if (!(iss >> flagStr)) continue;
+        if (iss >> symbolStr) {
+            if (symbolStr == handle.kernel_name) {
+                baseAddr = std::stoul(addrStr, nullptr, 16);
+            } else if (symbolStr == implFuncName) {
+                implAddr = std::stoul(addrStr, nullptr, 16);
+            }
+        }
+    }
+
+    if (baseAddr == 0 && implAddr == 0) {
+        std::cerr << "Failed to find addresses for kernel: " << handle.kernel_name << std::endl;
+        return false;
+    }
+
+    addrOffset = implAddr - baseAddr;
+//    std::cout << result << std::endl;
+//    std::cout << "offset: " << addrOffset << std::endl;
+    return true;
+}
+
 int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, aclrtStream aicpuStream){
     int ret;
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
@@ -160,7 +215,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         //for(;;);
         //stubFunc = (void *)0x12c0c002e09c;
 
-        y.addr = faddr;
+        y.base_addr = faddr;
+        p_assert(get_addr_offset(x, y.addr_offset) == true);
         y.args_offset = args_start - g_aicCopyBuf;
         y.type = x.type == 0 ? OP_TYPE_CUBE : OP_TYPE_VEC;
 
