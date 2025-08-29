@@ -13,6 +13,15 @@
 #include <vector>
 #include <sstream>
 
+#define CHECK_RT(x)                                                                        \
+    do {                                                                                   \
+        aclError __ret = x;                                                                \
+        if (__ret != ACL_ERROR_NONE) {                                                     \
+            std::cerr << __FILE__ << ":" << __LINE__ << " rtError:" << __ret << std::endl; \
+            return x;                                                                      \
+        }                                                                                  \
+    } while (0);
+
 extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 typedef void * DevPtr;
@@ -182,6 +191,52 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
     return true;
 }
 
+int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
+{
+    void *buf = NULL;
+    long size = 0;
+    FILE *fp = fopen(handle.obj_name, "r");
+    fseek(fp, 0, SEEK_END);
+    buf = malloc(size = ftell(fp));
+    fseek(fp, 0, SEEK_SET);
+    fread(buf, size, 1, fp);
+    fclose(fp);
+
+    // 函数注册
+    uint32_t magic = RT_DEV_BINARY_MAGIC_ELF;
+    if (handle.type == 1) {
+        magic = RT_DEV_BINARY_MAGIC_ELF_AIVEC;
+    }
+    rtDevBinary_t binary{
+        .magic = magic,
+        .version = 0,
+        .data = buf,
+        .length = (uint64_t)size,
+    };
+    void *binHdl = NULL;
+    CHECK_RT(rtDevBinaryRegister(&binary, &binHdl));
+    CHECK_RT(rtFunctionRegister(binHdl, handle.kernel_name, handle.kernel_name, handle.kernel_name, 0));
+
+    // 获取函数地址
+    void *stubFunc;
+    CHECK_RT(rtGetFunctionByName(handle.kernel_name, &stubFunc))
+    if(rtGetAddrByFun((void *)((char *)stubFunc), &baseAddr)){
+        printf("cannot get addr by fun for %s\n", handle.kernel_name);
+        abort();
+    }
+    printf("kernel %s stub %lx addr %lx \n", handle.kernel_name, stubFunc, (unsigned long)baseAddr);
+    return 0;
+}
+
+int get_op_addr(const OpHandle &handle, void *&addr)
+{
+    p_assert(register_and_get_base_addr(handle, addr) == 0);
+    int64_t addrOffset = 0;
+    p_assert(get_addr_offset(handle, addrOffset) == true);
+    addr = (void *)((uintptr_t)addr + addrOffset);
+    return 0;
+}
+
 int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, aclrtStream aicpuStream){
     int ret;
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
@@ -199,24 +254,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     for(size_t i = 0;i<opLen;i++){
         const OpHandle &x = oh[i];
         OpCtx &y = ctx->opCtx[i];
-        void *stubFunc;
-        if((ret = rtGetFunctionByName(x.kernel_name, &stubFunc))){
-            printf("%s can't find %s\n", __func__, x.kernel_name);
-            return ret;
-        }
-        void *faddr = NULL;
-        printf("ready to get func\n");
 
-        if((ret = rtGetAddrByFun((void *)((char *)stubFunc), &faddr))){
-            printf("cannot get addr by fun\n");
-            abort();
-        }
-        printf("kernel %s stub %lx addr %lx \n", x.kernel_name, stubFunc, (unsigned long)faddr);
-        //for(;;);
-        //stubFunc = (void *)0x12c0c002e09c;
-
-        y.base_addr = faddr;
-        p_assert(get_addr_offset(x, y.addr_offset) == true);
+        p_assert(get_op_addr(x, y.addr) == 0);
         y.args_offset = args_start - g_aicCopyBuf;
         y.type = x.type == 0 ? OP_TYPE_CUBE : OP_TYPE_VEC;
 
@@ -299,7 +338,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     }
 
 
-#if 1
+#if 0
     {
         ret = aclrtSynchronizeStream(g_devEnv[devId].aicStream);
         AicLocal tmp[60];
