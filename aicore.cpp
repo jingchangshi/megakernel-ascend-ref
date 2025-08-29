@@ -98,12 +98,12 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         if(ele.opId == QUIT_OPCODE)
             break;
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
-        func = (void (*)(void))oc->addr;
+        func = (void (*)(void))((uintptr_t)oc->base_addr + oc->addr_offset);
         func();
         set_cond(++lastCond);
     }
     //lctx->_lastInfo = lastDMB;
-    lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
+    lctx->_lastInfo = (uint64_t)ctx->opCtx[0].base_addr;
     dcci(&lctx->_lastInfo, SINGLE_CACHE_LINE, CACHELINE_OUT);
     SetStatus(lctx, STAGE_QUIT);
 }

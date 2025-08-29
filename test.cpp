@@ -19,6 +19,8 @@ using std::endl;
 int main()
 {
     int ret = 0;
+    std::string target_obj = "./old/kernel_test.o";
+    const char *fn = "add_custom2";
 
     // 初始化
     printf("start init\n");
@@ -34,7 +36,7 @@ int main()
         printf("start %ld \n", (long)getpid());
         void *buf = NULL;
         long size = 0;
-        FILE *fp = fopen("./old/kernel_test.o", "r");
+        FILE *fp = fopen(target_obj.c_str(), "r");
         fseek(fp, 0, SEEK_END);
         buf = malloc(size = ftell(fp));
         fseek(fp, 0, SEEK_SET);
@@ -52,10 +54,9 @@ int main()
         CHECK_ACL(aclrtMalloc(arr+1,  ms, ACL_MEM_MALLOC_HUGE_FIRST) && aclrtMemset(arr[1], ms, 2, ms));
         CHECK_ACL(aclrtMalloc(arr+2,  ms, ACL_MEM_MALLOC_HUGE_FIRST));
         std::vector<void *> args(std::begin(arr), std::end(arr));
-        const char *fn = "add_custom2";
         CHECK_ACL(rtFunctionRegister(binHdl, fn ,fn, fn , 0));
-        CHECK_ACL(rtKernelLaunch(fn, 10,args.data(), args.size() * sizeof(args[0]), NULL, stm));
-        CHECK_ACL(aclrtSynchronizeStream(stm));
+//        CHECK_ACL(rtKernelLaunch(fn, 10,args.data(), args.size() * sizeof(args[0]), NULL, stm));
+//        CHECK_ACL(aclrtSynchronizeStream(stm));
 
         /*char* result = (char *)malloc(ms);
         CHECK_ACL(aclrtMemcpy(result, ms, arr[2], ms, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
@@ -71,14 +72,15 @@ int main()
 
     OpHandle op[] = {
             {
-                    .kernel_name = "add_custom2",
+                    .kernel_name = fn,
+                    .obj_name = target_obj.c_str(),
                     .args = add_cust_args,
                     .args_size = sizeof(add_cust_args),
                     .type = 0,
             }
     };
 
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/libcb.so", NULL));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/w00494285/megakernel/libcb.so", NULL));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;
@@ -87,7 +89,7 @@ int main()
     //CHECK_ACL(aclrtSynchronizeStream(stm));
     //while(1);
 
-    for(;;);
+//    for(;;);
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());

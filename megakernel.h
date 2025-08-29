@@ -7,6 +7,7 @@ extern "C"{
 
 struct OpHandle{
     const char *kernel_name;
+    const char *obj_name;
     void *args;
     size_t args_size;
     int type; //0:cube, 1:vec

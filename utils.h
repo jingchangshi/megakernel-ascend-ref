@@ -42,7 +42,8 @@ enum{
 };
 
 struct OpCtx{
-    void *addr;
+    void *base_addr;
+    int64_t addr_offset;
     uint32_t args_offset;
     uint32_t type;
     char _end_pos[0];
