@@ -31,7 +31,6 @@ int main()
     // 初始化
     printf("start init %ld\n", (long)getpid());
     CHECK_ACL(aclInit(nullptr));
-    int32_t deviceId = 4;
     printf("set device %d\n", deviceId);
     CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stm = nullptr;
