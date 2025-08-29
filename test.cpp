@@ -4,6 +4,7 @@
 #include <acl/acl.h>
 #include <iostream>
 #include <cstring>
+#include <cstdlib>
 #include "megakernel.h"
 using std::cout;
 using std::endl;
@@ -21,18 +22,20 @@ int main()
     int ret = 0;
     std::string target_obj = "./old/kernel_test.o";
     const char *fn = "add_custom2";
+    const char* devIdEnv = std::getenv("DEVICE_ID");
+    int32_t deviceId = std::stoi(devIdEnv);
 
     // 初始化
-    printf("start init\n");
+    printf("start init %ld\n", (long)getpid());
     CHECK_ACL(aclInit(nullptr));
-    int32_t deviceId = 1;
     printf("set device %d\n", deviceId);
     CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stm = nullptr;
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
 
-    if(1){
+    // 常规流程测试
+    if(0){
         printf("start %ld \n", (long)getpid());
         void *buf = NULL;
         long size = 0;
@@ -55,16 +58,20 @@ int main()
         CHECK_ACL(aclrtMalloc(arr+2,  ms, ACL_MEM_MALLOC_HUGE_FIRST));
         std::vector<void *> args(std::begin(arr), std::end(arr));
         CHECK_ACL(rtFunctionRegister(binHdl, fn ,fn, fn , 0));
-//        CHECK_ACL(rtKernelLaunch(fn, 10,args.data(), args.size() * sizeof(args[0]), NULL, stm));
-//        CHECK_ACL(aclrtSynchronizeStream(stm));
+        CHECK_ACL(rtKernelLaunch(fn, 10,args.data(), args.size() * sizeof(args[0]), NULL, stm));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
 
         /*char* result = (char *)malloc(ms);
         CHECK_ACL(aclrtMemcpy(result, ms, arr[2], ms, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
         printf("result %d\n", (int)result[0]);*/
+        CHECK_ACL(aclrtDestroyStream(stm));
+        CHECK_ACL(aclrtResetDevice(deviceId));
+        CHECK_ACL(aclFinalize());
         printf("if(1) done\n");
+        return 0;
     }
 
-
+    // PersistentKernel流程测试
     void *add_cust_args[3];
     CHECK_ACL(aclrtMalloc(&add_cust_args[0], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc(&add_cust_args[1], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -84,12 +91,6 @@ int main()
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;
-    //CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/libcb.so", NULL));
-    //CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, "/home/yhm/mega_demo/libcb.so", NULL));
-    //CHECK_ACL(aclrtSynchronizeStream(stm));
-    //while(1);
-
-//    for(;;);
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());

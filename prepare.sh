@@ -1,8 +1,8 @@
 #!/bin/bash
 #set -x
 
-DEVICE_ID=1
-DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
+readonly CURRENT_PATH=$(cd "$(dirname "$0")"; pwd)
+source ${CURRENT_PATH}/mega_env.sh
 
 echo "prepare for device $DEVICE_ID, IP=$DEVICE_IP"
 

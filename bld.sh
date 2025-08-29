@@ -1,6 +1,7 @@
 #!/bin/bash
-export DEVICE_ID=1
-export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
+
+readonly CURRENT_PATH=$(cd "$(dirname "$0")"; pwd)
+source ${CURRENT_PATH}/mega_env.sh
 dev_cmd(){
   sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP "$@"
 }
