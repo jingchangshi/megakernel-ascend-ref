@@ -16,3 +16,6 @@ megakernel接口实现
 ./prepare.sh #只需要执行一次
 
 ./bld.sh 
+
+## MegaKernel算子开发流程
+参考wiki：[MegaKernel算子开发流程](https://wiki.huawei.com/domains/132981/wiki/258848/WIKI202508288054023)

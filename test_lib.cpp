@@ -449,7 +449,7 @@ extern "C" int testFunc(void *_args){
                     x.startBID = i * perThreadCnt;
                     x.endBID = std::min(x.startBID + perThreadCnt, (uint32_t)totalDim);
                     x.seed = i * 10000;
-                    p_info("thread %d startBID %u endBID %u", x.startBID, x.endBID);
+                    p_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
                 }
             }
         }

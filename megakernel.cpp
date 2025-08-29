@@ -215,7 +215,14 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
     };
     void *binHdl = NULL;
     CHECK_RT(rtDevBinaryRegister(&binary, &binHdl));
-    CHECK_RT(rtFunctionRegister(binHdl, handle.kernel_name, handle.kernel_name, handle.kernel_name, 0));
+    auto ret = rtFunctionRegister(binHdl, handle.kernel_name, handle.kernel_name, handle.kernel_name, 0);
+    if (ret != ACL_ERROR_NONE) {
+        if (ret != ACL_ERROR_RT_KERNEL_DUPLICATE) {
+            printf("[ERROR] Register kernel %s failed with ret %ld.\n", handle.kernel_name, ret);
+            return ret;
+        }
+        printf("[WARN] kernel %s has registered before.\n", handle.kernel_name);
+    }
 
     // 获取函数地址
     void *stubFunc;
