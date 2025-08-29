@@ -4,10 +4,13 @@
 #include <acl/acl.h>
 #include <iostream>
 #include <cstring>
-#include <cstdlib>
 #include "megakernel.h"
 using std::cout;
 using std::endl;
+
+#define BATCH_SIZE 1024
+#define INTERMEDIATE_SIZE 1024
+#define HIDDEN_SIZE 1024
 
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
@@ -20,14 +23,15 @@ using std::endl;
 int main()
 {
     int ret = 0;
-    std::string target_obj = "./old/kernel_test.o";
-    const char *fn = "add_custom2";
+    std::string target_obj = "./kernels/up_proj.o";
+    const char *fn = "adapter";
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
 
     // 初始化
     printf("start init %ld\n", (long)getpid());
     CHECK_ACL(aclInit(nullptr));
+    int32_t deviceId = 4;
     printf("set device %d\n", deviceId);
     CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stm = nullptr;
@@ -47,7 +51,7 @@ int main()
         fclose(fp);
 
         rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF,.version=0,
-                             .data = buf, .length = (uint64_t)size,  };
+                .data = buf, .length = (uint64_t)size,  };
         void *binHdl = NULL;
         CHECK_ACL(rtDevBinaryRegister(&binary, &binHdl));
 
@@ -71,18 +75,19 @@ int main()
         return 0;
     }
 
-    // PersistentKernel流程测试
-    void *add_cust_args[3];
-    CHECK_ACL(aclrtMalloc(&add_cust_args[0], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc(&add_cust_args[1], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc(&add_cust_args[2], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    void *up_proj_args[3];
+    uint64_t M = BATCH_SIZE, N = INTERMEDIATE_SIZE, K = HIDDEN_SIZE;
+    CHECK_ACL(aclrtMalloc(&up_proj_args[0], M * K * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&up_proj_args[1],  K * N * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&up_proj_args[2],  INTERMEDIATE_SIZE * HIDDEN_SIZE * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
 
     OpHandle op[] = {
             {
                     .kernel_name = fn,
                     .obj_name = target_obj.c_str(),
-                    .args = add_cust_args,
-                    .args_size = sizeof(add_cust_args),
+                    .args = up_proj_args,
+                    .args_size = sizeof(up_proj_args),
                     .type = 0,
             }
     };

@@ -79,7 +79,9 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     SetStatus(lctx, STAGE_READY);
     //for loop
     uint64_t lastCond = 0, lastDMB = 0, idx;
-    void (*func)(void) = NULL;
+    // void (*func)(void) = NULL;
+    typedef void (*func_t)(__gm__ uint8_t*);
+    func_t func = NULL;
     TaskEle ele;
 
 
@@ -97,7 +99,18 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         ele.val = lctx->ring[idx].val;
         if(ele.opId == QUIT_OPCODE)
             break;
+
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
+        // func = (void (*)(void))((uintptr_t)oc->base_addr + oc->addr_offset);
+
+        __gm__ uint8_t* args_ptr = (__gm__ uint8_t*)ctx + oc->args_offset;
+
+        func = (func_t)((uintptr_t)oc->base_addr + oc->addr_offset);
+
+        // func(args_data, args_size);
+
+        func(args_ptr);
+
         func = (void (*)(void))((uintptr_t)oc->addr);
         func();
         set_cond(++lastCond);
