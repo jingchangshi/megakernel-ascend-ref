@@ -44,7 +44,7 @@ using fp16_t = op::fp16_t;
         }                                                                                   \
     } while (0);
 
-int main()
+int main(int argc, char* argv[]) // ./a.out [path to kernel_test.o] [path to libcb.so]
 {
     int ret = 0;
     std::string target_obj = "./kernels/tile_up_proj.o";
@@ -66,7 +66,7 @@ int main()
         printf("start %ld \n", (long)getpid());
         void *buf = NULL;
         long size = 0;
-        FILE *fp = fopen(target_obj.c_str(), "r");
+        FILE *fp = fopen(target_obj, "r");
         fseek(fp, 0, SEEK_END);
         buf = malloc(size = ftell(fp));
         fseek(fp, 0, SEEK_SET);
