@@ -3,11 +3,13 @@
 
 # build aic/aiv
 AICORE_FLAGS="
--c -O0 -g -x cce -std=c++17
+-c -O2 -g -x cce -std=c++17
     --cce-aicore-only
     -I/usr/local/Ascend/ascend-toolkit/latest/compiler/tikcpp/tikcfw
     -I/usr/local/Ascend/ascend-toolkit/latest/acllib/include
     -I/usr/local/Ascend/ascend-toolkit/latest/compiler/tikcpp/tikcfw/impl
     -I/usr/local/Ascend/ascend-toolkit/latest/compiler/tikcpp/tikcfw/interface
+    -I./catlass-mk/3rdparty/catlass/include
+    -I./catlass-mk/tileops/basic_matmul_tile
 "
-ccec ${AICORE_FLAGS} --cce-aicore-arch=dav-c220-cube -o kernel_test.o add_test.cpp
+ccec ${AICORE_FLAGS} --cce-aicore-arch=dav-c220-cube -o tile_up_proj.o tile_up_proj.cpp

@@ -12,6 +12,7 @@
 #include <mutex>
 #include <vector>
 #include <sstream>
+#include <chrono>
 
 #define CHECK_RT(x)                                                                        \
     do {                                                                                   \
@@ -53,7 +54,7 @@ struct DevEnv{
 
 int mega_register_kernel(void **hdl){
     int ret;
-    printf("%s start\n", __func__);
+//    printf("%s start\n", __func__);
     void *bin = _binary_kernel_o_start;
     size_t binSize = _binary_kernel_o_end - _binary_kernel_o_start;
     rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF, .version = 0, .data = bin, .length = binSize};
@@ -62,7 +63,7 @@ int mega_register_kernel(void **hdl){
         printf("mega register kernel failed %d\n", ret);
         return ret;
     }
-    printf("mega register kernel success\n");
+//    printf("mega register kernel success\n");
     return 0;
 }
 
@@ -88,7 +89,7 @@ int mega_init_device(uint32_t devId){
     p_assert(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
-    printf("Device %d aic %d aiv %d\n", devId, env.aicDim, env.aivDim);
+//    printf("Device %d aic %d aiv %d\n", devId, env.aicDim, env.aivDim);
     p_assert(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
 
     p_assert(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
@@ -161,10 +162,8 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
     std::string line;
     uint64_t baseAddr = 0;
     uint64_t implAddr = 0;
-    auto postfix = "_impl.cube";
-    if (handle.type == 1) {
-        postfix = "_impl.vector";
-    }
+    auto postfix = "_impl";
+    uint16_t findFlag = 0;
     std::string implFuncName = std::string(handle.kernel_name) + postfix;
     while (std::getline(stream, line)) {
         std::istringstream iss(line);
@@ -174,13 +173,15 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
         if (iss >> symbolStr) {
             if (symbolStr == handle.kernel_name) {
                 baseAddr = std::stoul(addrStr, nullptr, 16);
+                findFlag++;
             } else if (symbolStr == implFuncName) {
                 implAddr = std::stoul(addrStr, nullptr, 16);
+                findFlag++;
             }
         }
     }
 
-    if (baseAddr == 0 && implAddr == 0) {
+    if (findFlag != 2) {    // 2 means both base and impl addresses are found
         std::cerr << "Failed to find addresses for kernel: " << handle.kernel_name << std::endl;
         return false;
     }
@@ -231,7 +232,7 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
         printf("cannot get addr by fun for %s\n", handle.kernel_name);
         abort();
     }
-    printf("kernel %s stub %lx addr %lx \n", handle.kernel_name, stubFunc, (unsigned long)baseAddr);
+//    printf("kernel %s stub %lx addr %lx \n", handle.kernel_name, stubFunc, (unsigned long)baseAddr);
     return 0;
 }
 
@@ -319,6 +320,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega get devID wrong\n");
         return ret;
     }
+
     //init device
     if((ret = mega_init_device(devId))){
         printf("mega init device wrong\n");
