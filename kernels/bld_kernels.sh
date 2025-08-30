@@ -12,4 +12,6 @@ AICORE_FLAGS="
     -I./catlass-mk/3rdparty/catlass/include
     -I./catlass-mk/tileops/basic_matmul_tile
 "
+
 ccec ${AICORE_FLAGS} --cce-aicore-arch=dav-c220-cube -o tile_up_proj.o tile_up_proj.cpp
+
