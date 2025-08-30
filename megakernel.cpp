@@ -162,10 +162,8 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
     std::string line;
     uint64_t baseAddr = 0;
     uint64_t implAddr = 0;
-    auto postfix = "_impl.cube";
-    if (handle.type == 1) {
-        postfix = "_impl.vector";
-    }
+    auto postfix = "_impl";
+    uint16_t findFlag = 0;
     std::string implFuncName = std::string(handle.kernel_name) + postfix;
     while (std::getline(stream, line)) {
         std::istringstream iss(line);
@@ -175,13 +173,15 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
         if (iss >> symbolStr) {
             if (symbolStr == handle.kernel_name) {
                 baseAddr = std::stoul(addrStr, nullptr, 16);
+                findFlag++;
             } else if (symbolStr == implFuncName) {
                 implAddr = std::stoul(addrStr, nullptr, 16);
+                findFlag++;
             }
         }
     }
 
-    if (baseAddr == 0 && implAddr == 0) {
+    if (findFlag != 2) {    // 2 means both base and impl addresses are found
         std::cerr << "Failed to find addresses for kernel: " << handle.kernel_name << std::endl;
         return false;
     }
@@ -309,35 +309,23 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     std::lock_guard<std::mutex> lk(g_mutex);
 
     int32_t devId;
-    auto start = std::chrono::steady_clock::now();
     if((ret = aclrtGetDevice(&devId))){
         printf("mega get devID wrong\n");
         return ret;
     }
-    auto end = std::chrono::steady_clock::now();
-    std::chrono::duration<double, std::milli> elapsed = end - start;
-    printf("Get Device spent %lf ms\n", elapsed.count());
 
     //init device
-    start = std::chrono::steady_clock::now();
     if((ret = mega_init_device(devId))){
         printf("mega init device wrong\n");
         return ret;
     }
     DevEnv &env = g_devEnv[devId];
-    end = std::chrono::steady_clock::now();
-    elapsed = end - start;
-    printf("Init Device spent %lf ms\n", elapsed.count());
 
     //init ctx
-    start = std::chrono::steady_clock::now();
     if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
     }
-    end = std::chrono::steady_clock::now();
-    elapsed = end - start;
-    printf("Init Context spent %lf ms\n", elapsed.count());
 
     //launch aicore
     if((ret = mega_launch_aicore(env, blockDim))){

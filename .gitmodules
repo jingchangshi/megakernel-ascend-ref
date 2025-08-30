@@ -1,0 +1,3 @@
+[submodule "kernels/catlass-mk"]
+	path = kernels/catlass-mk
+	url = https://codehub-dg-y.huawei.com/c00850955/catlass-mk.git

@@ -6,28 +6,26 @@ dev_cmd(){
   sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP "$@"
 }
 
-M=$1
-N=$2
-K=$3
+M=${1:-1024}
+N=${2:-1024}
+K=${3:-1024}
+TI=${4:-256}
+TJ=${5:-512}
 
 . /usr/local/Ascend/ascend-toolkit/set_env.sh
 
 # build megakernel
-#bash bld_mega.sh
+bash bld_mega.sh
 
+# build kernels
 pushd ./kernels > /dev/null
-bash bld_test.sh ${M} ${N} ${K}
+bash bld_kernels.sh
 popd > /dev/null
 
 # build cb
-gcc -fPIC -DMatrixM=${M} -DMatrixN=${N} -DMatrixK=${K} -shared cb.cpp -o libcb.so
+gcc -fPIC -shared cb.cpp -DMatrixM=${M} -DMatrixN=${N} -DMatrixTI=${TI} -DMatrixTJ=${TJ} -o libcb.so
 
-# build add_test.cpp
-#cd old
-#bash bld_test.sh
-#cd -
-
-sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm /tmp/pk_log.log'
+sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/pk_log.log'
 
 #build a.out
 #LD_LIBRARY_PATH=/home/yhm/mega_demo/runtime/build/feature:$LD_LIBRARY_PATH
@@ -35,11 +33,9 @@ ccec -g -O0 --cce-aicore-arch=dav-c220-vec -x cce -std=c++17  \
 -I/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include  \
 -I/usr/local/Ascend/ascend-toolkit/latest/tools/tikicpulib/lib/include  \
 -I/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include/experiment/msprof \
--I/home/l00944123/clion_mega_proj/kernels/catlass-mk/3rdparty/catlass/include \
--I/home/l00944123/clion_mega_proj/kernels/catlass-mk/3rdparty/catlass/examples/common \
--I/usr/local/Ascend/ascend-toolkit/latest/include/ascendc/basic_api \
--I/usr/local/Ascend/ascend-toolkit/8.0.RC1/aarch64-linux/ascendc/include/basic_api/impl \
--DMatrixM=${M} -DMatrixN=${N} -DMatrixK=${K} \
+-I./kernels/catlass-mk/3rdparty/catlass/include \
+-I./kernels/catlass-mk/3rdparty/catlass/examples/common \
+-DMatrixM=${M} -DMatrixN=${N} -DMatrixK=${K} -DMatrixTI=${TI} -DMatrixTJ=${TJ} \
 test.cpp -L/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/lib64 -lnnopbase -lascendcl -lruntime -lstdc++ -L. -lmega &&  ./a.out
 
 

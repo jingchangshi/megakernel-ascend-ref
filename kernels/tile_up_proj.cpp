@@ -11,23 +11,6 @@
 #include "catlass/gemm/device/device_gemm.hpp"
 
 using namespace Catlass;
-//using fp16_t = op::fp16_t;
-
-//#define GM 2048
-//#define GN 2048
-//#define GK 2048
-
-#ifndef MatrixM
-#define MatrixM 1024
-#endif
-
-#ifndef MatrixN
-#define MatrixN 1024
-#endif
-
-#ifndef MatrixK
-#define MatrixK 1024
-#endif
 
 using LayoutA = layout::RowMajor;
 using LayoutB = layout::RowMajor;
@@ -52,36 +35,29 @@ using MatmulKernel = Gemm::Kernel::BasicMatmul<BlockMmad, BlockEpilogue, BlockSc
 
 using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
-extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj(
-//        __gm__ uint8_t* args, __gm__ uint8_t* i, __gm__ uint8_t *j
+extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj_impl(
     __gm__ uint8_t* args, uint16_t i, uint16_t j
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
     __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[1]);
     __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[2]);
-//    unsigned int M = (unsigned int)(args_ptr[3]);
-//    unsigned int N = (unsigned int)(args_ptr[4]);
-//    unsigned int K = (unsigned int)(args_ptr[5]);
-//    unsigned int TI = (unsigned int)(args_ptr[6]);
-//    unsigned int TJ = (unsigned int)(args_ptr[7]);
-
-//    uintptr_t immA = 0x12c041200000;
-//    uintptr_t immB = 0x12c041600000;
-//    uintptr_t immC = 0x12c041a00000;
-//    __gm__ uint8_t* A = (__gm__ uint8_t*)immA;
-//    __gm__ uint8_t* B = (__gm__ uint8_t*)immB;
-//    __gm__ uint8_t* C = (__gm__ uint8_t*)immC;
+    unsigned int M = (unsigned int)(args_ptr[3]);
+    unsigned int N = (unsigned int)(args_ptr[4]);
+    unsigned int K = (unsigned int)(args_ptr[5]);
+    unsigned int TI = (unsigned int)(args_ptr[6]);
+    unsigned int TJ = (unsigned int)(args_ptr[7]);
 
     MatmulKernel gemm_op;
 
-    GemmCoord problemShape{MatrixM, MatrixN, MatrixK};
+    GemmCoord problemShape{M, N, K};
 
-    LayoutA layoutA{MatrixM, MatrixK};
-    LayoutB layoutB{MatrixK, MatrixN};
-    LayoutC layoutC{MatrixM, MatrixN};
+    LayoutA layoutA{M, K};
+    LayoutB layoutB{K, N};
+    LayoutC layoutC{M, N};
 
-    GemmCoord tileShape = {256, 512, MatrixK};
+    // TODO: parse the M, N, K etc.
+    GemmCoord tileShape = {TI, TJ, K};
     GemmCoord tileCoord = {i, j, 0};
     GemmCoord tileOffset = tileShape * tileCoord;
     __gm__ uint8_t* tilePtrA = A + layoutA.GetOffset(tileOffset.GetCoordMK()) * sizeof(BlockMmad::ElementA);
@@ -98,7 +74,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj(
     gemm_op(params);
 }
 
-extern "C" __global__ __aicore__ void adapter(){
-    tile_up_proj(nullptr, 0, 0);
-//    tile_up_proj();
+extern "C" __global__ __aicore__ void tile_up_proj(){
+    tile_up_proj_impl(nullptr, 0, 0);
 }
