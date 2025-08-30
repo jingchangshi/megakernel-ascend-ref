@@ -47,7 +47,7 @@ set(AICORE_AIV_FLAGS
 )
 
 set(AI_KERNEL_SRC ${MK_SOURCE_DIR}/aicore.cpp)
-add_custom_target(build_kernel_host
+add_custom_target(build_kernel_host ALL
     COMMAND ${CCEC} ${AICORE_FLAGS} ${AICORE_INCLUDE_DIR} ${AICORE_AIC_FLAGS} -o kernel_aic.o ${AI_KERNEL_SRC}
     COMMAND ${CCEC} ${AICORE_FLAGS} ${AICORE_INCLUDE_DIR} ${AICORE_AIV_FLAGS} -o kernel_aiv.o ${AI_KERNEL_SRC}
     COMMAND ${ASCEND_LD} -m aicorelinux -Ttext=0 -static -n -o  kernel.o kernel_aic.o kernel_aiv.o
@@ -76,21 +76,21 @@ set(LIBMEGA_LINK_DIR
 )
 
 set(LIBMEGA_SRC ${MK_SOURCE_DIR}/megakernel.cpp)
-add_custom_target(build_libmega
+add_custom_target(build_libmega ALL
     COMMAND g++ ${LIBMEGA_FLAGS} ${LIBMEGA_INCLUDE_DIR} -o libmega_cpu.o -c ${LIBMEGA_SRC}
     COMMAND ld -shared -o libmega.so libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lstdc++ -lruntime
     WORKING_DIRECTORY ${MK_BUILD_DIR}
 )
 
 set(TEST_LIB_SRC ${MK_SOURCE_DIR}/test_lib.cpp)
-add_custom_target(build_test_lib
+add_custom_target(build_test_lib ALL
     COMMAND g++ -fPIC -shared ${TEST_LIB_SRC} -o test_lib.so
     WORKING_DIRECTORY ${MK_BUILD_DIR}
 )
 
 set(LIBCB_SRC ${MK_SOURCE_DIR}/cb.cpp)
 # gcc????
-add_custom_target(build_libcb
+add_custom_target(build_libcb ALL
     COMMAND gcc -fPIC -shared ${LIBCB_SRC} -o libcb.so
     WORKING_DIRECTORY ${MK_BUILD_DIR}
 )
@@ -119,10 +119,11 @@ set(A_OUT_LINK_LIBRARIES
     -lascendcl -lruntime -lstdc++  -lmega
 )
 
-add_custom_target(build_a_out
+add_custom_target(build_a_out ALL
     COMMAND ${CCEC} ${A_OUT_FLAGS} ${A_OUT_INCLUDE_DIR} ${A_OUT_SRC} ${A_OUT_LINK_DIR} ${A_OUT_LINK_LIBRARIES}
     WORKING_DIRECTORY ${MK_BUILD_DIR}
 )
 
 add_subdirectory(old)
-
+add_subdirectory(fake)
+add_subdirectory(mod)

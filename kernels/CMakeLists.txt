@@ -16,7 +16,7 @@ set(KERNEL_TEST_INCLUDE_DIR
 )
 
 set(KERNEL_TEST_SRC ${MK_SOURCE_DIR}/old/add_test.cpp)
-add_custom_target(build_kernel_test
+add_custom_target(build_kernel_test ALL
     COMMAND ${CCEC} ${KERNEL_TEST_FLAGS} ${KERNEL_TEST_INCLUDE_DIR}  -o kernel_test.o ${KERNEL_TEST_SRC}
     WORKING_DIRECTORY ${MK_BUILD_DIR}
 )
