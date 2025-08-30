@@ -3,6 +3,22 @@
 #include <time.h>
 #include <stdlib.h>
 
+//#define GM 2048
+//#define GN 2048
+//#define GK 2048
+
+#ifndef MatrixM
+#define MatrixM 1024
+#endif
+
+#ifndef MatrixN
+#define MatrixN 1024
+#endif
+
+#ifndef MatrixK
+#define MatrixK 1024
+#endif
+
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){
     return 0;
@@ -31,9 +47,12 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt) {
     p_info("cbFunc op%d t%d cnt %d", opCode, tileId, tileCnt);
     switch(opCode){
         case -1:{
-            for(int i=0;i<20;i++){
-                tileLaunch(0, i, 100);
+            for(int i=0;i<MatrixM/256;i++){
+                for(int j=0;j<MatrixN/512;j++){
+                    tileLaunch(0, i, j);
+                }
             }
+//            tileLaunch(0, 0, 0);
             return 0;
         }
         case 0:{

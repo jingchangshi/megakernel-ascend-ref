@@ -80,7 +80,8 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     //for loop
     uint64_t lastCond = 0, lastDMB = 0, idx;
     // void (*func)(void) = NULL;
-    typedef void (*func_t)(__gm__ uint8_t*);
+    typedef void (*func_t)(__gm__ uint8_t*, __gm__ uint16_t, __gm__ uint16_t);
+//    typedef void (*func_t)();
     func_t func = NULL;
     TaskEle ele;
 
@@ -101,11 +102,16 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
             break;
 
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
+        // 暂时这样，其实是tile的i坐标
+        uint16_t i = ele.tileId;
+        // 暂时这样，其实是tile的j坐标
+        uint16_t j = ele.tileCnt;
 
         func = (func_t)((uintptr_t)oc->addr);
         __gm__ uint8_t* args_ptr = (__gm__ uint8_t*)ctx + oc->args_offset;
-        func(args_ptr);
+        func(args_ptr, i, j);
 
+//        func();
         set_cond(++lastCond);
     }
     //lctx->_lastInfo = lastDMB;

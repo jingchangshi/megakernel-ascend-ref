@@ -12,6 +12,7 @@
 #include <mutex>
 #include <vector>
 #include <sstream>
+#include <chrono>
 
 #define CHECK_RT(x)                                                                        \
     do {                                                                                   \
@@ -53,7 +54,7 @@ struct DevEnv{
 
 int mega_register_kernel(void **hdl){
     int ret;
-    printf("%s start\n", __func__);
+//    printf("%s start\n", __func__);
     void *bin = _binary_kernel_o_start;
     size_t binSize = _binary_kernel_o_end - _binary_kernel_o_start;
     rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF, .version = 0, .data = bin, .length = binSize};
@@ -62,7 +63,7 @@ int mega_register_kernel(void **hdl){
         printf("mega register kernel failed %d\n", ret);
         return ret;
     }
-    printf("mega register kernel success\n");
+//    printf("mega register kernel success\n");
     return 0;
 }
 
@@ -88,7 +89,7 @@ int mega_init_device(uint32_t devId){
     p_assert(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
-    printf("Device %d aic %d aiv %d\n", devId, env.aicDim, env.aivDim);
+//    printf("Device %d aic %d aiv %d\n", devId, env.aicDim, env.aivDim);
     p_assert(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
 
     p_assert(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
@@ -224,7 +225,7 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
         printf("cannot get addr by fun for %s\n", handle.kernel_name);
         abort();
     }
-    printf("kernel %s stub %lx addr %lx \n", handle.kernel_name, stubFunc, (unsigned long)baseAddr);
+//    printf("kernel %s stub %lx addr %lx \n", handle.kernel_name, stubFunc, (unsigned long)baseAddr);
     return 0;
 }
 
@@ -308,22 +309,35 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     std::lock_guard<std::mutex> lk(g_mutex);
 
     int32_t devId;
+    auto start = std::chrono::steady_clock::now();
     if((ret = aclrtGetDevice(&devId))){
         printf("mega get devID wrong\n");
         return ret;
     }
+    auto end = std::chrono::steady_clock::now();
+    std::chrono::duration<double, std::milli> elapsed = end - start;
+    printf("Get Device spent %lf ms\n", elapsed.count());
+
     //init device
+    start = std::chrono::steady_clock::now();
     if((ret = mega_init_device(devId))){
         printf("mega init device wrong\n");
         return ret;
     }
     DevEnv &env = g_devEnv[devId];
+    end = std::chrono::steady_clock::now();
+    elapsed = end - start;
+    printf("Init Device spent %lf ms\n", elapsed.count());
 
     //init ctx
+    start = std::chrono::steady_clock::now();
     if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
     }
+    end = std::chrono::steady_clock::now();
+    elapsed = end - start;
+    printf("Init Context spent %lf ms\n", elapsed.count());
 
     //launch aicore
     if((ret = mega_launch_aicore(env, blockDim))){
