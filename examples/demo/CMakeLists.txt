@@ -50,7 +50,7 @@ install(PROGRAMS ${MK_DEMO_BUILD_DIR}/${MEGA_DEMO_EXE}
 set(ADD_CUSTOM_SRC ${MK_SOURCE_DIR}/examples/demo/add_custom_op.cpp)
 set(ADD_CUSTOM_FLAGS
     -c 
-    -O0 
+    -O2
     -g 
     -x cce 
     -std=c++17
