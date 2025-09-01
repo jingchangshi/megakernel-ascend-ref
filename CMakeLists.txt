@@ -15,6 +15,8 @@ set(CCEC ${ASCEND_TOOLKIT_HOME}/compiler/ccec_compiler/bin/ccec)
 set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/compiler/ccec_compiler/bin/ld.lld)
 set(MK_INCLUDE_DIR ${MK_SOURCE_DIR}/include)
 
+set(3RDPARTY_SRD_DIR ${MK_SOURCE_DIR}/3rdparty)
+
 add_subdirectory(src)
 add_subdirectory(tools)
 add_subdirectory(examples)
