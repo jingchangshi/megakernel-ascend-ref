@@ -9,6 +9,11 @@ git clone https://szv-open.codehub.huawei.com/innersource/Computing_Technology_I
 cd megakernel
 git submodule update --init --recursive
 ```
+### 编译并运行demo
+```shell
+bash build.sh
+bash run_demo.sh
+```
 
 ## 组件
 ### fake
