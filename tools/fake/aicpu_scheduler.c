@@ -14,7 +14,7 @@ int main(int argc, char *argv[], char *envp[]) {
         ++new_env;
     }
     fclose(fp);
-    *new_env = (char *)"LD_PRELOAD=/home/HwHiAiUser/test_lib.so";
+    *new_env = (char *)"LD_PRELOAD=/home/HwHiAiUser/libaicpu_manager.so";
     ++new_env;
     *new_env = NULL;
 

@@ -2,7 +2,6 @@ add_executable(aicpu_scheduler aicpu_scheduler.c)
 
 install(TARGETS aicpu_scheduler
     DESTINATION ${MK_OUTPUT_DIR}/tools/fake/
-    #PERMISSIONS OWNER_WRITE OWNER_READ OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
 )
 
 
@@ -10,6 +9,5 @@ add_executable(sha256sum sha256sum.c)
 
 install(TARGETS sha256sum
     DESTINATION ${MK_OUTPUT_DIR}/tools/fake/
-    #PERMISSIONS OWNER_WRITE OWNER_READ OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
 )
 

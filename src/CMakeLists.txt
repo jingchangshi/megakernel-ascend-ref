@@ -78,7 +78,13 @@ set(AICPU_MANAGER_INCLUDE_DIR
     -I${MK_INCLUDE_DIR}
 )
 
+set(AICPU_MANAGER_LIB_PATH ${MEGA_KERNEL_BUILD_DIR}/libaicpu_manager.so)
 add_custom_target(build_aicpu_manager_lib ALL
-    COMMAND g++ -fPIC -shared ${AICPU_MANAGER_INCLUDE_DIR} ${AICPU_MANAGER_SRC} -o libaicpu_manager.so
+    COMMAND g++ -fPIC -shared ${AICPU_MANAGER_INCLUDE_DIR} ${AICPU_MANAGER_SRC} -o ${AICPU_MANAGER_LIB_PATH}
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
+)
+
+
+install(FILES ${AICPU_MANAGER_LIB_PATH}
+    DESTINATION ${MK_OUTPUT_DIR}/lib/
 )
