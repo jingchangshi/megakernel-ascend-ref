@@ -105,7 +105,7 @@ int mega_launch_aicpu(const DevEnv&env,uint32_t aicpuBlockDim, aclrtStream aicpu
     //p_err_assert(0 == ret, "ret %d", ret);
     AicpuCtxArgs args;
     strcpy(args.kernelName, "testFunc");
-    strcpy(args.soName, "test_lib.so");
+    strcpy(args.soName, "libaicpu_manager.so");
     args.cbData = cbData;
     args.ctx = (AicCtx *)env.aicCtx;
     args.aicpuDim = aicpuBlockDim;
@@ -293,7 +293,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         fclose(fp);
 
         strcpy(args->kernelName, "loadCb");
-        strcpy(args->soName, "test_lib.so");
+        strcpy(args->soName, "libaicpu_manager.so");
         args->hash = std::hash<std::string>()(cb);
         rtAicpuArgsEx_t rtArgs;
         memset(&rtArgs, 0, sizeof(rtArgs));

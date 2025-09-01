@@ -4,6 +4,10 @@
 readonly CURRENT_PATH=$(cd "$(dirname "$0")"; pwd)
 source ${CURRENT_PATH}/mega_env.sh
 
+CUR_PATH=$(readlink -f "$0")
+
+PROJECT_DIR=$(dirname "$CUR_PATH")
+
 echo "prepare for device $DEVICE_ID, IP=$DEVICE_IP"
 
 dev_cmd(){
@@ -11,8 +15,7 @@ dev_cmd(){
 }
 
 # upload fake
-(cd fake && g++ aicpu_scheduler.c -o aicpu_scheduler &&
-g++ sha256sum.c -o sha256sum &&
+(cd ${PROJECT_DIR}/output/tools/fake &&
 sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ./aicpu_scheduler ./sha256sum HwHiAiUser@${DEVICE_IP}:~/ &&
 dev_cmd 'if [ -e "/var/aicpu_scheduler.exe" ]; then echo "aicpu_scheduler.exe exist"; else  echo Huawei12#$ | su root  -c "mv /var/aicpu_scheduler /var/aicpu_scheduler.exe" ; fi' &&
 dev_cmd 'if [ -e "/usr/sbin/sha256sum.exe" ]; then echo "sha256sum.exe exist"; else  echo Huawei12#$ | su root  -c "mv /usr/sbin/sha256sum /usr/sbin/sha256sum.exe" ; fi'

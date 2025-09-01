@@ -1,0 +1,14 @@
+#!/bin/bash
+export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
+. /usr/local/Ascend/ascend-toolkit/set_env.sh
+
+rm -rf build
+mkdir build
+cd build
+
+cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME}
+
+cmake --build . --verbose
+cmake --install .
+
+cd -

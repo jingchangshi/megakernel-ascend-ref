@@ -1,4 +1,19 @@
 # megakernel
+## 获取代码
+``` shell
+git clone https://szv-open.codehub.huawei.com/innersource/Computing_Technology_Innovation_Hub_G/AI_Infra/megakernel.git
+```
+### 获取第三库代码
+
+```shell
+cd megakernel
+git submodule update --init --recursive
+```
+### 编译并运行demo
+```shell
+bash build.sh
+bash run_demo.sh
+```
 
 ## 组件
 ### fake
