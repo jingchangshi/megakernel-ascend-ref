@@ -5,38 +5,9 @@
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
-#include <stdio.h>
-#include <string>
-
 #include "megakernel.h"
-
 using std::cout;
 using std::endl;
-
-#include "prof_utils.h"
-
-#include "fp16_t.h"
-using fp16_t = op::fp16_t;
-
-#ifndef MatrixM
-#define MatrixM 2048
-#endif
-
-#ifndef MatrixN
-#define MatrixN 2048
-#endif
-
-#ifndef MatrixK
-#define MatrixK 2048
-#endif
-
-#ifndef MatrixTI
-#define MatrixTI 256
-#endif
-
-#ifndef MatrixTJ
-#define MatrixTJ 512
-#endif
 
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
@@ -46,12 +17,18 @@ using fp16_t = op::fp16_t;
         }                                                                                   \
     } while (0);
 
-int main(int argc, char* argv[]) // ./a.out [path to tile_up_proj.o] [path to libcb.so]
+int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path to libcb.so]
 {
+    if (argc != 3) {
+        fprintf(stderr, "error, number of arguments is wrong!\n");
+        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
+        
+        return EXIT_FAILURE;
+    }
+
     int ret = 0;
-    // std::string target_obj = "./kernels/tile_up_proj.o";
     std::string target_obj(argv[1]);
-    const char *fn = "tile_up_proj";
+    const char *fn = "add_custom";
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
 
@@ -77,7 +54,7 @@ int main(int argc, char* argv[]) // ./a.out [path to tile_up_proj.o] [path to li
         fclose(fp);
 
         rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF,.version=0,
-                .data = buf, .length = (uint64_t)size,  };
+                             .data = buf, .length = (uint64_t)size,  };
         void *binHdl = NULL;
         CHECK_ACL(rtDevBinaryRegister(&binary, &binHdl));
 
@@ -101,95 +78,30 @@ int main(int argc, char* argv[]) // ./a.out [path to tile_up_proj.o] [path to li
         return 0;
     }
 
-    // prepare input data
-    void *up_proj_args[3];
-    uint64_t M = MatrixM, N = MatrixN, K = MatrixK;
-    uint64_t TI = MatrixTI, TJ = MatrixTJ;
+    // PersistentKernel流程测试
+    void *add_cust_args[3];
+    CHECK_ACL(aclrtMalloc(&add_cust_args[0], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&add_cust_args[1], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&add_cust_args[2], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    // Currently, it can only perform aclrtLaunchMega once
-    int warm_up = 0, test_num = 1;
-    aclrtEvent evStart = nullptr, evStop = nullptr;
-    CHECK_ACL(aclrtCreateEvent(&evStart));
-    CHECK_ACL(aclrtCreateEvent(&evStop));
-
-    std::vector<fp16_t> hostA(M * K), hostB(K * N), hostC(M * N);
-    // fill matrix with random values
-    fill_random<fp16_t>(hostA, -5.0f, 5.0f);
-    fill_random<fp16_t>(hostB, -5.0f, 5.0f);
-    fill_random<fp16_t>(hostC, 0.0f, 0.0f);
-
-    // malloc gm and perform memcpy
-    CHECK_ACL(aclrtMalloc(&up_proj_args[0], M * K * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(up_proj_args[0], M * K * sizeof(uint16_t), hostA.data(),
-                          M * K * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    CHECK_ACL(aclrtMalloc(&up_proj_args[1],  K * N * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(up_proj_args[1], K * N * sizeof(uint16_t), hostB.data(),
-                          K * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    CHECK_ACL(aclrtMalloc(&up_proj_args[2],  M * N * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(up_proj_args[2], M * N * sizeof(uint16_t), hostC.data(),
-                          M * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    // prepare args for op and pass to opHandle
-    std::vector<void *> args(std::begin(up_proj_args), std::end(up_proj_args));
-    args.push_back((void *)M);
-    args.push_back((void *)N);
-    args.push_back((void *)K);
-    args.push_back((void *)TI);
-    args.push_back((void *)TJ);
-
-    // create opHandle
     OpHandle op[] = {
             {
                     .kernel_name = fn,
                     .obj_name = target_obj.c_str(),
-                    .args = args.data(),
-                    .args_size = args.size() * sizeof(args[0]),
+                    .args = add_cust_args,
+                    .args_size = sizeof(add_cust_args),
                     .type = 0,
             }
     };
-
-    std::string libcb_path = argv[1];
-    // warm up
-    for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(
-                aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path,
-                                NULL));
-        std::cout<<"mega done"<<std::endl;
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-        std::cout << "mega sync done" << std::endl;
-    }
-
-    // test performance
-    std::vector<double> time_list;
-    for(int i = 0; i < test_num; i++){
-        CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3,
-                                  stm, "./libcb.so", nullptr));
-        CHECK_ACL(aclrtRecordEvent(evStop, stm));
-        CHECK_ACL(aclrtSynchronizeEvent(evStop));
-        float ms = 0.0f;
-        CHECK_ACL(aclrtEventElapsedTime(&ms, evStart, evStop));
-        time_list.push_back(static_cast<double>(ms));
-    }
+    std::string libcb_path(argv[2]);
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, libcb_path, nullptr));
+    std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
-
-    // copy result to host
-    CHECK_ACL(aclrtMemcpy(hostC.data(), M * N * sizeof(uint16_t), up_proj_args[2],
-                         M * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-
-    // check result with a stride of 16
-    check_gemm_sampled<fp16_t>(hostA, hostB, hostC, M, N, K);
-
-    report_time_stats(time_list, M, N, K);
-
-    CHECK_ACL(aclrtDestroyEvent(evStart));
-    CHECK_ACL(aclrtDestroyEvent(evStop));
+    std::cout<<"mega sync done"<<std::endl;
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());
 
     return 0;
 }
+
