@@ -9,6 +9,9 @@ export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 
 ./a.out kernel_test.o libcb.so
 
+# debug 
+# -d: specify source code
 gdb -d ../  --args ./a.out kernel_test.o libcb.so
+
 cd -
 

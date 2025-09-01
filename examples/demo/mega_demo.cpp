@@ -5,6 +5,8 @@
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
+#include <stdio.h>
+#include <string>
 
 #include "megakernel.h"
 
@@ -44,10 +46,11 @@ using fp16_t = op::fp16_t;
         }                                                                                   \
     } while (0);
 
-int main(int argc, char* argv[]) // ./a.out [path to kernel_test.o] [path to libcb.so]
+int main(int argc, char* argv[]) // ./a.out [path to tile_up_proj.o] [path to libcb.so]
 {
     int ret = 0;
-    std::string target_obj = "./kernels/tile_up_proj.o";
+    // std::string target_obj = "./kernels/tile_up_proj.o";
+    std::string target_obj(argv[1]);
     const char *fn = "tile_up_proj";
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
@@ -66,7 +69,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel_test.o] [path to lib
         printf("start %ld \n", (long)getpid());
         void *buf = NULL;
         long size = 0;
-        FILE *fp = fopen(target_obj, "r");
+        FILE *fp = fopen(target_obj.c_str(), "r");
         fseek(fp, 0, SEEK_END);
         buf = malloc(size = ftell(fp));
         fseek(fp, 0, SEEK_SET);
@@ -147,10 +150,11 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel_test.o] [path to lib
             }
     };
 
+    std::string libcb_path = argv[1];
     // warm up
     for(int i = 0; i < warm_up; i++) {
         CHECK_ACL(
-                aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, "./libcb.so",
+                aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path,
                                 NULL));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
