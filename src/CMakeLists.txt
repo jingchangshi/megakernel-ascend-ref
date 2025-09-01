@@ -88,3 +88,8 @@ add_custom_target(build_aicpu_manager_lib ALL
 install(FILES ${AICPU_MANAGER_LIB_PATH}
     DESTINATION ${MK_OUTPUT_DIR}/lib/
 )
+
+
+install(FILES ${MK_SOURCE_DIR}/include/megakernel.h
+    DESTINATION ${MK_OUTPUT_DIR}/include/
+)
