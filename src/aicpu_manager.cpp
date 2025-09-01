@@ -163,6 +163,7 @@ struct AicpuLocal{
     int cpuDim, blockDim;
     // aivCnt divide by aicCnt
     int vdc;
+    struct OpCtx *opCtx;
     std::vector<CoreInfo> coreInfo; //0-blockDim:cube ;blockDim-blockDim*3:vec
     std::vector<ThreadInfo> tInfo;
 
@@ -314,6 +315,8 @@ int getCIDToLaunch(int tid, uint32_t type){
                 return aicoreId;
             case OP_TYPE_VEC:
                 return g_lctx.blockDim + aicoreId * (int)g_lctx.vdc + (int)(wyrand(&ti.seed) % g_lctx.vdc);
+            case OP_TYPE_MIX:
+                return aicoreId;
             default: p_assert(0);
                 return -1;
         }
@@ -381,6 +384,9 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt){
     ele.tileCnt = tileCnt;
     p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
     ++g_lctx.tileLaunchedCnt;
+    if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
+        g_lctx.tileLaunchedCnt += g_lctx.vdc;
+    }
     return 0;
 }
 
@@ -422,6 +428,7 @@ extern "C" int testFunc(void *_args){
             g_lctx.blockDim = totalDim;
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
+            g_lctx.opCtx = ctx->opCtx;
             handShakeAic(ctx, totalDim);
 
             if(0&& tid == 0){
@@ -489,6 +496,13 @@ extern "C" int testFunc(void *_args){
                 auto &opCtx = ctx->opCtx[ele.opId];
                 int cid = getCIDToLaunch(tid, opCtx.type);
                 p_assert(0 == doLaunch(cid, ele));
+                if (opCtx.type == OP_TYPE_MIX) {
+                    int vecId = 0;
+                    for (int i = 0; i < g_lctx.vdc; ++i) {
+                        vecId = g_lctx.blockDim + cid * (int)g_lctx.vdc + i;
+                        p_assert(0 == doLaunch(vecId, ele));
+                    }
+                }
             }
         }
     }

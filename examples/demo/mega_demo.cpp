@@ -90,7 +90,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                     .obj_name = target_obj.c_str(),
                     .args = add_cust_args,
                     .args_size = sizeof(add_cust_args),
-                    .type = 0,
+                    .type = 2,
             }
     };
     std::string libcb_path(argv[2]);

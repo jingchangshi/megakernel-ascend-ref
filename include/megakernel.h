@@ -10,7 +10,7 @@ struct OpHandle{
     const char *obj_name;
     void *args;
     size_t args_size;
-    int type; //0:cube, 1:vec
+    int type; //0:cube, 1:vec, 2:mix
 };
 typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 
