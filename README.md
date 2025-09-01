@@ -13,7 +13,7 @@ git submodule update --init --recursive # 需要catlass-mk开发者权限
 ```shell
 bash build.sh
 ./prepare.sh #只需要执行一次
-bash run_demo.sh
+bash examples/demo/run_demo.sh
 ```
 
 ### 脚本说明
@@ -21,8 +21,12 @@ bash run_demo.sh
   编译整个工程
 - prepare.sh
   部署scheduler，只需要执行一次, hdk成熟后不需要这个脚本
-- run_demo.sh
+- examples/demo/run_demo.sh
   运行megakernel demo小例子
+- bld_mega.sh
+  老版本编译megakernel脚本, cmakelist稳定之后删除
+- bld.sh
+  老版本编译运行demo小例子,cmakelist稳定之后删除
 
 ## 组件
 ### tools/fake
