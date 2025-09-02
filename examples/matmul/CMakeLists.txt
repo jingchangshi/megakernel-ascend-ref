@@ -1,4 +1,4 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/catlass-mk)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
 set(MATMUL_CB_SRC ${MK_SOURCE_DIR}/examples/matmul/cb.cpp)
 
 add_library(matmul_cb SHARED ${MATMUL_CB_SRC})

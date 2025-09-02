@@ -33,8 +33,8 @@ ccec -g -O0 --cce-aicore-arch=dav-c220-vec -x cce -std=c++17  \
 -I/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include  \
 -I/usr/local/Ascend/ascend-toolkit/latest/tools/tikicpulib/lib/include  \
 -I/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include/experiment/msprof \
--I./kernels/catlass-mk/3rdparty/catlass/include \
--I./kernels/catlass-mk/3rdparty/catlass/examples/common \
+-I./kernels/tileops/3rdparty/catlass/include \
+-I./kernels/tileops/3rdparty/catlass/examples/common \
 -DMatrixM=${M} -DMatrixN=${N} -DMatrixK=${K} -DMatrixTI=${TI} -DMatrixTJ=${TJ} \
 test.cpp -L/usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/lib64 -lnnopbase -lascendcl -lruntime -lstdc++ -L. -lmega &&  ./a.out
 

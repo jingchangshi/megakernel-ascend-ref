@@ -7,7 +7,7 @@ git clone https://szv-open.codehub.huawei.com/innersource/Computing_Technology_I
 
 ```shell
 cd megakernel
-git submodule update --init --recursive # 需要catlass-mk开发者权限
+git submodule update --init --recursive # 需要tileops开发者权限
 ```
 ### 编译并运行demo
 ```shell

@@ -9,8 +9,8 @@ AICORE_FLAGS="
     -I/usr/local/Ascend/ascend-toolkit/latest/acllib/include
     -I/usr/local/Ascend/ascend-toolkit/latest/compiler/tikcpp/tikcfw/impl
     -I/usr/local/Ascend/ascend-toolkit/latest/compiler/tikcpp/tikcfw/interface
-    -I./catlass-mk/3rdparty/catlass/include
-    -I./catlass-mk/tileops/basic_matmul_tile
+    -I./tileops/3rdparty/catlass/include
+    -I./tileops/tileops/basic_matmul_tile
 "
 
 ccec ${AICORE_FLAGS} --cce-aicore-arch=dav-c220-cube -o tile_up_proj.o tile_up_proj.cpp
