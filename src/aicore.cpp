@@ -80,7 +80,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     //for loop
     uint64_t lastCond = 0, lastDMB = 0, idx;
     // void (*func)(void) = NULL;
-    typedef void (*func_t)(__gm__ uint8_t*, __gm__ uint16_t, __gm__ uint16_t);
+    typedef void (*func_t)(__gm__ uint8_t*, uint16_t, uint16_t);
 //    typedef void (*func_t)();
     func_t func = NULL;
     TaskEle ele;
