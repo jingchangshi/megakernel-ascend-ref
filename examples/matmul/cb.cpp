@@ -57,8 +57,8 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
 //    p_info("cbData[3]: %llu", cbData[3]);
     switch(opCode){
         case -1:{
-            for(int i=0;i<2048/256;i++){
-                for(int j=0;j<2048/512;j++){
+            for(int i=0;i<MatrixM/MatrixTM;i++){
+                for(int j=0;j<MatrixN/MatrixTN;j++){
                     tileLaunch(0, i, j);
                 }
             }
