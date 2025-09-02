@@ -12,12 +12,12 @@
 #define MatrixN 2048
 #endif
 
-#ifndef MatrixTI
-#define MatrixTI 256
+#ifndef MatrixTM
+#define MatrixTM 256
 #endif
 
-#ifndef MatrixTJ
-#define MatrixTJ 512
+#ifndef MatrixTN
+#define MatrixTN 512
 #endif
 
 extern "C" {
@@ -57,8 +57,8 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
 //    p_info("cbData[3]: %llu", cbData[3]);
     switch(opCode){
         case -1:{
-            for(int i=0;i<MatrixM/MatrixTI;i++){
-                for(int j=0;j<MatrixN/MatrixTJ;j++){
+            for(int i=0;i<2048/256;i++){
+                for(int j=0;j<2048/512;j++){
                     tileLaunch(0, i, j);
                 }
             }

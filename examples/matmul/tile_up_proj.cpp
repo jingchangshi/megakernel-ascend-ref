@@ -50,14 +50,14 @@ extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj_impl(
 
     MatmulKernel gemm_op;
 
-    GemmCoord problemShape{M, N, K};
+    GemmCoord problemShape{2048, 2048, 2048};
 
-    LayoutA layoutA{M, K};
-    LayoutB layoutB{K, N};
-    LayoutC layoutC{M, N};
+    LayoutA layoutA{2048, 2048};
+    LayoutB layoutB{2048, 2048};
+    LayoutC layoutC{2048, 2048};
 
     // TODO: parse the M, N, K etc.
-    GemmCoord tileShape = {TI, TJ, K};
+    GemmCoord tileShape = {256, 512, 2048};
     GemmCoord tileCoord = {i, j, 0};
     GemmCoord tileOffset = tileShape * tileCoord;
     __gm__ uint8_t* tilePtrA = A + layoutA.GetOffset(tileOffset.GetCoordMK()) * sizeof(BlockMmad::ElementA);
