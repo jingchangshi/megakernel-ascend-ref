@@ -1,3 +1,4 @@
-[submodule "3rdparty/test/catlass-mk"]
-	path = 3rdparty/test/catlass-mk
-	url = https://codehub-dg-y.huawei.com/c00850955/catlass-mk.git
+[submodule "3rdparty/test/tileops"]
+	path = 3rdparty/test/tileops
+	url = https://szv-open.codehub.huawei.com/innersource/Computing_Technology_Innovation_Hub_G/AI_Infra/TileOps.git
+	branch = tileops-dev
