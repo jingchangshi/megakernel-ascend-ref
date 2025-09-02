@@ -28,16 +28,12 @@ bash examples/demo/run_demo.sh
 - bld.sh
   老版本编译运行demo小例子,cmakelist稳定之后删除
 
-## 组件
+## 工具
 ### tools/fake
 * aicpu_scheduler：伪装的aicpu_scheduler，目的是加载动态链接库
 * sha256sum：伪装sha256sum，目的是绕过aicpu_scheduler的校验码检测机制
 ### tools/mod
 * test.ko：后续用于透传aicore寄存器给aicpu
-### test_lib.c
-用于实现aicpu算子
-### libmega.so
-megakernel接口实现
 
 ## MegaKernel算子开发流程
 参考wiki：[MegaKernel算子开发流程](https://wiki.huawei.com/domains/132981/wiki/258848/WIKI202508288054023)
