@@ -138,7 +138,43 @@ int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
     return 0;
 }
 
-bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
+bool parse_nm_result(const std::string &nmStr, const std::string &baseName, const std::string &targetName,
+                     int64_t &offset)
+{
+    std::istringstream stream(nmStr);
+    std::string line;
+    uint64_t baseAddr = 0;
+    uint64_t targetAddr = 0;
+    uint16_t findFlag = 0;
+    while (std::getline(stream, line)) {
+        std::istringstream iss(line);
+        std::string addrStr, flagStr, symbolStr;
+        if (!(iss >> addrStr))
+            continue;
+        if (!(iss >> flagStr))
+            continue;
+        if (iss >> symbolStr) {
+            if (symbolStr == baseName) {
+                baseAddr = std::stoul(addrStr, nullptr, 16);
+                findFlag++;
+            } else if (symbolStr == targetName) {
+                targetAddr = std::stoul(addrStr, nullptr, 16);
+                findFlag++;
+            }
+        }
+    }
+
+    if (findFlag != 2) { // 2 means both base and targe addresses are found
+        std::cerr << "Failed to find addresses for : " << baseName << " and " << targetName << std::endl;
+        return false;
+    }
+
+    offset = targetAddr - baseAddr;
+//    std::cout << targetName << " offset " << offset << std::endl;
+    return true;
+}
+
+bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAivOffset)
 {
     std::string command = "nm -C " + std::string(handle.obj_name) + " | grep " + std::string(handle.kernel_name);
     FILE *pipe = popen(command.c_str(), "r");
@@ -157,39 +193,20 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset)
         std::cerr << "No output received from nm command." << std::endl;
         return false;
     }
-
-    std::istringstream stream(result);
-    std::string line;
-    uint64_t baseAddr = 0;
-    uint64_t implAddr = 0;
-    auto postfix = "_impl";
-    uint16_t findFlag = 0;
-    std::string implFuncName = std::string(handle.kernel_name) + postfix;
-    while (std::getline(stream, line)) {
-        std::istringstream iss(line);
-        std::string addrStr, flagStr, symbolStr;
-        if (!(iss >> addrStr)) continue;
-        if (!(iss >> flagStr)) continue;
-        if (iss >> symbolStr) {
-            if (symbolStr == handle.kernel_name) {
-                baseAddr = std::stoul(addrStr, nullptr, 16);
-                findFlag++;
-            } else if (symbolStr == implFuncName) {
-                implAddr = std::stoul(addrStr, nullptr, 16);
-                findFlag++;
-            }
-        }
-    }
-
-    if (findFlag != 2) {    // 2 means both base and impl addresses are found
-        std::cerr << "Failed to find addresses for kernel: " << handle.kernel_name << std::endl;
-        return false;
-    }
-
-    addrOffset = implAddr - baseAddr;
 //    std::cout << result << std::endl;
-//    std::cout << "offset: " << addrOffset << std::endl;
-    return true;
+
+    auto ret = true;
+    auto name = std::string(handle.kernel_name);
+    if (handle.type == 0 || handle.type == 1) { // 0:aic 1:aiv
+        ret = parse_nm_result(result, name, name + "_impl", addrOffset);
+        mixAivOffset = 0;
+    } else if (handle.type == 2) {  // 2:mix
+        ret = parse_nm_result(result, name + "_mix_aic", name + "_impl_mix_aic", addrOffset);
+        ret = ret && parse_nm_result(result, name + "_impl_mix_aic", name + "_impl_mix_aiv", mixAivOffset);
+    } else {
+        ret = false;
+    }
+    return ret;
 }
 
 int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
@@ -209,10 +226,10 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
         magic = RT_DEV_BINARY_MAGIC_ELF_AIVEC;
     }
     rtDevBinary_t binary{
-        .magic = magic,
-        .version = 0,
-        .data = buf,
-        .length = (uint64_t)size,
+            .magic = magic,
+            .version = 0,
+            .data = buf,
+            .length = (uint64_t)size,
     };
     void *binHdl = NULL;
     CHECK_RT(rtDevBinaryRegister(&binary, &binHdl));
@@ -228,7 +245,7 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
     // 获取函数地址
     void *stubFunc;
     CHECK_RT(rtGetFunctionByName(handle.kernel_name, &stubFunc))
-    if(rtGetAddrByFun((void *)((char *)stubFunc), &baseAddr)){
+    if (rtGetAddrByFun((void *)((char *)stubFunc), &baseAddr)) {
         printf("cannot get addr by fun for %s\n", handle.kernel_name);
         abort();
     }
@@ -236,16 +253,18 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
     return 0;
 }
 
-int get_op_addr(const OpHandle &handle, void *&addr)
+int get_op_addr(const OpHandle &handle, void *&addr, int64_t &mixAivoffset)
 {
     p_assert(register_and_get_base_addr(handle, addr) == 0);
     int64_t addrOffset = 0;
-    p_assert(get_addr_offset(handle, addrOffset) == true);
+    p_assert(get_addr_offset(handle, addrOffset, mixAivoffset) == true);
     addr = (void *)((uintptr_t)addr + addrOffset);
     return 0;
 }
 
-int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, aclrtStream aicpuStream){
+int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb,
+                  aclrtStream aicpuStream)
+{
     int ret;
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
     memset(ctx, 0, offsetof(AicCtx, opCtx));
@@ -259,13 +278,13 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
 
-    for(size_t i = 0;i<opLen;i++){
+    for (size_t i = 0; i < opLen; i++) {
         const OpHandle &x = oh[i];
         OpCtx &y = ctx->opCtx[i];
 
-        p_assert(get_op_addr(x, y.addr) == 0);
+        p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
         y.args_offset = args_start - g_aicCopyBuf;
-        y.type = x.type == 0 ? OP_TYPE_CUBE : OP_TYPE_VEC;
+        y.type = OP_TYPE_CUBE + x.type;
 
         p_assert(y.args_offset + x.args_size <= MEGA_MAX_AIC_CTX_SIZE);
         memcpy(args_start, x.args, x.args_size);
@@ -273,8 +292,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
     }
 
-    size_t clearSize =  (env.aicDim + env.aivDim) * sizeof(AicLocal);
-    p_assert(0 == aclrtMemsetAsync(env.aicLocal,clearSize, 0, clearSize, env.aicStream));
+    size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
+    p_assert(0 == aclrtMemsetAsync(env.aicLocal, clearSize, 0, clearSize, env.aicStream));
     p_assert(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
                                    ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     p_assert(0 == aclrtRecordEvent(env.ev, env.aicStream));

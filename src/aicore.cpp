@@ -106,12 +106,13 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         uint16_t i = ele.tileId;
         // 暂时这样，其实是tile的j坐标
         uint16_t j = ele.tileCnt;
-
+#ifdef __AIV__
+        func = (func_t)((uintptr_t)oc->addr + oc->mix_aiv_offset);
+#else
         func = (func_t)((uintptr_t)oc->addr);
+#endif
         __gm__ uint8_t* args_ptr = (__gm__ uint8_t*)ctx + oc->args_offset;
         func(args_ptr, i, j);
-
-//        func();
         set_cond(++lastCond);
     }
     //lctx->_lastInfo = lastDMB;

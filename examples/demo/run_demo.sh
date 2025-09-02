@@ -4,8 +4,7 @@ CUR_DIR=$(dirname "$(readlink -f "$0")")
 PROJECT_DIR=$(cd "$CUR_DIR/../.." && pwd)
 
 
-export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
-. /usr/local/Ascend/ascend-toolkit/set_env.sh
+source /usr/local/Ascend/ascend-toolkit/set_env.sh
 
 cd ${PROJECT_DIR}/output/examples/demo
 source ${PROJECT_DIR}/mega_env.sh

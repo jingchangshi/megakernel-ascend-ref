@@ -39,10 +39,13 @@ struct __attribute__((aligned(64))) AicLocal{
 enum{
     OP_TYPE_CUBE = 101,
     OP_TYPE_VEC,
+    OP_TYPE_MIX,
 };
 
 struct OpCtx{
     void *addr;
+    // In mix ops, addr stands for the addr of mix_aic, and addr + mix_aiv_offset stands for mix_aiv
+    int64_t mix_aiv_offset;
     uint32_t args_offset;
     uint32_t type;
     char _end_pos[0];
