@@ -16,26 +16,26 @@ using std::endl;
 #include "fp16_t.h"
 using fp16_t = op::fp16_t;
 
-#ifndef MatrixM
-#define MatrixM 2048
-#endif
-
-#ifndef MatrixN
-#define MatrixN 2048
-#endif
-
-#ifndef MatrixK
-#define MatrixK 2048
-#endif
-
-
-#ifndef MatrixTM
-#define MatrixTM 256
-#endif
-
-#ifndef MatrixTN
-#define MatrixTN 512
-#endif
+//#ifndef MatrixM
+//#define MatrixM 2048
+//#endif
+//
+//#ifndef MatrixN
+//#define MatrixN 2048
+//#endif
+//
+//#ifndef MatrixK
+//#define MatrixK 2048
+//#endif
+//
+//
+//#ifndef MatrixTM
+//#define MatrixTM 256
+//#endif
+//
+//#ifndef MatrixTN
+//#define MatrixTN 512
+//#endif
 
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
@@ -47,7 +47,7 @@ using fp16_t = op::fp16_t;
 
 int main(int argc, char* argv[])
 {
-    if (argc != 3) {
+    if (argc != 8) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
         fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
 
@@ -109,8 +109,8 @@ int main(int argc, char* argv[])
 
     // prepare input data
     void *up_proj_args[3];
-    uint64_t M = MatrixM, N = MatrixN, K = MatrixK;
-    uint64_t TM = MatrixTM, TN = MatrixTN;
+    uint64_t M = std::stoi(argv[3]), N = std::stoi(argv[4]), K = std::stoi(argv[5]);
+    uint64_t TM = std::stoi(argv[6]), TN = std::stoi(argv[7]);
 
     // Currently, it can only perform aclrtLaunchMega once
     int warm_up = 0, test_num = 1;
@@ -156,10 +156,16 @@ int main(int argc, char* argv[])
             }
     };
 
+    std::vector<void *> cbData;
+    cbData.push_back((void*)M);
+    cbData.push_back((void*)N);
+    cbData.push_back((void*)TM);
+    cbData.push_back((void*)TN);
+
     // warm up
     for(int i = 0; i < warm_up; i++) {
         CHECK_ACL(
-                aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, NULL));
+                aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0])));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
@@ -169,7 +175,7 @@ int main(int argc, char* argv[])
     std::vector<double> time_list;
     for(int i = 0; i < test_num; i++){
         CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, NULL));
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0])));
         CHECK_ACL(aclrtRecordEvent(evStop, stm));
         CHECK_ACL(aclrtSynchronizeEvent(evStop));
         float ms = 0.0f;
