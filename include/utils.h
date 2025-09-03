@@ -5,6 +5,7 @@
 #endif
 
 #define MEGA_MAX_AIC_CTX_SIZE (2UL<<20)
+#define MEGA_MAX_CB_CTX_SIZE (2UL<<20)
 #define DFX_AIV_FLAG (1<<16)
 #define DFX_AIC_FLAG (2<<16)
 #define DFX_STS_MASK 0xffff

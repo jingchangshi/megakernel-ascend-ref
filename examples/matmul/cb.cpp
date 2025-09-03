@@ -4,21 +4,21 @@
 #include <stdlib.h>
 #include <cstdint>
 
-#ifndef MatrixM
-#define MatrixM 2048
-#endif
-
-#ifndef MatrixN
-#define MatrixN 2048
-#endif
-
-#ifndef MatrixTM
-#define MatrixTM 256
-#endif
-
-#ifndef MatrixTN
-#define MatrixTN 512
-#endif
+//#ifndef MatrixM
+//#define MatrixM 2048
+//#endif
+//
+//#ifndef MatrixN
+//#define MatrixN 2048
+//#endif
+//
+//#ifndef MatrixTM
+//#define MatrixTM 256
+//#endif
+//
+//#ifndef MatrixTN
+//#define MatrixTN 512
+//#endif
 
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){
@@ -46,19 +46,19 @@ if(g_logfp){             \
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
     p_info("cbFunc op %d ti %d tj %d", opCode, tileI, tileJ);
-//    uint64_t* cbData = (uint64_t*)ctx;
-//    uint64_t M = (uint64_t)cbData[0];
-//    uint64_t N = (uint64_t)cbData[1];
-//    uint64_t TI = (uint64_t)cbData[2];
-//    uint64_t TJ = (uint64_t)cbData[3];
+    uint64_t* cbData = (uint64_t*)ctx;
+    uint64_t M = (uint64_t)cbData[0];
+    uint64_t N = (uint64_t)cbData[1];
+    uint64_t TM = (uint64_t)cbData[2];
+    uint64_t TN = (uint64_t)cbData[3];
 //    p_info("cbData[0]: %llu", cbData[0]);
 //    p_info("cbData[1]: %llu", cbData[1]);
 //    p_info("cbData[2]: %llu", cbData[2]);
 //    p_info("cbData[3]: %llu", cbData[3]);
     switch(opCode){
         case -1:{
-            for(int i=0;i<MatrixM/MatrixTM;i++){
-                for(int j=0;j<MatrixN/MatrixTN;j++){
+            for(int i=0;i<M/TM;i++){
+                for(int j=0;j<N/TN;j++){
                     tileLaunch(0, i, j);
                 }
             }

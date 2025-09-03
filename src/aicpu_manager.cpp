@@ -476,7 +476,7 @@ extern "C" int testFunc(void *_args){
     // 调度主逻辑
     if(!tid){
         p_info("cb %llx", (unsigned long long)cb);
-        cb(args->cbData, -1, 0, 1);
+        cb(cbData, -1, 0, 1);
     }
 
     pthread_barrier_wait(&g_barrier);
