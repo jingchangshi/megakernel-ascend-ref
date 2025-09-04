@@ -3,6 +3,7 @@
 #include <experiment/runtime/runtime/kernel.h>
 #include <experiment/runtime/runtime/dev.h>
 #include <experiment/ascend_hal/driver/ascend_hal.h>
+#include <experiment/runtime/runtime/rt_ffts.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
@@ -269,8 +270,10 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 {
     int ret;
     // cbData copy
-    p_assert(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
-                                   ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
+    if (cbData != nullptr) {
+        p_assert(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize, 
+        ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
+    }
 
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
     memset(ctx, 0, offsetof(AicCtx, opCtx));
@@ -281,6 +284,12 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     ctx->aicCnt = env.aicDim;
     ctx->aivCnt = env.aivDim;
     ctx->devId = env.devId;
+    
+    uint64_t fftsAddr{0};
+    uint32_t fftsLen{0};
+    rtGetC2cCtrlAddr(&fftsAddr, &fftsLen);
+    ctx->fftsAddr = fftsAddr;
+
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
 

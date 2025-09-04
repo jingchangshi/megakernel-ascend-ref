@@ -1,3 +1,4 @@
+#include "kernel_operator.h"
 #include "utils.h"
 
 #ifdef __AIV__
@@ -88,6 +89,8 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 
     SetStatus(lctx, STAGE_START_LOOP);
     for(;get_data_main_base() == 0;);
+
+    AscendC::SetSyncBaseAddr(ctx->fftsAddr);
     while(true)
     {
         if(lastCond == lastDMB){
@@ -106,7 +109,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         uint16_t i = ele.tileId;
         // 暂时这样，其实是tile的j坐标
         uint16_t j = ele.tileCnt;
-#ifdef __AIV__
+#if defined(__AIV__)
         func = (func_t)((uintptr_t)oc->addr + oc->mix_aiv_offset);
 #else
         func = (func_t)((uintptr_t)oc->addr);
