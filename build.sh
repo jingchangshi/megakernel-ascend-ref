@@ -7,7 +7,7 @@ cd build
 
 cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME}
 
-cmake --build .
+cmake --build . -j128
 # cmake --build . --verbose # debug build process
 cmake --install .
 

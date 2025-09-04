@@ -55,7 +55,7 @@ set(ADD_CUSTOM_FLAGS
     -x cce 
     -std=c++17
     --cce-aicore-only
-    --cce-aicore-arch=dav-c220
+    --cce-aicore-arch=dav-c220-vec
 )
 
 set(ADD_CUSTOM_INCLUDE_DIR

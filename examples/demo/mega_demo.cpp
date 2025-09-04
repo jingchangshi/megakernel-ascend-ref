@@ -90,11 +90,11 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                     .obj_name = target_obj.c_str(),
                     .args = add_cust_args,
                     .args_size = sizeof(add_cust_args),
-                    .type = 2,
+                    .type = 1,
             }
     };
     std::string libcb_path(argv[2]);
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, libcb_path, nullptr));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, libcb_path, nullptr, 0));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;
