@@ -55,6 +55,7 @@ static inline void get_now_time_str(char ts[TM_STR_LEN]) {
 #endif
 
 #define p_assert(b) p_err_assert(b, "")
+#define p_debug(fmt, ...) 
 #define p_info(fmt, ...) \
 {                        \
 if(g_logfp){             \
@@ -390,6 +391,15 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt){
     return 0;
 }
 
+void uninitialed()
+{
+    if (g_inited) {
+        g_lk.lock();
+        g_inited = false;
+        g_lk.unlock();
+    }
+}
+
 extern "C" int testFunc(void *_args){
     BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
     p_info("testFunc start");
@@ -514,7 +524,7 @@ extern "C" int testFunc(void *_args){
         }
     }
     //quit all aicore
-
+    uninitialed();
     return 0;
 }
 
