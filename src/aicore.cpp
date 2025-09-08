@@ -88,7 +88,10 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 
 
     SetStatus(lctx, STAGE_START_LOOP);
-    for(;get_data_main_base() == 0;);
+    uint64_t dataMainBaseVal = 0;
+    do {
+        __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
+    } while (dataMainBaseVal == 0);
 
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
     while(true)
