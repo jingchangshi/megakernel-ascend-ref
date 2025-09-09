@@ -3,11 +3,12 @@
 
 #include <cstdint>
 #include <climits>
-#include <mki/utils/assert/assert.h>
-#include <mki/utils/log/log.h>
-#include <mki/utils/platform/platform_info.h>
-#include <mki/launch_param.h>
-#include <mki/kernel_info.h>
+#include <cstdio>
+// #include <mki/utils/assert/assert.h>
+// #include <mki/utils/log/log.h>
+// #include <mki/utils/platform/platform_info.h>
+// #include <mki/launch_param.h>
+// #include <mki/kernel_info.h>
 #include "tiling_data.h"
 
 namespace AsdOps {
@@ -40,7 +41,7 @@ struct TilingTensor{
     uint64_t GetNumel()
     {
         uint64_t res=1;
-        for(int i = 0; i < Dimcnt; ++i){
+        for(int i = 0; i < DimCnt; ++i){
             res *= info[i];
             if(res > UINT_MAX)return -1;
         }
@@ -67,18 +68,15 @@ static T CeilDiv(T x, T y)
     return y == 0 ? x : (x + y - 1) / y;
 }
 
-Status RmsNormTiling(uint8_t *args, RmsNormForwardTilingData *tiling_)
+Status RmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
+                        const float epsilon, RmsNormForwardTilingData *tiling_)
 {
     if(tiling_==nullptr)return puts("tiling ptr is null"), WRONG_STATUS;
-    if(args == nullptr)return puts("tiling data is empty"), WRONG_STATUS;
-    auto xTensor = (TilingTensor *) *args;
-    auto gammaTensor = (TilingTensor *) *(args + 8);
-    auto xShape = xTensor->info;
-    auto gammaShape = gammaTensor->info;
+    auto xShape = xTensor.info;
+    auto gammaShape = gammaTensor.info;
     uint32_t ubFactor = UB_FACTOR_B16;
     uint32_t numCore = 20;
-    const float epsilon = *(float *)*(args + 16);
-    uint32_t numCol = static_cast<uint32_t>gammaTensor.GetNumel();
+    uint32_t numCol = static_cast<uint32_t>(gammaTensor.GetNumel());
     float avgFactor = (numCol == 0) ? 0 : 1.0 / numCol;
     size_t xDimNum = xTensor.size();
     size_t gammaDimNum = gammaTensor.size();
@@ -98,7 +96,7 @@ Status RmsNormTiling(uint8_t *args, RmsNormForwardTilingData *tiling_)
     blockFactor *= tileNum;
 
     uint32_t rowFactor = 64;
-    auto dataType = xTensor->dtype;
+    auto dataType = xTensor.dtype;
     uint32_t dtypeKey = DTYPE_KEY_FP16;
     if (dataType == TENSOR_DTYPE_FLOAT) {
         dtypeKey = DTYPE_KEY_FP32;

@@ -29,6 +29,7 @@ public:
                                 int64_t current_work_idx_,
                                 int64_t total_row_num_)
     {
+        return ;
         this->numRow = numRow_;
         this->numCol = numCol_;
         this->blockFactor = blockFactor_;
@@ -36,7 +37,6 @@ public:
         this->ubFactor = ubFactor_;
         this->epsilon = epsilon_;
         this->avgFactor = (numCol == 0) ? 0.0f : 1.0f / numCol;
-
         if (current_work_idx_ < total_row_num_ - 1) {
             this->row_work = blockFactor;
         } else if (current_work_idx_ == total_row_num_ - 1) {
