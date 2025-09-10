@@ -21,7 +21,9 @@
 #ifndef MOE_SORT_ONE_CORE_H
 #define MOE_SORT_ONE_CORE_H
 
-#include "moe_mrgsort.h"
+#include "kernel_operator.h"
+#include "moe_common.h"
+#include "moe_sort_base.h"
 
 namespace MoeInitRouting {
 using namespace AscendC;
@@ -31,7 +33,7 @@ public:
     __aicore__ inline MoeSortOneCore(){};
     __aicore__ inline void Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow, GM_ADDR sortedExpertForSourceRow,
         GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe);
-    __aicore__ inline void Process();
+    __aicore__ inline void Process(uint16_t tileId, uint16_t numTiles);
 
 private:
     __aicore__ inline void CopyIn();
@@ -49,6 +51,7 @@ __aicore__ inline void MoeSortOneCore::CopyIn()
         static_cast<uint32_t>(this->totalLength * sizeof(int32_t)), 0, 0, 0 };
     DataCopyPadExtParams<int32_t> dataCopyPadParams{ false, 0, 0, 0 };
     DataCopyPad(inLocal[0], expertForSourceRowGm, dataCopyParams, dataCopyPadParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
     DataCopyPad(inLocal[this->sortNum], sourceRowGm, dataCopyParams, dataCopyPadParams);
     sortDataCopyInQueue.EnQue(inLocal);
 }
@@ -60,7 +63,9 @@ __aicore__ inline void MoeSortOneCore::SortCompute()
     LocalTensor<float> expertForSourceRowLocalFp32;
     expertForSourceRowLocalFp32 = expertForSourceRowLocal.ReinterpretCast<float>();
     Cast(expertForSourceRowLocalFp32, expertForSourceRowLocal, RoundMode::CAST_ROUND, this->tileLength);
+    AscendC::PipeBarrier<PIPE_V>();
     Muls(expertForSourceRowLocalFp32, expertForSourceRowLocalFp32, (float)-1, this->tileLength);
+    AscendC::PipeBarrier<PIPE_V>();
 
     int64_t duplicateNum = this->totalLength % ONE_REPEAT_SORT_NUM;
     if (duplicateNum > 0) {
@@ -71,26 +76,32 @@ __aicore__ inline void MoeSortOneCore::SortCompute()
         uint64_t mask[2] = {mask0, 0};
         Duplicate(expertForSourceRowLocalFp32[duplicateIndex], MIN_FP32, mask, 1, DST_BLK_STRIDE, DST_REP_STRIDE);
     }
+    AscendC::PipeBarrier<PIPE_V>();
 
     LocalTensor<float> concatLocal;
     LocalTensor<float> tempTensor = tempBuffer.Get<float>(GetSortLen<float>(this->sortNum));
     Concat(concatLocal, expertForSourceRowLocalFp32, tempTensor, this->sortNum / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
 
     LocalTensor<float> sortedLocal = sortedBuffer.Get<float>(GetSortLen<float>(this->sortNum));
     LocalTensor<uint32_t> sourceRowLocal;
     sourceRowLocal = inLocal[this->sortNum].ReinterpretCast<uint32_t>();
-    Sort<float, true>(sortedLocal, concatLocal, sourceRowLocal, tempTensor, this->sortNum / ONE_REPEAT_SORT_NUM);
+    AscendC::Sort<float, true>(sortedLocal, concatLocal, sourceRowLocal, tempTensor, this->sortNum / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
 
     LocalTensor<float> outLocal = sortDataCopyOutQueue.AllocTensor<float>();
     LocalTensor<float> sortedExpertForSourceRowLocal = outLocal[0];
     LocalTensor<uint32_t> expandDstToSrcRowLocal;
     expandDstToSrcRowLocal = outLocal[this->sortNum].ReinterpretCast<uint32_t>();
     Extract(sortedExpertForSourceRowLocal, expandDstToSrcRowLocal, sortedLocal, this->sortNum / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
     Muls(sortedExpertForSourceRowLocal, sortedExpertForSourceRowLocal, (float)-1, this->tileLength);
+    AscendC::PipeBarrier<PIPE_V>();
 
     LocalTensor<int32_t> expertForSourceRowLocalInt32;
     expertForSourceRowLocalInt32 = sortedExpertForSourceRowLocal.ReinterpretCast<int32_t>();
     Cast(expertForSourceRowLocalInt32, sortedExpertForSourceRowLocal, RoundMode::CAST_ROUND, this->tileLength);
+    AscendC::PipeBarrier<PIPE_V>();
     sortDataCopyOutQueue.EnQue<float>(outLocal);
     sortDataCopyInQueue.FreeTensor(inLocal);
 }
@@ -102,6 +113,7 @@ __aicore__ inline void MoeSortOneCore::CopyOut()
     intriParams.blockCount = 1;
     intriParams.blockLen = this->totalLength * sizeof(int32_t);
     DataCopyPad(sortedExpertForSourceRowGm, outLocal[0], intriParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
     DataCopyPad(expandDstToSrcRowGm, outLocal[this->sortNum], intriParams);
     sortDataCopyOutQueue.FreeTensor(outLocal);
 }
@@ -120,7 +132,7 @@ __aicore__ inline void MoeSortOneCore::Init(GM_ADDR expertForSourceRow, GM_ADDR 
     sortedExpertForSourceRowGm.SetGlobalBuffer((__gm__ int32_t *)sortedExpertForSourceRow, this->tileLength);
     expandDstToSrcRowGm.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(workspace), this->tileLength);
 
-    int64_t coreNum = GetBlockNum();
+    // int64_t coreNum = GetBlockNum();
 
     // key and value
     int64_t kvFactor = 2;
@@ -131,9 +143,10 @@ __aicore__ inline void MoeSortOneCore::Init(GM_ADDR expertForSourceRow, GM_ADDR 
     pipe->InitBuffer(sortedBuffer, buffSize);
 }
 
-__aicore__ inline void MoeSortOneCore::Process()
+__aicore__ inline void MoeSortOneCore::Process(uint16_t tileId, uint16_t numTiles)
 {
-    if (GetBlockIdx() < 1) {
+    (void)numTiles;
+    if (tileId < 1) {
         CopyIn();
         SortCompute();
         CopyOut();

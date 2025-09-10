@@ -32,7 +32,7 @@ class MoeSrcToDstSimtOp {
 public:
     __aicore__ inline MoeSrcToDstSimtOp(){};
     __aicore__ inline void Init(GM_ADDR expandedRowIdx, GM_ADDR expandDstToSrcRow,
-        const MoeInitRoutingTilingData *tilingData);
+        const MoeInitRoutingTilingData *tilingData, uint16_t tileId, uint16_t numTiles);
     __aicore__ inline void Process();
 
 private:
@@ -49,10 +49,10 @@ private:
 };
 
 __aicore__ inline void MoeSrcToDstSimtOp::Init(GM_ADDR expandedRowIdx, GM_ADDR expandDstToSrcRow,
-    const MoeInitRoutingTilingData *tilingData)
+    const MoeInitRoutingTilingData *tilingData, uint16_t tileId, uint16_t numTiles)
 {
-    int64_t blockNum_ = GetBlockNum();
-    this->blockIdx_ = GetBlockIdx();
+    int64_t blockNum_ = threadNum_;
+    this->blockIdx_ = tileId;
 
     this->totalLength_ = tilingData->n * tilingData->k;
     this->srcToDstTilingData_ = &(tilingData->srcToDstComputeParamsOp);

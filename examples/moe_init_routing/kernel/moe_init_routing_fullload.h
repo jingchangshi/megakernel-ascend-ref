@@ -39,7 +39,8 @@ template <typename T> class MoeFullLoad : public MoeSortBase {
 public:
     __aicore__ inline MoeFullLoad(){};
     __aicore__ inline void Init(GM_ADDR x, GM_ADDR rowIdx, GM_ADDR expertIdx, GM_ADDR expandedX, GM_ADDR expandedRowIdx,
-        GM_ADDR expandedExpertIdx, GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe);
+        GM_ADDR expandedExpertIdx, GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe, 
+        uint16_t tileId, uint16_t numTiles);
     __aicore__ inline void Process();
 
 private:
@@ -249,10 +250,10 @@ template <typename T> __aicore__ inline void MoeFullLoad<T>::CopyOutEmpty()
 template <typename T>
 __aicore__ inline void MoeFullLoad<T>::Init(GM_ADDR x, GM_ADDR rowIdx, GM_ADDR expertIdx, GM_ADDR expandedX,
     GM_ADDR expandedRowIdx, GM_ADDR expandedExpertIdx, GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData,
-    TPipe *tPipe)
+    TPipe *tPipe, uint16_t tileId, uint16_t numTiles)
 {
     this->gatherOutTilingData_ = &(tilingData->gatherOutComputeParamsOp);
-    this->blockIdx_ = GetBlockIdx();
+    this->blockIdx_ = tileId;
     splitFlag_ = gatherOutTilingData_->splitFlag;
     this->k_ = tilingData->k;
     this->n_ = tilingData->n;

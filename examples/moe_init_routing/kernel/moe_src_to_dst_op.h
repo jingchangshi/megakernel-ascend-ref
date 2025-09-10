@@ -21,6 +21,7 @@
 #ifndef MOE_SRC_TO_DST_H
 #define MOE_SRC_TO_DST_H
 
+#include "kernel_operator.h"
 #include "moe_common.h"
 
 namespace MoeInitRouting {
@@ -29,8 +30,8 @@ using namespace AscendC;
 class MoeSrcToDstOp {
 public:
     __aicore__ inline MoeSrcToDstOp(){};
-    __aicore__ inline void Init(GM_ADDR expandSrcToDstRow, GM_ADDR workspace,
-        const MoeInitRoutingTilingData *tilingData, TPipe *tPipe);
+    __aicore__ inline void Init(GM_ADDR expandSrcToDstRow, GM_ADDR workspace, GM_ADDR assistArr,
+        const MoeInitRoutingTilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles);
     __aicore__ inline void Process();
 
 private:
@@ -74,6 +75,7 @@ __aicore__ inline void MoeSrcToDstOp::AssistInit()
     SetFlag<HardEvent::MTE2_V>(eventIdMte2ToV);
     WaitFlag<HardEvent::MTE2_V>(eventIdMte2ToV);
     Adds(assistTensor, assistTensor, (int32_t)(this->blockIdx * this->srcToDstTilingData->perCoreRows), ASSIST_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
 }
 
 __aicore__ inline void MoeSrcToDstOp::CopyIn(int64_t progress)
@@ -96,6 +98,7 @@ __aicore__ inline void MoeSrcToDstOp::Compute(int64_t progress)
     for (int64_t i = 0; i < loops; i++) {
         Adds(outLocal[i * ASSIST_NUM], assistTensor,
             static_cast<int32_t>(this->perLoopRows * progress + i * ASSIST_INDEX_NUM), ASSIST_NUM);
+        AscendC::PipeBarrier<PIPE_V>();
     }
     copyOutQueue.EnQue<int32_t>(outLocal);
 }
@@ -115,18 +118,19 @@ __aicore__ inline void MoeSrcToDstOp::CopyOut()
         SetFlag<HardEvent::S_MTE3>(eventIdSToMte3);
         WaitFlag<HardEvent::S_MTE3>(eventIdSToMte3);
         DataCopyPad(expandSrcToDstRowGm[outOffset], outLocal[idx * INT32_ONE_BLOCK_NUM], intriParams);
+        AscendC::PipeBarrier<PIPE_ALL>();
     }
 
     copyInQueue.FreeTensor(inLocal);
     copyOutQueue.FreeTensor(outLocal);
 }
 
-__aicore__ inline void MoeSrcToDstOp::Init(GM_ADDR expandSrcToDstRow, GM_ADDR workspace,
-    const MoeInitRoutingTilingData *tilingData, TPipe *tPipe)
+__aicore__ inline void MoeSrcToDstOp::Init(GM_ADDR expandSrcToDstRow, GM_ADDR workspace, GM_ADDR assistArr,
+    const MoeInitRoutingTilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles)
 {
-    int64_t blockNum = GetBlockNum();
+    int64_t blockNum = numTiles;
     this->pipe = tPipe;
-    this->blockIdx = GetBlockIdx();
+    this->blockIdx = tileId;
 
     this->totalLength = tilingData->n * tilingData->k;
     this->srcToDstTilingData = &(tilingData->srcToDstComputeParamsOp);
@@ -145,7 +149,7 @@ __aicore__ inline void MoeSrcToDstOp::Init(GM_ADDR expandSrcToDstRow, GM_ADDR wo
     expandDstToSrcRowGm.SetGlobalBuffer((__gm__ int32_t *)workspace +
         this->blockIdx * this->srcToDstTilingData->perCoreRows,
         Align(this->coreRows, sizeof(int32_t)));
-    assistGm.SetGlobalBuffer((__gm__ int32_t *)assist, ASSIST_NUM);
+    assistGm.SetGlobalBuffer((__gm__ int32_t *)assistArr, Align(ASSIST_NUM, sizeof(int32_t)));
 
     pipe->InitBuffer(copyInQueue, 1, this->perLoopRows * BLOCK_BYTES);
     pipe->InitBuffer(copyOutQueue, 1, Ceil(this->perLoopRows, ASSIST_NUM) * ASSIST_NUM * BLOCK_BYTES);
@@ -156,8 +160,8 @@ __aicore__ inline void MoeSrcToDstOp::Init(GM_ADDR expandSrcToDstRow, GM_ADDR wo
 __aicore__ inline void MoeSrcToDstOp::Process()
 {
     if (this->blockIdx < this->srcToDstTilingData->needCoreNum) {
-        int64_t loops = (coreRows + perLoopRows - 1) / perLoopRows;
-        currentLoopRows = perLoopRows;
+        int64_t loops = (coreRows + perLoopRows - 1) / perLoopRows; // (16 + 16 -1) / 16 = 1
+        currentLoopRows = perLoopRows;   // 16
         AssistInit();
         for (int64_t loop = 0; loop < loops - 1; loop++) {
             CopyIn(loop);

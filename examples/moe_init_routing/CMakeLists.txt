@@ -29,10 +29,12 @@ set(MOE_INIT_TEST_INCLUDE_DIR
 set(MOE_INIT_TEST_LINK_DIR
         -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
         -L${MK_OUTPUT_DIR}/lib
+        -L/usr/local/Ascend/driver/lib64/common/
 )
 
 set(MOE_INIT_TEST_LINK_LIBRARIES
         -lascendcl -lruntime -lmega -lstdc++ -lnnopbase -lm
+        -lplatform -ltiling_api -lregister -lascendalog -lsecurec
 )
 
 set(MOE_INIT_TEST_EXE test_moe_init)

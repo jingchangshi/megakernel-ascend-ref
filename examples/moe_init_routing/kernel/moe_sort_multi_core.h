@@ -32,7 +32,7 @@ class MoeSortMultiCore : public MoeSortBase {
 public:
     __aicore__ inline MoeSortMultiCore(){};
     __aicore__ inline void Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow, GM_ADDR sortedExpertForSourceRow,
-        GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe);
+        GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles);
     __aicore__ inline void Process();
 
 private:
@@ -283,7 +283,8 @@ __aicore__ inline void MoeSortMultiCore::SortOutProcess()
 }
 
 __aicore__ inline void MoeSortMultiCore::Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow,
-    GM_ADDR sortedExpertForSourceRow, GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe)
+    GM_ADDR sortedExpertForSourceRow, GM_ADDR workspace, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe,
+    uint16_t tileId, uint16_t numTiles)
 {
     this->totalLength = tilingData->n * tilingData->k;
     this->coreNum = tilingData->coreNum;
@@ -291,7 +292,7 @@ __aicore__ inline void MoeSortMultiCore::Init(GM_ADDR expertForSourceRow, GM_ADD
     this->vmsTilingData = &(tilingData->vmsMiddleComputeParamsOp);
     this->sortOutTilingData = &(tilingData->sortOutComputeParamsOp);
 
-    this->blockIdx = GetBlockIdx();
+    this->blockIdx = tileId;
     this->tileLength = this->vbsTilingData->perCorePerLoopElements;
     this->sortTotalLength = this->vbsTilingData->perCoreElements;
     if (this->blockIdx == tilingData->vbsComputeParamsOp.needCoreNum - 1) {
@@ -311,7 +312,7 @@ __aicore__ inline void MoeSortMultiCore::Init(GM_ADDR expertForSourceRow, GM_ADD
     }
 
     this->pipe = tPipe;
-    int64_t coreNum = GetBlockNum();
+    int64_t coreNum = numTiles;
     expertForSourceRowGm.SetGlobalBuffer((__gm__ int32_t *)expertForSourceRow +
         this->blockIdx * tilingData->vbsComputeParamsOp.perCoreElements,
         this->sortTotalLength);

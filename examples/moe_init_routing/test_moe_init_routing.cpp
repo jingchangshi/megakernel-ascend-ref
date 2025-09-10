@@ -5,10 +5,15 @@
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
-#include "megakernel.h"
-using std::cout;
-using std::endl;
+#include <cmath>
+#include <math.h>
 
+#include "megakernel.h"
+#include "data_utils.h"
+#include "tiling/moe_init_routing_tiling.h"
+#include "tiling/platform/platform_ascendc.h"
+
+#define NUM_ARGS 8
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
         aclError __ret = x;                                                                 \
@@ -16,21 +21,166 @@ using std::endl;
           fprintf(stderr,"%s:%d aclError: %d\n", __FILE__, __LINE__, __ret); \
         }                                                                                   \
     } while (0);
+using namespace TileOps;
+using namespace std;
 
-int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path to libcb.so]
+size_t active_rows = 8;
+size_t g_tilingKey = 1;
+std::string g_testCase;
+
+size_t GetUserWorkspaceSize(size_t totalLength, const MoeInitRoutingTilingData *tiling) 
 {
-    if (argc != 3) {
+    // 计算workspace大小
+    size_t sortWorkspaceSize = totalLength * sizeof(float) * NUM_TWO * NUM_THREE;  // 排序需要的空间
+    size_t coreSyncWorkspaceSize = tiling->coreNum * SORT32_ALIGN_ELEMENT * NUM_TWO;  // 多核同步需要的空间
+    size_t scatterWorkspaceSize = totalLength * sizeof(int32_t);
+    const char *socVersion = "Ascend910B3";
+    auto ascendcPlatform = platform_ascendc::PlatformAscendCManager::GetInstance(socVersion);
+    size_t systemWorkspaceSize = static_cast<size_t>(ascendcPlatform->GetLibApiWorkSpaceSize());
+    return sortWorkspaceSize + coreSyncWorkspaceSize + scatterWorkspaceSize;// + systemWorkspaceSize;
+}
+
+bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
+{
+    system("cp -r ../../../examples/moe_init_routing/golden ./");
+    system("chmod -R 755 ./golden/");
+    system("cd ./golden/ && rm -rf ./*bin");
+    std::string genTilingCmd = "cd ./golden/ && python3 gen_tiling.py " + g_testCase;
+    system(genTilingCmd.data());
+    // tiling获取
+    size_t tiling_FileSize = sizeof(MoeInitRoutingTilingData);
+    void *tilingDevice;
+    char * path_ = get_current_dir_name();
+    string path(path_);
+    ReadFile(path + "/golden/tiling.bin", tiling_FileSize, tilingHost.data(), tiling_FileSize);
+    auto tiling = (const MoeInitRoutingTilingData *)tilingHost.data();
+
+    // golden生成
+    system("cp -r ../../../examples/moe_init_routing/golden ./");
+    system("chmod -R 755 ./golden/");
+    system("cd ./golden/ && rm -rf ./*bin");
+    std::string genDataCmd = "cd ./golden/ && python3 gen_data.py " + std::to_string(tiling->n) + " " + std::to_string(tiling->k)
+                                + " " + std::to_string(tiling->cols) + " "+ std::to_string(active_rows) + " float32";
+    system(genDataCmd.data());   
+
+    size_t num_rows = tiling->n;    // 8
+    size_t k = tiling->k;   // 2
+    size_t cols = tiling->cols;  //5120
+    uint32_t blockDim = tiling->coreNum;    // 1
+    size_t out_row = num_rows > active_rows ? active_rows : num_rows;   // 8
+
+    size_t x_FileSize = num_rows * cols * sizeof(float);
+    size_t rowIdx_FileSize = num_rows * k * sizeof(int32_t);
+    size_t expertIdx_FileSize = num_rows * k * sizeof(int32_t);
+    size_t expandedX_FileSize = out_row * k * cols * sizeof(float);
+    size_t expandedRowIdx_FileSize = num_rows * k * sizeof(int32_t);
+    size_t expandedExpertIdx_FileSize = num_rows * k * sizeof(int32_t);
+    size_t workspace_FileSize = GetUserWorkspaceSize(num_rows * k, tiling);
+
+    // input: x
+    std::vector<uint8_t> xHost(x_FileSize);
+    ReadFile(path + "/golden/input_x.bin", x_FileSize, xHost.data(), x_FileSize);
+    void *xDevice;
+    CHECK_ACL(aclrtMalloc(&xDevice, x_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(xDevice, x_FileSize, xHost.data(), x_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)xDevice);    // 0
+    
+    auto xFloat = reinterpret_cast<const float *>(xHost.data());
+    std::cout << "\033[32;1mData X: \033[0m" << std::endl;
+    for (auto i = 0; i < 16; ++i) {
+        std::cout << (float)(*(xFloat+i)) << ", ";
+    }
+    std::cout << std::endl;
+
+    // input: rowIdx
+    std::vector<uint8_t> rowIdxHost(rowIdx_FileSize);
+    ReadFile(path + "/golden/input_rowIdx.bin", rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize);
+    void *rowIdxDevice;
+    CHECK_ACL(aclrtMalloc(&rowIdxDevice, rowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(rowIdxDevice, rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)rowIdxDevice);   // 1
+
+    auto rowIdxPtr = (const int32_t *)rowIdxHost.data();
+    for (auto i = 0; i < 16; i++) {
+        std::cout << *(rowIdxPtr + i) << " ";
+    }
+    std::cout << std::endl;
+
+    // input: expertIdx
+    std::vector<uint8_t> expertIdxHostData(expertIdx_FileSize);
+    ReadFile(path + "/golden/input_expertIdx.bin", expertIdx_FileSize, expertIdxHostData.data(), expertIdx_FileSize);
+    void *expertIdxDevice;
+    void *expertIdxHost;
+    CHECK_ACL(aclrtMallocHost((void **)(&expertIdxHost), expertIdx_FileSize));
+    CHECK_ACL(aclrtMemcpy(expertIdxHost, expertIdx_FileSize, expertIdxHostData.data(), expertIdx_FileSize, ACL_MEMCPY_HOST_TO_HOST));
+    CHECK_ACL(aclrtMalloc(&expertIdxDevice, expertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(expertIdxDevice, expertIdx_FileSize, expertIdxHost, expertIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    // printf("==== expertIdxDevice %p\n", expertIdxDevice);
+    args.push_back((void *)expertIdxDevice);    // 2
+    auto pointers = (const int32_t *)expertIdxHost;
+    for (auto i = 0; i < 16; i++) {
+        std::cout << *(pointers + i) << ", ";
+    }
+    std::cout << std::endl;
+
+    // output: expandedX
+    void *expandedXDevice;
+    CHECK_ACL(aclrtMalloc(&expandedXDevice, expandedX_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    args.push_back((void *)expandedXDevice);    // 3
+
+    // output: expandedRowIdx
+    void *expandedRowIdxDevice;
+    CHECK_ACL(aclrtMalloc(&expandedRowIdxDevice, expandedRowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    args.push_back((void *)expandedRowIdxDevice);   // 4
+
+    // output: expandedExpertIdx
+    void *expandedExpertIdxDevice;
+    CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    args.push_back((void *)expandedExpertIdxDevice); // 5
+    printf("=== expandedExpertIdxDevice %p\n", expandedExpertIdxDevice);
+
+    // workspace
+    void *workspaceDevice;
+    CHECK_ACL(aclrtMalloc(&workspaceDevice, workspace_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    args.push_back((void *)workspaceDevice);    // 6
+
+    // tiling
+    CHECK_ACL(aclrtMalloc((void **)&tilingDevice, tiling_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(tilingDevice, tiling_FileSize, tilingHost.data(), tiling_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)tilingDevice);   // 7
+
+    // tilingKey
+    args.push_back((void *)g_tilingKey);  // 8
+
+    void *assistDevice;
+    size_t assistSize =  assist.size()* sizeof(int32_t);
+    CHECK_ACL(aclrtMalloc(&assistDevice, assistSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(assistDevice, assistSize, assist.data(), assistSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)assistDevice);   // 1
+
+    return true;
+}
+
+int main(int argc, char* argv[])
+{
+    if (argc != 6) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
-        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
-        
+        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file> <active rows> <tilingKey> <case#>\n", argv[0]);
+
         return EXIT_FAILURE;
     }
 
     int ret = 0;
     std::string target_obj(argv[1]);
+    std::string libcb_path(argv[2]);
+    std::string activeRowStr(argv[3]);
+    std::string tilingKeyStr(argv[4]);
+    g_testCase = std::string(argv[5]);
     const char *fn = "moe_init_routing";
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
+    active_rows = std::stoi(activeRowStr.data());
+    g_tilingKey = std::stoi(tilingKeyStr.data());
 
     // 初始化
     printf("start init %ld\n", (long)getpid());
@@ -40,64 +190,111 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     aclrtStream stm = nullptr;
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
+    // prepare data
+    std::vector<void *> moe_init_routing_args;
+    std::vector<uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
+    prepare_data(moe_init_routing_args, tilingInfo);    
+    // print_tiling((const MoeInitRoutingTilingData *)tilingInfo.data());
 
-    // 常规流程测试
-    if(0){
-        printf("start %ld \n", (long)getpid());
-        void *buf = NULL;
-        long size = 0;
-        FILE *fp = fopen(target_obj.c_str(), "r");
-        fseek(fp, 0, SEEK_END);
-        buf = malloc(size = ftell(fp));
-        fseek(fp, 0, SEEK_SET);
-        fread(buf, size, 1, fp);
-        fclose(fp);
-
-        rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF,.version=0,
-                             .data = buf, .length = (uint64_t)size,  };
-        void *binHdl = NULL;
-        CHECK_ACL(rtDevBinaryRegister(&binary, &binHdl));
-
-        const size_t ms =  8 * 2048 * sizeof(uint16_t);
-        void *arr[3];
-        CHECK_ACL(aclrtMalloc(arr,  ms, ACL_MEM_MALLOC_HUGE_FIRST) && aclrtMemset(arr[0], ms, 1, ms));
-        CHECK_ACL(aclrtMalloc(arr+1,  ms, ACL_MEM_MALLOC_HUGE_FIRST) && aclrtMemset(arr[1], ms, 2, ms));
-        CHECK_ACL(aclrtMalloc(arr+2,  ms, ACL_MEM_MALLOC_HUGE_FIRST));
-        std::vector<void *> args(std::begin(arr), std::end(arr));
-        CHECK_ACL(rtFunctionRegister(binHdl, fn ,fn, fn , 0));
-        CHECK_ACL(rtKernelLaunch(fn, 10,args.data(), args.size() * sizeof(args[0]), NULL, stm));
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-
-        /*char* result = (char *)malloc(ms);
-        CHECK_ACL(aclrtMemcpy(result, ms, arr[2], ms, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-        printf("result %d\n", (int)result[0]);*/
-        CHECK_ACL(aclrtDestroyStream(stm));
-        CHECK_ACL(aclrtResetDevice(deviceId));
-        CHECK_ACL(aclFinalize());
-        printf("if(1) done\n");
-        return 0;
-    }
-
-    // PersistentKernel流程测试
-    void *add_cust_args[3];
-    CHECK_ACL(aclrtMalloc(&add_cust_args[0], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc(&add_cust_args[1], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc(&add_cust_args[2], 2<<20, ACL_MEM_MALLOC_HUGE_FIRST));
-
+    // create opHandle
     OpHandle op[] = {
             {
                     .kernel_name = fn,
                     .obj_name = target_obj.c_str(),
-                    .args = add_cust_args,
-                    .args_size = sizeof(add_cust_args),
-                    .type = 0,
+                    .args = moe_init_routing_args.data(),
+                    .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+                    .type = 1,
             }
     };
-    std::string libcb_path(argv[2]);
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, libcb_path, nullptr, 0));
-    std::cout<<"mega done"<<std::endl;
-    CHECK_ACL(aclrtSynchronizeStream(stm));
-    std::cout<<"mega sync done"<<std::endl;
+
+    int warm_up = 1, test_num = 1;
+    // warm up
+    for(int i = 0; i < warm_up; i++) {
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, nullptr, 0));
+        std::cout<<"mega done"<<std::endl;
+        CHECK_ACL(aclrtSynchronizeStream(stm));
+        std::cout << "mega sync done" << std::endl;
+    }
+
+    // test performance
+    // std::vector<double> time_list;
+    // aclrtEvent evStart = nullptr, evStop = nullptr;
+    // CHECK_ACL(aclrtCreateEvent(&evStart));
+    // CHECK_ACL(aclrtCreateEvent(&evStop));
+//     for(int i = 0; i < test_num; i++){
+//         CHECK_ACL(aclrtRecordEvent(evStart, stm));
+//         CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData)));
+//         CHECK_ACL(aclrtRecordEvent(evStop, stm));
+//         CHECK_ACL(aclrtSynchronizeEvent(evStop));
+//         float ms = 0.0f;
+//         CHECK_ACL(aclrtEventElapsedTime(&ms, evStart, evStop));
+//         time_list.push_back(static_cast<double>(ms));
+//     }
+//     CHECK_ACL(aclrtSynchronizeStream(stm));
+
+    // copy result to host
+    auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();
+    size_t out_row = tilingPtr->n > active_rows ? active_rows : tilingPtr->n;
+    size_t expandedXSize = out_row * tilingPtr->k * tilingPtr->cols * sizeof(float);
+    std::vector<uint8_t> xOut(expandedXSize);
+    CHECK_ACL(aclrtMemcpy(xOut.data(), expandedXSize, moe_init_routing_args[3], expandedXSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    // auto xOutFloat = reinterpret_cast<const float *>(xOut.data());
+    // std::cout << "\033[32;1mexpandedX: \033[0m" << std::endl;
+    // for (auto i = 0; i < 16; ++i) {
+    //     std::cout << (float)(*(xOutFloat+i)) << ", "; // << (int32_t)(*(xOutFloat+i)) << "\n ";
+    // }
+    // std::cout << std::endl;
+
+    size_t expandedRowIdxSize = tilingPtr->n * tilingPtr->k * sizeof(int32_t);
+    std::vector<uint8_t> expandedRowIdxOut(expandedRowIdxSize);
+    CHECK_ACL(aclrtMemcpy(expandedRowIdxOut.data(), expandedRowIdxSize, moe_init_routing_args[4], expandedRowIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+    size_t expandedExpertIdxSize = tilingPtr->n * tilingPtr->k * sizeof(int32_t);
+    void *expandedExpertIdxOut;
+    CHECK_ACL(aclrtMallocHost((void **)(&expandedExpertIdxOut), expandedExpertIdxSize));
+    // printf(" moe_init_routing_args[5] %p\n",  moe_init_routing_args[5]);
+    CHECK_ACL(aclrtMemcpy(expandedExpertIdxOut, expandedExpertIdxSize, (void *)moe_init_routing_args[5], expandedExpertIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+    // auto rowIdx = (const float *)expandedExpertIdxOut;
+    // std::cout << "\033[32;1mexpandedExpertIdxOut float: \033[0m" << std::endl;
+    // for (auto i = 0; i < 16; ++i) {
+    //     std::cout << *(rowIdx+i) << ", ";
+    // }
+    // std::cout << std::endl;
+
+    // auto rowIdxint = reinterpret_cast<const int32_t *>(expandedExpertIdxOut);
+    // std::cout << "\033[32;1mexpandedExpertIdxOut 444: \033[0m" << std::endl;
+    // for (auto i = 0; i < 16; ++i) {
+    //     std::cout << (int32_t)(*(rowIdxint+i)) << ", ";
+    // }
+    // std::cout << std::endl;
+
+    // auto src2dst = reinterpret_cast<const int32_t *>(expandedRowIdxOut.data());
+    // std::cout << "\033[32;1mexpandedExpertIdxOut: \033[0m" << std::endl;
+    // for (auto i = 0; i < 16; ++i) {
+    //     std::cout << (int32_t)(*(src2dst+i)) << ", ";
+    // }
+    // std::cout << std::endl;
+
+    char * path_ = get_current_dir_name();
+    string path(path_);
+    WriteFile(path+"/golden/xOut.bin", xOut.data(), expandedXSize);
+    WriteFile(path+"/golden/expandedRowIdxOut.bin", expandedRowIdxOut.data(), expandedRowIdxSize);
+    WriteFile(path+"/golden/expandedExpertIdxOut.bin", expandedExpertIdxOut, expandedExpertIdxSize);
+
+    system("cd ./golden/ && python3 compare_data.py golden_expandedX.bin xOut.bin float32");
+    system("cd ./golden/ && python3 compare_data.py golden_expandedRowIdx.bin expandedRowIdxOut.bin int32");
+    system("cd ./golden/ && python3 compare_data.py golden_expandedExpertIdx.bin expandedExpertIdxOut.bin int32");
+//     // check result with a stride of 16
+//     swiglu_forward<fp16_t>(hostA, hostC, M, N);
+
+// //    report_time_stats(time_list, M, N, K);
+
+    // CHECK_ACL(aclrtDestroyEvent(evStart));
+    // CHECK_ACL(aclrtDestroyEvent(evStop));
+    CHECK_ACL(aclrtFree(moe_init_routing_args[0]));
+    CHECK_ACL(aclrtFree(moe_init_routing_args[1]));
+    CHECK_ACL(aclrtFreeHost(expandedExpertIdxOut));
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());

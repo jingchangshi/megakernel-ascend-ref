@@ -33,11 +33,10 @@ template <typename T> class MoeGatherOut {
 public:
     __aicore__ inline MoeGatherOut(){};
     __aicore__ inline void Init(GM_ADDR inputActivations, GM_ADDR expandSrcToDstRow, GM_ADDR expandedActivations,
-        const MoeInitRoutingTilingData *tilingData, TPipe *tPipe);
+        const MoeInitRoutingTilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles);
     __aicore__ inline void Process();
 
 private:
-    __aicore__ inline void SyncAll();
     __aicore__ inline void CopyInIndices(int64_t progress, int64_t kProcess);
     __aicore__ inline void CopyIn(int64_t progress, int64_t colsProgress);
     __aicore__ inline void CopyOut(int64_t progress, int64_t colsProgress, LocalTensor<int32_t> &indicesLocal);
@@ -45,7 +44,7 @@ private:
 
 private:
     TPipe *pipe;
-    TQueBind<QuePosition::VECIN, QuePosition::VECOUT, BUFFER_NUM> inputActivationsCopyInQueue;
+    TQue<QuePosition::VECIN, BUFFER_NUM> inputActivationsCopyInQueue;
     TQue<QuePosition::VECIN, BUFFER_NUM> expandSrcToDstRowCopyInQueue;
 
     GlobalTensor<T> inputActivationsGm;
@@ -54,7 +53,6 @@ private:
 
     const GatherOutComputeTilingData *gatherOutTilingData;
 
-    int64_t coreNum_;
     int64_t needCoreNum;
     int64_t blockIdx;
     int64_t cols;
@@ -78,14 +76,6 @@ private:
     int64_t inputActivationsStartIndex;
     int64_t expandSrcToDstRowIndex;
 };
-
-template <typename T> __aicore__ inline void MoeGatherOut<T>::SyncAll()
-{
-    if (coreNum_ == 1) {
-        return;
-    }
-    AscendC::SyncAll();
-}
 
 template <typename T> __aicore__ inline void MoeGatherOut<T>::UpdataOffset(int64_t progress, int64_t colsProgress)
 {
@@ -139,28 +129,36 @@ __aicore__ inline void MoeGatherOut<T>::CopyOut(int64_t progress, int64_t colsPr
     SetFlag<HardEvent::MTE2_S>(eventIdMte2ToS);
     WaitFlag<HardEvent::MTE2_S>(eventIdMte2ToS);
 
+    event_t eventIdMte2ToMte3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_MTE3));
+    SetFlag<HardEvent::MTE2_MTE3>(eventIdMte2ToMte3);
+    WaitFlag<HardEvent::MTE2_MTE3>(eventIdMte2ToMte3);
     for (int64_t idx = 0; idx < this->currentLoopRows; idx++) {
         inOffset = idx * inFactor;
         for (int64_t j = 0; j < kTileLength; j++) {
             outIndex = indicesLocal.GetValue(idx + j * indicesFactor);
             if (outIndex < this->activateRows) {
                 outOffset = outIndex * this->cols + colsOffset;
+                event_t eventIdSToMte3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::S_MTE3));
+                SetFlag<HardEvent::S_MTE3>(eventIdSToMte3);
+                WaitFlag<HardEvent::S_MTE3>(eventIdSToMte3);
                 DataCopyPad(expandedActivationsGm[outOffset], inLocal[inOffset], intriParams);
             }
         }
+        pipe_barrier(PIPE_ALL);
     }
     inputActivationsCopyInQueue.FreeTensor(inLocal);
 }
 
 template <typename T>
 __aicore__ inline void MoeGatherOut<T>::Init(GM_ADDR inputActivations, GM_ADDR expandSrcToDstRow,
-    GM_ADDR expandedActivations, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe)
+    GM_ADDR expandedActivations, const MoeInitRoutingTilingData *tilingData, TPipe *tPipe, uint16_t tileId,
+    uint16_t numTiles)
 {
     this->pipe = tPipe;
-    this->blockIdx = GetBlockIdx();
+    this->blockIdx = tileId;
+    (void)numTiles;
     this->gatherOutTilingData = &(tilingData->gatherOutComputeParamsOp);
 
-    this->coreNum_ = tilingData->coreNum;
     this->needCoreNum = this->gatherOutTilingData->needCoreNum;
     this->activateRows = this->gatherOutTilingData->activateRows;
     this->cols = tilingData->cols;
@@ -170,10 +168,10 @@ __aicore__ inline void MoeGatherOut<T>::Init(GM_ADDR inputActivations, GM_ADDR e
 
     if (this->blockIdx == this->gatherOutTilingData->needCoreNum - 1) {
         this->coreRows = this->gatherOutTilingData->lastCoreRows;
-        this->perLoopRows = this->gatherOutTilingData->lastCorePerLoopRows;
+        this->perLoopRows = this->gatherOutTilingData->lastCorePerLoopRows; // 8
         this->lastLoopRows = this->gatherOutTilingData->lastCoreLastLoopRows;
         this->coreK = this->gatherOutTilingData->lastCoreK;
-        this->perLoopK = this->gatherOutTilingData->lastCorePerLoopK;
+        this->perLoopK = this->gatherOutTilingData->lastCorePerLoopK; // 2
         this->lastLoopK = this->gatherOutTilingData->lastCoreLastLoopK;
     } else {
         this->coreRows = this->gatherOutTilingData->perCoreRows;
@@ -207,7 +205,6 @@ __aicore__ inline void MoeGatherOut<T>::Init(GM_ADDR inputActivations, GM_ADDR e
 
 template <typename T> __aicore__ inline void MoeGatherOut<T>::Process()
 {
-    this->SyncAll();
     if (this->blockIdx < this->needCoreNum) {
         int64_t loops = (coreRows + perLoopRows - 1) / perLoopRows;
         int64_t colsLoops = Ceil(cols, maxColsOneLoop);

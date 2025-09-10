@@ -1,6 +1,6 @@
 set(AICORE_FLAGS
     -c 
-    -O2
+    -O0
     -g
     -x cce 
     -std=c++17
@@ -45,7 +45,7 @@ add_custom_target(build_kernel_host ALL
 
 set(LIBMEGA_FLAGS
     -g
-    -O2
+    -O0
     -fPIC
     -std=c++17 
 )

@@ -33,17 +33,30 @@ static inline void get_now_time_str(char ts[TM_STR_LEN])
         }                                               \
     }
 
+// static int32_t finCntOp0 = 0;
+
 int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
 {
     p_info("cbFunc op%d t%d cnt %d", opCode, tileId, tileCnt);
     switch (opCode) {
         case -1: {
-            for (int i = 0; i < 20; i++) {
-                tileLaunch(0, i, 100);
+            for (int i = 0; i < 1; i++) {
+                tileLaunch(0, i, 1);
             }
             return 0;
         }
         case 0: {
+            /*op 0 done*/
+            // if (finCntOp0 == targetNum){
+            //     tileLaunch(1, i, 1);
+            // }
+            return 0;
+        }
+        case 1: {
+            // /*op 0 tile 0-3 done*/
+            // tileLaunch(1, 0, 1);
+            // /*op 0 tile 4-7 done*/
+            // tileLaunch(1, 2, 1);
             return 0;
         }
         default:
