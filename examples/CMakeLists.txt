@@ -1,8 +1,12 @@
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> 4472bcb (Clean code)
 add_subdirectory(demo)
 add_subdirectory(matmul)
 add_subdirectory(swiglu_forward)
 add_subdirectory(mix_example)
+<<<<<<< HEAD
 add_subdirectory(rms_norm)
 add_subdirectory(moe_compute_expert_tokens)
 #add_subdirectory(matmul_add)
@@ -13,6 +17,8 @@ add_subdirectory(norm_rope_reshape_cache)
 # add_subdirectory(matmul)
 # add_subdirectory(swiglu_forward)
 # add_subdirectory(mix_example)
+=======
+>>>>>>> 4472bcb (Clean code)
 add_subdirectory(rms_norm)
 <<<<<<< HEAD
 >>>>>>> a44d70a (compiling success)
