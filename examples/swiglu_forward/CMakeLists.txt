@@ -50,7 +50,11 @@ set(SWIGLU_LINK_LIBRARIES
 )
 
 set(SWIGLU_EXE swiglu_exe)
+<<<<<<< HEAD
 set(SWIGLU_BUILD_DIR ${MK_BUILD_DIR}/examples/swiglu_forward)
+=======
+set(SWIGLU_BUILD_DIR ${MK_BUILD_DIR}/examples/matmul)
+>>>>>>> 0e8d3c2 (clean code)
 
 set(SWIGLU_MACROS
     -DMatrixM=${MatrixM}
