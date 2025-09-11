@@ -21,12 +21,9 @@ using namespace AscendC;
 template <typename T>
 class KernelAddRmsNorm {
 public:
-    __aicore__ inline KernelAddRmsNorm(TPipe *pipe)
-    {
-        Ppipe = pipe;
-    }
+    __aicore__ inline KernelAddRmsNorm(){}
     __aicore__ inline void Init(
-        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AsdOps::AddRMSNormTilingData *tiling,
+        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AsdOps::AddRmsNormForwardTilingData *tiling,
         uint16_t current_work_idx, uint16_t total_work_num)
     {
         // ASSERT(GetBlockNum() != 0 && "Block dim can not be zero!");
@@ -53,16 +50,16 @@ public:
         xGm.SetGlobalBuffer((__gm__ T *)x + blockIdx_ * blockFactor * numCol, rowWork * numCol);
 
         // pipe alloc memory to queue, the unit is Bytes
-        Ppipe->InitBuffer(inQueueX, BUFFER_NUM, ubFactor * sizeof(T));
-        Ppipe->InitBuffer(inQueueGamma, BUFFER_NUM, ubFactor * sizeof(T));
-        Ppipe->InitBuffer(outQueueY, BUFFER_NUM, ubFactor * sizeof(T));
-        Ppipe->InitBuffer(outQueueRstd, BUFFER_NUM, rowFactor * sizeof(float));
+        Ppipe.InitBuffer(inQueueX, BUFFER_NUM, ubFactor * sizeof(T));
+        Ppipe.InitBuffer(inQueueGamma, BUFFER_NUM, ubFactor * sizeof(T));
+        Ppipe.InitBuffer(outQueueY, BUFFER_NUM, ubFactor * sizeof(T));
+        Ppipe.InitBuffer(outQueueRstd, BUFFER_NUM, rowFactor * sizeof(float));
 
         if constexpr (IsSame<T, half>::value || IsSame<T, bfloat16_t>::value) {
-            Ppipe->InitBuffer(xFp32Buf, ubFactor * sizeof(float));
+            Ppipe.InitBuffer(xFp32Buf, ubFactor * sizeof(float));
         }
-        Ppipe->InitBuffer(sqxBuf, ubFactor * sizeof(float));
-        Ppipe->InitBuffer(reduceFp32Buf, NUM_PER_REP_FP32 * sizeof(float));
+        Ppipe.InitBuffer(sqxBuf, ubFactor * sizeof(float));
+        Ppipe.InitBuffer(reduceFp32Buf, NUM_PER_REP_FP32 * sizeof(float));
     }
 
     __aicore__ inline void Process()
@@ -302,7 +299,7 @@ private:
     }
 
 private:
-    TPipe *Ppipe = nullptr;
+    TPipe Ppipe;
     // create queues for input, in this case depth is equal to buffer num
     TQue<QuePosition::VECIN, BUFFER_NUM> inQueueX;
     TQue<QuePosition::VECIN, BUFFER_NUM> inQueueGamma;

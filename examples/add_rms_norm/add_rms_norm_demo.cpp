@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <cmath>
 #include "megakernel.h"
-#include "tiling/tiling_data.h"
+#include "tiling/add_rms_norm_tiling.h"
 
 #define XDIM 3
 #define GAMMADIM 2
@@ -43,7 +43,7 @@ bool Eql(const T a, const T b)
     return fabs(a-b)<fabs(a*eps)||fabs(a-b)<1e-6;
 }
 template<typename T>
-bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, T *X_in, T *Gamma_in, const float epsilon, T *Y_out, float *Rstd_out)
+bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, T *X1_in, T *X2_in, T *Gamma_in, const float epsilon, T *X_out, T *Y_out, float *Rstd_out)
 {  
     for(int i=0;i<numRow;++i){
         float sum=0;
@@ -161,7 +161,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     AsdOps::TilingTensor xShape,x1Shape,x2Shape,gammaShape,yShape,rstdShape;
 
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
-    x1Shape.DimCnt=x2Shape.DimCnt=xShape.Dimcnt=yShape.DimCnt=XDIM;
+    x1Shape.DimCnt=x2Shape.DimCnt=xShape.DimCnt=yShape.DimCnt=XDIM;
     gammaShape.DimCnt=GAMMADIM;
     rstdShape.DimCnt=XDIM-GAMMADIM;
 
@@ -252,7 +252,6 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     tiling_data_host->epsilon,
     tiling_data_host->avgFactor,
     tiling_data_host->tilingkey);
-
     OpHandle op[] = {
             {
                     .kernel_name = fn,
@@ -267,7 +266,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;
 
-    
+
     // CHECK_ACL(aclrtMemcpy(OutputY_host, InputXSize, OutputY_device, InputXSize, ACL_MEMCPY_DEVICE_TO_HOST));
     // CHECK_ACL(aclrtMemcpy(OutputRstd_host, RstdSize, OutputRstd_device, RstdSize, ACL_MEMCPY_DEVICE_TO_HOST));
 

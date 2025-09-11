@@ -16,6 +16,7 @@
 #define RMS_NORM_BASE_H_
 #include "kernel_operator.h"
 #include "reduce_common.h"
+#include "../tiling/add_rms_norm_tiling.h"
 
 using namespace AscendC;
 
