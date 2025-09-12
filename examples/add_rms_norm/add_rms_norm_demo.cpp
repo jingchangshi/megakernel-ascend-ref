@@ -11,7 +11,7 @@
 
 #define XDIM 3
 #define GAMMADIM 2
-#define DTYPE 2
+#define DTYPE 0
 
 using std::cout;
 using std::endl;
