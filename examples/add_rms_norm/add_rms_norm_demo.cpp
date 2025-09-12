@@ -11,7 +11,7 @@
 
 #define XDIM 3
 #define GAMMADIM 2
-#define DTYPE 0
+#define DTYPE 2
 
 using std::cout;
 using std::endl;
@@ -33,6 +33,14 @@ void fill_random(T *des, uint64_t Length, T l, T r)
         des[i]=static_cast<T>(cur);
     }
 }
+
+// void fill_bfloat16(bfloat16_t *des, uint64_t Length, float l, float r)
+// {
+//     for(int i=0;i<Length;++i){
+//         float cur = l + (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * (r - l).float();
+//         des[i]=AscendC::round_to_bfloat16(cur);
+//     }
+// }
 
 const double eps=1.0/256;
 
@@ -226,6 +234,9 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     fill_random<half>(InputX1_host, xShape.GetNumel(), -5.0, 5.0);
     fill_random<half>(InputX2_host, xShape.GetNumel(), -5.0, 5.0);
     fill_random<half>(InputGamma_host, gammaShape.GetNumel(), -5.0, 5.0);
+    // fill_bfloat16(InputX1_host, xShape.GetNumel(), -5.0, 5.0);
+    // fill_bfloat16(InputX2_host, xShape.GetNumel(), -5.0, 5.0);
+    // fill_bfloat16(InputGamma_host, gammaShape.GetNumel(), -5.0, 5.0);
     memset(OutputX_host,0,InputXSize);
     memset(OutputY_host,0,InputXSize);
     memset(OutputRstd_host,0,RstdSize);

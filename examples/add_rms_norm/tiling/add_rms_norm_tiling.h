@@ -68,8 +68,10 @@ constexpr uint32_t DTYPE_KEY_FP16 = 1;
 constexpr uint32_t DTYPE_KEY_FP32 = 2;
 constexpr uint32_t DTYPE_KEY_BF16 = 3;
 constexpr uint32_t DTYPE_KEY_WEIGHT = 10;
-constexpr uint32_t UB_FACTOR_B16 = 10240;
+constexpr uint32_t UB_FACTOR_B16 = 12288;
 constexpr uint32_t UB_FACTOR_B32 = 10240;
+constexpr uint32_t UB_FACTOR_B16_split = 12096;
+constexpr uint32_t UB_FACTOR_B32_split = 9696;
 constexpr uint32_t GAMMA_INDEX = 1;
 constexpr uint32_t WRONG_STATUS = 1;
 constexpr uint32_t OK_STATUS = 0;
@@ -117,6 +119,14 @@ Status AddRmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
     uint32_t splitD = numCol > ubFactor ? 1 : 0;
 
     uint32_t tilingKey = dtypeKey * DTYPE_KEY_WEIGHT + splitD;
+
+    if(splitD){
+        if (dataType == TENSOR_DTYPE_FLOAT) {
+            ubFactor = UB_FACTOR_B32_split;
+        }
+        else ubFactor = UB_FACTOR_B16_split;
+    }
+    
     tiling_->numRow = numRow;
     tiling_->numCol = numCol;
     tiling_->blockFactor = blockFactor;
