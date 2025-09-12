@@ -120,6 +120,7 @@ __aicore__ inline void BlockReduceSumFP32(
     const LocalTensor<float> &dst_local, const LocalTensor<float> &src_local, int32_t count)
 {
     // count need multiple of 8
+    // return;
     int32_t repeatTimes = count / NUM_PER_REP_FP32;
     int32_t tailCount = count % NUM_PER_REP_FP32;
     int32_t dstAddr = repeatTimes * 8;

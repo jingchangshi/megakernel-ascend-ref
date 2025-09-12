@@ -56,11 +56,10 @@ extern "C" __attribute__((noinline)) __aicore__ void add_rms_norm_impl(GM_ADDR a
     GM_ADDR tiling = (GM_ADDR)(args_ptr[6]);
     AsdOps::AddRmsNormForwardTilingData tilingData;
     InitTilingData(tiling,&tilingData);
-    uint32_t dtypekey= tilingData.tilingkey;
+    uint32_t dtypekey=tilingData.tilingkey;
     if (dtypekey==10) {
         KernelAddRmsNorm<half>op;
         op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
-        // return;
         op.Process();
     } else if (dtypekey==20) {
         KernelAddRmsNorm<float>op;
@@ -75,11 +74,11 @@ extern "C" __attribute__((noinline)) __aicore__ void add_rms_norm_impl(GM_ADDR a
         op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
         op.Process();
     } else if (dtypekey==21) {
-        KernelAddRmsNormSplitD<half>op;
+        KernelAddRmsNormSplitD<float>op;
         op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
         op.Process();
     } else if (dtypekey==31) {
-        KernelAddRmsNormSplitD<half>op;
+        KernelAddRmsNormSplitD<bfloat16_t>op;
         op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
         op.Process();
     }

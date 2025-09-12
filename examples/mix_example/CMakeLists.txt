@@ -68,9 +68,10 @@ set(MIX_INCLUDE_DIR
 )
 
 set(MIX_OBJ ${MK_MIX_BUILD_DIR}/matmul_leaky_op.o)
+
 add_custom_target(build_matmul_leaky_op ALL
     COMMAND ${CCEC} ${MIX_FLAGS} ${MIX_INCLUDE_DIR} -o ${MIX_OBJ} ${MIX_SRC}
-    WORKING_DIRECTORY ${MK_DEMO_BUILD_DIR}
+    WORKING_DIRECTORY ${MK_MIX_BUILD_DIR}
 )
 
 install(FILES ${MIX_OBJ}

@@ -46,10 +46,26 @@ template<typename T>
 bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, T *X1_in, T *X2_in, T *Gamma_in, const float epsilon, T *X_out, T *Y_out, float *Rstd_out)
 {  
     for(int i=0;i<numRow;++i){
+        for(int j=0;j<numCol;++j){
+            uint64_t Off=i*numCol+j;
+            if(!Eql<T>(X_out[Off],(float)X1_in[Off]+X2_in[Off])){
+                printf("row = %d , col = %d\nAdd calc wrong! X_out = %.6f, Real_out = %.6f\n",
+                i,
+                j,
+                X_out[Off],
+                X1_in[Off]+X2_in[Off]);
+                return 0;
+            }
+            // printf("X_out = %.6f , diff = %.6f\n",X_out[Off],(T)((float)X_out[Off]-(float)X1_in[Off]-(float)X2_in[Off]));
+        }
+        // puts("");
+    }
+    for(int i=0;i<numRow;++i){
         float sum=0;
         for(int j=0;j<numCol;++j){
             uint64_t Off=i*numCol+j;
-            sum+=(float)X_in[Off]*(float)X_in[Off];
+            float cur_x=(float)X1_in[Off]+X2_in[Off];
+            sum+=cur_x*cur_x;
             // printf("%.6f ",X_in[Off]);
         }
         // printf("\nsum=%.6f\n",sum);
@@ -64,13 +80,14 @@ bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, T *X1_in, T *X2_in, T *Gam
         }
         for(int j=0;j<numCol;++j){
             uint64_t Off=i*numCol+j;
-            float cur=(float)X_in[Off]*sum*(float)Gamma_in[j];
-            if(!Eql<T>(cur, Y_out[Off])){
+            float cur_x=(float)X1_in[Off]+X2_in[Off];
+            float cur_y=cur_x*sum*(float)Gamma_in[j];
+            if(!Eql<T>(cur_y, Y_out[Off])){
                 printf("row = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n",
                         i,
                         Y_out[Off],
-                        cur,
-                        fabs(cur-Y_out[Off]));
+                        cur_y,
+                        fabs(cur_y-Y_out[Off]));
                 return 0;
             }
         }
@@ -173,10 +190,10 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     uint32_t *xinfo=(uint32_t*)malloc(3*sizeof(uint32_t));
     uint32_t *gammainfo=(uint32_t*)malloc(2*sizeof(uint32_t));
     uint32_t *rstdinfo=(uint32_t*)malloc(sizeof(uint32_t));
-    xinfo[0]=20;
-    xinfo[1]=gammainfo[0]=64;
-    xinfo[2]=gammainfo[1]=64;
-    rstdinfo[0]=20;
+    xinfo[0]=2048;
+    xinfo[1]=gammainfo[0]=128;
+    xinfo[2]=gammainfo[1]=128;
+    rstdinfo[0]=2048;
     xShape.info=xinfo;
     gammaShape.info=gammainfo;
     rstdShape.info=rstdinfo;
@@ -199,17 +216,19 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     half *OutputY_host=(half*)malloc(InputXSize);
     float *OutputRstd_host=(float*)malloc(RstdSize);
 
-    memset(InputX1_host,0,InputXSize);
-    memset(InputX2_host,0,InputXSize);
-    memset(InputGamma_host,0,InputGammaSize);
+    // memset(InputX1_host,0,InputXSize);
+    // memset(InputX2_host,0,InputXSize);
+    // memset(InputGamma_host,0,InputGammaSize);
+    // memset(OutputX_host,0,InputXSize);
+    // memset(OutputY_host,0,InputXSize);
+    // memset(OutputRstd_host,0,RstdSize);
+
+    fill_random<half>(InputX1_host, xShape.GetNumel(), -5.0, 5.0);
+    fill_random<half>(InputX2_host, xShape.GetNumel(), -5.0, 5.0);
+    fill_random<half>(InputGamma_host, gammaShape.GetNumel(), -5.0, 5.0);
     memset(OutputX_host,0,InputXSize);
     memset(OutputY_host,0,InputXSize);
     memset(OutputRstd_host,0,RstdSize);
-
-    // fill_random<half>(InputX_host, xShape.GetNumel(), -5.0, 5.0);
-    // fill_random<half>(InputGamma_host, gammaShape.GetNumel(), -5.0, 5.0);
-    // memset(OutputY_host,0,InputXSize);
-    // memset(OutputRstd_host,0,RstdSize);
 
     half *InputX1_device;
     half *InputX2_device;
@@ -267,13 +286,14 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     std::cout<<"mega sync done"<<std::endl;
 
 
-    // CHECK_ACL(aclrtMemcpy(OutputY_host, InputXSize, OutputY_device, InputXSize, ACL_MEMCPY_DEVICE_TO_HOST));
-    // CHECK_ACL(aclrtMemcpy(OutputRstd_host, RstdSize, OutputRstd_device, RstdSize, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX_host, InputXSize, OutputX_device, InputXSize, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY_host, InputXSize, OutputY_device, InputXSize, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputRstd_host, RstdSize, OutputRstd_device, RstdSize, ACL_MEMCPY_DEVICE_TO_HOST));
 
-    // if(Rms_Norm_Check<half>(tiling_data_host->numRow, tiling_data_host->numCol,
-    //             InputX_host, InputGamma_host, epsilon,
-    //             OutputY_host, OutputRstd_host))puts("rms_norm calc success!!! yeah!!");
-    // else puts("rms_norm calc wrong, noooo!! ToT");
+    if(Rms_Norm_Check<half>(tiling_data_host->numRow, tiling_data_host->numCol,
+                InputX1_host, InputX2_host, InputGamma_host, epsilon,
+                OutputX_host, OutputY_host, OutputRstd_host))puts("add_rms_norm calc success!!! yeah!!");
+    else puts("add_rms_norm calc wrong, noooo!! ToT");
 
 
 
