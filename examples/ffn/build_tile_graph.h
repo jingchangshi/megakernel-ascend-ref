@@ -7,6 +7,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cassert>
+#include <queue>
 
 #ifdef DEBUG
     #define DEBUG_PRINT(fmt, ...) printf(fmt, ##__VA_ARGS__)
@@ -51,7 +52,7 @@ struct TileRegion {
     }
 };
 
-struct TileInfo { // for FFN two dimension is enough
+struct TileInfo { // for FFN, two dimension is enough
     int tileHeight;
     int tileWidth;
 
@@ -73,13 +74,14 @@ struct OpTileMapping {
         return baseIndex + i * tileCols + j;
     }
     
-    // 计算tile坐标
+    // 从索引反推tile坐标
     std::pair<int, int> getTileCoords(int index) const {
         int localIndex = index - baseIndex;
         return {localIndex / tileCols, localIndex % tileCols};
     }
 };
 
+// CSR格式的依赖图
 struct CSRDependencyGraph {
     std::vector<int> row_ptr;        // 每个tile的dependent开始位置
     std::vector<int> col_indices;    // dependent tile的索引
@@ -144,12 +146,15 @@ public:
     TileRegion region;  // 范围用于判断是否交叠
     std::vector<std::string> inputTiles;
     std::string outputTileId;
+    int scoreboardIndex;  // 在scoreboard中的索引
 
     TileOp(const std::string& id, const std::string& originalOpId, OpType type,
            const std::pair<int, int>& coords, const TileRegion& region,
-           const std::vector<std::string>& inputTiles, const std::string& outputTileId)
+           const std::vector<std::string>& inputTiles, const std::string& outputTileId,
+           int scoreboardIndex)
             : id(id), originalOpId(originalOpId), opType(type), tileCoords(coords),
-              region(region), inputTiles(inputTiles), outputTileId(outputTileId) {}
+              region(region), inputTiles(inputTiles), outputTileId(outputTileId), 
+              scoreboardIndex(scoreboardIndex) {}
 };
 
 class OpGraphTileConverter {
@@ -158,7 +163,16 @@ private:
     std::map<std::string, std::shared_ptr<TileOp>> tileOps_;
     std::map<std::string, TileRegion> tileRegions_;  // Tile ID到空间区域的映射
     std::map<std::string, std::set<std::string>> tileDependencies_;
-    std::map<std::string, int> scoreboard_;
+    
+    // 整型索引
+    std::vector<OpTileMapping> opMappings_;          // op到索引范围的映射
+    std::map<std::string, int> opToMappingIndex_;    // opId到mapping索引的映射
+    std::map<std::string, int> tileToScoreIndex_;    // tileId到scoreboard索引的映射
+    
+    // 整型索引的scoreboard和依赖图
+    std::vector<int> scoreboard_;                    // 整型索引的scoreboard
+    CSRDependencyGraph dependencyGraph_;             // CSR格式的依赖图
+    int totalTiles_;                                 // 总tile数量
 
     std::pair<int, int> getTileCount(const std::vector<int>& shape, const TileInfo& tileInfo) {
         if (shape.size() < 2) return {1, 1};
@@ -195,6 +209,35 @@ private:
         return TileRegion(startRow, endRow, startCol, endCol);
     }
 
+    void setupIndexMapping() {
+        opMappings_.clear();
+        opToMappingIndex_.clear();
+        totalTiles_ = 0;
+        
+        int mappingIndex = 0;
+        for (auto& [opId, opNode] : opGraph_) {
+            auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
+            int totalOpTiles = tileRows * tileCols;
+            
+            opMappings_.emplace_back(opId, totalTiles_, tileRows, tileCols);
+            opToMappingIndex_[opId] = mappingIndex++;
+            
+            totalTiles_ += totalOpTiles;
+        }
+        
+        DEBUG_PRINT("Total tiles: %d\n", totalTiles_);
+        for (const auto& mapping : opMappings_) {
+            DEBUG_PRINT("Op %s: base=%d, tiles=%dx%d, total=%d\n", 
+                       mapping.opId.c_str(), mapping.baseIndex, 
+                       mapping.tileRows, mapping.tileCols, mapping.totalTiles);
+        }
+    }
+
+    int getTileScoreboardIndex(const std::string& opId, int tileRow, int tileCol) {
+        int mappingIdx = opToMappingIndex_[opId];
+        return opMappings_[mappingIdx].getTileIndex(tileRow, tileCol);
+    }
+
     void processInputOp(std::shared_ptr<OpNode> opNode) {
         auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
 
@@ -204,6 +247,7 @@ private:
                 std::string outputTileId = generateTileId(opNode->id, i, j);
 
                 TileRegion region = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j);
+                int scoreIndex = getTileScoreboardIndex(opNode->id, i, j);
 
                 auto tileOp = std::make_shared<TileOp>(
                         tileOpId,
@@ -212,11 +256,13 @@ private:
                         std::make_pair(i, j),
                         region,
                         std::vector<std::string>(), // 输入为空
-                        outputTileId
+                        outputTileId,
+                        scoreIndex
                 );
 
                 tileOps_[tileOpId] = tileOp;
                 tileRegions_[outputTileId] = region;
+                tileToScoreIndex_[outputTileId] = scoreIndex;
             }
         }
     }
@@ -241,6 +287,7 @@ private:
                 std::string outputTileId = generateTileId(opNode->id, i, j);
 
                 TileRegion outputRegion = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j);
+                int scoreIndex = getTileScoreboardIndex(opNode->id, i, j);
 
                 std::vector<std::string> inputTiles;
 
@@ -253,7 +300,6 @@ private:
                         TileRegion aRegion = calculateTileRegion(aNode->outputShape, aNode->tileInfo, aRow, aCol);
 
                         // 检查 A Tile 的行范围是否与输出 Tile 的行范围重叠
-                        // 注意不能调用overlap
                         if (aRegion.startRow < outputRegion.endRow && aRegion.endRow > outputRegion.startRow) {
                             std::string aTileId = generateTileId(inputAId, aRow, aCol);
                             inputTiles.push_back(aTileId);
@@ -267,7 +313,6 @@ private:
                         TileRegion bRegion = calculateTileRegion(bNode->outputShape, bNode->tileInfo, bRow, bCol);
 
                         // 检查 B Tile 的列范围是否与输出 Tile 的列范围重叠
-                        // 注意不能调用overlap
                         if (bRegion.startCol < outputRegion.endCol && bRegion.endCol > outputRegion.startCol) {
                             std::string bTileId = generateTileId(inputBId, bRow, bCol);
                             inputTiles.push_back(bTileId);
@@ -282,11 +327,13 @@ private:
                         std::make_pair(i, j),
                         outputRegion,
                         inputTiles,
-                        outputTileId
+                        outputTileId,
+                        scoreIndex
                 );
 
                 tileOps_[tileOpId] = tileOp;
                 tileRegions_[outputTileId] = outputRegion;
+                tileToScoreIndex_[outputTileId] = scoreIndex;
             }
         }
     }
@@ -300,6 +347,7 @@ private:
                 std::string outputTileId = generateTileId(opNode->id, i, j);
 
                 TileRegion outputRegion = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j);
+                int scoreIndex = getTileScoreboardIndex(opNode->id, i, j);
 
                 std::vector<std::string> inputTiles;
 
@@ -327,11 +375,13 @@ private:
                         std::make_pair(i, j),
                         outputRegion,
                         inputTiles,
-                        outputTileId
+                        outputTileId,
+                        scoreIndex
                 );
 
                 tileOps_[tileOpId] = tileOp;
                 tileRegions_[outputTileId] = outputRegion;
+                tileToScoreIndex_[outputTileId] = scoreIndex;
             }
         }
     }
@@ -339,16 +389,19 @@ private:
     void processSwiGLUElementwiseOp(std::shared_ptr<OpNode> opNode){
         auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
 
+        assert(opNode->inputs.size() == 1); // 该算子只有一个输入
+
         for(int i = 0; i < tileRows; ++i){
             for(int j = 0; j < tileCols; ++j){
                 std::string tileOpId = generateTileOpId(opNode->id, i, j);
                 std::string outputTileId = generateTileId(opNode->id, i, j);
 
                 TileRegion outputRegion = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j); 
+                int scoreIndex = getTileScoreboardIndex(opNode->id, i, j);
 
                 std::vector<std::string> inputTiles;
 
-                auto inputOpId = opNode->inputs[0]; // 该算子只有一个输入
+                auto inputOpId = opNode->inputs[0];
                 auto inputNode = opGraph_[inputOpId];
 
                 assert(inputNode->outputShape[1] == 2 * opNode->outputShape[1]);
@@ -378,11 +431,13 @@ private:
                     std::make_pair(i, j),
                     outputRegion,
                     inputTiles,
-                    outputTileId
+                    outputTileId,
+                    scoreIndex
                 );
 
                 tileOps_[tileOpId] = tileOp;
                 tileRegions_[outputTileId] = outputRegion;
+                tileToScoreIndex_[outputTileId] = scoreIndex;
             }
         }
     }
@@ -390,6 +445,7 @@ private:
     void convertToTileOps() {
         tileOps_.clear();
         tileRegions_.clear();
+        tileToScoreIndex_.clear();
 
         for (auto& [opId, opNode] : opGraph_) {
             switch (opNode->opType) {
@@ -428,11 +484,49 @@ private:
         }
     }
 
+    void buildCSRDependencyGraph() {
+        // 初始化CSR图
+        dependencyGraph_.initialize(totalTiles_);
+        
+        // 构建临时的邻接表：from_tile -> [to_tile1, to_tile2, ...]
+        std::vector<std::vector<int>> tempAdjList(totalTiles_);
+        
+        // 遍历所有依赖关系
+        for (auto& [tileOpId, dependencies] : tileDependencies_) {
+            auto tileOp = tileOps_[tileOpId];
+            int toTileIndex = tileOp->scoreboardIndex;
+            
+            for (const std::string& depTileOpId : dependencies) {
+                auto depTileOp = tileOps_[depTileOpId];
+                int fromTileIndex = depTileOp->scoreboardIndex;
+                
+                // 当fromTileIndex完成时，toTileIndex的score应该减1
+                tempAdjList[fromTileIndex].push_back(toTileIndex);
+            }
+        }
+        
+        // 构建CSR格式
+        dependencyGraph_.row_ptr[0] = 0;
+        for (int i = 0; i < totalTiles_; ++i) {
+            // 排序并去重
+            std::sort(tempAdjList[i].begin(), tempAdjList[i].end());
+            tempAdjList[i].erase(std::unique(tempAdjList[i].begin(), tempAdjList[i].end()), 
+                                tempAdjList[i].end());
+            
+            dependencyGraph_.row_ptr[i + 1] = dependencyGraph_.row_ptr[i] + tempAdjList[i].size();
+            
+            for (int neighbor : tempAdjList[i]) {
+                dependencyGraph_.col_indices.push_back(neighbor);
+            }
+        }
+    }
+
     void calculateScoreboard() {
-        scoreboard_.clear();
+        scoreboard_.assign(totalTiles_, 0);
 
         for (auto& [tileOpId, dependencies] : tileDependencies_) {
-            scoreboard_[tileOpId] = static_cast<int>(dependencies.size());
+            auto tileOp = tileOps_[tileOpId];
+            scoreboard_[tileOp->scoreboardIndex] = static_cast<int>(dependencies.size());
         }
     }
 
@@ -442,11 +536,27 @@ public:
     }
 
     void process() {
-        convertToTileOps();
-        buildDependencies();
-        calculateScoreboard();
+        setupIndexMapping();        // 设置索引映射
+        convertToTileOps();        // 转换为tile ops
+        buildDependencies();       // 构建依赖关系
+        buildCSRDependencyGraph(); // 构建CSR依赖图
+        calculateScoreboard();     // 计算scoreboard
     }
 
+
+    // 根据tile索引获取对应的op信息
+    std::string getTileInfo(int tileIndex) const {
+        for (const auto& mapping : opMappings_) {
+            if (tileIndex >= mapping.baseIndex && 
+                tileIndex < mapping.baseIndex + mapping.totalTiles) {
+                auto [i, j] = mapping.getTileCoords(tileIndex);
+                return mapping.opId + "[" + std::to_string(i) + "," + std::to_string(j) + "]";
+            }
+        }
+        return "unknown[" + std::to_string(tileIndex) + "]";
+    }
+
+    // Getters
     const std::map<std::string, std::shared_ptr<TileOp>>& getTileOps() const {
         return tileOps_;
     }
@@ -455,8 +565,16 @@ public:
         return tileDependencies_;
     }
 
-    const std::map<std::string, int>& getScoreboard() const {
+    const std::vector<int>& getScoreboard() const {
         return scoreboard_;
+    }
+
+    const CSRDependencyGraph& getDependencyGraph() const {
+        return dependencyGraph_;
+    }
+
+    const std::vector<OpTileMapping>& getOpMappings() const {
+        return opMappings_;
     }
 
     const std::map<std::string, std::shared_ptr<OpNode>>& getOpGraph() const {
@@ -486,42 +604,31 @@ public:
         }
         std::cout << std::endl;
 
-        std::cout << "=== Tile Operations ===" << std::endl;
-        for (const auto& [tileOpId, tileOp] : tileOps_) {
+        std::cout << "=== Op Index Mappings ===" << std::endl;
+        for (const auto& mapping : opMappings_) {
+            std::cout << "Op " << mapping.opId << ": base_index=" << mapping.baseIndex
+                      << ", tiles=" << mapping.tileRows << "x" << mapping.tileCols
+                      << ", total=" << mapping.totalTiles << std::endl;
+        }
+        std::cout << std::endl;
 
-            std::cout << "TileOp " << tileOpId << ":" << std::endl;
-            std::cout << "  Original Op: " << tileOp->originalOpId << std::endl;
-            std::cout << "  Type: " << opTypeToString(tileOp->opType) << std::endl;
-            std::cout << "  Tile Coords: (" << tileOp->tileCoords.first
-                      << ", " << tileOp->tileCoords.second << ")" << std::endl;
-            std::cout << "  Region: [" << tileOp->region.startRow << ":" << tileOp->region.endRow
-                      << ", " << tileOp->region.startCol << ":" << tileOp->region.endCol << "]" << std::endl;
-            std::cout << "  Input Tiles: [";
-            for (size_t i = 0; i < tileOp->inputTiles.size(); ++i) {
-                if (i > 0) std::cout << ", ";
-                std::cout << tileOp->inputTiles[i];
+        std::cout << "=== Integer Scoreboard ===" << std::endl;
+        for (int i = 0; i < totalTiles_; ++i) {
+            std::cout << "Tile " << i << " (" << getTileInfo(i) << "): score=" 
+                      << scoreboard_[i] << std::endl;
+        }
+        std::cout << std::endl;
+
+        // 打印依赖图的一小部分作为示例
+        std::cout << "=== CSR Dependency Graph ===" << std::endl;
+        for (int i = 0; i < totalTiles_; ++i) {
+            std::cout << "Tile " << i << " (" << getTileInfo(i) << ") -> ";
+            auto dependents = dependencyGraph_.getDependents(i);
+            for (size_t j = 0; j < dependents.size(); ++j) {
+                if (j > 0) std::cout << ", ";
+                std::cout << dependents[j] << " (" << getTileInfo(dependents[j]) << ")";
             }
-            std::cout << "]" << std::endl;
-            std::cout << "  Output Tile: " << tileOp->outputTileId << std::endl;
             std::cout << std::endl;
-        }
-
-        std::cout << "=== Scoreboard Summary ===" << std::endl;
-        std::map<std::string, std::set<int>> scoreboardSummary;
-        for (const auto& [tileOpId, score] : scoreboard_) {
-            std::string opId = tileOps_.at(tileOpId)->originalOpId;
-            scoreboardSummary[opId].insert(score);
-        }
-
-        for (const auto& [opId, scores] : scoreboardSummary) {
-            std::cout << "Op " << opId << ": dependency counts = [";
-            bool first = true;
-            for (int score : scores) {
-                if (!first) std::cout << ", ";
-                std::cout << score;
-                first = false;
-            }
-            std::cout << "]" << std::endl;
         }
     }
 };
