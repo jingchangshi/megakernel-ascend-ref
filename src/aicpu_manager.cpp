@@ -373,7 +373,9 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     g_lctx.tileFinishedCnt += v.size();
     ci.finishedIdx = cond;
     for(auto &ele : v){
-        cb(cbCtx, ele.opId, ele.tileId, ele.tileCnt);
+        if(g_lctx->opCtx[ele.opId].type != OP_TYPE_MIX || cid < g_lctx.blockDim) {
+            cb(cbCtx, ele.opId, ele.tileId, ele.tileCnt);
+        }
     }
 }
 
