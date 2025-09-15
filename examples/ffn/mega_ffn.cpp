@@ -1,24 +1,27 @@
-//#include <experiment/runtime/runtime/kernel.h>
+#include <experiment/runtime/runtime/kernel.h>
 #include <unistd.h>
 #include <vector>
-//#include <acl/acl.h>
+#include <acl/acl.h>
 #include <iostream>
 #include <cstring>
 #include <string>
 #include <cstdlib>
 
-//#include "megakernel.h"
-//#include "data_pack.h"
+#include "megakernel.h"
+#include "data_pack.h"
 #include "build_tile_graph.h"
+
+#include "swiglu_tiling/swiglu_forward_backward_common_tiling.h"
+#include "swiglu_tiling/swiglu_forward_tiling.h"
 
 using std::cout;
 using std::endl;
 using std::string;
 
-//#include "prof_utils.h"
+#include "prof_utils.h"
 
-//#include "fp16_t.h"
-//using fp16_t = op::fp16_t;
+#include "fp16_t.h"
+using fp16_t = op::fp16_t;
 
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
@@ -29,18 +32,95 @@ using std::string;
     } while (0);
 
 int main(int argc, char* argv[]){
+    
     int ret = 0;
 
-    void* hidden_states, *up_and_gate_weight, *up_and_gate_out;
+    const char* devIdEnv = std::getenv("DEVICE_ID");
+    int32_t deviceId = std::stoi(devIdEnv);
 
+    std::string libcb_path;
+
+    // 初始化
+    printf("start init %ld\n", (long)getpid());
+    CHECK_ACL(aclInit(nullptr));
+    printf("set device %d\n", deviceId);
+    CHECK_ACL(aclrtSetDevice(deviceId));
+    aclrtStream stm = nullptr;
+    printf("create stream \n");
+    CHECK_ACL(aclrtCreateStream(&stm));
+
+    // 计算尺寸
     int seq_len = std::stoi(argv[1]);
     int hidden_size = std::stoi(argv[2]);
     int intermediate_size = std::stoi(argv[3]); // N dimension should be 2 * intermediate_size
-    int projTM = std::stoi(argv[4]), projTN = std::stoi(argv[5]);
-    int swigTM = std::stoi(argv[6]), swigTN = std::stoi(argv[7]);
-    TileInfo matmulTile(projTM, projTN); // tile的尺寸
-    TileInfo swigluTile(swigTM, swigTN); // tile的尺寸
+    // int projTM = std::stoi(argv[4]), projTN = std::stoi(argv[5]);
+    // int swigTM = std::stoi(argv[6]), swigTN = std::stoi(argv[7]);
 
+    int projTM = 256, projTN = 256;
+
+    // TileInfo matmulTile(projTM, projTN); // tile的尺寸
+    // TileInfo swigluTile(swigTM, swigTN); // tile的尺寸
+
+    // 分配内存
+    std::vector<fp16_t> host_hidden_states(seq_len * hidden_size);
+    std::vector<fp16_t> host_up_and_gate_weight(hidden_size * intermediate_size * 2);
+    std::vector<fp16_t> host_up_and_gate_out(seq_len * intermediate_size * 2);
+    std::vector<fp16_t> host_swiglu_out(seq_len * intermediate_size);
+
+    // 初始化数据
+    fill_random<fp16_t>(host_hidden_states, -5.0f, 5.0f);
+    fill_random<fp16_t>(host_up_and_gate_weight, -5.0f, 5.0f);
+    fill_random<fp16_t>(host_up_and_gate_out, 0.0f, 0.0f);
+    fill_random<fp16_t>(host_swiglu_out, 0.0f, 0.0f);
+
+    // 分配显存，并搬移数据
+    void* hidden_states, *up_and_gate_weight, *up_and_gate_out, *swiglu_out;
+
+    CHECK_ACL(aclrtMalloc(&hidden_states, seq_len * hidden_size * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(hidden_states, seq_len * hidden_size * sizeof(uint16_t), host_hidden_states.data(), seq_len * hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    
+    CHECK_ACL(aclrtMalloc(&up_and_gate_weight, hidden_size * intermediate_size * 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(up_and_gate_weight, hidden_size * intermediate_size * 2 * sizeof(uint16_t), host_up_and_gate_weight.data(), hidden_size * intermediate_size * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&up_and_gate_out, seq_len * intermediate_size * 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(up_and_gate_out, seq_len * intermediate_size * 2 * sizeof(uint16_t), host_up_and_gate_out.data(), seq_len * intermediate_size * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&swiglu_out, seq_len * intermediate_size * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(swiglu_out, seq_len * intermediate_size * sizeof(uint16_t), host_swiglu_out.data(), seq_len * intermediate_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+    struct ProjArgs{
+        void* hidden_states;
+        void* up_and_gate_weight;
+        void* up_and_gate_out;
+        int seq_len, hidden_size, intermediate_size;
+        int projTM, projTN;
+    };
+
+    ProjArgs proj_args = ProjArgs{hidden_states, up_and_gate_weight, up_and_gate_out, seq_len, hidden_size, intermediate_size, projTM, projTN};
+
+    TileOps::SwiGluForwardTilingData swiglu_args;
+    std::vector<int64_t> inShape {(int64_t)seq_len, (int64_t)intermediate_size * 2};
+    const uint32_t dataType = TENSOR_DTYPE_FLOAT16;
+    SwiGluForwardTiling(inShape, up_and_gate_out, swiglu_out, dataType, swiglu_args, 20, -1);
+
+    OpHandle op[] = {
+        {
+            .kernel_name = "tile_up_proj",
+            .obj_name = "tile_up_proj.o",
+            .args = &proj_args,
+            .args_size = sizeof(proj_args),
+            .type = 0,
+        },
+        {
+            .kernel_name = "swiglu_forword",
+            .obj_name = "swiglu_forword.o",
+            .args = &swiglu_args,
+            .args_size = sizeof(swiglu_args),
+            .type = 1,
+        }
+    };
+
+    // 准备callback的数据
     auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
                       std::vector<string>{},
                       std::vector<int>{seq_len, hidden_size}, TileInfo(seq_len, hidden_size));
@@ -50,10 +130,12 @@ int main(int argc, char* argv[]){
 
     auto matmulNode = std::make_shared<OpNode>("up_and_gate_out", OpType::MATMUL,
                       std::vector<string>{"hidden_states", "up_and_gate_weight"},
-                      std::vector<int>{seq_len, intermediate_size * 2}, matmulTile);
-    auto swigluNode = std::make_shared<OpNode>("swiglu", OpType::SWIGLU,
+                      std::vector<int>{seq_len, intermediate_size * 2}, TileInfo{256, 256});
+    auto swigluNode = std::make_shared<OpNode>("swiglu_out", OpType::SWIGLU,
                       std::vector<string>{"up_and_gate_out"},
-                      std::vector<int>{seq_len, intermediate_size}, swigluTile);
+                      std::vector<int>{seq_len, intermediate_size}, TileInfo{static_cast<int>(swiglu_args.rowLenPerTile), static_cast<int>(swiglu_args.colLenPerTile)});
+
+    cout << swiglu_args.rowLenPerTile << " " << swiglu_args.colLenPerTile << endl;
 
     OpGraphTileConverter ffnConverter;
     ffnConverter.addOp(inputANode);
@@ -64,6 +146,28 @@ int main(int argc, char* argv[]){
     ffnConverter.process();
 
     ffnConverter.printResults();
+
+    auto tileGraph = ffnConverter.getDependencyGraph();
+    auto scoreboard = ffnConverter.getScoreboard();
+    auto opRanges = ffnConverter.getOpRanges();
+
+    DepCbCtx ctx;
+    ctx.opNum = 2;
+    ctx.opranges = opRanges;
+    ctx.scoreboard = scoreboard;
+    ctx.row_ptr = tileGraph->row_ptr;
+    ctx.col_ind = tileGraph->col_ind;
+
+    auto cbData = ctx.toCbData();
+
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path,
+                                  data.data(), data.size()));
+    std::cout<<"mega done"<<std::endl;
+    CHECK_ACL(aclrtSynchronizeStream(stm));
+    std::cout << "mega sync done" << std::endl;
+
+    // CHECK_ACL(aclrtMemcpy(hostC.data(), M * N * sizeof(uint16_t), up_proj_args[2],
+    //                       M * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     return ret;
 }
