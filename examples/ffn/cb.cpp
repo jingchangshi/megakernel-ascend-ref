@@ -51,29 +51,49 @@ if(g_logfp){             \
 int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
     p_info("cbFunc op %d ti %d tj %d", opCode, tileI, tileJ);
     DepCbCtx cbCtx;
-    cbCtx.from_bytes(static_cast<uint8_t*>(ctx));
+    cbCtx.deserializeInPlace(ctx);
 
-    switch(opCode){
-        case -1:{
-            for(auto tileId: cbCtx.readyTiles){
-                auto it = std::upper_bound(
-                    cbCtx.opRanges.begin(), cbCtx.opRanges.end(), tileId,
-                    [](int x, const OpRange& r){ return x < r.baseIndex; }
-                );
-                int opId = int(it - cbCtx.opRanges.begin()) - 1;
-                auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
-                auto i = realTileId / cbCtx.opRanges[opId].tileRows;
-                auto j = realTileId % cbCtx.opRanges[opId].tileCols;
-                tileLaunch(opId - cbCtx.inputNum, i, j);
+    if(opCode == -1) {
+        // 第一次launch，调用所有的ready tile
+        for(int i = 0; i < cbCtx.readyTilesSize; i++){
+            int tileId = cbCtx.readyTiles[i];
+            int opId = cbCtx.findOpId(tileId);
+            auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
+            auto row = realTileId / cbCtx.opRanges[opId].tileCols;
+            auto col = realTileId % cbCtx.opRanges[opId].tileCols;
+            tileLaunch(opId - cbCtx.inputNum, row, col);
+        }
+        return 0;
+    }
+    else if(opCode >= 0 && opCode < cbCtx.opNum){
+        // opNum 不包括 inputOp
+        // 解依赖
+        OpRange opRange = cbCtx.opRanges[opCode + cbCtx.inputNum];
+        int tileIdGlobal = opRange.baseIndex + tileI * opRange.tileCols + tileJ;
+        int col_start = cbCtx.row_ptr[tileIdGlobal];
+        int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
+
+        for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
+            int toTileId = cbCtx.col_indices[col_ptr];
+            if(cbCtx.scoreboard[toTileId] <= 0){
+                p_info("Error");
             }
-            cbCtx.readyTiles.clear();
-            return 0;
+            cbCtx.scoreboard[toTileId]--;
+            // p_info("tileOp [%d,%d,%d] update tile[%d] to %d", opCode, tileI, tileJ, toTileId, cbCtx.scoreboard[toTileId]);
+            if(cbCtx.scoreboard[toTileId] == 0){
+                int opId = cbCtx.findOpId(toTileId);
+                auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
+                auto row = realTileId / cbCtx.opRanges[opId].tileCols;
+                auto col = realTileId % cbCtx.opRanges[opId].tileCols;
+                // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
+                tileLaunch(opId - cbCtx.inputNum, row, col);
+            }
         }
-        case 0:{
-            return 0;
-        }
-        default:
-            return -1;
+        return 0;
+    }
+    else {
+        p_info("Error");
+        return 0;
     }
 }
 }

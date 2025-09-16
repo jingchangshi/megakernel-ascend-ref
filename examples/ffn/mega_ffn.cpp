@@ -68,8 +68,8 @@ int main(int argc, char* argv[]){
     std::vector<fp16_t> host_swiglu_out(seq_len * intermediate_size);
 
     // 初始化数据
-    fill_random<fp16_t>(host_hidden_states, 1.0f, 1.0f);
-    fill_random<fp16_t>(host_up_and_gate_weight, 1.0f, 1.0f);
+    fill_random<fp16_t>(host_hidden_states, 0.1f, 0.1f);
+    fill_random<fp16_t>(host_up_and_gate_weight, 0.1f, 0.1f);
     fill_random<fp16_t>(host_up_and_gate_out, 0.0f, 0.0f);
     fill_random<fp16_t>(host_swiglu_out, 0.0f, 0.0f);
 
@@ -89,14 +89,16 @@ int main(int argc, char* argv[]){
     CHECK_ACL(aclrtMemcpy(swiglu_out, seq_len * intermediate_size * sizeof(uint16_t), host_swiglu_out.data(), seq_len * intermediate_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     struct ProjArgs{
-        void* hidden_states;
-        void* up_and_gate_weight;
-        void* up_and_gate_out;
-        uint64_t seq_len, hidden_size, intermediate_size;
-        uint64_t projTM, projTN;
+        void* hidden_states_;
+        void* up_and_gate_weight_;
+        void* up_and_gate_out_;
+        uint64_t M_, N_, K_;
+        uint64_t projTM_, projTN_;
+
+        ProjArgs(void* hidden_states, void* up_and_gate_weight, void* up_and_gate_out, uint64_t M, uint64_t N, uint64_t K, uint64_t projTM, uint64_t projTN):hidden_states_(hidden_states), up_and_gate_weight_(up_and_gate_weight), up_and_gate_out_(up_and_gate_out), M_(M), N_(N), K_(K), projTM_(projTM), projTN_(projTN) {}
     };
 
-    ProjArgs proj_args = ProjArgs{hidden_states, up_and_gate_weight, up_and_gate_out, seq_len, intermediate_size * 2, hidden_size, projTM, projTN};
+    ProjArgs proj_args = ProjArgs(hidden_states, up_and_gate_weight, up_and_gate_out, seq_len, intermediate_size * 2, hidden_size, projTM, projTN);
 
     TileOps::SwiGluForwardTilingData swiglu_args;
     std::vector<int64_t> inShape {(int64_t)seq_len, (int64_t)intermediate_size * 2};
@@ -158,21 +160,26 @@ int main(int argc, char* argv[]){
     DepCbCtx ctx;
     ctx.opNum = 2;
     ctx.inputNum = 2;
-    ctx.opRanges = opRanges;
-    ctx.scoreboard = scoreboard;
-    ctx.row_ptr = tileGraph.row_ptr;
-    ctx.col_indices = tileGraph.col_indices;
-    ctx.readyTiles = readyTiles;
+    ctx.opRanges = opRanges.data();
+    ctx.opRangesSize = opRanges.size();
+    ctx.scoreboard = scoreboard.data();
+    ctx.scoreboardSize = scoreboard.size();
+    ctx.row_ptr = tileGraph.row_ptr.data();
+    ctx.row_ptrSize = tileGraph.row_ptr.size();
+    ctx.col_indices = tileGraph.col_indices.data();
+    ctx.col_indicesSize = tileGraph.col_indices.size();
+    ctx.readyTiles = readyTiles.data();
+    ctx.readyTilesSize = readyTiles.size();
 
-    auto cbData = ctx.to_bytes();
+    void* cbData = ctx.serialize();
 
     for(auto readyTile: readyTiles) {
         cout << "TileID: " << readyTile << "-> " << ctx.findOpId(readyTile) - ctx.inputNum << "\n";
     }
 
     cout << "Here\n";
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path,
-                                  cbData.data(), cbData.size()));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path,
+                                  cbData, ctx.getSerializedSize()));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout << "mega sync done" << std::endl;
@@ -182,8 +189,24 @@ int main(int argc, char* argv[]){
     CHECK_ACL(aclrtMemcpy(host_up_and_gate_out.data(), seq_len * intermediate_size * 2 * sizeof(uint16_t), 
         up_and_gate_out, seq_len * intermediate_size * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
-    for(int i = 0; i < 10; i++){
-        std::cout << "host_up_and_gate_out_golden[" << i << "]: " << static_cast<float>(host_up_and_gate_out[i]) << std::endl;
+    CHECK_ACL(aclrtMemcpy(host_swiglu_out.data(), seq_len * intermediate_size * sizeof(uint16_t), 
+        swiglu_out, seq_len * intermediate_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+    float rotl = 1.0f / 128;
+    float golden_value = 10.24f;
+    for(int i = 0; i < host_up_and_gate_out.size(); i++){
+        float diff = std::fabs(static_cast<float>(host_up_and_gate_out[i]) - golden_value);
+        if(diff > rotl * golden_value){
+            std::cout << "host_up_and_gate_out_golden[" << i << "]: " << static_cast<float>(host_up_and_gate_out[i]) << std::endl;
+        }
+    }
+
+    golden_value = 10.24f * (1.0f / (1.0f + expf(-10.24f))) * 10.24f;
+    for(int i = 0; i < host_swiglu_out.size(); i++){
+        float diff = std::fabs(static_cast<float>(host_swiglu_out[i]) - golden_value);
+        if(diff > rotl * golden_value){
+            std::cout << "swiglu_out[" << i << "] = " << static_cast<float>(host_swiglu_out[i]) << ", golden_value = " << golden_value << std::endl;
+        }
     }
 
     return ret;

@@ -190,38 +190,161 @@ void deserialize_members(SerializeBuffer& buffer, T& first, Args&... rest) {
         return to_bytes().size(); \
     }
 
-struct DepCbCtx{
+// struct DepCbCtx{
+//     uint64_t opNum;
+//     uint64_t inputNum;
+//     // for tile graph
+//     // struct OpRange{
+//     //     int baseIndex;
+//     //     int tileRows;
+//     //     int tileCols;
+//     // };
+//     std::vector<OpRange> opRanges;
+//     std::vector<int> row_ptr;
+//     std::vector<int> col_indices;
+
+//     // scoreboard
+//     std::vector<int> scoreboard;
+
+//     // scoreboard
+//     std::vector<int> readyTiles;
+
+//     int findOpId(int tileId){
+//         auto it = std::upper_bound(
+//             opRanges.begin(), opRanges.end(), tileId,
+//             [](int x, const OpRange& r){ return x < r.baseIndex; }
+//         );
+//         int left = int(it - opRanges.begin()) - 1;
+//         if (left < 0) return -1;
+
+//         const auto& R = opRanges[left];
+//         const int cnt = R.tileRows * R.tileCols;
+//         return (tileId < R.baseIndex + cnt) ? left : -1;
+//     }
+
+//     // 序列化
+//     SERIALIZABLE_STRUCT(DepCbCtx, opNum, inputNum, opRanges, row_ptr, col_indices, scoreboard, readyTiles);
+// };
+
+struct DepCbCtx {
     uint64_t opNum;
     uint64_t inputNum;
-    // for tile graph
-    // struct OpRange{
-    //     int baseIndex;
-    //     int tileRows;
-    //     int tileCols;
-    // };
-    std::vector<OpRange> opRanges;
-    std::vector<int> row_ptr;
-    std::vector<int> col_indices;
-
-    // scoreboard
-    std::vector<int> scoreboard;
-
-    // scoreboard
-    std::vector<int> readyTiles;
-
-    int findOpId(int tileId){
+    
+    OpRange* opRanges;
+    size_t opRangesSize;
+    
+    int* row_ptr;
+    size_t row_ptrSize;
+    
+    int* col_indices;
+    size_t col_indicesSize;
+    
+    int* scoreboard;
+    size_t scoreboardSize;
+    
+    int* readyTiles;
+    size_t readyTilesSize;
+    
+    DepCbCtx() : opNum(0), inputNum(0), 
+                 opRanges(nullptr), opRangesSize(0),
+                 row_ptr(nullptr), row_ptrSize(0),
+                 col_indices(nullptr), col_indicesSize(0),
+                 scoreboard(nullptr), scoreboardSize(0),
+                 readyTiles(nullptr), readyTilesSize(0) {}
+    
+    size_t getSerializedSize() const {
+        return sizeof(uint64_t) * 2 + sizeof(size_t) * 5 +
+               sizeof(OpRange) * opRangesSize +
+               sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + readyTilesSize);
+    }
+    
+    void* serialize() const {
+        size_t totalSize = getSerializedSize();
+        void* buffer = malloc(totalSize);
+        if (!buffer) return nullptr;
+        
+        char* ptr = (char*)buffer;
+        
+        // 写入基本数据
+        *(uint64_t*)ptr = opNum; ptr += sizeof(uint64_t);
+        *(uint64_t*)ptr = inputNum; ptr += sizeof(uint64_t);
+        
+        // 写入大小
+        *(size_t*)ptr = opRangesSize; ptr += sizeof(size_t);
+        *(size_t*)ptr = row_ptrSize; ptr += sizeof(size_t);
+        *(size_t*)ptr = col_indicesSize; ptr += sizeof(size_t);
+        *(size_t*)ptr = scoreboardSize; ptr += sizeof(size_t);
+        *(size_t*)ptr = readyTilesSize; ptr += sizeof(size_t);
+        
+        // 写入数组数据
+        if (opRangesSize > 0) {
+            memcpy(ptr, opRanges, sizeof(OpRange) * opRangesSize);
+            ptr += sizeof(OpRange) * opRangesSize;
+        }
+        if (row_ptrSize > 0) {
+            memcpy(ptr, row_ptr, sizeof(int) * row_ptrSize);
+            ptr += sizeof(int) * row_ptrSize;
+        }
+        if (col_indicesSize > 0) {
+            memcpy(ptr, col_indices, sizeof(int) * col_indicesSize);
+            ptr += sizeof(int) * col_indicesSize;
+        }
+        if (scoreboardSize > 0) {
+            memcpy(ptr, scoreboard, sizeof(int) * scoreboardSize);
+            ptr += sizeof(int) * scoreboardSize;
+        }
+        if (readyTilesSize > 0) {
+            memcpy(ptr, readyTiles, sizeof(int) * readyTilesSize);
+            ptr += sizeof(int) * readyTilesSize;
+        }
+        
+        return buffer;
+    }
+    
+    // 原位反序列化（直接使用内存中的数据，零拷贝）
+    void deserializeInPlace(void* buffer) {
+        char* ptr = (char*)buffer;
+        
+        // 读取基本数据
+        opNum = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
+        inputNum = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
+        
+        // 读取大小
+        opRangesSize = *(size_t*)ptr; ptr += sizeof(size_t);
+        row_ptrSize = *(size_t*)ptr; ptr += sizeof(size_t);
+        col_indicesSize = *(size_t*)ptr; ptr += sizeof(size_t);
+        scoreboardSize = *(size_t*)ptr; ptr += sizeof(size_t);
+        readyTilesSize = *(size_t*)ptr; ptr += sizeof(size_t);
+        
+        // 直接指向内存中的数据（零拷贝）
+        opRanges = opRangesSize > 0 ? (OpRange*)ptr : nullptr;
+        ptr += sizeof(OpRange) * opRangesSize;
+        
+        row_ptr = row_ptrSize > 0 ? (int*)ptr : nullptr;
+        ptr += sizeof(int) * row_ptrSize;
+        
+        col_indices = col_indicesSize > 0 ? (int*)ptr : nullptr;
+        ptr += sizeof(int) * col_indicesSize;
+        
+        scoreboard = scoreboardSize > 0 ? (int*)ptr : nullptr;
+        ptr += sizeof(int) * scoreboardSize;
+        
+        readyTiles = readyTilesSize > 0 ? (int*)ptr : nullptr;
+    }
+    
+    // 查找函数
+    int findOpId(int tileId) const {
+        if (!opRanges || opRangesSize == 0) return -1;
+        
         auto it = std::upper_bound(
-            opRanges.begin(), opRanges.end(), tileId,
+            opRanges, opRanges + opRangesSize, tileId,
             [](int x, const OpRange& r){ return x < r.baseIndex; }
         );
-        int left = int(it - opRanges.begin()) - 1;
+        int left = int(it - opRanges) - 1;
         if (left < 0) return -1;
-
+        
         const auto& R = opRanges[left];
         const int cnt = R.tileRows * R.tileCols;
         return (tileId < R.baseIndex + cnt) ? left : -1;
     }
-
-    // 序列化
-    SERIALIZABLE_STRUCT(DepCbCtx, opNum, inputNum, opRanges, row_ptr, col_indices, scoreboard, readyTiles);
 };

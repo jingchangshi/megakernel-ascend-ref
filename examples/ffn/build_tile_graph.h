@@ -30,6 +30,7 @@ struct OpRange {
     int baseIndex;
     int tileRows;
     int tileCols;
+    int padding = 0; // to make sure 8bytes aligned
 };
 
 std::string opTypeToString(OpType type) {
@@ -538,7 +539,7 @@ public:
                     << std::endl;
         }
         std::cout << std::endl;
-        
+
     }
 
     void printResults() const {
