@@ -1,11 +1,13 @@
 set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
-#set(SWIGLU_CB_SRC ${MK_SOURCE_DIR}/examples/ffn/cb.cpp)
+set(FFN_CB_SRC ${MK_SOURCE_DIR}/examples/ffn/cb.cpp)
 
-#add_library(swiglu_cb SHARED ${SWIGLU_CB_SRC})
+add_library(ffn_cb SHARED ${FFN_CB_SRC})
 
-#install(TARGETS swiglu_cb
-#    LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/swiglu_forward
-#)
+target_compile_options(ffn_cb PRIVATE -std=c++17)
+
+install(TARGETS ffn_cb
+    LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/ffn
+)
 
 set(FFN_SRC
         ${MK_SOURCE_DIR}/examples/ffn/mega_ffn.cpp
@@ -105,7 +107,7 @@ set(PROJ_KERNEL_INCLUDE_DIR
         -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
 )
 
-set(PROJ_KERNEL_OBJ ${FFN_BUILD_DIR}/tiled_matmul_op.o)
+set(PROJ_KERNEL_OBJ ${FFN_BUILD_DIR}/tile_up_proj_op.o)
 add_custom_target(build_tiled_matmul_op ALL
         COMMAND ${CCEC} ${PROJ_KERNEL_FLAGS} ${PROJ_KERNEL_INCLUDE_DIR} -o ${PROJ_KERNEL_OBJ} ${PROJ_KERNEL_SRC}
         WORKING_DIRECTORY ${FFN_BUILD_DIR}

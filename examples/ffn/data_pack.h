@@ -5,6 +5,8 @@
 #include <type_traits>
 #include <stdexcept>
 
+#include "build_tile_graph.h"
+
 namespace serialization {
 
 // 序列化缓冲区类
@@ -190,12 +192,13 @@ void deserialize_members(SerializeBuffer& buffer, T& first, Args&... rest) {
 
 struct DepCbCtx{
     uint64_t opNum;
+    uint64_t inputNum;
     // for tile graph
-    struct OpRange{
-        int baseIndex;
-        int tileRows;
-        int tileCols;
-    };
+    // struct OpRange{
+    //     int baseIndex;
+    //     int tileRows;
+    //     int tileCols;
+    // };
     std::vector<OpRange> opRanges;
     std::vector<int> row_ptr;
     std::vector<int> col_indices;
@@ -203,6 +206,22 @@ struct DepCbCtx{
     // scoreboard
     std::vector<int> scoreboard;
 
+    // scoreboard
+    std::vector<int> readyTiles;
+
+    int findOpId(int tileId){
+        auto it = std::upper_bound(
+            opRanges.begin(), opRanges.end(), tileId,
+            [](int x, const OpRange& r){ return x < r.baseIndex; }
+        );
+        int left = int(it - opRanges.begin()) - 1;
+        if (left < 0) return -1;
+
+        const auto& R = opRanges[left];
+        const int cnt = R.tileRows * R.tileCols;
+        return (tileId < R.baseIndex + cnt) ? left : -1;
+    }
+
     // 序列化
-    SERIALIZABLE_STRUCT(DepCbCtx, opNum, opRanges, row_ptr, col_indices, scoreboard);
+    SERIALIZABLE_STRUCT(DepCbCtx, opNum, inputNum, opRanges, row_ptr, col_indices, scoreboard, readyTiles);
 };

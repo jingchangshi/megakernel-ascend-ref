@@ -55,22 +55,18 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
 
     switch(opCode){
         case -1:{
-            uint32_t total = cbCtx.M * cbCtx.N / cbCtx.TM / cbCtx.TN;
-            std::vector<std::pair<uint64_t, uint32_t>> tiles;
-            tiles.reserve(total);
-
-            for(uint32_t i = 0; i < cbCtx.M / cbCtx.TM; i++){
-                uint32_t base_idx = i * (cbCtx.N / cbCtx.TN);
-                for(uint32_t j = 0; j < cbCtx.N / cbCtx.TN; j++){
-                    tiles.emplace_back(cbCtx.priority[base_idx + j], (i << 16) | j);
-                }
+            for(auto tileId: cbCtx.readyTiles){
+                auto it = std::upper_bound(
+                    cbCtx.opRanges.begin(), cbCtx.opRanges.end(), tileId,
+                    [](int x, const OpRange& r){ return x < r.baseIndex; }
+                );
+                int opId = int(it - cbCtx.opRanges.begin()) - 1;
+                auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
+                auto i = realTileId / cbCtx.opRanges[opId].tileRows;
+                auto j = realTileId % cbCtx.opRanges[opId].tileCols;
+                tileLaunch(opId - cbCtx.inputNum, i, j);
             }
-
-            std::sort(tiles.begin(), tiles.end(), std::greater<>());
-
-            for (const auto& [prio, encoded] : tiles) {
-                tileLaunch(0, (uint16_t)(encoded >> 16), (uint16_t)(encoded & 0xFFFF));
-            }
+            cbCtx.readyTiles.clear();
             return 0;
         }
         case 0:{

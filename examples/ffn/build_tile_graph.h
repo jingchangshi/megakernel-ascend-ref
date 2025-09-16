@@ -1,3 +1,5 @@
+#pragma once
+
 #include <iostream>
 #include <vector>
 #include <string>
@@ -22,6 +24,12 @@ enum class OpType {
     MATMUL,
     ELEMENTWISE,
     SWIGLU
+};
+
+struct OpRange {
+    int baseIndex;
+    int tileRows;
+    int tileCols;
 };
 
 std::string opTypeToString(OpType type) {
@@ -149,7 +157,6 @@ private:
     std::vector<std::shared_ptr<TileOp>> tileOps_; // 下标 = 全局 tile index
     std::vector<TileRegion> tileRegionsByIndex_;   // 下标 = 全局 tile index
     
-    struct OpRange { int baseIndex; int tileRows; int tileCols; };
     std::vector<OpRange> rangesByOpId_;             // 下标 == opId
     std::vector<int> indexToOpId_;                  // 全局 tileIndex -> opId
     
@@ -248,11 +255,11 @@ private:
 
                 tileRegionsByIndex_[curIdx] = region;
 
-                auto tileOp = std::make_shared<TileOp>(
-                    opNode->opId, opNode->output, opNode->opType,
-                    std::make_pair(i, j), region, std::vector<int>{}, curIdx
-                );
-                tileOps_[curIdx] = tileOp;
+                // auto tileOp = std::make_shared<TileOp>(
+                //     opNode->opId, opNode->output, opNode->opType,
+                //     std::make_pair(i, j), region, std::vector<int>{}, curIdx
+                // );
+                // tileOps_[curIdx] = tileOp;
             }
         }
     }
@@ -269,6 +276,9 @@ private:
         auto bNode = opGraphById_[inputBId];
         auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
 
+        const bool A_is_input = (aNode->opType == OpType::INPUT);
+        const bool B_is_input = (bNode->opType == OpType::INPUT);
+
         for (int i = 0; i < tileRows; ++i) {
             for (int j = 0; j < tileCols; ++j) {
                 TileRegion outputRegion = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j);
@@ -282,7 +292,9 @@ private:
                     for (int aCol = 0; aCol < aTileCols; ++aCol) {
                         TileRegion aRegion = calculateTileRegion(aNode->outputShape, aNode->tileInfo, aRow, aCol);
                         if (aRegion.startRow < outputRegion.endRow && aRegion.endRow > outputRegion.startRow) {
-                            inputIdxs.push_back(getTileScoreboardIndex(inputAId, aRow, aCol));
+                            if (!A_is_input) {
+                                inputIdxs.push_back(getTileScoreboardIndex(inputAId, aRow, aCol));
+                            }
                         }
                     }
                 }
@@ -292,7 +304,9 @@ private:
                     for (int bCol = 0; bCol < bTileCols; ++bCol) {
                         TileRegion bRegion = calculateTileRegion(bNode->outputShape, bNode->tileInfo, bRow, bCol);
                         if (bRegion.startCol < outputRegion.endCol && bRegion.endCol > outputRegion.startCol) {
-                            inputIdxs.push_back(getTileScoreboardIndex(inputBId, bRow, bCol));
+                            if (!B_is_input) {
+                                inputIdxs.push_back(getTileScoreboardIndex(inputBId, bRow, bCol));
+                            }
                         }
                     }
                 }
@@ -319,12 +333,16 @@ private:
                 for (const std::string& inputRef : opNode->inputs) {
                     int inputOpId = resolveInputId(inputRef);
                     auto inputNode = opGraphById_[inputOpId];
+                    bool inputIsInput = (inputNode->opType == OpType::INPUT);
+
                     auto [iRows, iCols] = getTileCount(inputNode->outputShape, inputNode->tileInfo);
                     for (int ii = 0; ii < iRows; ++ii) {
                         for (int jj = 0; jj < iCols; ++jj) {
                             TileRegion inReg = calculateTileRegion(inputNode->outputShape, inputNode->tileInfo, ii, jj);
                             if (inReg.overlaps(outputRegion)) {
-                                inputIdxs.push_back(getTileScoreboardIndex(inputOpId, ii, jj));
+                                if (!inputIsInput) {
+                                    inputIdxs.push_back(getTileScoreboardIndex(inputOpId, ii, jj));
+                                }
                             }
                         }
                     }
@@ -345,16 +363,18 @@ private:
         assert(opNode->inputs.size() == 1); // 该算子只有一个输入
         auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
 
+        int inputOpId = resolveInputId(opNode->inputs[0]);
+        auto inputNode = opGraphById_[inputOpId];
+        bool inputIsInput = (inputNode->opType == OpType::INPUT);
+
+        assert(inputNode->outputShape[1] == 2 * opNode->outputShape[1]);
+
         for (int i = 0; i < tileRows; ++i){
             for (int j = 0; j < tileCols; ++j){
                 TileRegion outputRegion = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j);
                 int curIdx              = getTileScoreboardIndex(opNode->opId, i, j);
 
                 std::vector<int> inputIdxs;
-
-                int inputOpId = resolveInputId(opNode->inputs[0]);
-                auto inputNode = opGraphById_[inputOpId];
-                assert(inputNode->outputShape[1] == 2 * opNode->outputShape[1]);
 
                 auto [iRows, iCols] = getTileCount(inputNode->outputShape, inputNode->tileInfo);
                 for (int ii = 0; ii < iRows; ++ii){
@@ -365,7 +385,9 @@ private:
                             inReg.endCol   -= opNode->outputShape[1];
                         }
                         if (inReg.overlaps(outputRegion)){
-                            inputIdxs.push_back(getTileScoreboardIndex(inputOpId, ii, jj));
+                            if (!inputIsInput) {
+                                inputIdxs.push_back(getTileScoreboardIndex(inputOpId, ii, jj));
+                            }
                         }
                     }
                 }
@@ -489,6 +511,34 @@ public:
     }
     const std::vector<OpRange>& getOpRanges() const {
         return rangesByOpId_;
+    }
+
+    std::vector<int> buildReadyList() const {
+        std::vector<int> ready;
+        // ready.reserve(totalTiles_);
+        for (int idx = 0; idx < totalTiles_; ++idx) {
+            if (scoreboard_[idx] == 0 && tileOps_[idx] && tileOps_[idx]->opType != OpType::INPUT) {
+                ready.push_back(idx);
+            }
+        }
+        return ready;
+    }
+
+    void printTileList(std::vector<int> &ready) const {
+
+        std::cout << "=== Ready Tiles ===" << std::endl;
+        if (ready.empty()) {
+            std::cout << "(none)" << std::endl;
+            return;
+        }
+        for (int idx : ready) {
+            std::cout << "Tile " << idx
+                    << " (" << getTileInfo(idx) << ")"
+                    << "  score=" << scoreboard_[idx]
+                    << std::endl;
+        }
+        std::cout << std::endl;
+        
     }
 
     void printResults() const {

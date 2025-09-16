@@ -38,7 +38,7 @@ int main(int argc, char* argv[]){
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
 
-    std::string libcb_path;
+    std::string libcb_path="./libffn_cb.so";
 
     // 初始化
     printf("start init %ld\n", (long)getpid());
@@ -50,13 +50,13 @@ int main(int argc, char* argv[]){
     CHECK_ACL(aclrtCreateStream(&stm));
 
     // 计算尺寸
-    int seq_len = std::stoi(argv[1]);
-    int hidden_size = std::stoi(argv[2]);
-    int intermediate_size = std::stoi(argv[3]); // N dimension should be 2 * intermediate_size
+    uint64_t seq_len = std::stoi(argv[1]);
+    uint64_t hidden_size = std::stoi(argv[2]);
+    uint64_t intermediate_size = std::stoi(argv[3]); // N dimension should be 2 * intermediate_size
     // int projTM = std::stoi(argv[4]), projTN = std::stoi(argv[5]);
     // int swigTM = std::stoi(argv[6]), swigTN = std::stoi(argv[7]);
 
-    int projTM = 256, projTN = 256;
+    uint64_t projTM = 256, projTN = 256;
 
     // TileInfo matmulTile(projTM, projTN); // tile的尺寸
     // TileInfo swigluTile(swigTM, swigTN); // tile的尺寸
@@ -68,8 +68,8 @@ int main(int argc, char* argv[]){
     std::vector<fp16_t> host_swiglu_out(seq_len * intermediate_size);
 
     // 初始化数据
-    fill_random<fp16_t>(host_hidden_states, -5.0f, 5.0f);
-    fill_random<fp16_t>(host_up_and_gate_weight, -5.0f, 5.0f);
+    fill_random<fp16_t>(host_hidden_states, 1.0f, 1.0f);
+    fill_random<fp16_t>(host_up_and_gate_weight, 1.0f, 1.0f);
     fill_random<fp16_t>(host_up_and_gate_out, 0.0f, 0.0f);
     fill_random<fp16_t>(host_swiglu_out, 0.0f, 0.0f);
 
@@ -92,11 +92,11 @@ int main(int argc, char* argv[]){
         void* hidden_states;
         void* up_and_gate_weight;
         void* up_and_gate_out;
-        int seq_len, hidden_size, intermediate_size;
-        int projTM, projTN;
+        uint64_t seq_len, hidden_size, intermediate_size;
+        uint64_t projTM, projTN;
     };
 
-    ProjArgs proj_args = ProjArgs{hidden_states, up_and_gate_weight, up_and_gate_out, seq_len, hidden_size, intermediate_size, projTM, projTN};
+    ProjArgs proj_args = ProjArgs{hidden_states, up_and_gate_weight, up_and_gate_out, seq_len, intermediate_size * 2, hidden_size, projTM, projTN};
 
     TileOps::SwiGluForwardTilingData swiglu_args;
     std::vector<int64_t> inShape {(int64_t)seq_len, (int64_t)intermediate_size * 2};
@@ -106,14 +106,14 @@ int main(int argc, char* argv[]){
     OpHandle op[] = {
         {
             .kernel_name = "tile_up_proj",
-            .obj_name = "tile_up_proj.o",
+            .obj_name = "tile_up_proj_op.o",
             .args = &proj_args,
             .args_size = sizeof(proj_args),
             .type = 0,
         },
         {
-            .kernel_name = "swiglu_forword",
-            .obj_name = "swiglu_forword.o",
+            .kernel_name = "swiglu_forward",
+            .obj_name = "swiglu_forward.o",
             .args = &swiglu_args,
             .args_size = sizeof(swiglu_args),
             .type = 1,
@@ -123,17 +123,17 @@ int main(int argc, char* argv[]){
     // 准备callback的数据
     auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
                       std::vector<string>{},
-                      std::vector<int>{seq_len, hidden_size}, TileInfo(seq_len, hidden_size));
+                      std::vector<int>{int(seq_len), int(hidden_size)}, TileInfo(int(seq_len), int(hidden_size)));
     auto inputBNode = std::make_shared<OpNode>("up_and_gate_weight", OpType::INPUT,
                       std::vector<string>{},
-                      std::vector<int>{hidden_size, intermediate_size * 2}, TileInfo(hidden_size, intermediate_size * 2));
+                      std::vector<int>{int(hidden_size), int(intermediate_size * 2)}, TileInfo(int(hidden_size), int(intermediate_size * 2)));
 
     auto matmulNode = std::make_shared<OpNode>("up_and_gate_out", OpType::MATMUL,
                       std::vector<string>{"hidden_states", "up_and_gate_weight"},
-                      std::vector<int>{seq_len, intermediate_size * 2}, TileInfo{256, 256});
+                      std::vector<int>{int(seq_len), int(intermediate_size * 2)}, TileInfo{256, 256});
     auto swigluNode = std::make_shared<OpNode>("swiglu_out", OpType::SWIGLU,
                       std::vector<string>{"up_and_gate_out"},
-                      std::vector<int>{seq_len, intermediate_size}, TileInfo{static_cast<int>(swiglu_args.rowLenPerTile), static_cast<int>(swiglu_args.colLenPerTile)});
+                      std::vector<int>{int(seq_len), int(intermediate_size)}, TileInfo{static_cast<int>(swiglu_args.rowLenPerTile), static_cast<int>(swiglu_args.colLenPerTile)});
 
     cout << swiglu_args.rowLenPerTile << " " << swiglu_args.colLenPerTile << endl;
 
@@ -151,23 +151,40 @@ int main(int argc, char* argv[]){
     auto scoreboard = ffnConverter.getScoreboard();
     auto opRanges = ffnConverter.getOpRanges();
 
+    auto readyTiles = ffnConverter.buildReadyList();
+
+    ffnConverter.printTileList(readyTiles);
+
     DepCbCtx ctx;
     ctx.opNum = 2;
-    ctx.opranges = opRanges;
+    ctx.inputNum = 2;
+    ctx.opRanges = opRanges;
     ctx.scoreboard = scoreboard;
-    ctx.row_ptr = tileGraph->row_ptr;
-    ctx.col_ind = tileGraph->col_ind;
+    ctx.row_ptr = tileGraph.row_ptr;
+    ctx.col_indices = tileGraph.col_indices;
+    ctx.readyTiles = readyTiles;
 
-    auto cbData = ctx.toCbData();
+    auto cbData = ctx.to_bytes();
 
+    for(auto readyTile: readyTiles) {
+        cout << "TileID: " << readyTile << "-> " << ctx.findOpId(readyTile) - ctx.inputNum << "\n";
+    }
+
+    cout << "Here\n";
     CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path,
-                                  data.data(), data.size()));
+                                  cbData.data(), cbData.size()));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout << "mega sync done" << std::endl;
 
-    // CHECK_ACL(aclrtMemcpy(hostC.data(), M * N * sizeof(uint16_t), up_proj_args[2],
-    //                       M * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+    // std::vector<fp16_t> host_up_and_gate_out_golden(hidden_size * intermediate_size * 2);
+    CHECK_ACL(aclrtMemcpy(host_up_and_gate_out.data(), seq_len * intermediate_size * 2 * sizeof(uint16_t), 
+        up_and_gate_out, seq_len * intermediate_size * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+    for(int i = 0; i < 10; i++){
+        std::cout << "host_up_and_gate_out_golden[" << i << "]: " << static_cast<float>(host_up_and_gate_out[i]) << std::endl;
+    }
 
     return ret;
 }
