@@ -18,6 +18,8 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm
 
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 
+python ../../../examples/ffn/gen_data.py 1024 1024 1024 ./data
+
 ./ffn_exe 1024 1024 1024
 
 cd -
