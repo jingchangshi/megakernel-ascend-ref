@@ -8,22 +8,6 @@
 #include <functional>
 #include "data_pack.h"
 
-//#ifndef MatrixM
-//#define MatrixM 2048
-//#endif
-//
-//#ifndef MatrixN
-//#define MatrixN 2048
-//#endif
-//
-//#ifndef MatrixTM
-//#define MatrixTM 256
-//#endif
-//
-//#ifndef MatrixTN
-//#define MatrixTN 512
-//#endif
-
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileJ){
     return 0;
