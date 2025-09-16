@@ -165,34 +165,42 @@ int main(int argc, char* argv[]){
     // tensor信息定义为data
     // 依赖构建仅需要data
     // TODO: 将字符串改为数据地址
-    auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
-                      std::vector<string>{},
+    auto inputANode = std::make_shared<OpNode>(hidden_states, OpType::INPUT,
+                      std::vector<void*>{},
                       std::vector<int>{int(seq_len), int(hidden_size)}, 
                       TileInfo(int(seq_len), int(hidden_size)));
 
-    auto inputBNode = std::make_shared<OpNode>("up_and_gate_weight", OpType::INPUT,
-                      std::vector<string>{},
+    auto inputBNode = std::make_shared<OpNode>(up_and_gate_weight, OpType::INPUT,
+                      std::vector<void*>{},
                       std::vector<int>{int(hidden_size), int(intermediate_size * 2)}, 
                       TileInfo(int(hidden_size), int(intermediate_size * 2)));
 
-    auto inputCNode = std::make_shared<OpNode>("down_weight", OpType::INPUT,
-                      std::vector<string>{},
+    auto inputCNode = std::make_shared<OpNode>(down_weight, OpType::INPUT,
+                      std::vector<void*>{},
                       std::vector<int>{int(intermediate_size), int(hidden_size)}, 
                       TileInfo(int(intermediate_size), int(hidden_size)));
 
-    auto matmulNode = std::make_shared<OpNode>("up_and_gate_out", OpType::MATMUL,
-                      std::vector<string>{"hidden_states", "up_and_gate_weight"},
-                      std::vector<int>{int(seq_len), int(intermediate_size * 2)}, TileInfo{256, 256});
+    auto matmulNode = std::make_shared<OpNode>(up_and_gate_out, OpType::MATMUL,
+                      std::vector<void*>{hidden_states, up_and_gate_weight},
+                      std::vector<int>{int(seq_len), int(intermediate_size * 2)}, 
+                      TileInfo{256, 256},
+                      "tile_up_proj", "tile_up_proj_op.o",
+                      &up_and_gate_args, sizeof(up_and_gate_args), 0);
 
-    auto swigluNode = std::make_shared<OpNode>("swiglu_out", OpType::SWIGLU,
-                      std::vector<string>{"up_and_gate_out"},
+    auto swigluNode = std::make_shared<OpNode>(swiglu_out, OpType::SWIGLU,
+                      std::vector<void*>{up_and_gate_out},
                       std::vector<int>{int(seq_len), int(intermediate_size)}, 
                       TileInfo{static_cast<int>(swiglu_args.rowLenPerTile), 
-                               static_cast<int>(swiglu_args.colLenPerTile)});
+                               static_cast<int>(swiglu_args.colLenPerTile)},
+                      "swiglu_forward", "swiglu_forward.o",
+                      &swiglu_args, sizeof(swiglu_args), 1);
 
-    auto downpjNode = std::make_shared<OpNode>("down_out", OpType::MATMUL,
-                      std::vector<string>{"swiglu_out", "down_weight"}, 
-                      std::vector<int>{int(seq_len), int(hidden_size)}, TileInfo{256, 256});
+    auto downpjNode = std::make_shared<OpNode>(down_out, OpType::MATMUL,
+                      std::vector<void*>{swiglu_out, down_weight}, 
+                      std::vector<int>{int(seq_len), int(hidden_size)}, 
+                      TileInfo{256, 256},
+                      "tile_up_proj", "tile_up_proj_op.o",
+                      &down_args, sizeof(down_args), 0);
 
     cout << swiglu_args.rowLenPerTile << " " << swiglu_args.colLenPerTile << endl;
 
@@ -216,6 +224,8 @@ int main(int argc, char* argv[]){
 
     auto readyTiles = ffnConverter.buildReadyList();
 
+    // std::vector<OpHandle> op = ffnConverter.generateOpHandles();
+
     // ffnConverter.printTileList(readyTiles);
 
     DepCbCtx ctx;
@@ -238,7 +248,7 @@ int main(int argc, char* argv[]){
     //     cout << "TileID: " << readyTile << "-> " << ctx.findOpId(readyTile) - ctx.inputNum << "\n";
     // }
 
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path,
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize()));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));

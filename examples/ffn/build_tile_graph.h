@@ -12,6 +12,8 @@
 #include <queue>
 #include <cctype>
 
+// #include "../../include/megakernel.h"
+
 #ifdef DEBUG
     #define DEBUG_PRINT(fmt, ...) printf(fmt, ##__VA_ARGS__)
 #else
@@ -106,6 +108,11 @@ public:
     std::vector<std::string> inputs;     // 输入tensor的名字，好像也可以改为指针？
     std::vector<int> outputShape;
     TileInfo tileInfo;
+    std::string kernel_name;
+    std::string obj_name;
+    void* args;
+    size_t args_size;
+    int ktype;
 
     OpNode(const std::string& outputName,
            OpType type,
@@ -113,7 +120,53 @@ public:
            const std::vector<int>& shape,
            const TileInfo& tileInfo)
         : opId(-1), output(outputName), opType(type), inputs(inputs),
-          outputShape(shape), tileInfo(tileInfo) {}
+          outputShape(shape), tileInfo(tileInfo){}
+
+    OpNode(void* outputAddr,
+           OpType type,
+           const std::vector<void*>& inputsAddr,
+           const std::vector<int>& shape,
+           const TileInfo& tileInfo)
+        : opId(-1), opType(type),
+          outputShape(shape), tileInfo(tileInfo){
+            output = std::to_string(reinterpret_cast<uintptr_t>(outputAddr));
+            for(auto &i : inputsAddr){
+                inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+            }
+          }
+
+    OpNode(const std::string& outputName,
+           OpType type,
+           const std::vector<std::string>& inputs,
+           const std::vector<int>& shape,
+           const TileInfo& tileInfo,
+           const std::string& kernel_name,
+           const std::string& obj_name,
+           void* args,
+           size_t args_size, int ktype)
+        : opId(-1), output(outputName), opType(type), inputs(inputs),
+          outputShape(shape), tileInfo(tileInfo), 
+          kernel_name(kernel_name), obj_name(obj_name), 
+          args(args), args_size(args_size), ktype(ktype) {}
+
+    OpNode(void* outputAddr,
+           OpType type,
+           const std::vector<void*>& inputsAddr,
+           const std::vector<int>& shape,
+           const TileInfo& tileInfo,
+           const std::string& kernel_name,
+           const std::string& obj_name,
+           void* args,
+           size_t args_size, int ktype)
+        : opId(-1), opType(type),
+          outputShape(shape), tileInfo(tileInfo), 
+          kernel_name(kernel_name), obj_name(obj_name), 
+          args(args), args_size(args_size), ktype(ktype) {
+            output = std::to_string(reinterpret_cast<uintptr_t>(outputAddr));
+            for(auto &i : inputsAddr){
+                inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+            }
+          }
 
     // 这个构造函数好像可以删掉
     OpNode(int opId_,
@@ -524,6 +577,27 @@ public:
         }
         return ready;
     }
+
+    // std::vector<OpHandle> generateOpHandles() const {
+    //     std::vector<OpHandle> handles;
+    //     std::vector<OpHandle> generateOpHandles() const {
+    //     std::vector<OpHandle> opHandles;
+
+    //     for (const auto& opNode : opGraphById_) {
+    //         if (opNode && opNode->opType != OpType::INPUT) {  // 排除 INPUT 类型
+    //             OpHandle opHandle;
+    //             opHandle.kernel_name = opNode->kernel_name.c_str();
+    //             opHandle.obj_name = opNode->obj_name.c_str();
+    //             opHandle.args = opNode->args;
+    //             opHandle.args_size = opNode->args_size;
+    //             opHandle.type = OpNode->ktype;
+
+    //             opHandles.push_back(opHandle);
+    //         }
+    //     }
+
+    //     return opHandles;
+    // }
 
     void printTileList(std::vector<int> &ready) const {
 

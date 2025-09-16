@@ -6,7 +6,7 @@ add_library(ffn_cb SHARED ${FFN_CB_SRC})
 target_compile_options(ffn_cb PRIVATE -std=c++17)
 
 install(TARGETS ffn_cb
-    LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/ffn
+        LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/ffn
 )
 
 set(FFN_SRC
@@ -14,11 +14,11 @@ set(FFN_SRC
         ${MK_SOURCE_DIR}/examples/ffn/swiglu_tiling/*
 )
 set(FFN_FLAGS
-    -O2
-    -g
-    -x cce
-    -std=c++17
-    --cce-aicore-arch=dav-c220
+        -O2
+        -g
+        -x cce
+        -std=c++17
+        --cce-aicore-arch=dav-c220
 )
 
 set(FFN_INCLUDE_DIR

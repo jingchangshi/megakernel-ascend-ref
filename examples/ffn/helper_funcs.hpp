@@ -83,7 +83,7 @@ bool CompareData(const std::vector<ElementResult>& result, const std::vector<Ele
                       << "  got=" << static_cast<float>(actualValue)
                       << "  ref=" << static_cast<float>(expectValue)
                       << "  |diff|=" << static_cast<float>(diff)
-                      << "  rtol=" << rtol << "\n";
+                      << "  tol=" << rtol * std::max(1.0f, std::fabs(expectValue)) << "\n";
         }
     }
     return success;
