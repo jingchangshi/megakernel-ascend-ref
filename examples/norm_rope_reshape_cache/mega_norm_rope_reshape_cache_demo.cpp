@@ -1,0 +1,160 @@
+#include <experiment/runtime/runtime/kernel.h>
+#include <unistd.h>
+#include <vector>
+#include <acl/acl.h>
+#include <iostream>
+#include <cstring>
+#include <cstdlib>
+#include <iomanip>
+#include <fstream>
+#include <cmath>
+#include <cstdint>
+
+#include "megakernel.h"
+#include "tiling/norm_and_rope_tiling_data.h"
+#include "tiling/norm_and_rope_tiling.h"
+#include "prof_utils.h"
+
+#include "fp16_t.h"
+using fp16_t = op::fp16_t;
+
+using std::cout;
+using std::endl;
+using std::to_string;
+using std::string;
+
+using bf16 = uint16_t;   // 占位 bfloat16
+
+#define CHECK_ACL(x)                                                                        \
+    do {                                                                                    \
+        aclError __ret = x;                                                                 \
+        if (__ret != ACL_ERROR_NONE) {                                                      \
+          fprintf(stderr,"%s:%d aclError: %d\n", __FILE__, __LINE__, __ret); \
+        }                                                                                   \
+    } while (0);
+
+int main(int argc, char* argv[])
+{
+    if (argc != 4) {
+        fprintf(stderr, "error, number of arguments is wrong!\n");
+        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    int ret = 0;
+    std::string target_obj(argv[1]);
+    const char *fn = "rms_norm_and_rope_and_reshape_and_cache_new";
+    const char *devIdEnv = std::getenv("DEVICE_ID");
+    int32_t deviceId = std::stoi(devIdEnv);
+
+    // 初始化
+    printf("start init %ld\n", (long)getpid());
+    CHECK_ACL(aclInit(nullptr));
+    printf("set device %d\n", deviceId);
+    CHECK_ACL(aclrtSetDevice(deviceId));
+    aclrtStream stm = nullptr;
+    printf("create stream \n");
+    CHECK_ACL(aclrtCreateStream(&stm));
+
+    // PersistentKernel流程测试
+    uint64_t input_token_num = 64;
+    uint64_t head_num = 1;
+    uint64_t head_dim_x = 512;
+    uint64_t head_dim_rope = 64;
+    uint64_t head_dim_RAC = 576;
+    uint64_t rope_hidden_size = head_num * head_dim_rope;
+    uint64_t block_num = 193;
+    uint64_t block_size = 512;
+    std::vector<fp16_t> host0(input_token_num * head_num * head_dim_x); // x
+    std::vector<fp16_t> host1(head_dim_x);                              // gamma
+    std::vector<fp16_t> host2(input_token_num * rope_hidden_size);      // keyRope
+    std::vector<fp16_t> host3(input_token_num * head_dim_rope);         // cos
+    std::vector<fp16_t> host4(input_token_num * head_dim_rope);         // sin
+    std::vector<int32_t> host5(input_token_num);                        // slotMapping
+    std::vector<fp16_t> host6(block_num * block_size * head_num * head_dim_RAC); // keycacheout
+    fill_random<fp16_t>(host6, 0.0f, 0.0f);
+
+    // read data
+    string data_path = argv[3];
+    string matrix_x = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(head_num) + "_" + to_string(head_dim_x) + "_x.bin";
+    string matrix_gamma = data_path + "matrix_" + to_string(head_dim_x) + "_gamma.bin";
+    string matrix_keyrope = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(rope_hidden_size) + "_keyrope.bin";
+    string matrix_cos = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(head_dim_rope) + "_cos.bin";
+    string matrix_sin = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(head_dim_rope) + "_sin.bin";
+    string matrix_slot = data_path + "matrix_" + to_string(input_token_num) + "_slot.bin";
+    readFile(matrix_x, host0.data(), input_token_num * head_num * head_dim_x * sizeof(uint16_t));
+    readFile(matrix_gamma, host1.data(), head_dim_x * sizeof(uint16_t));
+    readFile(matrix_keyrope, host2.data(), input_token_num * rope_hidden_size * sizeof(uint16_t));
+    readFile(matrix_cos, host3.data(), input_token_num * head_dim_rope * sizeof(uint16_t));
+    readFile(matrix_sin, host4.data(), input_token_num * head_dim_rope * sizeof(uint16_t));
+    readFile(matrix_slot, host5.data(), input_token_num * sizeof(int32_t));
+
+    void *data[7];
+    CHECK_ACL(aclrtMalloc(&data[0],  input_token_num * head_num * head_dim_x * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&data[1],  head_dim_x * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&data[2],  input_token_num * rope_hidden_size * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&data[3],  input_token_num * head_dim_rope * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&data[4],  input_token_num * head_dim_rope * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&data[5],  input_token_num * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&data[6],  block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST)); // output
+    
+    CHECK_ACL(aclrtMemcpy(data[0], input_token_num * head_num * head_dim_x * sizeof(uint16_t), host0.data(),
+                          input_token_num * head_num * head_dim_x * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(data[1], head_dim_x * sizeof(uint16_t), host1.data(),
+                          head_dim_x * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(data[2], input_token_num * rope_hidden_size * sizeof(uint16_t), host2.data(),
+                          input_token_num * rope_hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(data[3], input_token_num * head_dim_rope * sizeof(uint16_t), host3.data(),
+                          input_token_num * head_dim_rope * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(data[4], input_token_num * head_dim_rope * sizeof(uint16_t), host4.data(),
+                          input_token_num * head_dim_rope * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(data[5], input_token_num * sizeof(int32_t), host5.data(),
+                          input_token_num * sizeof(int32_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(data[6], block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), host6.data(),
+                          block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    
+    
+    uint32_t tileNum = 10;
+    RmsNormAndRopeAndReshapeAndCacheTilingData tilingData;
+    std::vector<int64_t> xShape {(int64_t)input_token_num, (int64_t)head_num, (int64_t)head_dim_x};
+    std::vector<int64_t> keyRopeShape {(int64_t)input_token_num, (int64_t)rope_hidden_size};
+    std::vector<int64_t> cosShape {(int64_t)input_token_num, (int64_t)head_dim_rope};
+    std::vector<int64_t> slotMappingShape {(int64_t)input_token_num};
+    RmsNormAndRopeAndReshapeAndCacheTiling(data[0], data[1], data[2], data[3], data[4], data[5], data[6], xShape,
+                                            keyRopeShape, cosShape, slotMappingShape, tileNum, tilingData);
+    
+    OpHandle op[] = {
+        {
+            .kernel_name = fn,
+            .obj_name = target_obj.c_str(),
+            .args = &tilingData,
+            .args_size = sizeof(tilingData),
+            .type = 1,
+        }
+    };
+
+    std::string libcb_path(argv[2]);
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), tileNum, 3, stm, libcb_path, &tilingData, sizeof(tilingData)));
+    std::cout << "mega done" << std::endl;
+    CHECK_ACL(aclrtSynchronizeStream(stm));
+    std::cout << "mega sync done" << std::endl;
+
+    /* 
+    // copy output result to host, and print
+    CHECK_ACL(aclrtMemcpy(host6.data(), block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), data[6],
+                          block_num * block_size * head_num * head_dim_RAC *sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    const int64_t total = block_num * block_size * head_num * head_dim_RAC;
+    printf("shape=(%ld,%ld,%ld,%ld)  total=%ld\nnpu value: \n", block_num, block_size, head_num, head_dim_RAC, total);
+    for (int64_t i = 0; i < total; ++i) {
+        if (float(host6[i]) > 0.0f || float(host6[i]) < 0.0f) {
+            printf("%ld, %f, ", i, float(host6[i]));   // fp16_t → float
+        }
+    }
+    */
+    
+    CHECK_ACL(aclrtDestroyStream(stm));
+    CHECK_ACL(aclrtResetDevice(deviceId));
+    CHECK_ACL(aclFinalize());
+
+    return 0;
+}
