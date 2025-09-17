@@ -18,6 +18,7 @@ add_subdirectory(moe_compute_expert_tokens)
 #add_subdirectory(matmul_add)
 #add_subdirectory(flash_attention_infer)
 <<<<<<< HEAD
+<<<<<<< HEAD
 add_subdirectory(norm_rope_reshape_cache)
 add_subdirectory(add_rms_norm)
 add_subdirectory(InplaceZero)
@@ -25,3 +26,6 @@ add_subdirectory(InplaceZero)
 =======
 add_subdirectory(norm_rope_reshape_cache)
 >>>>>>> c09b922 (tmp)
+=======
+add_subdirectory(norm_rope_reshape_cache)
+>>>>>>> 5d20b60 (tmp)
