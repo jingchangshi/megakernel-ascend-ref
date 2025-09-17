@@ -166,6 +166,7 @@ int main(int argc, char* argv[]){
 
     cout << swiglu_args.rowLenPerTile << " " << swiglu_args.colLenPerTile << endl;
 
+    // TODO：索引计算拓展到多维
     OpGraphTileConverter ffnConverter;
 
     ffnConverter.addOp(inputANode);
@@ -191,8 +192,8 @@ int main(int argc, char* argv[]){
     // ffnConverter.printTileList(readyTiles);
 
     DepCbCtx ctx;
-    ctx.opNum = 3;
-    ctx.inputNum = 3;
+    ctx.opNum = ffnConverter.getOpNum();
+    ctx.inputNum = 3; // 可以删除了，没啥用
     ctx.opRanges = opRanges.data();
     ctx.opRangesSize = opRanges.size();
     ctx.scoreboard = scoreboard.data();

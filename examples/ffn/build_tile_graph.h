@@ -645,6 +645,10 @@ public:
         return tileOps_;
     }
 
+    const int getOpNum() const {
+        return opNum_;
+    }
+
     // 好像用const也可以，反正GM里的东西
     const std::vector<int>& getScoreboard() const {
         return scoreboard_;
