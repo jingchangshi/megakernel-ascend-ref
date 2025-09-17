@@ -17,7 +17,11 @@ add_subdirectory(norm_rope_reshape_cache)
 add_subdirectory(moe_compute_expert_tokens)
 # add_subdirectory(matmul_add)
 #add_subdirectory(flash_attention_infer)
+<<<<<<< HEAD
 add_subdirectory(norm_rope_reshape_cache)
 add_subdirectory(add_rms_norm)
 add_subdirectory(InplaceZero)
 >>>>>>> d35e3bb (clean code)
+=======
+add_subdirectory(norm_rope_reshape_cache)
+>>>>>>> c09b922 (tmp)

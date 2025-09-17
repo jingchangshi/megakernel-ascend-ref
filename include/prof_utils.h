@@ -6,7 +6,6 @@
 #include <numeric>
 #include <iomanip>
 #include <iostream>
-#include <fstream>
 
 #include "fp16_t.h"
 using fp16_t = op::fp16_t;
