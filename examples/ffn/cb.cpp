@@ -45,14 +45,14 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
             auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
             auto row = realTileId / cbCtx.opRanges[opId].tileCols;
             auto col = realTileId % cbCtx.opRanges[opId].tileCols;
-            tileLaunch(opId - cbCtx.inputNum, row, col);
+            tileLaunch(opId, row, col);
         }
         return 0;
     }
     else if(opCode >= 0 && opCode < cbCtx.opNum){
         // opNum 不包括 inputOp
         // 解依赖
-        OpRange opRange = cbCtx.opRanges[opCode + cbCtx.inputNum];
+        OpRange opRange = cbCtx.opRanges[opCode];
         int tileIdGlobal = opRange.baseIndex + tileI * opRange.tileCols + tileJ;
         int col_start = cbCtx.row_ptr[tileIdGlobal];
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
@@ -70,7 +70,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
                 auto row = realTileId / cbCtx.opRanges[opId].tileCols;
                 auto col = realTileId % cbCtx.opRanges[opId].tileCols;
                 // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
-                tileLaunch(opId - cbCtx.inputNum, row, col);
+                tileLaunch(opId, row, col);
             }
         }
         return 0;

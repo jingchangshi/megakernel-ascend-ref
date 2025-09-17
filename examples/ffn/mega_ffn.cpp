@@ -53,15 +53,9 @@ int main(int argc, char* argv[]){
     uint64_t seq_len = std::stoi(argv[1]);
     uint64_t hidden_size = std::stoi(argv[2]);
     uint64_t intermediate_size = std::stoi(argv[3]); // N dimension should be 2 * intermediate_size
-    // int projTM = std::stoi(argv[4]), projTN = std::stoi(argv[5]);
-    // int swigTM = std::stoi(argv[6]), swigTN = std::stoi(argv[7]);
 
     uint64_t projTM = 256, projTN = 256; // proj输出tensor的tile块的尺寸
 
-    // TileInfo matmulTile(projTM, projTN); // tile的尺寸
-    // TileInfo swigluTile(swigTM, swigTN); // tile的尺寸
-
-    // 分配内存
     // 输入tensor
     std::vector<fp16_t> host_hidden_states;
     std::vector<fp16_t> host_up_and_gate_weight;
@@ -71,14 +65,6 @@ int main(int argc, char* argv[]){
     std::vector<fp16_t> host_up_and_gate_out;
     std::vector<fp16_t> host_swiglu_out;
     std::vector<fp16_t> host_down_out;
-
-    // // 初始化数据
-    // fill_random<fp16_t>(host_hidden_states, 0.1f, 0.1f);
-    // fill_random<fp16_t>(host_up_and_gate_weight, 0.1f, 0.1f);
-    // fill_random<fp16_t>(host_down_weight, 0.01f, 0.01f);
-    // fill_random<fp16_t>(host_up_and_gate_out, 0.0f, 0.0f);
-    // fill_random<fp16_t>(host_swiglu_out, 0.0f, 0.0f);
-    // fill_random<fp16_t>(host_down_out, 0.0f, 0.0f);
 
     // 分配显存，并搬移数据
     void* hidden_states, *up_and_gate_weight, *down_weight, *up_and_gate_out, *swiglu_out, *down_out;

@@ -259,6 +259,10 @@ private:
     // output 名称 -> opId（生成该output的op）
     std::unordered_map<std::string, int> nameToId_;
 
+    // INPUT Op的单独管理
+    std::vector<std::shared_ptr<OpNode>> inputOps_;
+    std::unordered_map<std::string, int> inputNameToIndex_;
+
     std::vector<std::shared_ptr<TileOp>> tileOps_; // 下标 = 全局 tile index
     std::vector<TileRegion> tileRegionsByIndex_;   // 下标 = 全局 tile index
     
@@ -299,19 +303,22 @@ private:
     }
 
     // 把外部的字符串输入解析成内部整型 opId
-    int resolveInputId(const std::string& ref) const {
+    std::pair<bool, int> resolveInput(const std::string& ref) const {
+        // 首先检查是否是INPUT op
+        auto inputIt = inputNameToIndex_.find(ref);
+        if (inputIt != inputNameToIndex_.end()) {
+            return {true, inputIt->second}; // 返回{isInput, index}
+        }
+        
+        // 检查计算op
         auto it = nameToId_.find(ref);
-        if (it != nameToId_.end()){
-            return it->second;
+        if (it != nameToId_.end()) {
+            return {false, it->second};
         }
 
-        // if (!ref.empty() && std::all_of(ref.begin(), ref.end(), ::isdigit)) {
-        //     int asId = std::stoi(ref);
-        //     if (asId >= 0 && asId < (int)opGraphById_.size() && opGraphById_[asId]) return asId;
-        // }
         std::cerr << "[OpGraphTileConverter] Unknown input reference: '" << ref << "'\n";
         assert(false && "Unknown input reference");
-        return -1;
+        return {false, -1};
     }
 
     void setupIndexMapping() {
@@ -360,18 +367,17 @@ private:
 
                 std::vector<int> inputIdxs;
                 for(const std::string& inputRef : opNode->inputs) {
-                    int inputOpId = resolveInputId(inputRef);
-                    auto inputNode = opGraphById_[inputOpId];
-                    bool inputIsInput = (inputNode->opType == OpType::INPUT);
-                    if(inputIsInput){
-                        continue; // input总是ready的，无需添加到依赖中
+                    auto [isInput, inputId] = resolveInput(inputRef);
+                    if (isInput) {
+                        continue; // INPUT总是ready的，无需添加到依赖中
                     }
 
+                    auto inputNode = opGraphById_[inputId];
                     auto [iRows, iCols] = getTileCount(inputNode->outputShape, inputNode->tileInfo);
                     // 依赖整个前序Op
                     for(int ii = 0; ii < iRows; ++ii){
                         for( int jj = 0; jj < iCols; ++jj){
-                            inputIdxs.push_back(getTileScoreboardIndex(inputOpId, ii, jj));
+                            inputIdxs.push_back(getTileScoreboardIndex(inputId, ii, jj));
                         }
                     }
                 }
@@ -386,38 +392,37 @@ private:
         }
     }
 
-    void processInputOp(const std::shared_ptr<OpNode>& opNode) {
-        auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
-        for (int i = 0; i < tileRows; ++i) {
-            for (int j = 0; j < tileCols; ++j) {
-                TileRegion region = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j);
-                int curIdx        = getTileScoreboardIndex(opNode->opId, i, j);
+    // void processInputOp(const std::shared_ptr<OpNode>& opNode) {
+    //     auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
+    //     for (int i = 0; i < tileRows; ++i) {
+    //         for (int j = 0; j < tileCols; ++j) {
+    //             TileRegion region = calculateTileRegion(opNode->outputShape, opNode->tileInfo, i, j);
+    //             int curIdx        = getTileScoreboardIndex(opNode->opId, i, j);
 
-                tileRegionsByIndex_[curIdx] = region;
+    //             tileRegionsByIndex_[curIdx] = region;
 
-                // auto tileOp = std::make_shared<TileOp>(
-                //     opNode->opId, opNode->output, opNode->opType,
-                //     std::make_pair(i, j), region, std::vector<int>{}, curIdx
-                // );
-                // tileOps_[curIdx] = tileOp;
-            }
-        }
-    }
+    //             // auto tileOp = std::make_shared<TileOp>(
+    //             //     opNode->opId, opNode->output, opNode->opType,
+    //             //     std::make_pair(i, j), region, std::vector<int>{}, curIdx
+    //             // );
+    //             // tileOps_[curIdx] = tileOp;
+    //         }
+    //     }
+    // }
 
     void processMatmulOp(const std::shared_ptr<OpNode>& opNode) {
         if (opNode->inputs.size() != 2) {
             std::cerr << "Error: Matmul operation must have exactly 2 inputs" << std::endl;
             return;
         }
-        const int inputAId = resolveInputId(opNode->inputs[0]);
-        const int inputBId = resolveInputId(opNode->inputs[1]);
+        
+        auto [aIsInput, aId] = resolveInput(opNode->inputs[0]);
+        auto [bIsInput, bId] = resolveInput(opNode->inputs[1]);
 
-        auto aNode = opGraphById_[inputAId];
-        auto bNode = opGraphById_[inputBId];
+        std::shared_ptr<OpNode> aNode = aIsInput ? inputOps_[aId] : opGraphById_[aId];
+        std::shared_ptr<OpNode> bNode = bIsInput ? inputOps_[bId] : opGraphById_[bId];
+        
         auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
-
-        const bool A_is_input = (aNode->opType == OpType::INPUT);
-        const bool B_is_input = (bNode->opType == OpType::INPUT);
 
         for (int i = 0; i < tileRows; ++i) {
             for (int j = 0; j < tileCols; ++j) {
@@ -427,25 +432,25 @@ private:
                 std::vector<int> inputIdxs;
 
                 // A 的行重叠
-                if (!A_is_input) {
+                if (!aIsInput) {
                     auto [aTileRows, aTileCols] = getTileCount(aNode->outputShape, aNode->tileInfo);
                     for (int aRow = 0; aRow < aTileRows; ++aRow) {
                         for (int aCol = 0; aCol < aTileCols; ++aCol) {
                             TileRegion aRegion = calculateTileRegion(aNode->outputShape, aNode->tileInfo, aRow, aCol);
                             if (aRegion.startRow < outputRegion.endRow && aRegion.endRow > outputRegion.startRow) {
-                                inputIdxs.push_back(getTileScoreboardIndex(inputAId, aRow, aCol));
+                                inputIdxs.push_back(getTileScoreboardIndex(aId, aRow, aCol));
                             }
                         }
                     }
                 }
                 // B 的列重叠
-                if (!B_is_input) {
+                if (!bIsInput) {
                     auto [bTileRows, bTileCols] = getTileCount(bNode->outputShape, bNode->tileInfo);
                     for (int bRow = 0; bRow < bTileRows; ++bRow) {
                         for (int bCol = 0; bCol < bTileCols; ++bCol) {
                             TileRegion bRegion = calculateTileRegion(bNode->outputShape, bNode->tileInfo, bRow, bCol);
                             if (bRegion.startCol < outputRegion.endCol && bRegion.endCol > outputRegion.startCol) {
-                                inputIdxs.push_back(getTileScoreboardIndex(inputBId, bRow, bCol));
+                                inputIdxs.push_back(getTileScoreboardIndex(bId, bRow, bCol));
                             }
                         }
                     }
@@ -471,19 +476,18 @@ private:
 
                 std::vector<int> inputIdxs;
                 for (const std::string& inputRef : opNode->inputs) {
-                    int inputOpId = resolveInputId(inputRef);
-                    auto inputNode = opGraphById_[inputOpId];
-                    bool inputIsInput = (inputNode->opType == OpType::INPUT);
-                    if(inputIsInput){
+                    auto [isInput, inputId] = resolveInput(inputRef);
+                    if (isInput) {
                         continue;
                     }
 
+                    auto inputNode = opGraphById_[inputId];
                     auto [iRows, iCols] = getTileCount(inputNode->outputShape, inputNode->tileInfo);
                     for (int ii = 0; ii < iRows; ++ii) {
                         for (int jj = 0; jj < iCols; ++jj) {
                             TileRegion inReg = calculateTileRegion(inputNode->outputShape, inputNode->tileInfo, ii, jj);
                             if (inReg.overlaps(outputRegion)) {
-                                inputIdxs.push_back(getTileScoreboardIndex(inputOpId, ii, jj));
+                                inputIdxs.push_back(getTileScoreboardIndex(inputId, ii, jj));
                             }
                         }
                     }
@@ -504,9 +508,8 @@ private:
         assert(opNode->inputs.size() == 1); // 该算子只有一个输入
         auto [tileRows, tileCols] = getTileCount(opNode->outputShape, opNode->tileInfo);
 
-        int inputOpId = resolveInputId(opNode->inputs[0]);
-        auto inputNode = opGraphById_[inputOpId];
-        bool inputIsInput = (inputNode->opType == OpType::INPUT);
+        auto [inputIsInput, inputId] = resolveInput(opNode->inputs[0]);
+        std::shared_ptr<OpNode> inputNode = inputIsInput ? inputOps_[inputId] : opGraphById_[inputId];
 
         assert(inputNode->outputShape[1] == 2 * opNode->outputShape[1]);
 
@@ -527,9 +530,7 @@ private:
                                 inReg.endCol   -= opNode->outputShape[1];
                             }
                             if (inReg.overlaps(outputRegion)){
-                                if (!inputIsInput) {
-                                    inputIdxs.push_back(getTileScoreboardIndex(inputOpId, ii, jj));
-                                }
+                                inputIdxs.push_back(getTileScoreboardIndex(inputId, ii, jj));
                             }
                         }
                     }
@@ -553,9 +554,6 @@ private:
         for (int opId = 0; opId < (int)opGraphById_.size(); ++opId) {
             auto& opNode = opGraphById_[opId];
             switch (opNode->opType) {
-                case OpType::INPUT:
-                    processInputOp(opNode);
-                    break;
                 case OpType::MATMUL:
                     processMatmulOp(opNode);
                     break;
@@ -607,9 +605,19 @@ private:
 public:
     // addOp：自动分配连续 opId（0..N-1），并建立名称映射
     void addOp(const std::shared_ptr<OpNode>& opNode) {
-        opNode->opId = opNum_++;
-        opGraphById_.push_back(opNode);
-        nameToId_[opNode->output] = opNode->opId;
+        if (opNode->opType == OpType::INPUT) {
+            addInputOp(opNode);
+        } else {
+            opNode->opId = opNum_++;
+            opGraphById_.push_back(opNode);
+            nameToId_[opNode->output] = opNode->opId;
+        }
+    }
+
+    void addInputOp(const std::shared_ptr<OpNode>& inputOp) {
+        assert(inputOp->opType == OpType::INPUT);
+        inputNameToIndex_[inputOp->output] = inputOps_.size();
+        inputOps_.push_back(inputOp);
     }
 
     void process() {
@@ -661,9 +669,8 @@ public:
 
     std::vector<int> buildReadyList() const {
         std::vector<int> ready;
-        // ready.reserve(totalTiles_);
         for (int idx = 0; idx < totalTiles_; ++idx) {
-            if (scoreboard_[idx] == 0 && tileOps_[idx] && tileOps_[idx]->opType != OpType::INPUT) {
+            if (scoreboard_[idx] == 0 && tileOps_[idx]) {
                 ready.push_back(idx);
             }
         }
@@ -709,7 +716,21 @@ public:
     }
 
     void printResults() const {
-        std::cout << "=== Operation Graph ===" << std::endl;
+        std::cout << "=== INPUT Operations ===" << std::endl;
+        for (size_t i = 0; i < inputOps_.size(); ++i) {
+            const auto& op = inputOps_[i];
+            std::cout << "InputId " << i << " (" << op->output << "): " << opTypeToString(op->opType)
+                      << ", shape: [";
+            for (size_t j = 0; j < op->outputShape.size(); ++j) {
+                if (j > 0) std::cout << ", ";
+                std::cout << op->outputShape[j];
+            }
+            std::cout << "], tile_size: " << op->tileInfo.tileHeight
+                      << "x" << op->tileInfo.tileWidth << std::endl;
+        }
+        std::cout << std::endl;
+
+        std::cout << "=== Compute Operations ===" << std::endl;
         for (int opId = 0; opId < (int)opGraphById_.size(); ++opId) {
             const auto& op = opGraphById_[opId];
             std::cout << "OpId " << opId << " (" << op->output << "): " << opTypeToString(op->opType)
