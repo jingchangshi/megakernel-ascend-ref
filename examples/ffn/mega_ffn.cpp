@@ -84,20 +84,9 @@ int main(int argc, char* argv[]){
     void* hidden_states, *up_and_gate_weight, *down_weight, *up_and_gate_out, *swiglu_out, *down_out;
 
     // input
-    // allocateTensor(host_hidden_states, hidden_states, seq_len * hidden_size, 0.1f, 0.1f);
-    // allocateTensor(host_up_and_gate_weight, up_and_gate_weight, hidden_size * intermediate_size * 2, 0.1f, 0.1f);
-    // allocateTensor(host_down_weight, down_weight, intermediate_size * hidden_size, 0.01f, 0.01f);
     allocateTensor(host_hidden_states, hidden_states, seq_len * hidden_size);
     allocateTensor(host_up_and_gate_weight, up_and_gate_weight, hidden_size * intermediate_size * 2);
     allocateTensor(host_down_weight, down_weight, intermediate_size * hidden_size);
-
-    // output
-    // allocateTensor(host_up_and_gate_out, up_and_gate_out, seq_len * intermediate_size * 2, 0.0f, 0.0f);
-    // allocateTensor(host_swiglu_out, swiglu_out, seq_len * intermediate_size, 0.0f, 0.0f);
-    // allocateTensor(host_down_out, down_out, seq_len * hidden_size, 0.0f, 0.0f);
-    allocateTensor(host_up_and_gate_out, up_and_gate_out, seq_len * intermediate_size * 2);
-    allocateTensor(host_swiglu_out, swiglu_out, seq_len * intermediate_size);
-    allocateTensor(host_down_out, down_out, seq_len * hidden_size);
 
     readFile("./data/hidden_states.bin", host_hidden_states.data(), host_hidden_states.size() * sizeof(fp16_t));
     copyTensorH2D(host_hidden_states, hidden_states);
@@ -108,25 +97,12 @@ int main(int argc, char* argv[]){
     readFile("./data/down_weight.bin", host_down_weight.data(), host_down_weight.size() * sizeof(fp16_t));
     copyTensorH2D(host_down_weight, down_weight);
 
+    // output
+    allocateTensor(host_up_and_gate_out, up_and_gate_out, seq_len * intermediate_size * 2);
+    allocateTensor(host_swiglu_out, swiglu_out, seq_len * intermediate_size);
+    allocateTensor(host_down_out, down_out, seq_len * hidden_size);
 
-    // CHECK_ACL(aclrtMalloc(&hidden_states, seq_len * hidden_size * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMemcpy(hidden_states, seq_len * hidden_size * sizeof(uint16_t), host_hidden_states.data(), seq_len * hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-    
-    // CHECK_ACL(aclrtMalloc(&up_and_gate_weight, hidden_size * intermediate_size * 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMemcpy(up_and_gate_weight, hidden_size * intermediate_size * 2 * sizeof(uint16_t), host_up_and_gate_weight.data(), hidden_size * intermediate_size * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    // CHECK_ACL(aclrtMalloc(&down_weight, intermediate_size * hidden_size * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMemcpy(down_weight, intermediate_size * hidden_size * sizeof(uint16_t), host_down_weight.data(), intermediate_size * hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    // CHECK_ACL(aclrtMalloc(&up_and_gate_out, seq_len * intermediate_size * 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMemcpy(up_and_gate_out, seq_len * intermediate_size * 2 * sizeof(uint16_t), host_up_and_gate_out.data(), seq_len * intermediate_size * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    // CHECK_ACL(aclrtMalloc(&swiglu_out, seq_len * intermediate_size * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMemcpy(swiglu_out, seq_len * intermediate_size * sizeof(uint16_t), host_swiglu_out.data(), seq_len * intermediate_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    // CHECK_ACL(aclrtMalloc(&down_out, seq_len * hidden_size * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMemcpy(down_out, seq_len * hidden_size * sizeof(uint16_t), host_down_out.data(), seq_len * hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
+    // prepare args
     ProjArgs up_and_gate_args = ProjArgs(hidden_states, up_and_gate_weight, up_and_gate_out, seq_len, intermediate_size * 2, hidden_size, projTM, projTN);
 
     TileOps::SwiGluForwardTilingData swiglu_args;
@@ -186,27 +162,21 @@ int main(int argc, char* argv[]){
                       std::vector<int>{int(intermediate_size), int(hidden_size)}, 
                       TileInfo(int(intermediate_size), int(hidden_size)));
 
-    auto matmulNode = std::make_shared<OpNode>(up_and_gate_out, OpType::MATMUL,
+    auto matmulNode = std::make_shared<OpNode>(up_and_gate_out, /*OpType::MATMUL,*/
                       std::vector<void*>{hidden_states, up_and_gate_weight},
                       std::vector<int>{int(seq_len), int(intermediate_size * 2)}, 
-                      TileInfo{256, 256},
-                      "tile_up_proj", "tile_up_proj_op.o",
-                      &up_and_gate_args, sizeof(up_and_gate_args), 0);
+                      TileInfo{256, 256});
 
-    auto swigluNode = std::make_shared<OpNode>(swiglu_out, OpType::SWIGLU,
+    auto swigluNode = std::make_shared<OpNode>(swiglu_out, /*OpType::SWIGLU,*/
                       std::vector<void*>{up_and_gate_out},
                       std::vector<int>{int(seq_len), int(intermediate_size)}, 
                       TileInfo{static_cast<int>(swiglu_args.rowLenPerTile), 
-                               static_cast<int>(swiglu_args.colLenPerTile)},
-                      "swiglu_forward", "swiglu_forward.o",
-                      &swiglu_args, sizeof(swiglu_args), 1);
+                               static_cast<int>(swiglu_args.colLenPerTile)});
 
-    auto downpjNode = std::make_shared<OpNode>(down_out, OpType::MATMUL,
+    auto downpjNode = std::make_shared<OpNode>(down_out, /*OpType::MATMUL,*/
                       std::vector<void*>{swiglu_out, down_weight}, 
                       std::vector<int>{int(seq_len), int(hidden_size)}, 
-                      TileInfo{256, 256},
-                      "tile_up_proj", "tile_up_proj_op.o",
-                      &down_args, sizeof(down_args), 0);
+                      TileInfo{256, 256});
 
     cout << swiglu_args.rowLenPerTile << " " << swiglu_args.colLenPerTile << endl;
 
@@ -261,20 +231,8 @@ int main(int argc, char* argv[]){
     std::cout << "mega sync done" << std::endl;
 
 
-    // std::vector<fp16_t> host_up_and_gate_out_golden(hidden_size * intermediate_size * 2);
-    // CHECK_ACL(aclrtMemcpy(host_up_and_gate_out.data(), seq_len * intermediate_size * 2 * sizeof(uint16_t), 
-    //     up_and_gate_out, seq_len * intermediate_size * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-    // CHECK_ACL(aclrtMemcpy(host_swiglu_out.data(), seq_len * intermediate_size * sizeof(uint16_t), 
-    //     swiglu_out, seq_len * intermediate_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-    // CHECK_ACL(aclrtMemcpy(host_down_out.data(), seq_len * hidden_size * sizeof(uint16_t), 
-    //     down_out, seq_len * intermediate_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
     copyTensorD2H(host_up_and_gate_out, up_and_gate_out, seq_len * intermediate_size * 2);
-
     copyTensorD2H(host_swiglu_out, swiglu_out, seq_len * intermediate_size);
-
     copyTensorD2H(host_down_out, down_out, seq_len * hidden_size);
 
     std::vector<float> host_up_and_gate_out_golden(host_up_and_gate_out.size());
