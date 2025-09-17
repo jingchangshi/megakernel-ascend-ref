@@ -1,5 +1,3 @@
-<<<<<<< HEAD
-=======
 #include <experiment/runtime/runtime/kernel.h>
 #include <unistd.h>
 #include <vector>
@@ -274,4 +272,3 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     return 0;
 }
 
->>>>>>> a44d70a (compiling success)

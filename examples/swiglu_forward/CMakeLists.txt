@@ -50,15 +50,7 @@ set(SWIGLU_LINK_LIBRARIES
 )
 
 set(SWIGLU_EXE swiglu_exe)
-<<<<<<< HEAD
-<<<<<<< HEAD
 set(SWIGLU_BUILD_DIR ${MK_BUILD_DIR}/examples/swiglu_forward)
-=======
-set(SWIGLU_BUILD_DIR ${MK_BUILD_DIR}/examples/matmul)
->>>>>>> 0e8d3c2 (clean code)
-=======
-set(SWIGLU_BUILD_DIR ${MK_BUILD_DIR}/examples/swiglu_forward)
->>>>>>> 537cd09 (moe_compute_expert_tokens 算子合入)
 
 set(SWIGLU_MACROS
     -DMatrixM=${MatrixM}
