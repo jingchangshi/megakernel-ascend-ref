@@ -1,9 +1,14 @@
-add_subdirectory(demo)
-add_subdirectory(matmul)
-add_subdirectory(swiglu_forward)
-add_subdirectory(mix_example)
+# add_subdirectory(demo)
+# add_subdirectory(matmul)
+# add_subdirectory(swiglu_forward)
+# add_subdirectory(mix_example)
 add_subdirectory(rms_norm)
+<<<<<<< HEAD
 add_subdirectory(moe_compute_expert_tokens)
+=======
+# add_subdirectory(add_rms_norm)
+add_subdirectory(InplaceZero)
+>>>>>>> d3e7219 (Inplace zero test done)
 #add_subdirectory(matmul_add)
 #add_subdirectory(flash_attention_infer)
 add_subdirectory(norm_rope_reshape_cache)
