@@ -5,9 +5,12 @@
 #include <algorithm>
 #include <numeric>
 #include <iomanip>
+#include <iostream>
 
 #include "fp16_t.h"
 using fp16_t = op::fp16_t;
+using std::to_string;
+using std::string;
 
 template <typename T>
 void fill_random(std::vector<T> &data, float low = 0.0f, float high = 1.0f){
@@ -15,6 +18,32 @@ void fill_random(std::vector<T> &data, float low = 0.0f, float high = 1.0f){
         float r = low + (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * (high - low);
         v = static_cast<T>(r);
     }
+}
+
+bool readFile(const string &filePath, void *buffer, size_t bufferSize){
+    if(buffer == nullptr){
+        fprintf(stderr, "Read file %s failed. Buffer is nullptr.\n", filePath.c_str());
+        return false;
+    }
+    std::ifstream fd(filePath, std::ios::binary);
+    if(!fd){
+        fprintf(stderr, "Open file %s failed.\n", filePath.c_str());
+        return false;
+    }
+
+    fd.seekg(0, std::ios::end);
+    size_t size = fd.tellg();
+    if(size == 0){
+        fprintf(stderr, "File size of %s is 0.\n", filePath.c_str());
+        return false;
+    }
+    if(size > bufferSize){
+        fprintf(stderr, "File size of %s is larger than buffer size.\n", filePath.c_str());
+        return false;
+    }
+    fd.seekg(0, std::ios::beg);
+    fd.read(static_cast<char*>(buffer), size);
+    return true;
 }
 
 inline void report_time_stats(const std::vector<double>& time_list,
