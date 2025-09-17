@@ -103,9 +103,9 @@ struct CSRDependencyGraph {
 class OpNode {
 public:
     int opId;                            // op索引
-    std::string output;                  // 输出tensor名字，其实好像可以改为指针？
+    std::string output;                  // 输出tensor名字
     OpType opType;
-    std::vector<std::string> inputs;     // 输入tensor的名字，好像也可以改为指针？
+    std::vector<std::string> inputs;     // 输入tensor的名字
     std::vector<int> outputShape;
     TileInfo tileInfo;
     std::string kernel_name;

@@ -136,6 +136,7 @@ int main(int argc, char* argv[]){
 
     ProjArgs down_args = ProjArgs(swiglu_out, down_weight, down_out, seq_len, hidden_size, intermediate_size, projTM, projTN);
 
+    // 可以由converter生成，但是需要修改megakernel文件的结构
     OpHandle op[] = {
         {
             .kernel_name = "tile_up_proj",
@@ -161,14 +162,19 @@ int main(int argc, char* argv[]){
     };
 
     // 准备callback的数据
-    // 将tiling信息定义为attribute
+    // 将tiling等信息定义为attribute
     // tensor信息定义为data
     // 依赖构建仅需要data
-    // TODO: 将字符串改为数据地址
     auto inputANode = std::make_shared<OpNode>(hidden_states, OpType::INPUT,
                       std::vector<void*>{},
                       std::vector<int>{int(seq_len), int(hidden_size)}, 
                       TileInfo(int(seq_len), int(hidden_size)));
+    
+    // 在debug阶段也可以使用如下构建方式，使得依赖图和计分板更加可读
+    // auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
+    //                   std::vector<std::string>{},
+    //                   std::vector<int>{int(seq_len), int(hidden_size)}, 
+    //                   TileInfo(int(seq_len), int(hidden_size)));
 
     auto inputBNode = std::make_shared<OpNode>(up_and_gate_weight, OpType::INPUT,
                       std::vector<void*>{},
