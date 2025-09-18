@@ -74,13 +74,13 @@ int main(int argc, char* argv[]){
     allocateTensor(host_up_and_gate_weight, up_and_gate_weight, hidden_size * intermediate_size * 2);
     allocateTensor(host_down_weight, down_weight, intermediate_size * hidden_size);
 
-    readFile("./data/hidden_states.bin", host_hidden_states.data(), host_hidden_states.size() * sizeof(fp16_t));
+    readFile("../../../data/hidden_states.bin", host_hidden_states.data(), host_hidden_states.size() * sizeof(fp16_t));
     copyTensorH2D(host_hidden_states, hidden_states);
 
-    readFile("./data/up_and_gate_weight.bin", host_up_and_gate_weight.data(), host_up_and_gate_weight.size() * sizeof(fp16_t));
+    readFile("../../../data/up_and_gate_weight.bin", host_up_and_gate_weight.data(), host_up_and_gate_weight.size() * sizeof(fp16_t));
     copyTensorH2D(host_up_and_gate_weight, up_and_gate_weight);
 
-    readFile("./data/down_weight.bin", host_down_weight.data(), host_down_weight.size() * sizeof(fp16_t));
+    readFile("../../../data/down_weight.bin", host_down_weight.data(), host_down_weight.size() * sizeof(fp16_t));
     copyTensorH2D(host_down_weight, down_weight);
 
     // output
@@ -227,9 +227,9 @@ int main(int argc, char* argv[]){
     std::vector<float> host_swiglu_out_golden(host_swiglu_out.size());
     std::vector<float> host_down_out_golden(host_down_out.size());
 
-    readFile("./data/up_and_gate_out.bin", host_up_and_gate_out_golden.data(), host_up_and_gate_out_golden.size() * sizeof(float));
-    readFile("./data/swiglu_out.bin", host_swiglu_out_golden.data(), host_swiglu_out_golden.size() * sizeof(float));
-    readFile("./data/down_out.bin", host_down_out_golden.data(), host_down_out_golden.size() * sizeof(float));
+    readFile("../../../data/up_and_gate_out.bin", host_up_and_gate_out_golden.data(), host_up_and_gate_out_golden.size() * sizeof(float));
+    readFile("../../../data/swiglu_out.bin", host_swiglu_out_golden.data(), host_swiglu_out_golden.size() * sizeof(float));
+    readFile("../../../data/down_out.bin", host_down_out_golden.data(), host_down_out_golden.size() * sizeof(float));
 
     CompareData(host_up_and_gate_out, host_up_and_gate_out_golden, hidden_size);
     CompareData(host_swiglu_out, host_swiglu_out_golden, hidden_size);
