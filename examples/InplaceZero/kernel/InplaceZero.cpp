@@ -31,27 +31,27 @@ extern "C" __attribute__((noinline)) __aicore__ void foreach_zero_inplace_impl(G
     AsdOps::ForeachCommonTilingData tilingData;
     InitTilingData((__gm__ AsdOps::ForeachCommonTilingData*)tiling, &tilingData);
     int32_t tilingkey = tilingData.tilingkey;
-    if (tilingkey==1) {
+    if (tilingkey==TILING_KEY_HALF) {
         ForeachZeroInplaceND<half> op;
         op.Init(x, &tilingData, i, j);
         op.Process();
-    } else if (tilingkey==2) {
+    } else if (tilingkey==TILING_KEY_FLOAT) {
         ForeachZeroInplaceND<float> op;
         op.Init(x, &tilingData, i, j);
         op.Process();
-    } else if (tilingkey==3) {
+    } else if (tilingkey==TILING_KEY_INT32) {
         ForeachZeroInplaceND<int> op;
         op.Init(x, &tilingData, i, j);
         op.Process();
     } 
 #if __CCE_AICORE__ == 220
-    else if (tilingkey==4) {
+    else if (tilingkey==TILING_KEY_BF16) {
         ForeachZeroInplaceND<bfloat16_t> op;
         op.Init(x, &tilingData, i, j);
         op.Process();
     } 
 #endif
-    else if (tilingkey==5) {
+    else if (tilingkey==TILING_KEY_INT16) {
         ForeachZeroInplaceND<int16_t> op;
         op.Init(x, &tilingData, i, j);
         op.Process();
