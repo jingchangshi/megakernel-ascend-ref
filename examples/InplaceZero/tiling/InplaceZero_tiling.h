@@ -13,17 +13,23 @@ namespace AsdOps {
     constexpr uint64_t TILING_INT_N_SCALAR = 4;
     constexpr uint64_t TILING_BF16_N_SCALAR = 14;
 
-    constexpr int32_t TILING_KEY_HALF = 1;
-    constexpr int32_t TILING_KEY_FLOAT = 2;
-    constexpr int32_t TILING_KEY_INT = 3;
-    constexpr int32_t TILING_KEY_BF16 = 4;
-    constexpr int32_t TILING_KEY_INT16 = 5;
+    constexpr uint64_t TILING_KEY_HALF = 1;
+    constexpr uint64_t TILING_KEY_FLOAT = 2;
+    constexpr uint64_t TILING_KEY_INT32 = 3;
+    constexpr uint64_t TILING_KEY_BF16 = 4;
+    constexpr uint64_t TILING_KEY_INT16 = 5;
+    constexpr uint64_t TILING_KEY_UINT16 = 6;
+    constexpr uint64_t TILING_KEY_INT8 = 7;
+    constexpr uint64_t TILING_KEY_UINT8 = 8;
+    constexpr uint64_t TILING_KEY_UINT32 = 9;
+    constexpr uint64_t TILING_KEY_INT64 = 10;
+    constexpr uint64_t TILING_KEY_DOUBLE = 11;
+    constexpr uint64_t TILING_KEY_BOOL = 12;
 
-    constexpr uint32_t DATASIZE_HALF = 2;
-    constexpr uint32_t DATASIZE_BF16 = 2;
-    constexpr uint32_t DATASIZE_INT16 = 2;
-    constexpr uint32_t DATASIZE_FLOAT = 4;
-    constexpr uint32_t DATASIZE_INT32 = 4;
+    constexpr uint32_t BYTE_LEN_8 = 8;
+    constexpr uint32_t BYTE_LEN_4 = 4;
+    constexpr uint32_t BYTE_LEN_2 = 2;
+    constexpr uint32_t BYTE_LEN_1 = 1;
 
     constexpr uint16_t MAX_TENSOR_CONT = 50;
     constexpr uint16_t MAX_CORE_CONT = 50;
@@ -55,10 +61,17 @@ struct TensorShape{
 enum DATA_TYPE{
     UNDEFINED = 0,
     HALF,
-    BF16,
     FLOAT,
     INT32,
-    INT16
+    BF16,
+    INT16,
+    UINT16,
+    INT8,
+    UINT8,
+    UINT32,
+    INT64,
+    DOUBLE,
+    BOOL
 };
 
 struct ForeachCommonTilingData{
@@ -100,30 +113,50 @@ inline uint64_t GetTilingKeyByDtypeOnly(uint32_t dataType) {
         case DATA_TYPE::HALF:
             return TILING_KEY_HALF;
         case DATA_TYPE::INT32:
-            return TILING_KEY_INT;
+            return TILING_KEY_INT32;
         case DATA_TYPE::BF16:
             return TILING_KEY_BF16;
+        case DATA_TYPE::INT8:
+            return TILING_KEY_INT8;
+        case DATA_TYPE::UINT8:
+            return TILING_KEY_UINT8;
         case DATA_TYPE::INT16:
             return TILING_KEY_INT16;
+        case DATA_TYPE::UINT16:
+            return TILING_KEY_UINT16;
+        case DATA_TYPE::UINT32:
+            return TILING_KEY_UINT32;
+        case DATA_TYPE::INT64:
+            return TILING_KEY_INT64;
+        case DATA_TYPE::DOUBLE:
+            return TILING_KEY_DOUBLE;
+        case DATA_TYPE::BOOL:
+            return TILING_KEY_BOOL;
         default:
             return 0;
     }
 }
 
-inline uint64_t GetDataTypeSize(uint32_t datatype){
-    switch (datatype){
-        case DATA_TYPE::HALF:
-            return DATASIZE_HALF;
-        case DATA_TYPE::BF16:
-            return DATASIZE_BF16;
+inline uint64_t GetDataTypeSize(uint32_t dataType){
+    switch (dataType) {
         case DATA_TYPE::FLOAT:
-            return DATASIZE_FLOAT;
         case DATA_TYPE::INT32:
-            return DATASIZE_INT32;
+        case DATA_TYPE::UINT32:
+            return BYTE_LEN_4;
+        case DATA_TYPE::HALF:
+        case DATA_TYPE::BF16:
         case DATA_TYPE::INT16:
-            return DATASIZE_INT16;
+        case DATA_TYPE::UINT16:
+            return BYTE_LEN_2;
+        case DATA_TYPE::INT8:
+        case DATA_TYPE::UINT8:
+        case DATA_TYPE::BOOL:
+            return BYTE_LEN_1;
+        case DATA_TYPE::INT64:
+        case DATA_TYPE::DOUBLE:
+            return BYTE_LEN_8;
         default:
-            return DATASIZE_INT32;
+            return BYTE_LEN_4;
     }
 }
 
