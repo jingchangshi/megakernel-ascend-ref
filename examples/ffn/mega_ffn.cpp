@@ -194,8 +194,13 @@ int main(int argc, char* argv[]){
     DepCbCtx ctx;
     ctx.opNum = ffnConverter.getOpNum();
     ctx.inputNum = 3; // 可以删除了，没啥用
-    ctx.opRanges = opRanges.data();
     ctx.opRangesSize = opRanges.size();
+    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
+    // ctx不需要维度信息
+    for(int i = 0; i < ctx.opRangesSize; i++){
+        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
+        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
+    }
     ctx.scoreboard = scoreboard.data();
     ctx.scoreboardSize = scoreboard.size();
     ctx.row_ptr = tileGraph.row_ptr.data();
@@ -206,10 +211,6 @@ int main(int argc, char* argv[]){
     ctx.readyTilesSize = readyTiles.size();
 
     void* cbData = ctx.serialize();
-
-    // for(auto readyTile: readyTiles) {
-    //     cout << "TileID: " << readyTile << "-> " << ctx.findOpId(readyTile) - ctx.inputNum << "\n";
-    // }
 
     CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize()));

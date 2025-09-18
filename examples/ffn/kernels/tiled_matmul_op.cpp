@@ -36,7 +36,7 @@ using MatmulKernel = Gemm::Kernel::BasicMatmul<BlockMmad, BlockEpilogue, BlockSc
 using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
 extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj_impl(
-    __gm__ uint8_t* args, uint16_t i, uint16_t j
+    __gm__ uint8_t* args, uint16_t i, uint16_t Cnt
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
@@ -48,6 +48,9 @@ extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj_impl(
     unsigned int TI = (unsigned int)(args_ptr[6]);
     unsigned int TJ = (unsigned int)(args_ptr[7]);
 
+    unsigned int tileRows = (M + TI - 1) / TI;
+    unsigned int tileCols = (N + TJ - 1) / TJ;
+
     MatmulKernel gemm_op;
 
     GemmCoord problemShape{M, N, K};
@@ -58,7 +61,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj_impl(
 
     // TODO: parse the M, N, K etc.
     GemmCoord tileShape = {TI, TJ, K};
-    GemmCoord tileCoord = {i, j, 0};
+    GemmCoord tileCoord = {i / tileCols, i % tileCols, 0};
     GemmCoord tileOffset = tileShape * tileCoord;
     __gm__ uint8_t* tilePtrA = A + layoutA.GetOffset(tileOffset.GetCoordMK()) * sizeof(BlockMmad::ElementA);
     __gm__ uint8_t* tilePtrB = B + layoutB.GetOffset(tileOffset.GetCoordKN()) * sizeof(BlockMmad::ElementB);

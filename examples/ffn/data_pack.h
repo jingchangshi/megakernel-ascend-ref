@@ -4,8 +4,9 @@
 #include <cstring>
 #include <type_traits>
 #include <stdexcept>
+#include <algorithm>
 
-#include "build_tile_graph.h"
+// #include "build_tile_graph.h"
 
 namespace serialization {
 
@@ -229,8 +230,13 @@ void deserialize_members(SerializeBuffer& buffer, T& first, Args&... rest) {
 struct DepCbCtx {
     uint64_t opNum;
     uint64_t inputNum;
+
+    struct OpRange_{
+        uint64_t baseIndex;
+        uint64_t totalTiles;
+    };
     
-    OpRange* opRanges;
+    OpRange_* opRanges;
     size_t opRangesSize;
     
     int* row_ptr;
@@ -254,7 +260,7 @@ struct DepCbCtx {
     
     size_t getSerializedSize() const {
         return sizeof(uint64_t) * 2 + sizeof(size_t) * 5 +
-               sizeof(OpRange) * opRangesSize +
+               sizeof(OpRange_) * opRangesSize +
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + readyTilesSize);
     }
     
@@ -278,8 +284,8 @@ struct DepCbCtx {
         
         // 写入数组数据
         if (opRangesSize > 0) {
-            memcpy(ptr, opRanges, sizeof(OpRange) * opRangesSize);
-            ptr += sizeof(OpRange) * opRangesSize;
+            memcpy(ptr, opRanges, sizeof(OpRange_) * opRangesSize);
+            ptr += sizeof(OpRange_) * opRangesSize;
         }
         if (row_ptrSize > 0) {
             memcpy(ptr, row_ptr, sizeof(int) * row_ptrSize);
@@ -317,8 +323,8 @@ struct DepCbCtx {
         readyTilesSize = *(size_t*)ptr; ptr += sizeof(size_t);
         
         // 直接指向内存中的数据（零拷贝）
-        opRanges = opRangesSize > 0 ? (OpRange*)ptr : nullptr;
-        ptr += sizeof(OpRange) * opRangesSize;
+        opRanges = opRangesSize > 0 ? (OpRange_*)ptr : nullptr;
+        ptr += sizeof(OpRange_) * opRangesSize;
         
         row_ptr = row_ptrSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * row_ptrSize;
@@ -338,13 +344,13 @@ struct DepCbCtx {
         
         auto it = std::upper_bound(
             opRanges, opRanges + opRangesSize, tileId,
-            [](int x, const OpRange& r){ return x < r.baseIndex; }
+            [](int x, const OpRange_& r){ return x < r.baseIndex; }
         );
         int left = int(it - opRanges) - 1;
         if (left < 0) return -1;
         
         const auto& R = opRanges[left];
-        const int cnt = R.tileRows * R.tileCols;
+        const int cnt = R.totalTiles;
         return (tileId < R.baseIndex + cnt) ? left : -1;
     }
 };

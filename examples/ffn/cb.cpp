@@ -9,7 +9,7 @@
 #include "data_pack.h"
 
 extern "C" {
-__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileJ){
+__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){
     return 0;
 }
 
@@ -32,8 +32,8 @@ if(g_logfp){             \
 }\
 }
 
-int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
-    p_info("cbFunc op %d ti %d tj %d", opCode, tileI, tileJ);
+int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
+    p_info("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
     cbCtx.deserializeInPlace(ctx);
 
@@ -43,17 +43,18 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
             int tileId = cbCtx.readyTiles[i];
             int opId = cbCtx.findOpId(tileId);
             auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
-            auto row = realTileId / cbCtx.opRanges[opId].tileCols;
-            auto col = realTileId % cbCtx.opRanges[opId].tileCols;
-            tileLaunch(opId, row, col);
+            auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+            // auto row = realTileId / cbCtx.opRanges[opId].tileCols();
+            // auto col = realTileId % cbCtx.opRanges[opId].tileCols();
+            tileLaunch(opId, realTileId, totalTiles);
         }
         return 0;
     }
     else if(opCode >= 0 && opCode < cbCtx.opNum){
         // opNum 不包括 inputOp
         // 解依赖
-        OpRange opRange = cbCtx.opRanges[opCode];
-        int tileIdGlobal = opRange.baseIndex + tileI * opRange.tileCols + tileJ;
+        DepCbCtx::OpRange_ opRange = cbCtx.opRanges[opCode];
+        int tileIdGlobal = opRange.baseIndex + tileI;
         int col_start = cbCtx.row_ptr[tileIdGlobal];
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
 
@@ -67,10 +68,11 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
             if(cbCtx.scoreboard[toTileId] == 0){
                 int opId = cbCtx.findOpId(toTileId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
-                auto row = realTileId / cbCtx.opRanges[opId].tileCols;
-                auto col = realTileId % cbCtx.opRanges[opId].tileCols;
+                auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+                // auto row = realTileId / cbCtx.opRanges[opId].tileCols;
+                // auto col = realTileId % cbCtx.opRanges[opId].tileCols;
                 // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
-                tileLaunch(opId, row, col);
+                tileLaunch(opId, realTileId, totalTiles);
             }
         }
         return 0;
