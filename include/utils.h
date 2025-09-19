@@ -29,7 +29,7 @@ enum AicDfxSts{
 
 struct TaskEle {
     uint16_t opId, tileId, tileCnt;
-    __gm__ void *data; // args ptr
+    __gm__ void *data = nullptr; // args ptr
 };
 
 struct __attribute__((aligned(64))) AicLocal{

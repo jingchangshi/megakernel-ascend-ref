@@ -338,6 +338,7 @@ int getCIDToLaunch(int tid, uint32_t type){
     }
     p_assert(0);
 }
+
 int doLaunch(int cid, const TaskEle &ele){
     if(ele.opId != QUIT_OPCODE){
         p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
@@ -389,7 +390,7 @@ std::vector<TaskEle> g_tasks;
 std::mutex g_tasks_mtx;
 
 extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
-    p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
+    // p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
     TaskEle ele;
     ele.opId = opCode;
     ele.tileId = tileId;
@@ -403,7 +404,7 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     }
 
     // p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
-    p_info("rte_ring_enqueue with index: %d ", index);
+    // p_info("rte_ring_enqueue with index: %d ", index);
     p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
     ++g_lctx.tileLaunchedCnt;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
@@ -412,11 +413,16 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     return 0;
 }
 
+void reset_mq_global_info()  {
+    g_tasks.clear();
+}
+
 void uninitialed()
 {
     if (g_inited) {
         g_lk.lock();
         g_inited = false;
+        reset_mq_global_info();
         g_lk.unlock();
     }
 }
@@ -581,7 +587,7 @@ extern "C" int testFunc(void *_args){
         if (ci.startBID < ci.endBID) {
             size_t idx;
             if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
-                p_info("rte_ring_dequeue with idx: %d ", idx);
+                // p_info("rte_ring_dequeue with idx: %d ", idx);
                 TaskEle ele = g_tasks[idx];
                 auto &opCtx = ctx->opCtx[ele.opId];
                 int cid = getCIDToLaunch(tid, opCtx.type);
