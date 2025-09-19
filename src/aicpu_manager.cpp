@@ -18,6 +18,12 @@
 #include <csignal>
 #include "utils.h"
 
+#include <thread>
+#include <chrono>
+#include <sched.h>
+ 
+#include "aicpu_manager.h"
+
 FILE *g_logfp = NULL;
 
 #define rmb() asm volatile("dmb ishld" : : : "memory")
@@ -379,13 +385,26 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     }
 }
 
-extern "C" int tileLaunch(int opCode, int tileId, int tileCnt){
-    p_info("tileLaunch op%d t%d cnt %d", opCode, tileId, tileCnt);
+std::vector<TaskEle> g_tasks;
+std::mutex g_tasks_mtx;
+
+extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
+    p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
     TaskEle ele;
     ele.opId = opCode;
     ele.tileId = tileId;
     ele.tileCnt = tileCnt;
-    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
+    ele.data = data;
+    size_t index = -1;
+    {
+        std::lock_guard<std::mutex> lk(g_tasks_mtx);
+        g_tasks.push_back(ele);
+        index = g_tasks.size() - 1;
+    }
+
+    // p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
+    p_info("rte_ring_enqueue with index: %d ", index);
+    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
     ++g_lctx.tileLaunchedCnt;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lctx.tileLaunchedCnt += g_lctx.vdc;
@@ -402,11 +421,58 @@ void uninitialed()
     }
 }
 
+extern "C" void *pullTask() {
+    std::unique_lock<std::mutex> lock(queue_mtx);
+    void *data = mq_data_queue.front();
+    mq_data_queue.pop();
+    return data;
+}
+ 
+extern "C" void pushTask(void *data) {
+    std::unique_lock<std::mutex> lock(queue_mtx);
+    mq_data_queue.push(data);
+}
+ 
+// 最后一个callback执行结束调用此函数, 通知aigent 算子所有算子都结束
+extern "C" void notifyTaskDone() {
+    p_info("==========notifyTaskDone: begin=================");
+    {
+        std::unique_lock<std::mutex> lock(mtx2);
+        p_info("==========notifyTaskDone cv2_ready = true=================");
+        cv2_ready = true;
+    }
+    p_info("==========notifyTaskDone cv2.notify all=================");
+    cv2.notify_all();
+}
+ 
+// attention ffn daemon service
+void afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileId, int tileCnt) {
+    p_info("================== executing afd_service======================");
+    while (true) {
+        std::unique_lock<std::mutex> lock(mtx1);
+        p_info("==================waiting cv1 notify operation===========");
+        cv1.wait(lock, [] { return cv1_ready == true; });
+        cv1_ready = false;
+        args->cbData = pullTask();
+        p_info("==============afd_service call cb with opCode 2");
+        cb(args->cbData, TILE_OP_TASK, 0, 1); // data, opCode, tileId, tileCnt
+    }
+}
+ 
+int start_afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileId, int tileCnt) {
+    p_info("==================start afd_service======================");
+    int ret = 0;
+    std::thread worker(afd_service, cb, args, opCode, tileId, tileCnt);
+    worker.detach();
+    return ret;
+}
+
 extern "C" int testFunc(void *_args){
-    BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
+    // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
     p_info("testFunc start");
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
+    uint32_t flags = args->flags;
     TileCallback cb;
     void *cbData;
     // get callback
@@ -477,6 +543,10 @@ extern "C" int testFunc(void *_args){
     p_info("barrier done");
 
     auto checkFinish = [&]{
+        if (flags == MEGA_KERNEL_LONG_RUN_MODE) { // long running mode
+            sched_yield();
+            return false;
+        }
         long tfc = g_lctx.tileFinishedCnt.load();
         rmb();
         long tlc = g_lctx.tileLaunchedCnt.load();
@@ -488,7 +558,13 @@ extern "C" int testFunc(void *_args){
     // 调度主逻辑
     if(!tid){
         p_info("cb %llx", (unsigned long long)cb);
-        cb(cbData, -1, 0, 1);
+        // cb(cbData, -1, 0, 1);
+        if (flags == MEGA_KERNEL_NORMAL_MODE) {
+            cb(args->cbData, -1, 0, 1);
+        } else if (flags == MEGA_KERNEL_LONG_RUN_MODE) {
+            // start a thread for long running mode
+            std::call_once(aicpu_agent_flag, start_afd_service, cb, args, TILE_OP_TASK, 0, 1);
+        }
     }
 
     pthread_barrier_wait(&g_barrier);
@@ -502,9 +578,11 @@ extern "C" int testFunc(void *_args){
             }
         }
         // polling taskQueue
-        {
-            TaskEle ele;
-            if(0 == rte_ring_dequeue(g_taskQueue, (void **)&ele.val)){
+        if (ci.startBID < ci.endBID) {
+            size_t idx;
+            if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
+                p_info("rte_ring_dequeue with idx: %d ", idx);
+                TaskEle ele = g_tasks[idx];
                 auto &opCtx = ctx->opCtx[ele.opId];
                 int cid = getCIDToLaunch(tid, opCtx.type);
                 p_assert(0 == doLaunch(cid, ele));
@@ -554,3 +632,31 @@ extern "C" int loadCb(void *ctx){
     p_info("load %s -> cbFunc", fn.c_str());
     return 0;
 }
+
+// 1. 下发第一次执行callback时的参数(数据指针)
+// 2. 通知AFD service, AFD被唤醒后执行callbak
+// 3. 等待最后一个callback通知所有算子结束
+extern "C" void aicpu_mq_agent(void *_args) {
+    cv1_ready = false;
+    cv2_ready = false;
+    auto args = (AicpuCtxArgs *)_args;
+    auto ctx = (AicCtx *)args->ctx;
+    void *data = args->cbData;
+    pushTask(data);
+    p_info("=========launch aicpu_mq_agent with data: %p", data);
+ 
+    {
+        std::unique_lock<std::mutex> lock(mtx1);
+        cv1_ready = true;
+    }
+    p_info("============aicpu_mq_agent: cv1 notify afd_service==============");
+    cv1.notify_all();
+ 
+    {
+        std::unique_lock<std::mutex> lock(mtx2);
+        p_info("=========aicpu_mq_agent cv2 waiting===================");
+        cv2.wait(lock, [] { return cv2_ready == true; });
+    }
+    p_info("=========aicpu_mq_agent done===================");
+}
+

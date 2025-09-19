@@ -100,8 +100,9 @@ int mega_init_device(uint32_t devId){
     return 0;
 }
 
-int mega_launch_aicpu(const DevEnv&env,uint32_t aicpuBlockDim, aclrtStream aicpuStream){
-    int ret;
+int mega_launch_aicpu(
+    const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags) {
+    int ret = 0;
 
     p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
     //ret = aclrtResetEvent(env.ev, aicpuStream);
@@ -112,6 +113,7 @@ int mega_launch_aicpu(const DevEnv&env,uint32_t aicpuBlockDim, aclrtStream aicpu
     args.cbData = env.cbData;
     args.ctx = (AicCtx *)env.aicCtx;
     args.aicpuDim = aicpuBlockDim;
+    args.flags = flags;
     rtAicpuArgsEx_t rtArgs;
     memset(&rtArgs, 0, sizeof(rtArgs));
     rtArgs.args = &args;
@@ -345,7 +347,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
 int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
-                    aclrtStream aicpuStream, const std::string &cb, void *cbData, size_t cbDataSize){
+                    aclrtStream aicpuStream, const std::string &cb, void *cbData, 
+                    size_t cbDataSize, uint32_t flags){
     int ret;
     std::lock_guard<std::mutex> lk(g_mutex);
 
@@ -375,7 +378,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     }
 
     //launch aicpu
-    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream))){
+    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
         printf("mega launch aicore error\n");
         return ret;
     }
@@ -394,3 +397,47 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 #endif
     return ret;
 }
+
+
+/**
+ * launch aicpu agent
+ * 下发一个aicpu算子: notfiy/wait
+ * data 是传输的数据
+ */
+int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data) {
+    int32_t devId = 0;
+    int ret = 0;
+    if ((ret = aclrtGetDevice(&devId))) {
+        printf("mega get devID wrong\n");
+        return ret;
+    }
+ 
+    DevEnv &env = g_devEnv[devId];
+ 
+    // p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
+    // ret = aclrtResetEvent(env.ev, aicpuStream);
+    // p_err_assert(0 == ret, "ret %d", ret);
+    AicpuCtxArgs args;
+    strcpy(args.kernelName, "aicpu_mq_agent");
+    strcpy(args.soName, "libaicpu_manager.so");
+    args.cbData = data;
+    args.ctx = (AicCtx *)env.aicCtx;
+    uint32_t aicpuBlockDim = 1; // 每个req stream只启动一个apicpu_agent
+    args.aicpuDim = aicpuBlockDim;
+    rtAicpuArgsEx_t rtArgs;
+    memset(&rtArgs, 0, sizeof(rtArgs));
+    rtArgs.args = &args;
+    rtArgs.argsSize = sizeof(args);
+    rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
+    rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
+    printf("start aicpu_mq_agent !\n");
+    ret = rtAicpuKernelLaunchExWithArgs(
+        rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
+    if (ret) {
+        printf("%s aicpu launch error\n", __func__);
+        return ret;
+    }
+    printf("start aicpu_mq_agent done !\n");
+    return 0;
+}
+

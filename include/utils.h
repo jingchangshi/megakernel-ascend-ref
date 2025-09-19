@@ -20,11 +20,16 @@ enum AicDfxSts{
 
 #define QUIT_OPCODE ((uint16_t)(-1))
 #define TASK_RING_SIZE 128
-union TaskEle{
-    struct { ;
-        uint16_t opId, tileId, tileCnt;
-    };
-    uint64_t val;
+// union TaskEle{
+//     struct { ;
+//         uint16_t opId, tileId, tileCnt;
+//     };
+//     uint64_t val;
+// };
+
+struct TaskEle {
+    uint16_t opId, tileId, tileCnt;
+    __gm__ void *data; // args ptr
 };
 
 struct __attribute__((aligned(64))) AicLocal{
@@ -106,5 +111,6 @@ struct AicpuCtxArgs{
     void *cbData;
     int32_t aicpuDim;
     AicCtx *ctx;
+    uint32_t flags;
 };
 #endif

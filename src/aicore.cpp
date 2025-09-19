@@ -103,7 +103,11 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         }
         idx = lastCond % TASK_RING_SIZE;
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
-        ele.val = lctx->ring[idx].val;
+        // ele.val = lctx->ring[idx].val;
+        ele.opId = lctx->ring[idx].opId;
+        ele.tileId = lctx->ring[idx].tileId;
+        ele.tileCnt = lctx->ring[idx].tileCnt;
+        ele.data = lctx->ring[idx].data;
         if(ele.opId == QUIT_OPCODE)
             break;
 
@@ -118,7 +122,14 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         func = (func_t)((uintptr_t)oc->addr);
 #endif
         __gm__ uint8_t* args_ptr = (__gm__ uint8_t*)ctx + oc->args_offset;
-        func(args_ptr, i, j);
+        // func(args_ptr, i, j);
+        if (ele.data != nullptr) {
+            // mq op long running mode
+            args_ptr = (__gm__ uint8_t *)ele.data;
+            func(args_ptr, i, j);
+        } else {
+            func(args_ptr, i, j);
+        }
         set_cond(++lastCond);
     }
     //lctx->_lastInfo = lastDMB;
