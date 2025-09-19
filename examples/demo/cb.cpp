@@ -4,7 +4,7 @@
 #include <stdlib.h>
 
 extern "C" {
-__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){
+__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void *data){
     return 0;
 }
 
@@ -32,7 +32,7 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt) {
     switch(opCode){
         case -1:{
             for(int i=0;i<20;i++){
-                tileLaunch(0, i, 100);
+                tileLaunch(0, i, 100, nullptr);
             }
             return 0;
         }
