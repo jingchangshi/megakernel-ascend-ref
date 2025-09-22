@@ -21,7 +21,7 @@
 //#endif
 
 extern "C" {
-__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){
+__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void *data){
     return 0;
 }
 
@@ -59,10 +59,10 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
         case -1:{
             for(int i=0;i<M/TM;i++){
                 for(int j=0;j<N/TN;j++){
-                    tileLaunch(0, i, j);
+                    tileLaunch(0, i, j, nullptr);
                 }
             }
-//            tileLaunch(0, 0, 0);
+//            tileLaunch(0, 0, 0, nullptr);
             return 0;
         }
         case 0:{

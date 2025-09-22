@@ -22,7 +22,7 @@ install(TARGETS matmul_cb
 
 set(MATMUL_SRC ${MK_SOURCE_DIR}/examples/matmul/mega_tiled_matmul.cpp)
 set(MATMUL_FLAGS
-    -O0
+    -O2
     -g
     -x cce
     -std=c++17

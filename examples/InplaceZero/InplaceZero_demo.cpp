@@ -170,7 +170,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                     .type = 1,
             }
     };
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, libcb_path, InplaceZero_args, sizeof(InplaceZero_args)));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, libcb_path, InplaceZero_args, sizeof(InplaceZero_args), 0));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;
