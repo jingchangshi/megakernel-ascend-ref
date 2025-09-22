@@ -18,7 +18,7 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm
 
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 # 单核测试
-# ./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 1 case0
+./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 1 case0
 # ./test_moe_init moe_init_routing.o libmoe_init_cb.so 2 3 case0
 
 # 多核测试

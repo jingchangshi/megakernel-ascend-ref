@@ -5,7 +5,7 @@
 #include <atomic>
 
 extern "C" {
-__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt)
+__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void *data)
 {
     return 0;
 }
@@ -52,17 +52,35 @@ inline int64_t Ceil(int64_t a, int64_t b)
     return (a + b - 1) / b;
 }
 
-int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
+int OneCoreSort(void *ctx, int opCode, int tileId, int tileCnt)
 {
-    p_info("cbFunc op%d t%d cnt %d", opCode, tileId, tileCnt);
+    (void)ctx;
+    (void)tileId;
+    (void)tileCnt;
+
+    switch (opCode) {
+        case -1: {
+            tileLaunch(0, 0, 1, nullptr);
+            return 0;
+        }
+        case 0: {
+            return 0;
+        }
+        default:
+            return -1;
+    }
+}
+
+int MultiCoreSort(void *ctx, int opCode, int tileId, int tileCnt)
+{
     int64_t* cbData = (int64_t*)ctx;
-    int64_t bsCoreNum = (int64_t)cbData[0];
-    int64_t msCoreNum = (int64_t)cbData[1];
-    // p_info("bsCoreNum %d msCoreNum %d", bsCoreNum, msCoreNum);
+    int64_t bsCoreNum = (int64_t)cbData[1];
+    int64_t msCoreNum = (int64_t)cbData[2];
+
     switch (opCode) {
         case -1: {
             for (int i = 0; i < bsCoreNum; i++) {
-                tileLaunch(0, i, bsCoreNum);
+                tileLaunch(0, i, bsCoreNum, nullptr);
             }
             return 0;
         }
@@ -71,7 +89,7 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
             /* batch sort完成，下发第一轮merge sort任务*/
             if (finishedCntOp0 == bsCoreNum) {
                 for (int k = 0; k < Ceil(bsCoreNum, MAX_MRGSORT_LIST); ++k) {
-                    tileLaunch(1, k, 1);    // 1代表第一轮merge sort
+                    tileLaunch(1, k, 1, nullptr);    // 1代表第一轮merge sort
                 }
             }
             return 0;
@@ -85,11 +103,11 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
                 if (curRoundTaskCnt <= MAX_MRGSORT_LIST) { //最后一轮merge sort，下发下一个算子
                     // todo 下发merge sort out算子
                     p_info("merge sort finished");
-                    tileLaunch(2, 0, msRound + 1);  // merge sort out只使用1个核
+                    tileLaunch(2, 0, msRound + 1, nullptr);  // merge sort out只使用1个核
                     return 0;
                 }
                 for (int j = 0; j < Ceil(curRoundTaskCnt, MAX_MRGSORT_LIST); ++j){  // 中间轮merge sort，下发第msRound+1轮
-                    tileLaunch(1, j, msRound + 1);
+                    tileLaunch(1, j, msRound + 1, nullptr);
                 }
             }
             return 0;
@@ -97,7 +115,7 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
         case 2: {
             p_info("merge sort out finished");
             for (int i = 0; i < bsCoreNum; i++) {
-                tileLaunch(3, i, bsCoreNum);
+                tileLaunch(3, i, bsCoreNum, nullptr);
             }
             return 0;
         }
@@ -107,5 +125,21 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
         default:
             return -1;
     }
+}
+
+
+int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
+{
+    p_info("cbFunc op %d t%d cnt %d ctx %p", opCode, tileId, tileCnt, ctx);
+    int64_t* cbData = (int64_t*)ctx;
+    int64_t tilingKey = (int64_t)cbData[0];
+    if (tilingKey == 1 || tilingKey == 3) {
+        return OneCoreSort(ctx, opCode, tileId, tileCnt);
+    } else if (tilingKey == 2 || tilingKey == 4) {
+        return MultiCoreSort(ctx, opCode, tileId, tileCnt);
+    } else {
+        p_info("[ERROR] Invalid tilingkey %ld", tilingKey);
+        return -1;
+    } 
 }
 }

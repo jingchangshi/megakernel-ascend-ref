@@ -36,69 +36,7 @@ using namespace AscendC;
 using namespace MoeInitRouting;
 using namespace TileOps;
 
- __aicore__ inline void InitTilingData(const __gm__ uint8_t *tiling, MoeInitRoutingTilingData *const_data) {
-     const __gm__ MoeInitRoutingTilingData *src = (const __gm__ MoeInitRoutingTilingData *)tiling;
-     const_data->coreNum = src->coreNum;
-     const_data->n = src->n;
-     const_data->k = src->k;
-     const_data->cols = src->cols;
-
-     // VBSComputeTilingData
-     const_data->vbsComputeParamsOp.needCoreNum = src->vbsComputeParamsOp.needCoreNum;
-     const_data->vbsComputeParamsOp.perCoreElements = src->vbsComputeParamsOp.perCoreElements;
-     const_data->vbsComputeParamsOp.perCoreLoops = src->vbsComputeParamsOp.perCoreLoops;
-     const_data->vbsComputeParamsOp.perCorePerLoopElements = src->vbsComputeParamsOp.perCorePerLoopElements;
-     const_data->vbsComputeParamsOp.perCoreLastLoopElements = src->vbsComputeParamsOp.perCoreLastLoopElements;
-     const_data->vbsComputeParamsOp.lastCoreElements = src->vbsComputeParamsOp.lastCoreElements;
-     const_data->vbsComputeParamsOp.lastCoreLoops = src->vbsComputeParamsOp.lastCoreLoops;
-     const_data->vbsComputeParamsOp.lastCorePerLoopElements = src->vbsComputeParamsOp.lastCorePerLoopElements;
-     const_data->vbsComputeParamsOp.lastCoreLastLoopElements = src->vbsComputeParamsOp.lastCoreLastLoopElements;
-     const_data->vbsComputeParamsOp.oneLoopMaxElements = src->vbsComputeParamsOp.oneLoopMaxElements;
-
-     // VMSMiddleComputeTilingData
-     const_data->vmsMiddleComputeParamsOp.needCoreNum = src->vmsMiddleComputeParamsOp.needCoreNum;
-
-     // SortOutComputeTilingData
-     const_data->sortOutComputeParamsOp.oneLoopMaxElements = src->sortOutComputeParamsOp.oneLoopMaxElements;
-
-     // GatherOutComputeTilingData srcToDstComputeParamsOp
-     const_data->srcToDstComputeParamsOp.needCoreNum = src->srcToDstComputeParamsOp.needCoreNum;
-     const_data->srcToDstComputeParamsOp.activateRows = src->srcToDstComputeParamsOp.activateRows;
-     const_data->srcToDstComputeParamsOp.perCoreRows = src->srcToDstComputeParamsOp.perCoreRows;
-     const_data->srcToDstComputeParamsOp.perCoreK = src->srcToDstComputeParamsOp.perCoreK;
-     const_data->srcToDstComputeParamsOp.perCorePerLoopK = src->srcToDstComputeParamsOp.perCorePerLoopK;
-     const_data->srcToDstComputeParamsOp.perCoreLastLoopK = src->srcToDstComputeParamsOp.perCoreLastLoopK;
-     const_data->srcToDstComputeParamsOp.perCorePerLoopRows = src->srcToDstComputeParamsOp.perCorePerLoopRows;
-     const_data->srcToDstComputeParamsOp.perCoreLastLoopRows = src->srcToDstComputeParamsOp.perCoreLastLoopRows;
-     const_data->srcToDstComputeParamsOp.lastCoreRows = src->srcToDstComputeParamsOp.lastCoreRows;
-     const_data->srcToDstComputeParamsOp.lastCoreK = src->srcToDstComputeParamsOp.lastCoreK;
-     const_data->srcToDstComputeParamsOp.lastCorePerLoopK = src->srcToDstComputeParamsOp.lastCorePerLoopK;
-     const_data->srcToDstComputeParamsOp.lastCoreLastLoopK = src->srcToDstComputeParamsOp.lastCoreLastLoopK;
-     const_data->srcToDstComputeParamsOp.lastCorePerLoopRows = src->srcToDstComputeParamsOp.lastCorePerLoopRows;
-     const_data->srcToDstComputeParamsOp.lastCoreLastLoopRows = src->srcToDstComputeParamsOp.lastCoreLastLoopRows;
-     const_data->srcToDstComputeParamsOp.maxColsOneLoop = src->srcToDstComputeParamsOp.maxColsOneLoop;
-     const_data->srcToDstComputeParamsOp.splitFlag = src->srcToDstComputeParamsOp.splitFlag;
-
-     // GatherOutComputeTilingData gatherOutComputeParamsOp
-     const_data->gatherOutComputeParamsOp.needCoreNum = src->gatherOutComputeParamsOp.needCoreNum;
-     const_data->gatherOutComputeParamsOp.activateRows = src->gatherOutComputeParamsOp.activateRows;
-     const_data->gatherOutComputeParamsOp.perCoreRows = src->gatherOutComputeParamsOp.perCoreRows;
-     const_data->gatherOutComputeParamsOp.perCoreK = src->gatherOutComputeParamsOp.perCoreK;
-     const_data->gatherOutComputeParamsOp.perCorePerLoopK = src->gatherOutComputeParamsOp.perCorePerLoopK;
-     const_data->gatherOutComputeParamsOp.perCoreLastLoopK = src->gatherOutComputeParamsOp.perCoreLastLoopK;
-     const_data->gatherOutComputeParamsOp.perCorePerLoopRows = src->gatherOutComputeParamsOp.perCorePerLoopRows;
-     const_data->gatherOutComputeParamsOp.perCoreLastLoopRows = src->gatherOutComputeParamsOp.perCoreLastLoopRows;
-     const_data->gatherOutComputeParamsOp.lastCoreRows = src->gatherOutComputeParamsOp.lastCoreRows;
-     const_data->gatherOutComputeParamsOp.lastCoreK = src->gatherOutComputeParamsOp.lastCoreK;
-     const_data->gatherOutComputeParamsOp.lastCorePerLoopK = src->gatherOutComputeParamsOp.lastCorePerLoopK;
-     const_data->gatherOutComputeParamsOp.lastCoreLastLoopK = src->gatherOutComputeParamsOp.lastCoreLastLoopK;
-     const_data->gatherOutComputeParamsOp.lastCorePerLoopRows = src->gatherOutComputeParamsOp.lastCorePerLoopRows;
-     const_data->gatherOutComputeParamsOp.lastCoreLastLoopRows = src->gatherOutComputeParamsOp.lastCoreLastLoopRows;
-     const_data->gatherOutComputeParamsOp.maxColsOneLoop = src->gatherOutComputeParamsOp.maxColsOneLoop;
-     const_data->gatherOutComputeParamsOp.splitFlag = src->gatherOutComputeParamsOp.splitFlag;
- }
-
-extern "C" __attribute__((noinline)) __aicore__ void moe_merge_sort_impl(
+ extern "C" __attribute__((noinline)) __aicore__ void moe_merge_sort_impl(
         __gm__ uint8_t *args, uint16_t tileId, uint16_t round)
 {
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t *)args;

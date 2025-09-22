@@ -210,56 +210,57 @@ int main(int argc, char* argv[])
     // print_tiling((const MoeInitRoutingTilingData *)tilingInfo.data());
 
     // create opHandle
-    // OpHandle op[] = {
-    //         {
-    //                 .kernel_name = fn,
-    //                 .obj_name = target_obj.c_str(),
-    //                 .args = moe_init_routing_args.data(),
-    //                 .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-    //                 .type = 1,
-    //         }
-    // };
-
-    OpHandle op[] = {
-            {
-                    .kernel_name = "moe_block_sort",
-                    .obj_name = "moe_block_sort.o",
-                    .args = moe_init_routing_args.data(),
-                    .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-                    .type = 1,
-            },
-            {
-                    .kernel_name = "moe_merge_sort",
-                    .obj_name = "moe_merge_sort.o",
-                    .args = moe_init_routing_args.data(),
-                    .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-                    .type = 1,
-            },
-            {
-                    .kernel_name = "moe_merge_sort_out",
-                    .obj_name = "moe_merge_sort_out.o",
-                    .args = moe_init_routing_args.data(),
-                    .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-                    .type = 1,
-            },
-            {
-                    .kernel_name = "moe_index_and_gather",
-                    .obj_name = "moe_index_and_gather.o",
-                    .args = moe_init_routing_args.data(),
-                    .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-                    .type = 1,
-            },
-    };
+    OpHandle op[5];
+    size_t opLen = 0; 
+    if (g_tilingKey == 1 || g_tilingKey == 3) {
+        op[opLen++] = {
+            .kernel_name = fn,
+            .obj_name = target_obj.c_str(),
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+    } else if (g_tilingKey == 2 || g_tilingKey == 4) {
+        op[opLen++] = {
+            .kernel_name = "moe_block_sort",
+            .obj_name = "moe_block_sort.o",
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+        op[opLen++] = {
+            .kernel_name = "moe_merge_sort",
+            .obj_name = "moe_merge_sort.o",
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+        op[opLen++] = {
+            .kernel_name = "moe_merge_sort_out",
+            .obj_name = "moe_merge_sort_out.o",
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+        op[opLen++] = {
+            .kernel_name = "moe_index_and_gather",
+            .obj_name = "moe_index_and_gather.o",
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+    }
 
     std::vector<void *> cbData;
     auto tiling = (const MoeInitRoutingTilingData *)tilingInfo.data();
+    cbData.push_back((void*)(g_tilingKey));    // tilingKey
     cbData.push_back((void*)(tiling->vbsComputeParamsOp.needCoreNum));  // block sort使用核数
     cbData.push_back((void*)(tiling->vmsMiddleComputeParamsOp.needCoreNum));    // merge sort可用核数
 
     int warm_up = 1, test_num = 1;
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0])));
+        CHECK_ACL(aclrtLaunchMega(op, opLen, 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0]), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
