@@ -338,7 +338,6 @@ int getCIDToLaunch(int tid, uint32_t type){
     }
     p_assert(0);
 }
-
 int doLaunch(int cid, const TaskEle &ele){
     if(ele.opId != QUIT_OPCODE){
         p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
