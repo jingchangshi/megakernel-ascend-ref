@@ -38,12 +38,12 @@ public:
     __aicore__ inline void VBSProcess();
     __aicore__ inline void SingleMSProcess(int64_t curRound);   // 单轮Merge sort
     __aicore__ inline void VMSProcess();
+    __aicore__ inline void SortOutProcess(int64_t outRound);
 
 private:
     __aicore__ inline void UBSortProcess(int64_t progress, int64_t size, int64_t sortNum);
     __aicore__ inline void OneCoreVMSProcess(int64_t listNum, int64_t perListElements, int64_t lastListElements);
-    // __aicore__ inline void VMSProcess();
-    __aicore__ inline void SortOutProcess();
+     __aicore__ inline void SortOutProcess();
     __aicore__ inline void VBSCopyIn(int64_t progress, int64_t size, int64_t sortNum);
     __aicore__ inline void UBSortCompute(int64_t progress, int64_t size, int64_t sortNum);
     __aicore__ inline void VBSCopyOut(int64_t progress, int64_t size, int64_t sortNum);
@@ -181,15 +181,15 @@ __aicore__ inline void MoeSortMultiCore::InitMoeMrgSortOut(MoeMrgsortOut *sorter
     LocalTensor<float> outLocal = sortDataCopyOutQueue.AllocTensor<float>();
 
     for (int64_t i = 0; i < listNum; i++) {
-        LocalTensor<float> inLocalT = inLocal[GetSortLen<float>(this->sortOutTilingData->oneLoopMaxElements) * i];
+        LocalTensor<float> inLocalT = inLocal[GetSortLen<float>(oneLoopMaxElements) * i];
         sorter->SetInput(srcWsGm, inLocalT);
     }
 
-    LocalTensor<float> outLocalV = outLocal[this->sortOutTilingData->oneLoopMaxElements * MAX_MRGSORT_LIST];
+    LocalTensor<float> outLocalV = outLocal[oneLoopMaxElements * MAX_MRGSORT_LIST];
     sorter->SetOutput(this->sortedExpertForSourceRowGm, this->expandDstToSrcRowGm, outLocal, outLocalV);
 
     LocalTensor<float> tempBuffer =
-        sortedBuffer.Get<float>(GetSortLen<float>(this->sortOutTilingData->oneLoopMaxElements) * MAX_MRGSORT_LIST);
+        sortedBuffer.Get<float>(GetSortLen<float>(oneLoopMaxElements) * MAX_MRGSORT_LIST);
     sorter->SetBuffer(tempBuffer);
     sortDataCopyInQueue.FreeTensor(inLocal);
     sortDataCopyOutQueue.FreeTensor(outLocal);
@@ -307,7 +307,7 @@ __aicore__ inline void MoeSortMultiCore::SingleMSProcess(int64_t curRound)
     int64_t totalElmCnt = this->vbsTilingData->perCoreElements * (this->vbsTilingData->needCoreNum - 1) + this->vbsTilingData->lastCoreElements;
     // 除最后一个区间外，其它区间的元素个数
     int64_t exceptLastElmCnt = (listNum - 1) * perListElements;
-    lastListElements = totalElmCnt - exceptLastElmCnt; //  4096*4;
+    lastListElements = totalElmCnt - exceptLastElmCnt;
 
     int64_t coreOffset = GetSortLen<float>(perListElements * MAX_MRGSORT_LIST);
     
@@ -323,16 +323,6 @@ __aicore__ inline void MoeSortMultiCore::SingleMSProcess(int64_t curRound)
         InitMoeMrgSort(&mrgsorter, MAX_MRGSORT_LIST, coreOffset, 0, curRound);
         mrgsorter.Init(&mrgsortParam);
         mrgsorter.Process();
-        if (this->blockIdx == 0 && curRound == 2) {
-            DataCopyParams intriParams;
-            intriParams.blockCount = 1;
-            intriParams.blockLen = 16 * sizeof(float);
-            LocalTensor<float> tmp = tempBuffer.Get<float>();
-            DataCopy(tmp, workspaceGms[1 - srcWsIndex][this->blockIdx * coreOffset + 0], intriParams);
-            AscendC::PipeBarrier<PIPE_ALL>();
-            DataCopyPad(sortedExpertForSourceRowGm[0], tmp.ReinterpretCast<int32_t>(), intriParams);
-            AscendC::PipeBarrier<PIPE_ALL>();
-        }
     } else if (this->blockIdx == currentStageNeedCoreNum - 1) {
         mrgsortParam.perListElements = perListElements;
         mrgsortParam.lastListElements = lastListElements;
@@ -356,6 +346,31 @@ __aicore__ inline void MoeSortMultiCore::SortOutProcess()
         sorter.Process();
     }
     SyncAll();
+}
+
+__aicore__ inline void MoeSortMultiCore::SortOutProcess(int64_t outRound)
+{
+    // 当前轮，需要合并的区间数
+    listNum = Ceil(this->vbsTilingData->needCoreNum, 1 << 2*(outRound-1));
+    // 每经过一轮merge sort，每个区间的元素个数*4 = 1<<2
+    perListElements = this->vbsTilingData->perCoreElements * (1 << 2*(outRound-1));
+    // 总的元素个数
+    int64_t totalElmCnt = this->vbsTilingData->perCoreElements * (this->vbsTilingData->needCoreNum - 1) + this->vbsTilingData->lastCoreElements;
+    // 除最后一个区间外，其它区间的元素个数
+    int64_t exceptLastElmCnt = (listNum - 1) * perListElements;
+    lastListElements = totalElmCnt - exceptLastElmCnt;
+    srcWsIndex = (outRound + 1) % WORK_GM_NUM;
+
+    if (this->blockIdx < 1) {
+        mrgsortParam.perListElements = perListElements;
+        mrgsortParam.lastListElements = lastListElements;
+        mrgsortParam.oneLoopMaxElements = this->sortOutTilingData->oneLoopMaxElements;
+
+        MoeMrgsortOut sorter;
+        InitMoeMrgSortOut(&sorter, listNum, GetSortLen<float>(perListElements));
+        sorter.Init(&mrgsortParam, pipe);
+        sorter.Process();
+    }
 }
 
 __aicore__ inline void MoeSortMultiCore::Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow,
@@ -425,7 +440,7 @@ __aicore__ inline void MoeSortMultiCore::Process()
 {
     VBSProcess();
     VMSProcess();
-    // SortOutProcess();
+    SortOutProcess();
 }
 } // namespace MoeInitRouting
 #endif // MOE_VBS_ONE_CORE_H

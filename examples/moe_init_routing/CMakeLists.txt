@@ -107,3 +107,15 @@ add_custom_target(build_moe_merge_sort ALL
 install(FILES ${MOE_MERGE_SORT_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/moe_init_routing
 )
+
+# merge sort out算子 
+set(MOE_MERGE_SORT_OUT_KERNEL_SRC ${MK_SOURCE_DIR}/examples/moe_init_routing/moe_merge_sort_out.cpp)
+set(MOE_MERGE_SORT_OUT_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/moe_merge_sort_out.o)
+add_custom_target(build_moe_merge_sort_out ALL
+        COMMAND ${CCEC} ${MOE_INIT_KERNEL_FLAGS} ${MOE_INIT_KERNEL_INCLUDE_DIR} -o ${MOE_MERGE_SORT_OUT_KERNEL_OBJ} ${MOE_MERGE_SORT_OUT_KERNEL_SRC}
+        WORKING_DIRECTORY ${MK_DEMO_BUILD_DIR}
+)
+
+install(FILES ${MOE_MERGE_SORT_OUT_KERNEL_OBJ}
+        DESTINATION ${MK_OUTPUT_DIR}/examples/moe_init_routing
+)

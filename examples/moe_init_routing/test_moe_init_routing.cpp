@@ -229,6 +229,13 @@ int main(int argc, char* argv[])
                     .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
                     .type = 1,
             },
+            {
+                    .kernel_name = "moe_merge_sort_out",
+                    .obj_name = "moe_merge_sort_out.o",
+                    .args = moe_init_routing_args.data(),
+                    .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+                    .type = 1,
+            },
     };
 
     std::vector<void *> cbData;

@@ -133,7 +133,6 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_merge_sort_impl(
     // sort
     MoeSortMultiCore op;
     op.Init(expertIdx, rowIdx, expandedExpertIdx/*sorted expertId*/, userWS/*dst_to_src*/, t, &sortPipe, tileId, tilingData.vbsComputeParamsOp.needCoreNum);
-    // op.VMSProcess();
     op.SingleMSProcess(round);
     sortPipe.Destroy();
 }

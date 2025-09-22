@@ -85,12 +85,17 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
                 if (curRoundTaskCnt <= MAX_MRGSORT_LIST) { //最后一轮merge sort，下发下一个算子
                     // todo 下发merge sort out算子
                     p_info("merge sort finished");
+                    tileLaunch(2, 0, msRound + 1);  // merge sort out只使用1个核
                     return 0;
                 }
                 for (int j = 0; j < Ceil(curRoundTaskCnt, MAX_MRGSORT_LIST); ++j){  // 中间轮merge sort，下发第msRound+1轮
                     tileLaunch(1, j, msRound + 1);
                 }
             }
+            return 0;
+        }
+        case 2: {
+            p_info("merge sort out finished");
             return 0;
         }
         default:
