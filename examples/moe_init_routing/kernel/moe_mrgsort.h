@@ -121,6 +121,7 @@ __aicore__ inline void MoeMrgsort::CopyIn()
         if (lengths[i] > 0) {
             DataCopy(this->ubInputs[i], this->gmInputs[i][offsets[i]],
                 Align(GetSortLen<float>(lengths[i]), sizeof(float)));
+            AscendC::PipeBarrier<PIPE_ALL>();
             tmpUbInputs[j] = this->ubInputs[i];
             elementCountListTail[j] = lengths[i];
             this->remainListNum += 1;
@@ -137,18 +138,22 @@ __aicore__ inline void MoeMrgsort::MrgsortCompute()
     if (this->remainListNum == MERGE_LIST_TWO) {
         MrgSortSrcList sortListTail = MrgSortSrcList(tmpUbInputs[0], tmpUbInputs[1], tmpUbInputs[0], tmpUbInputs[0]);
         MrgSort<float, true>(this->ubOutput, sortListTail, elementCountListTail, listSortedNums, validBitTail, 1);
+        AscendC::PipeBarrier<PIPE_V>();
     } else if (this->remainListNum == MERGE_LIST_THREE) {
         MrgSortSrcList sortListTail =
             MrgSortSrcList(tmpUbInputs[0], tmpUbInputs[1], tmpUbInputs[MERGE_LIST_IDX_TWO], tmpUbInputs[0]);
         MrgSort<float, true>(this->ubOutput, sortListTail, elementCountListTail, listSortedNums, validBitTail, 1);
+        AscendC::PipeBarrier<PIPE_V>();
     } else if (this->remainListNum == MERGE_LIST_FOUR) {
         MrgSortSrcList sortListTail = MrgSortSrcList(tmpUbInputs[0], tmpUbInputs[1], tmpUbInputs[MERGE_LIST_IDX_TWO],
             tmpUbInputs[MERGE_LIST_IDX_THREE]);
         MrgSort<float, true>(this->ubOutput, sortListTail, elementCountListTail, listSortedNums, validBitTail, 1);
+        AscendC::PipeBarrier<PIPE_V>();
     } else {
         DataCopy(this->ubOutput, this->tmpUbInputs[0],
             Align(GetSortLen<float>(elementCountListTail[0]), sizeof(float)));
         listSortedNums[0] = elementCountListTail[0];
+        AscendC::PipeBarrier<PIPE_ALL>();
     }
 }
 
@@ -178,6 +183,7 @@ __aicore__ inline void MoeMrgsort::CopyOut()
     SetFlag<HardEvent::V_MTE3>(eventIdVToMte3);
     WaitFlag<HardEvent::V_MTE3>(eventIdVToMte3);
     DataCopyPad(this->gmOutput[outOffset], this->ubOutput, intriParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
     outOffset += GetSortLen<float>(curLoopSortedNum);
 }
 

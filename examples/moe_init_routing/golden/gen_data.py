@@ -29,21 +29,21 @@ def moe_init_routing(input_activations: np.ndarray,
     # expertIdx升序排序的index
     sort_expert_for_source_row = np.argsort(expert_for_source_row.reshape((-1,)), axis=-1, kind="stable") 
     print("sort_expert_for_source_row")
-    print(sort_expert_for_source_row.shape)
+    print(sort_expert_for_source_row)
     # expertIdx升序排序
     new_expert_for_source_row = np.sort(expert_for_source_row.reshape((-1,)), axis=-1)
     print("new_expert_for_source_row")
-    print(new_expert_for_source_row.shape)
+    print(new_expert_for_source_row)
 
     # 按expertIdx升序循序获取source_rows
     expanded_dst_to_src_row = np.take_along_axis(source_rows.reshape((-1,)), sort_expert_for_source_row, axis=-1)
     print("expanded_dst_to_src_row")
-    print(expanded_dst_to_src_row.shape)
+    print(expanded_dst_to_src_row)
     expanded_src_to_dst_row = np.zeros(expanded_dst_to_src_row.shape)
      # src到dst的映射
     expanded_src_to_dst_row[expanded_dst_to_src_row] = np.arange(expanded_dst_to_src_row.shape[-1])
     print("expanded_src_to_dst_row")
-    print(expanded_src_to_dst_row.shape)
+    print(expanded_src_to_dst_row)
 
     active_rows = min(active_rows, num_rows) * k
     expanded_activations = input_activations[expanded_dst_to_src_row[:active_rows] % num_rows, :]
@@ -58,8 +58,15 @@ def gen_golden_data_simple(num_rows, k, hidden_size, active_rows, dtype):
     active_rows = int(active_rows)
 
     input_x = np.random.uniform(-1, 100, [num_rows, hidden_size]).astype(dtype)
+    print("input_x")
+    print(input_x)
     input_rowIdx = np.arange(num_rows * k).reshape([k, num_rows]).transpose(1, 0).astype("int32")
-    input_expertIdx = np.random.randint(0, 100, size=(num_rows, k)).astype("int32")
+    print("input_rowIdx")
+    print(input_rowIdx)
+    # input_expertIdx = np.random.randint(0, 100, size=(num_rows, k)).astype("int32")
+    input_expertIdx = np.arange(num_rows * k, 0, -1).reshape([num_rows, k]).astype("int32")
+    print("input_expertIdx")
+    print(input_expertIdx)
     # input_rowIdx = np.array([[ 0,  8],
     #    [ 1,  9],
     #    [ 2, 10],

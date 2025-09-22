@@ -61,8 +61,8 @@ static inline void get_now_time_str(char ts[TM_STR_LEN]) {
 #endif
 
 #define p_assert(b) p_err_assert(b, "")
-#define p_debug(fmt, ...) 
-#define p_info(fmt, ...) \
+#define p_info(fmt, ...) 
+#define p_debug(fmt, ...) \
 {                        \
 if(g_logfp){             \
   char ts[TM_STR_LEN];   \

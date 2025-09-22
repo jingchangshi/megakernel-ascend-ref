@@ -31,8 +31,8 @@ def compare_data(golden_file, output_file, d_type):
 
     output_golden = np.fromfile(golden_file, dtype)
     output_actual = np.fromfile(output_file, dtype)
-    # print(output_golden)
-    # print(output_actual)
+    print(output_golden)
+    print(output_actual)
 
     diff_lst = [True if x == 0 else False for x in np.abs(np.subtract(output_actual, output_golden))]
     if all(diff_lst):
