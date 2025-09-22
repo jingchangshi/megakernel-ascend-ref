@@ -213,7 +213,7 @@ int main(int argc, char* argv[]){
     void* cbData = ctx.serialize();
 
     CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 1, stm, libcb_path,
-                                  cbData, ctx.getSerializedSize()));
+                                  cbData, ctx.getSerializedSize(), 0));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout << "mega sync done" << std::endl;

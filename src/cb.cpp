@@ -9,7 +9,7 @@
 #include "../include/data_pack.h"
 
 extern "C" {
-__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){
+__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void* data){
     return 0;
 }
 
@@ -46,7 +46,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             auto totalTiles = cbCtx.opRanges[opId].totalTiles;
             // auto row = realTileId / cbCtx.opRanges[opId].tileCols();
             // auto col = realTileId % cbCtx.opRanges[opId].tileCols();
-            tileLaunch(opId, realTileId, totalTiles);
+            tileLaunch(opId, realTileId, totalTiles, nullptr);
         }
         return 0;
     }
@@ -72,7 +72,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 // auto row = realTileId / cbCtx.opRanges[opId].tileCols;
                 // auto col = realTileId % cbCtx.opRanges[opId].tileCols;
                 // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
-                tileLaunch(opId, realTileId, totalTiles);
+                tileLaunch(opId, realTileId, totalTiles, nullptr);
             }
         }
         return 0;
