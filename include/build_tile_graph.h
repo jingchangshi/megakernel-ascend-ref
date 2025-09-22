@@ -22,7 +22,7 @@
 
 // ===== Op types =====
 enum class OpType {
-    INPUT,
+    // INPUT,
     MATMUL,
     ELEMENTWISE,
     SWIGLU,
@@ -49,7 +49,7 @@ struct OpRange {
 
 std::string opTypeToString(OpType type) {
     switch (type) {
-        case OpType::INPUT:      return "input";
+        // case OpType::INPUT:      return "input";
         case OpType::MATMUL:     return "matmul";
         case OpType::ELEMENTWISE:return "elementwise";
         case OpType::SWIGLU:     return "swiglu";
@@ -137,6 +137,31 @@ struct CSRDependencyGraph {
             }
             std::cout << std::endl;
         }
+    }
+};
+
+// ===== InputNode - 专门处理输入节点 =====
+class InputNode {
+public:
+    std::string name;                    // 输入tensor名字
+    std::vector<int> shape;              // 输入tensor形状
+    void* data_ptr;                      // 数据指针
+    
+    // 使用tensor名字
+    InputNode(const std::string& name_,
+              const std::vector<int>& shape_)
+        : name(name_), shape(shape_), data_ptr(nullptr) {}
+    
+    // 使用数据指针
+    InputNode(void* data_ptr_,
+              const std::vector<int>& shape_)
+        : shape(shape_), data_ptr(data_ptr_) {
+            name = std::to_string(reinterpret_cast<uintptr_t>(data_ptr_));
+        }
+    
+    // 获取输入节点的唯一标识
+    std::string getIdentifier() const {
+        return name;
     }
 };
 
@@ -309,8 +334,8 @@ private:
     int opNum_ = 0;
     std::unordered_map<std::string, int> nameToId_;
 
-    // INPUT Op的单独管理
-    std::vector<std::shared_ptr<OpNode>> inputOps_;
+    // INPUT Node的单独管理
+    std::vector<std::shared_ptr<InputNode>> inputNodes_;
     std::unordered_map<std::string, int> inputNameToIndex_;
 
     std::vector<std::shared_ptr<TileOp>> tileOps_; // 下标 = 全局 tile index
@@ -386,7 +411,7 @@ private:
 
     // 支持从INPUT容器中查找
     std::pair<bool, int> resolveInput(const std::string& ref) const {
-        // 首先检查是否是INPUT op
+        // 首先检查是否是INPUT Node
         auto inputIt = inputNameToIndex_.find(ref);
         if (inputIt != inputNameToIndex_.end()) {
             return {true, inputIt->second}; // 返回{isInput, index}
@@ -408,7 +433,7 @@ private:
         indexToOpId_.clear();
         totalTiles_ = 0;
 
-        // 只为计算op分配索引（INPUT op已经单独管理）
+        // 只为计算op分配索引（INPUT Node已经单独管理）
         for (int opId = 0; opId < (int)opGraphById_.size(); ++opId) {
             const auto& opNode = opGraphById_[opId];
             if (!opNode) continue;
@@ -542,8 +567,23 @@ private:
         auto [aIsInput, aId] = resolveInput(opNode->inputs[0]);
         auto [bIsInput, bId] = resolveInput(opNode->inputs[1]);
 
-        std::shared_ptr<OpNode> aNode = aIsInput ? inputOps_[aId] : opGraphById_[aId];
-        std::shared_ptr<OpNode> bNode = bIsInput ? inputOps_[bId] : opGraphById_[bId];
+        // 获取A和B的信息，区分InputNode和OpNode
+        std::vector<int> aShape, bShape;
+        TileInfo aTileInfo(1, 1), bTileInfo(1, 1);
+
+        if (aIsInput) {
+            aShape = inputNodes_[aId]->shape;
+        } else {
+            aShape = opGraphById_[aId]->outputShape;
+            aTileInfo = opGraphById_[aId]->tileInfo;
+        }
+
+        if (bIsInput) {
+            bShape = inputNodes_[bId]->shape;
+        } else {
+            bShape = opGraphById_[bId]->outputShape;
+            bTileInfo = opGraphById_[bId]->tileInfo;
+        }
         
         auto tileCounts = getTileCount(opNode->outputShape, opNode->tileInfo);
         auto allCoords = generateAllTileCoords(tileCounts);
@@ -556,11 +596,11 @@ private:
 
             // A 的行重叠（只检查最后两个维度）
             if (!aIsInput) {
-                auto aTileCounts = getTileCount(aNode->outputShape, aNode->tileInfo);
+                auto aTileCounts = getTileCount(aShape, aTileInfo);
                 auto aAllCoords = generateAllTileCoords(aTileCounts);
                 
                 for (const auto& aCoords : aAllCoords) {
-                    TileRegion aRegion = calculateTileRegion(aNode->outputShape, aNode->tileInfo, aCoords);
+                    TileRegion aRegion = calculateTileRegion(aShape, aTileInfo, aCoords);
                     // 对于matmul，主要关心最后两个维度的重叠（行维度）
                     if (aRegion.ranges.size() >= 2 && outputRegion.ranges.size() >= 2) {
                         size_t rowDim = aRegion.ranges.size() - 2;
@@ -574,11 +614,11 @@ private:
             
             // B 的列重叠（只检查最后两个维度）
             if (!bIsInput) {
-                auto bTileCounts = getTileCount(bNode->outputShape, bNode->tileInfo);
+                auto bTileCounts = getTileCount(bShape, bTileInfo);
                 auto bAllCoords = generateAllTileCoords(bTileCounts);
                 
                 for (const auto& bCoords : bAllCoords) {
-                    TileRegion bRegion = calculateTileRegion(bNode->outputShape, bNode->tileInfo, bCoords);
+                    TileRegion bRegion = calculateTileRegion(bShape, bTileInfo, bCoords);
                     // 对于matmul，主要关心最后两个维度的重叠（列维度）
                     if (bRegion.ranges.size() >= 1 && outputRegion.ranges.size() >= 1) {
                         size_t colDim = bRegion.ranges.size() - 1;
@@ -643,9 +683,19 @@ private:
         auto allCoords = generateAllTileCoords(tileCounts);
 
         auto [inputIsInput, inputId] = resolveInput(opNode->inputs[0]);
-        std::shared_ptr<OpNode> inputNode = inputIsInput ? inputOps_[inputId] : opGraphById_[inputId];
+        
+        // 获取输入的信息
+        std::vector<int> inputShape;
+        TileInfo inputTileInfo(1, 1);
 
-        assert(inputNode->outputShape[1] == 2 * opNode->outputShape[1]);
+        if (inputIsInput) {
+            inputShape = inputNodes_[inputId]->shape;
+        } else {
+            inputShape = opGraphById_[inputId]->outputShape;
+            inputTileInfo = opGraphById_[inputId]->tileInfo;
+        }
+
+        assert(inputShape[1] == 2 * opNode->outputShape[1]);
 
         for (const auto& coords : allCoords) {
             TileRegion outputRegion = calculateTileRegion(opNode->outputShape, opNode->tileInfo, coords);
@@ -654,11 +704,11 @@ private:
             std::vector<int> inputIdxs;
 
             if(!inputIsInput){
-                auto inputTileCounts = getTileCount(inputNode->outputShape, inputNode->tileInfo);
+                auto inputTileCounts = getTileCount(inputShape, inputTileInfo);
                 auto inputAllCoords = generateAllTileCoords(inputTileCounts);
                 
                 for (const auto& inputCoords : inputAllCoords) {
-                    TileRegion inReg = calculateTileRegion(inputNode->outputShape, inputNode->tileInfo, inputCoords);
+                    TileRegion inReg = calculateTileRegion(inputShape, inputTileInfo, inputCoords);
                     
                     // 处理SwiGLU的特殊逻辑：调整列范围
                     if (inReg.ranges.size() >= 1 && inReg.ranges.back().first >= opNode->outputShape[1]) {
@@ -741,19 +791,19 @@ private:
 
 public:
     void addOp(const std::shared_ptr<OpNode>& opNode) {
-        if (opNode->opType == OpType::INPUT) {
-            addInputOp(opNode);
-        } else {
-            opNode->opId = opNum_++;
-            opGraphById_.push_back(opNode);
-            nameToId_[opNode->output] = opNode->opId;
-        }
+        // if (opNode->opType == OpType::INPUT) {
+        //     addInputOp(opNode);
+        // } else {
+        opNode->opId = opNum_++;
+        opGraphById_.push_back(opNode);
+        nameToId_[opNode->output] = opNode->opId;
+        // }
     }
 
-    void addInputOp(const std::shared_ptr<OpNode>& inputOp) {
-        assert(inputOp->opType == OpType::INPUT);
-        inputNameToIndex_[inputOp->output] = inputOps_.size();
-        inputOps_.push_back(inputOp);
+    // 添加输入节点
+    void addInputNode(const std::shared_ptr<InputNode>& inputNode) {
+        inputNameToIndex_[inputNode->getIdentifier()] = inputNodes_.size();
+        inputNodes_.push_back(inputNode);
     }
 
     void process() {
@@ -874,17 +924,21 @@ public:
     }
 
     void printResults() const {
-        std::cout << "=== INPUT Operations ===" << std::endl;
-        for (size_t i = 0; i < inputOps_.size(); ++i) {
-            const auto& op = inputOps_[i];
-            std::cout << "InputId " << i << " (" << op->output << "): " << opTypeToString(op->opType)
+        std::cout << "=== INPUT Nodes ===" << std::endl;
+        for (size_t i = 0; i < inputNodes_.size(); ++i) {
+            const auto& inputNode = inputNodes_[i];
+            std::cout << "InputId " << i << " (" << inputNode->name << "): INPUT"
                       << ", shape: [";
-            for (size_t j = 0; j < op->outputShape.size(); ++j) {
+            for (size_t j = 0; j < inputNode->shape.size(); ++j) {
                 if (j > 0) std::cout << ", ";
-                std::cout << op->outputShape[j];
+                std::cout << inputNode->shape[j];
             }
-            // std::cout << "], tile_size: " << op->tileInfo.tileHeight
-            //           << "x" << op->tileInfo.tileWidth << std::endl;
+            // std::cout << "], tile_size: [";
+            // for (size_t j = 0; j < inputNode->tileInfo.tileSizes.size(); ++j) {
+            //     if (j > 0) std::cout << ", ";
+            //     std::cout << inputNode->tileInfo.tileSizes[j];
+            // }
+            std::cout << "]" << std::endl;
         }
         std::cout << std::endl;
 
@@ -902,8 +956,12 @@ public:
                 if (i > 0) std::cout << ", ";
                 std::cout << op->outputShape[i];
             }
-            // std::cout << "], tile_size: " << op->tileInfo.tileHeight
-            //           << "x" << op->tileInfo.tileWidth << std::endl;
+            std::cout << "], tile_size: [";
+            for (size_t i = 0; i < op->tileInfo.tileSizes.size(); ++i) {
+                if (i > 0) std::cout << ", ";
+                std::cout << op->tileInfo.tileSizes[i];
+            }
+            std::cout << "]" << std::endl;
         }
         std::cout << std::endl;
 

@@ -127,10 +127,8 @@ int main(int argc, char* argv[]){
     // 将tiling等信息定义为attribute
     // tensor信息定义为data
     // 依赖构建仅需要data
-    auto inputANode = std::make_shared<OpNode>(hidden_states, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(seq_len), int(hidden_size)}, 
-                      TileInfo(int(seq_len), int(hidden_size)));
+    auto inputANode = std::make_shared<InputNode>(hidden_states,
+                      std::vector<int>{int(seq_len), int(hidden_size)});
     
     // 在debug阶段也可以使用如下构建方式，使得依赖图和计分板更加可读
     // auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
@@ -138,15 +136,11 @@ int main(int argc, char* argv[]){
     //                   std::vector<int>{int(seq_len), int(hidden_size)}, 
     //                   TileInfo(int(seq_len), int(hidden_size)));
 
-    auto inputBNode = std::make_shared<OpNode>(up_and_gate_weight, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(hidden_size), int(intermediate_size * 2)}, 
-                      TileInfo(int(hidden_size), int(intermediate_size * 2)));
+    auto inputBNode = std::make_shared<InputNode>(up_and_gate_weight, 
+                      std::vector<int>{int(hidden_size), int(intermediate_size * 2)});
 
-    auto inputCNode = std::make_shared<OpNode>(down_weight, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(intermediate_size), int(hidden_size)}, 
-                      TileInfo(int(intermediate_size), int(hidden_size)));
+    auto inputCNode = std::make_shared<InputNode>(down_weight,
+                      std::vector<int>{int(intermediate_size), int(hidden_size)});
 
     auto matmulNode = std::make_shared<OpNode>(up_and_gate_out, /*OpType::MATMUL,*/
                       std::vector<void*>{hidden_states, up_and_gate_weight},
@@ -169,9 +163,9 @@ int main(int argc, char* argv[]){
     // TODO：索引计算拓展到多维
     OpGraphTileConverter ffnConverter;
 
-    ffnConverter.addOp(inputANode);
-    ffnConverter.addOp(inputBNode);
-    ffnConverter.addOp(inputCNode);
+    ffnConverter.addInputNode(inputANode);
+    ffnConverter.addInputNode(inputBNode);
+    ffnConverter.addInputNode(inputCNode);
     
     ffnConverter.addOp(matmulNode);
     ffnConverter.addOp(swigluNode);
