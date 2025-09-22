@@ -22,7 +22,7 @@ export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 # ./test_moe_init moe_init_routing.o libmoe_init_cb.so 2 3 case0
 
 # 多核测试
-./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 2 case1
+./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 4 case1
 # gdb --args ./test_moe_init moe_init_routing.o libmoe_init_cb.so
 
 cd -

@@ -37,12 +37,18 @@ size_t GetUserWorkspaceSize(size_t totalLength, const MoeInitRoutingTilingData *
     const char *socVersion = "Ascend910B3";
     auto ascendcPlatform = platform_ascendc::PlatformAscendCManager::GetInstance(socVersion);
     size_t systemWorkspaceSize = static_cast<size_t>(ascendcPlatform->GetLibApiWorkSpaceSize());
-    // uint64_t ubSizePlatForm;
-    // ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSizePlatForm);
-    // auto sortLoopMaxElement = (ubSizePlatForm - 40 * 32) / (4 * NUM_TWO * 4) /
+    uint64_t ubSizePlatForm;
+    ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSizePlatForm);
+    auto sortLoopMaxElement = (ubSizePlatForm - 256 * sizeof(float) - ascendcPlatform->GetCoreNumAiv() * SORT32_ALIGN_ELEMENT) /
+                           (SORT32_ALIGN_ELEMENT * NUM_TWO) / NUM_TWO;
+
+    auto perLoopMaxRows = (static_cast<int64_t>(ubSizePlatForm) / NUM_TWO - 32) /
+                           static_cast<int64_t>(sizeof(int32_t)) / 32 * 32;
+    
+    // (ubSizePlatForm - 40 * 32) / (4 * NUM_TWO * 4) /
     //                    SORT32_ALIGN_ELEMENT * SORT32_ALIGN_ELEMENT;
-    // std::cout << "++++++++ubSizePlatForm " << ubSizePlatForm << " aivNum " << ascendcPlatform->GetCoreNumAiv() 
-    //           << " sortLoopMaxElement " << sortLoopMaxElement << std::endl;
+    std::cout << "++++++++ubSizePlatForm " << ubSizePlatForm << " aivNum " << ascendcPlatform->GetCoreNumAiv() 
+              << " sortLoopMaxElement " << sortLoopMaxElement << " perLoopMaxRows " << perLoopMaxRows << std::endl;
     return sortWorkspaceSize + coreSyncWorkspaceSize + scatterWorkspaceSize;// + systemWorkspaceSize;
 }
 
@@ -236,6 +242,13 @@ int main(int argc, char* argv[])
                     .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
                     .type = 1,
             },
+            {
+                    .kernel_name = "moe_index_and_gather",
+                    .obj_name = "moe_index_and_gather.o",
+                    .args = moe_init_routing_args.data(),
+                    .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+                    .type = 1,
+            },
     };
 
     std::vector<void *> cbData;
@@ -312,15 +325,15 @@ int main(int argc, char* argv[])
     // }
     // std::cout << std::endl;
 
-    // char * path_ = get_current_dir_name();
-    // string path(path_);
-    // WriteFile(path+"/golden/xOut.bin", xOut.data(), expandedXSize);
-    // WriteFile(path+"/golden/expandedRowIdxOut.bin", expandedRowIdxOut.data(), expandedRowIdxSize);
-    // WriteFile(path+"/golden/expandedExpertIdxOut.bin", expandedExpertIdxOut, expandedExpertIdxSize);
+    char * path_ = get_current_dir_name();
+    string path(path_);
+    WriteFile(path+"/golden/xOut.bin", xOut.data(), expandedXSize);
+    WriteFile(path+"/golden/expandedRowIdxOut.bin", expandedRowIdxOut.data(), expandedRowIdxSize);
+    WriteFile(path+"/golden/expandedExpertIdxOut.bin", expandedExpertIdxOut, expandedExpertIdxSize);
 
-    // system("cd ./golden/ && python3 compare_data.py golden_expandedX.bin xOut.bin float32");
-    // system("cd ./golden/ && python3 compare_data.py golden_expandedRowIdx.bin expandedRowIdxOut.bin int32");
-    // system("cd ./golden/ && python3 compare_data.py golden_expandedExpertIdx.bin expandedExpertIdxOut.bin int32");
+    system("cd ./golden/ && python3 compare_data.py golden_expandedX.bin xOut.bin float32");
+    system("cd ./golden/ && python3 compare_data.py golden_expandedRowIdx.bin expandedRowIdxOut.bin int32");
+    system("cd ./golden/ && python3 compare_data.py golden_expandedExpertIdx.bin expandedExpertIdxOut.bin int32");
 //     // check result with a stride of 16
 //     swiglu_forward<fp16_t>(hostA, hostC, M, N);
 

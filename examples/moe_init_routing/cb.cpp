@@ -96,6 +96,12 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
         }
         case 2: {
             p_info("merge sort out finished");
+            for (int i = 0; i < bsCoreNum; i++) {
+                tileLaunch(3, i, bsCoreNum);
+            }
+            return 0;
+        }
+        case 3: {
             return 0;
         }
         default:

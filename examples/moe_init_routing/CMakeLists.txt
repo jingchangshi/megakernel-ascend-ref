@@ -119,3 +119,15 @@ add_custom_target(build_moe_merge_sort_out ALL
 install(FILES ${MOE_MERGE_SORT_OUT_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/moe_init_routing
 )
+
+# src_to_dst index&gather算子 
+set(MOE_INDEX_GATHER_KERNEL_SRC ${MK_SOURCE_DIR}/examples/moe_init_routing/moe_index_and_gather.cpp)
+set(MOE_INDEX_GATHER_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/moe_index_and_gather.o)
+add_custom_target(build_moe_index_and_gather ALL
+        COMMAND ${CCEC} ${MOE_INIT_KERNEL_FLAGS} ${MOE_INIT_KERNEL_INCLUDE_DIR} -o ${MOE_INDEX_GATHER_KERNEL_OBJ} ${MOE_INDEX_GATHER_KERNEL_SRC}
+        WORKING_DIRECTORY ${MK_DEMO_BUILD_DIR}
+)
+
+install(FILES ${MOE_INDEX_GATHER_KERNEL_OBJ}
+        DESTINATION ${MK_OUTPUT_DIR}/examples/moe_init_routing
+)
