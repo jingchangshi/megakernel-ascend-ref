@@ -1,5 +1,5 @@
 set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
-set(FFN_CB_SRC ${MK_SOURCE_DIR}/examples/ffn/cb.cpp)
+set(FFN_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(ffn_cb SHARED ${FFN_CB_SRC})
 

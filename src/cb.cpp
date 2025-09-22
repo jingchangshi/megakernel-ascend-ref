@@ -6,7 +6,7 @@
 #include <vector>
 #include <algorithm>
 #include <functional>
-#include "data_pack.h"
+#include "../include/data_pack.h"
 
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){

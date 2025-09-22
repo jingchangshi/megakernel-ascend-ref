@@ -338,7 +338,10 @@ int getCIDToLaunch(int tid, uint32_t type){
     }
     p_assert(0);
 }
+<<<<<<< HEAD
 
+=======
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
 int doLaunch(int cid, const TaskEle &ele){
     if(ele.opId != QUIT_OPCODE){
         p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
@@ -386,15 +389,21 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     }
 }
 
+<<<<<<< HEAD
 std::vector<TaskEle> g_tasks;
 std::mutex g_tasks_mtx;
 
 extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     // p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
+=======
+extern "C" int tileLaunch(int opCode, int tileId, int tileCnt){
+    p_info("tileLaunch op%d t%d cnt %d", opCode, tileId, tileCnt);
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
     TaskEle ele;
     ele.opId = opCode;
     ele.tileId = tileId;
     ele.tileCnt = tileCnt;
+<<<<<<< HEAD
     ele.data = data;
     size_t index = -1;
     {
@@ -406,6 +415,9 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     // p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
     // p_info("rte_ring_enqueue with index: %d ", index);
     p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
+=======
+    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
     ++g_lctx.tileLaunchedCnt;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lctx.tileLaunchedCnt += g_lctx.vdc;
@@ -413,20 +425,27 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     return 0;
 }
 
+<<<<<<< HEAD
 void reset_mq_global_info()  {
     g_tasks.clear();
 }
 
+=======
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
 void uninitialed()
 {
     if (g_inited) {
         g_lk.lock();
         g_inited = false;
+<<<<<<< HEAD
         reset_mq_global_info();
+=======
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
         g_lk.unlock();
     }
 }
 
+<<<<<<< HEAD
 extern "C" void *pullTask() {
     std::unique_lock<std::mutex> lock(queue_mtx);
     void *data = mq_data_queue.front();
@@ -479,6 +498,13 @@ extern "C" int testFunc(void *_args){
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
     uint32_t flags = args->flags;
+=======
+extern "C" int testFunc(void *_args){
+    BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
+    p_info("testFunc start");
+    auto args = (AicpuCtxArgs *)_args;
+    auto ctx = (AicCtx *)args->ctx;
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
     TileCallback cb;
     void *cbData;
     // get callback
@@ -549,10 +575,13 @@ extern "C" int testFunc(void *_args){
     p_info("barrier done");
 
     auto checkFinish = [&]{
+<<<<<<< HEAD
         if (flags == MEGA_KERNEL_LONG_RUN_MODE) { // long running mode
             sched_yield();
             return false;
         }
+=======
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
         long tfc = g_lctx.tileFinishedCnt.load();
         rmb();
         long tlc = g_lctx.tileLaunchedCnt.load();
@@ -564,6 +593,7 @@ extern "C" int testFunc(void *_args){
     // 调度主逻辑
     if(!tid){
         p_info("cb %llx", (unsigned long long)cb);
+<<<<<<< HEAD
         // cb(cbData, -1, 0, 1);
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             cb(args->cbData, -1, 0, 1);
@@ -571,6 +601,9 @@ extern "C" int testFunc(void *_args){
             // start a thread for long running mode
             std::call_once(aicpu_agent_flag, start_afd_service, cb, args, TILE_OP_TASK, 0, 1);
         }
+=======
+        cb(cbData, -1, 0, 1);
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
     }
 
     pthread_barrier_wait(&g_barrier);
@@ -584,11 +617,17 @@ extern "C" int testFunc(void *_args){
             }
         }
         // polling taskQueue
+<<<<<<< HEAD
         if (ci.startBID < ci.endBID) {
             size_t idx;
             if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
                 // p_info("rte_ring_dequeue with idx: %d ", idx);
                 TaskEle ele = g_tasks[idx];
+=======
+        {
+            TaskEle ele;
+            if(0 == rte_ring_dequeue(g_taskQueue, (void **)&ele.val)){
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
                 auto &opCtx = ctx->opCtx[ele.opId];
                 int cid = getCIDToLaunch(tid, opCtx.type);
                 p_assert(0 == doLaunch(cid, ele));
@@ -637,6 +676,7 @@ extern "C" int loadCb(void *ctx){
     }
     p_info("load %s -> cbFunc", fn.c_str());
     return 0;
+<<<<<<< HEAD
 }
 
 // 1. 下发第一次执行callback时的参数(数据指针)
@@ -666,3 +706,6 @@ extern "C" void aicpu_mq_agent(void *_args) {
     p_info("=========aicpu_mq_agent done===================");
 }
 
+=======
+}
+>>>>>>> 2acd838 (move tile_graph data_pack to include)
