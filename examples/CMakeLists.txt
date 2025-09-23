@@ -12,3 +12,5 @@
 # add_subdirectory(InplaceCopy)
 # add_subdirectory(mq)
 add_subdirectory(ffn)
+add_subdirectory(moe_init_routing)
+
