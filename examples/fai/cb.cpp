@@ -35,10 +35,9 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
     uint64_t numHeadInTile = (uint64_t)cbData[1];
     switch(opCode){
         case -1:{
-            for(int i=0;i<numHeadTotal/numHeadInTile;i++){
-                tileLaunch(0, i, 0, nullptr);
+            for(int i = 0; i < numHeadTotal / numHeadInTile; i++){
+                tileLaunch(0, i, numHeadTotal/numHeadInTile, nullptr);
             }
-//            tileLaunch(0, 0, 0);
             return 0;
         }
         case 0:{
