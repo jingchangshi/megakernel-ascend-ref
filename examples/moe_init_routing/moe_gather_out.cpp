@@ -36,7 +36,7 @@ using namespace AscendC;
 using namespace MoeInitRouting;
 using namespace TileOps;
 
-extern "C" __attribute__((noinline)) __aicore__ void moe_index_and_gather_impl(
+extern "C" __attribute__((noinline)) __aicore__ void moe_gather_out_impl(
         __gm__ uint8_t *args, uint16_t tileId, uint16_t numTiles)
 {
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t *)args;
@@ -66,18 +66,6 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_index_and_gather_impl(
         return;
     }
     auto t = &tilingData;
-#ifdef __DAV_C310__
-    MoeSrcToDstSimtOp srcToDstSimtOp;
-    srcToDstSimtOp.Init(expandedRowIdx, userWS, t, tileId, numTiles);
-    srcToDstSimtOp.Process();
-#else
-    TPipe srcToDstPipe;
-    MoeSrcToDstOp srcToDstOp;
-    srcToDstOp.Init(expandedRowIdx/*src_to_dst*/, userWS/*dst_to_src*/, assistArr, t, &srcToDstPipe, tileId, numTiles);
-    srcToDstOp.Process();
-    srcToDstPipe.Destroy();
-#endif
-
     TPipe gatherPipe;
     if (tilingKey == 1 || tilingKey == 2) {
         MoeGatherOut<DTYPE_X> gatherOp;
@@ -91,7 +79,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_index_and_gather_impl(
     gatherPipe.Destroy();
 }
 
-extern "C" __global__ __aicore__ void moe_index_and_gather()
+extern "C" __global__ __aicore__ void moe_gather_out()
 {
-    moe_index_and_gather_impl(nullptr, 0, 0);
+    moe_gather_out_impl(nullptr, 0, 0);
 }

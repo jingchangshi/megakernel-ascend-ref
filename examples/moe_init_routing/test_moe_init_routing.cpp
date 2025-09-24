@@ -28,44 +28,52 @@ size_t active_rows = 8;
 size_t g_tilingKey = 1;
 std::string g_testCase;
 
-size_t GetUserWorkspaceSize(size_t totalLength, const MoeInitRoutingTilingData *tiling) 
-{
-    // 计算workspace大小
-    size_t sortWorkspaceSize = totalLength * sizeof(float) * NUM_TWO * NUM_THREE;  // 排序需要的空间
-    size_t coreSyncWorkspaceSize = tiling->coreNum * SORT32_ALIGN_ELEMENT * NUM_TWO;  // 多核同步需要的空间
-    size_t scatterWorkspaceSize = totalLength * sizeof(int32_t);
-    const char *socVersion = "Ascend910B3";
-    auto ascendcPlatform = platform_ascendc::PlatformAscendCManager::GetInstance(socVersion);
-    size_t systemWorkspaceSize = static_cast<size_t>(ascendcPlatform->GetLibApiWorkSpaceSize());
-    uint64_t ubSizePlatForm;
-    ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSizePlatForm);
-    auto sortLoopMaxElement = (ubSizePlatForm - 256 * sizeof(float) - ascendcPlatform->GetCoreNumAiv() * SORT32_ALIGN_ELEMENT) /
-                           (SORT32_ALIGN_ELEMENT * NUM_TWO) / NUM_TWO;
-
-    auto perLoopMaxRows = (static_cast<int64_t>(ubSizePlatForm) / NUM_TWO - 32) /
-                           static_cast<int64_t>(sizeof(int32_t)) / 32 * 32;
-    
-    // (ubSizePlatForm - 40 * 32) / (4 * NUM_TWO * 4) /
-    //                    SORT32_ALIGN_ELEMENT * SORT32_ALIGN_ELEMENT;
-    std::cout << "++++++++ubSizePlatForm " << ubSizePlatForm << " aivNum " << ascendcPlatform->GetCoreNumAiv() 
-              << " sortLoopMaxElement " << sortLoopMaxElement << " perLoopMaxRows " << perLoopMaxRows << std::endl;
-    return sortWorkspaceSize + coreSyncWorkspaceSize + scatterWorkspaceSize;// + systemWorkspaceSize;
-}
+size_t Num_rows=8;
+size_t Topk=2;
+size_t Hidden_size=5120;
 
 bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
 {
-    system("cp -r ../../../examples/moe_init_routing/golden ./");
-    system("chmod -R 755 ./golden/");
-    system("cd ./golden/ && rm -rf ./*bin");
-    std::string genTilingCmd = "cd ./golden/ && python3 gen_tiling.py " + g_testCase;
-    system(genTilingCmd.data());
+    /*
+    手动设置Input args, Output args
+    -->调用Tiling
+    #           num_rows:   topk:   hidden_size:    active_rows:
+    # case0:    8           2       5120            8
+    # case1:    4096        40      8               8  
+    # case2:    1           48      1024            1
+    # case3:    20          20      44321           20
+    */
+    const char *OpName = "moe_init_routing";
+
+    std::vector<MoeInitRoutingTensorShape>Input;
+    MoeInitRoutingTensorShape input_x, input_rowIdx, input_expertIdx;
+    input_x.DimInfo.push_back(Num_rows), input_x.DimInfo.push_back(Hidden_size);
+    input_rowIdx.DimInfo.push_back(Num_rows), input_rowIdx.DimInfo.push_back(Topk);
+    input_expertIdx.DimInfo.push_back(Num_rows), input_expertIdx.DimInfo.push_back(Topk);
+    Input.push_back(input_x);
+    Input.push_back(input_rowIdx);
+    Input.push_back(input_expertIdx);
+
+    std::vector<MoeInitRoutingTensorShape>Output;
+    MoeInitRoutingTensorShape expanded_activations, expanded_src_to_dst_row, new_expert_for_source_row;
+    expanded_activations.DimInfo.push_back(std::min(Num_rows,active_rows)*Topk), expanded_activations.DimInfo.push_back(Hidden_size);
+    expanded_src_to_dst_row.DimInfo.push_back(Num_rows*Topk);
+    new_expert_for_source_row.DimInfo.push_back(Num_rows*Topk);
+    Output.push_back(expanded_activations);
+    Output.push_back(expanded_src_to_dst_row);
+    Output.push_back(new_expert_for_source_row);    
+
+    MoeInitRoutingTilingBase tiling_;
+    if(tiling_.DoTiling((MoeInitRoutingTilingData *)tilingHost.data(),OpName,active_rows,Input,Output) == TilingStatus::TILING_FAILED)puts("tiling failed");
+    auto tiling = (const MoeInitRoutingTilingData *)tilingHost.data();
+
+
+
     // tiling获取
     size_t tiling_FileSize = sizeof(MoeInitRoutingTilingData);
     void *tilingDevice;
     char * path_ = get_current_dir_name();
     string path(path_);
-    ReadFile(path + "/golden/tiling.bin", tiling_FileSize, tilingHost.data(), tiling_FileSize);
-    auto tiling = (const MoeInitRoutingTilingData *)tilingHost.data();
 
     // golden生成
     system("cp -r ../../../examples/moe_init_routing/golden ./");
@@ -87,7 +95,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     size_t expandedX_FileSize = out_row * k * cols * sizeof(float);
     size_t expandedRowIdx_FileSize = num_rows * k * sizeof(int32_t);
     size_t expandedExpertIdx_FileSize = num_rows * k * sizeof(int32_t);
-    size_t workspace_FileSize = GetUserWorkspaceSize(num_rows * k, tiling);
+    size_t workspace_FileSize = tiling_.GetUserWorkspace();
 
     // input: x
     std::vector<uint8_t> xHost(x_FileSize);
@@ -163,6 +171,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     args.push_back((void *)tilingDevice);   // 7
 
     // tilingKey
+    g_tilingKey = tiling->tilingkey;
     args.push_back((void *)g_tilingKey);  // 8
 
     void *assistDevice;
@@ -176,7 +185,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
 
 int main(int argc, char* argv[])
 {
-    if (argc != 6) {
+    if (argc != 9) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
         fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file> <active rows> <tilingKey> <case#>\n", argv[0]);
 
@@ -189,6 +198,9 @@ int main(int argc, char* argv[])
     std::string activeRowStr(argv[3]);
     std::string tilingKeyStr(argv[4]);
     g_testCase = std::string(argv[5]);
+    Num_rows= std::stoi(argv[6]);
+    Topk = std::stoi(argv[7]);
+    Hidden_size=std::stoi(argv[8]);
     const char *fn = "moe_init_routing";
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
@@ -207,12 +219,13 @@ int main(int argc, char* argv[])
     std::vector<void *> moe_init_routing_args;
     std::vector<uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
     prepare_data(moe_init_routing_args, tilingInfo);    
-    // print_tiling((const MoeInitRoutingTilingData *)tilingInfo.data());
+    print_tiling((const MoeInitRoutingTilingData *)tilingInfo.data());
+    // return 0;
 
     // create opHandle
     OpHandle op[5];
     size_t opLen = 0; 
-    if (g_tilingKey == 1 || g_tilingKey == 3) {
+    if (g_tilingKey == 0) {
         op[opLen++] = {
             .kernel_name = fn,
             .obj_name = target_obj.c_str(),
@@ -220,7 +233,31 @@ int main(int argc, char* argv[])
             .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
             .type = 1,
         };
-    } else if (g_tilingKey == 2 || g_tilingKey == 4) {
+    }
+    else if (g_tilingKey == 1 || g_tilingKey == 3){
+        op[opLen++] = {
+            .kernel_name = fn,
+            .obj_name = target_obj.c_str(),
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+        op[opLen++] = {
+            .kernel_name = "moe_src_to_dst",
+            .obj_name = "moe_src_to_dst.o",
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+        op[opLen++] = {
+            .kernel_name = "moe_gather_out",
+            .obj_name = "moe_gather_out.o",
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+    } 
+    else if (g_tilingKey == 2 || g_tilingKey == 4) {
         op[opLen++] = {
             .kernel_name = "moe_block_sort",
             .obj_name = "moe_block_sort.o",
@@ -243,8 +280,15 @@ int main(int argc, char* argv[])
             .type = 1,
         };
         op[opLen++] = {
-            .kernel_name = "moe_index_and_gather",
-            .obj_name = "moe_index_and_gather.o",
+            .kernel_name = "moe_src_to_dst",
+            .obj_name = "moe_src_to_dst.o",
+            .args = moe_init_routing_args.data(),
+            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+            .type = 1,
+        };
+        op[opLen++] = {
+            .kernel_name = "moe_gather_out",
+            .obj_name = "moe_gather_out.o",
             .args = moe_init_routing_args.data(),
             .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
             .type = 1,
@@ -256,6 +300,9 @@ int main(int argc, char* argv[])
     cbData.push_back((void*)(g_tilingKey));    // tilingKey
     cbData.push_back((void*)(tiling->vbsComputeParamsOp.needCoreNum));  // block sort使用核数
     cbData.push_back((void*)(tiling->vmsMiddleComputeParamsOp.needCoreNum));    // merge sort可用核数
+    cbData.push_back((void*)(tiling->gatherOutComputeParamsOp.needCoreNum));    // gather out可用核数
+    cbData.push_back((void*)(tiling->srcToDstComputeParamsOp.needCoreNum));    // gather out可用核数
+
 
     int warm_up = 1, test_num = 1;
     // warm up
