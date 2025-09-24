@@ -4,22 +4,6 @@
 #include <stdlib.h>
 #include <cstdint>
 
-//#ifndef MatrixM
-//#define MatrixM 2048
-//#endif
-//
-//#ifndef MatrixN
-//#define MatrixN 2048
-//#endif
-//
-//#ifndef MatrixTM
-//#define MatrixTM 256
-//#endif
-//
-//#ifndef MatrixTN
-//#define MatrixTN 512
-//#endif
-
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void *data){
     return 0;
@@ -33,7 +17,8 @@ static inline void get_now_time_str(char ts[TM_STR_LEN]) {
     ctime_r(&now_time, ts);
     for(int i=0;i<TM_STR_LEN;i++)if(ts[i] == '\n')ts[i] = '\0';
 }
-#define p_info(fmt, ...) \
+#define p_info(fmt, ...)
+#define p_debug(fmt, ...) \
 {                        \
 if(g_logfp){             \
   char ts[TM_STR_LEN];   \
@@ -44,25 +29,22 @@ if(g_logfp){             \
 }\
 }
 
-int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
-    p_info("cbFunc op %d ti %d tj %d", opCode, tileI, tileJ);
+int cbFunc(void *ctx, int opCode, int tileId, int tileCnt) {
+    p_info("cbFunc op %d tid %d tcnt %d", opCode, tileId, tileCnt);
     uint64_t* cbData = (uint64_t*)ctx;
-    uint64_t M = (uint64_t)cbData[0];
-    uint64_t N = (uint64_t)cbData[1];
-    uint64_t TM = (uint64_t)cbData[2];
-    uint64_t TN = (uint64_t)cbData[3];
-//    p_info("cbData[0]: %llu", cbData[0]);
-//    p_info("cbData[1]: %llu", cbData[1]);
-//    p_info("cbData[2]: %llu", cbData[2]);
-//    p_info("cbData[3]: %llu", cbData[3]);
-    switch(opCode){
+    uint64_t m = (uint64_t)cbData[0];
+    uint64_t n = (uint64_t)cbData[1];
+    uint64_t tm = (uint64_t)cbData[2];
+    uint64_t tn = (uint64_t)cbData[3];
+
+    uint64_t numRows = (m + tm - 1) / tm;
+    uint64_t numCols = (n + tn - 1) / tn;
+
+    switch (opCode) {
         case -1:{
-            for(int i=0;i<M/TM;i++){
-                for(int j=0;j<N/TN;j++){
-                    tileLaunch(0, i, j, nullptr);
-                }
+            for (int i = 0; i < numRows * numCols; i++) {
+                tileLaunch(0, i, numRows * numCols, nullptr);
             }
-//            tileLaunch(0, 0, 0, nullptr);
             return 0;
         }
         case 0:{

@@ -35,30 +35,32 @@ using MatmulKernel = Gemm::Kernel::BasicMatmul<BlockMmad, BlockEpilogue, BlockSc
 
 using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
-extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj_impl(
-    __gm__ uint8_t* args, uint16_t i, uint16_t j
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
+    __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
     __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[1]);
     __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[2]);
-    unsigned int M = (unsigned int)(args_ptr[3]);
-    unsigned int N = (unsigned int)(args_ptr[4]);
-    unsigned int K = (unsigned int)(args_ptr[5]);
-    unsigned int TI = (unsigned int)(args_ptr[6]);
-    unsigned int TJ = (unsigned int)(args_ptr[7]);
+    unsigned int m = (unsigned int)(args_ptr[3]);
+    unsigned int n = (unsigned int)(args_ptr[4]);
+    unsigned int k = (unsigned int)(args_ptr[5]);
+    unsigned int tm = (unsigned int)(args_ptr[6]);
+    unsigned int tn = (unsigned int)(args_ptr[7]);
+
+    unsigned int numRows = (m + tm - 1) / tm;
+    unsigned int numCols = (n + tn - 1) / tn;
 
     MatmulKernel gemm_op;
 
-    GemmCoord problemShape{M, N, K};
+    GemmCoord problemShape{m, n, k};
 
-    LayoutA layoutA{M, K};
-    LayoutB layoutB{K, N};
-    LayoutC layoutC{M, N};
+    LayoutA layoutA{m, k};
+    LayoutB layoutB{k, n};
+    LayoutC layoutC{m, n};
 
-    // TODO: parse the M, N, K etc.
-    GemmCoord tileShape = {TI, TJ, K};
-    GemmCoord tileCoord = {i, j, 0};
+    GemmCoord tileShape = {tm, tn, k};
+    GemmCoord tileCoord = {tId / numCols, tId % numCols, 0};
     GemmCoord tileOffset = tileShape * tileCoord;
     __gm__ uint8_t* tilePtrA = A + layoutA.GetOffset(tileOffset.GetCoordMK()) * sizeof(BlockMmad::ElementA);
     __gm__ uint8_t* tilePtrB = B + layoutB.GetOffset(tileOffset.GetCoordKN()) * sizeof(BlockMmad::ElementB);
@@ -74,6 +76,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tile_up_proj_impl(
     gemm_op(params);
 }
 
-extern "C" __global__ __aicore__ void tile_up_proj(){
-    tile_up_proj_impl(nullptr, 0, 0);
+extern "C" __global__ __aicore__ void tiled_matmul(){
+    tiled_matmul_impl(nullptr, 0, 0);
 }

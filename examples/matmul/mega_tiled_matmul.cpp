@@ -8,6 +8,9 @@
 
 #include "megakernel.h"
 
+#include "build_tile_graph.h"
+#include "data_pack.h"
+
 using std::cout;
 using std::endl;
 
@@ -15,27 +18,6 @@ using std::endl;
 
 #include "fp16_t.h"
 using fp16_t = op::fp16_t;
-
-//#ifndef MatrixM
-//#define MatrixM 2048
-//#endif
-//
-//#ifndef MatrixN
-//#define MatrixN 2048
-//#endif
-//
-//#ifndef MatrixK
-//#define MatrixK 2048
-//#endif
-//
-//
-//#ifndef MatrixTM
-//#define MatrixTM 256
-//#endif
-//
-//#ifndef MatrixTN
-//#define MatrixTN 512
-//#endif
 
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
@@ -57,7 +39,7 @@ int main(int argc, char* argv[])
     int ret = 0;
     std::string target_obj(argv[1]);
     std::string libcb_path(argv[2]);
-    const char *fn = "tile_up_proj";
+    const char *fn = "tiled_matmul";
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
 
@@ -71,94 +53,132 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtCreateStream(&stm));
 
     // prepare input data
-    void *up_proj_args[3];
-    uint64_t M = std::stoi(argv[3]), N = std::stoi(argv[4]), K = std::stoi(argv[5]);
-    uint64_t TM = std::stoi(argv[6]), TN = std::stoi(argv[7]);
+    void *A, *B, *C;
+    uint64_t m = std::stoi(argv[3]), n = std::stoi(argv[4]), k = std::stoi(argv[5]);
+    uint64_t tm = std::stoi(argv[6]), tn = std::stoi(argv[7]); // the shape of out tile
 
     // Currently, it can only perform aclrtLaunchMega once
-    int warm_up = 3, test_num = 5;
-    aclrtEvent evStart = nullptr, evStop = nullptr;
-    CHECK_ACL(aclrtCreateEvent(&evStart));
-    CHECK_ACL(aclrtCreateEvent(&evStop));
+    int warm_up = 1, test_num = 0;
 
-    std::vector<fp16_t> hostA(M * K), hostB(K * N), hostC(M * N);
+    std::vector<fp16_t> hostA(m * k), hostB(k * n), hostC(m * n);
     // fill matrix with random values
     fill_random<fp16_t>(hostA, -5.0f, 5.0f);
     fill_random<fp16_t>(hostB, -5.0f, 5.0f);
     fill_random<fp16_t>(hostC, 0.0f, 0.0f);
 
     // malloc gm and perform memcpy
-    CHECK_ACL(aclrtMalloc(&up_proj_args[0], M * K * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(up_proj_args[0], M * K * sizeof(uint16_t), hostA.data(),
-                          M * K * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&A, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(A, m * k * sizeof(uint16_t), hostA.data(),
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    CHECK_ACL(aclrtMalloc(&up_proj_args[1],  K * N * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(up_proj_args[1], K * N * sizeof(uint16_t), hostB.data(),
-                          K * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&B,  k * m * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(B, k * m * sizeof(uint16_t), hostB.data(),
+                          k * m * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    CHECK_ACL(aclrtMalloc(&up_proj_args[2],  M * N * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(up_proj_args[2], M * N * sizeof(uint16_t), hostC.data(),
-                          M * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&C,  m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
+                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+    auto inputANode = std::make_shared<InputNode>(A,
+                      std::vector<int>{int(m), int(k)});
+    
+    auto inputBNode = std::make_shared<InputNode>(B,
+                      std::vector<int>{int(k), int(n)});
+
+    auto matmulNode = std::make_shared<OpNode>(C,
+                      std::vector<void*>{A, B},
+                      std::vector<int>{int(m), int(n)},
+                      TileInfo{int(tm), int(tn)});
+
+    OpGraphTileConverter converter;
+
+    converter.addInputNode(inputANode);
+    converter.addInputNode(inputBNode);
+
+    converter.addOp(matmulNode);
+
+    converter.process();
 
     // prepare args for op and pass to opHandle
-    std::vector<void *> args(std::begin(up_proj_args), std::end(up_proj_args));
-    args.push_back((void *)M);
-    args.push_back((void *)N);
-    args.push_back((void *)K);
-    args.push_back((void *)TM);
-    args.push_back((void *)TN);
+    struct MatmulArgs{
+        void *A, *B, *C;
+        uint64_t M, N, K;
+        uint64_t TM, TN;
+    };
+    MatmulArgs args{A, B, C, m, n, m, tm, tn};
 
     // create opHandle
     OpHandle op[] = {
-            {
-                    .kernel_name = fn,
-                    .obj_name = target_obj.c_str(),
-                    .args = args.data(),
-                    .args_size = args.size() * sizeof(args[0]),
-                    .type = 0,
-            }
+        {
+            .kernel_name = fn,
+            .obj_name = target_obj.c_str(),
+            .args = &args,
+            .args_size = sizeof(MatmulArgs),
+            .type = 0,
+        }
     };
 
-    std::vector<void *> cbData;
-    cbData.push_back((void*)M);
-    cbData.push_back((void*)N);
-    cbData.push_back((void*)TM);
-    cbData.push_back((void*)TN);
+    // struct CallbackArgs{
+    //     uint64_t M, N;
+    //     uint64_t TM, TN;
+    // };
+
+    // CallbackArgs cbData{m, n, tm, tn};
+    auto tileGraph = converter.getDependencyGraph();
+    auto scoreboard = converter.getScoreboard();
+    auto opRanges = converter.getOpRanges();
+
+    auto readyTiles = converter.buildReadyList();
+
+    // std::vector<OpHandle> op = converter.generateOpHandles();
+
+    // converter.printTileList(readyTiles);
+
+    DepCbCtx ctx;
+    ctx.opNum = converter.getOpNum();
+    ctx.opRangesSize = opRanges.size();
+    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
+    // ctx不需要维度信息
+    for(int i = 0; i < ctx.opRangesSize; i++) {
+        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
+        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
+    }
+    ctx.scoreboard = scoreboard.data();
+    ctx.scoreboardSize = scoreboard.size();
+    ctx.row_ptr = tileGraph.row_ptr.data();
+    ctx.row_ptrSize = tileGraph.row_ptr.size();
+    ctx.col_indices = tileGraph.col_indices.data();
+    ctx.col_indicesSize = tileGraph.col_indices.size();
+    ctx.readyTiles = readyTiles.data();
+    ctx.readyTilesSize = readyTiles.size();
+
+    void* cbData = ctx.serialize();
 
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(
-                aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0]), 0));
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
     }
 
     // test performance
-    std::vector<double> time_list;
     for(int i = 0; i < test_num; i++){
-        CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0]), 0));
-        CHECK_ACL(aclrtRecordEvent(evStop, stm));
-        CHECK_ACL(aclrtSynchronizeEvent(evStop));
-        float ms = 0.0f;
-        CHECK_ACL(aclrtEventElapsedTime(&ms, evStart, evStop));
-        time_list.push_back(static_cast<double>(ms));
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
     }
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
     // copy result to host
-    CHECK_ACL(aclrtMemcpy(hostC.data(), M * N * sizeof(uint16_t), up_proj_args[2],
-                          M * N * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(hostC.data(), m * n * sizeof(uint16_t), C,
+                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
 
     // check result with a stride of 16
-    check_gemm_sampled<fp16_t>(hostA, hostB, hostC, M, N, K);
+    check_gemm_sampled<fp16_t>(hostA, hostB, hostC, m, n, k);
 
-    report_time_stats(time_list, M, N, K);
+    // report_time_stats(time_list, M, N, K);
 
-    CHECK_ACL(aclrtDestroyEvent(evStart));
-    CHECK_ACL(aclrtDestroyEvent(evStop));
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());
