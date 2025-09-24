@@ -40,8 +40,6 @@ T CeilDiv(T x, T y)
 }
 } // namespace
  
-// namespace TileOps {
- 
 uint32_t RmsNormAndRopeAndReshapeAndCacheTiling(void *inData0, void *inData1, void *inData2, void *inData3, void *inData4,
                                             void *inData6, void *outData, 
                                             std::vector<int64_t> xShape, std::vector<int64_t> keyRopeShape, 
@@ -65,8 +63,9 @@ uint32_t RmsNormAndRopeAndReshapeAndCacheTiling(void *inData0, void *inData1, vo
     tilingData.avgFactor = static_cast<float>(1.0 / tilingData.numCol);
  
     // const auto coreNum = static_cast<uint32_t>(PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR));
-    const auto coreNum = tileCount;
-    tilingData.numCore = CeilDiv(tilingData.numRow, CeilDiv(tilingData.numRow, coreNum));
+    // const auto coreNum = tileCount;
+    // tilingData.numCore = CeilDiv(tilingData.numRow, CeilDiv(tilingData.numRow, coreNum));
+    tilingData.numCore = tileCount;
  
     // const auto param = AnyCast<OpParam::RmsNormAndRopeAndReshapeAndCache>(launchParam.GetParam());
     tilingData.epsilon = 1e-5f;
@@ -89,7 +88,7 @@ uint32_t RmsNormAndRopeAndReshapeAndCacheTiling(void *inData0, void *inData1, vo
     tilingData.slotMappingLen = slotMappingShape.at(DIM_0);
 
     // auto maxUbSize = static_cast<uint32_t>(Mki::PlatformInfo::Instance().GetUbSize());
-    uint32_t maxUbSize = 192 * 1024;
+    uint32_t maxUbSize = 192 * 1024; // A2
     uint32_t allSize = tilingData.numCol * (3 * FP16DATASIZE + 5 * FP32DATASIZE) +
         tilingData.racHeadSizeK * FP16DATASIZE;
     uint32_t maxNPerLoopForUb = maxUbSize / allSize;  // ub每次能载入最大行数（包括所有计算数据）
@@ -129,4 +128,3 @@ uint32_t RmsNormAndRopeAndReshapeAndCacheTiling(void *inData0, void *inData1, vo
 
     return 0;
 }
-// } // namespace TileOps
