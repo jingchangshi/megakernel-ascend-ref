@@ -81,6 +81,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
         MoeSortOneCore op;
         op.Init(expertIdx, rowIdx, expandedExpertIdx, userWS, t, &sortPipe);
         op.Process(tileId, numTiles);
+        return;
     } else if (tilingKey == 2 || tilingKey == 4) {
         MoeSortMultiCore op;
         op.Init(expertIdx, rowIdx, expandedExpertIdx/*sorted expertId*/, userWS/*dst_to_src*/, t, &sortPipe, tileId, numTiles);

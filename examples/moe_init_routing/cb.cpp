@@ -38,6 +38,8 @@ static inline void get_now_time_str(char ts[TM_STR_LEN])
 #define MAX_MRGSORT_ROUND 2 // 40个核最多两轮merge sort后区间数不大于MAX_MRGSORT_LIST
 
 std::atomic<int32_t> finishedCntOp0{0};
+std::atomic<int32_t> finishedCntOp2{0};
+std::atomic<int32_t> finishedCntOp3{0};
 
 struct AtomicArr {
     std::atomic<int32_t> value{0};
@@ -52,15 +54,19 @@ inline int64_t Ceil(int64_t a, int64_t b)
     return (a + b - 1) / b;
 }
 
-int OneCoreSort(void *ctx, int opCode, int tileId, int tileCnt)
+int CbTilingkey0(void *ctx, int opCode, int tileId, int tileCnt)
 {
     (void)ctx;
     (void)tileId;
     (void)tileCnt;
+    int64_t* cbData = (int64_t*)ctx;
+    int64_t gatherCore = (int64_t)cbData[3];
 
     switch (opCode) {
         case -1: {
-            tileLaunch(0, 0, 1, nullptr);
+            for (int g = 0; g < gatherCore; ++g) {
+                tileLaunch(0, g, gatherCore, nullptr);
+            }
             return 0;
         }
         case 0: {
@@ -71,11 +77,48 @@ int OneCoreSort(void *ctx, int opCode, int tileId, int tileCnt)
     }
 }
 
+int CbTilingkey1_3(void *ctx, int opCode, int tileId, int tileCnt)
+{
+    (void)ctx;
+    (void)tileId;
+    (void)tileCnt;
+    int64_t* cbData = (int64_t*)ctx;
+    int64_t gatherCore = (int64_t)cbData[3];
+    int64_t srcTodstCore = (int64_t)cbData[4];
+    switch (opCode) {
+        case -1: {
+            tileLaunch(0, 0, 1, nullptr);
+            return 0;
+        }
+        case 0: {
+            for(int g=0; g<srcTodstCore; ++g){
+                tileLaunch(1, g, srcTodstCore, nullptr);
+            }
+            return 0;
+        }
+        case 1: {
+            ++finishedCntOp0;
+            if(finishedCntOp0 == srcTodstCore){
+                for(int g=0; g<gatherCore; ++g){
+                    tileLaunch(2, g, gatherCore, nullptr);
+                }
+            }
+            return 0;
+        }
+        case 2:
+            return 0;
+        default:
+            return -1;
+    }
+}
+
 int MultiCoreSort(void *ctx, int opCode, int tileId, int tileCnt)
 {
     int64_t* cbData = (int64_t*)ctx;
     int64_t bsCoreNum = (int64_t)cbData[1];
     int64_t msCoreNum = (int64_t)cbData[2];
+    int64_t gatherCore = (int64_t)cbData[3];
+    int64_t srcTodstCore = (int64_t)cbData[4];
 
     switch (opCode) {
         case -1: {
@@ -114,27 +157,37 @@ int MultiCoreSort(void *ctx, int opCode, int tileId, int tileCnt)
         }
         case 2: {
             p_info("merge sort out finished");
-            for (int i = 0; i < bsCoreNum; i++) {
-                tileLaunch(3, i, bsCoreNum, nullptr);
+            for (int i = 0; i < srcTodstCore; i++) {
+                tileLaunch(3, i, srcTodstCore, nullptr);
             }
             return 0;
         }
         case 3: {
+            ++finishedCntOp3;
+            if(finishedCntOp3 == srcTodstCore){
+                for(int i = 0; i < gatherCore; ++i){
+                    tileLaunch(4, i, gatherCore, nullptr);
+                }
+            }
             return 0;
         }
+        case 4:
+            return 0;
         default:
             return -1;
     }
 }
-
 
 int cbFunc(void *ctx, int opCode, int tileId, int tileCnt)
 {
     p_info("cbFunc op %d t%d cnt %d ctx %p", opCode, tileId, tileCnt, ctx);
     int64_t* cbData = (int64_t*)ctx;
     int64_t tilingKey = (int64_t)cbData[0];
-    if (tilingKey == 1 || tilingKey == 3) {
-        return OneCoreSort(ctx, opCode, tileId, tileCnt);
+    if (tilingKey == 0){
+        return CbTilingkey0(ctx, opCode, tileId, tileCnt);
+    }
+    else if(tilingKey == 1 || tilingKey == 3) {
+        return CbTilingkey1_3(ctx, opCode, tileId, tileCnt);
     } else if (tilingKey == 2 || tilingKey == 4) {
         return MultiCoreSort(ctx, opCode, tileId, tileCnt);
     } else {
