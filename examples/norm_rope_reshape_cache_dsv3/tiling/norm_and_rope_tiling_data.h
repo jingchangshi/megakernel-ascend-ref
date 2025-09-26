@@ -3,7 +3,6 @@
 
 #include <cstdint>
 
-// namespace TileOps {
 struct RmsNormAndRopeAndReshapeAndCacheTilingData {
     void *inData0;
     void *inData1;
@@ -29,5 +28,4 @@ struct RmsNormAndRopeAndReshapeAndCacheTilingData {
     uint32_t rotaryCoeff;
     uint32_t maxRow;
 };
-// }
 #endif // NORM_AND_ROPE_TILING_DATA_H_

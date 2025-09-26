@@ -4,12 +4,7 @@ import os
 import sys
 
 def main():
-    # if len(sys.argv) < 4:
-    #     print("Usage: python gen_data.py <input_token_num> <n> <k> [output_path]")
-    #     print("Example: python gen_data.py 512 512 512 ./data/")
-    #     sys.exit(1)
-
-    # input_token_num, n, k = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+    # print("Example: python gen_data.py ./data/")
     output_path = sys.argv[1]
 
     output_dir = os.path.dirname(output_path)
@@ -33,7 +28,6 @@ def main():
     random_permutation = np.random.permutation(input_token_num + 100).astype(np.int32)
     slot_mapping = random_permutation[:input_token_num] # slot不能有重复值，做地址搬运
     
-
     if output_path.endswith('/'):
         os.makedirs(output_path, exist_ok=True)
         prefix = output_path + "matrix"
@@ -47,7 +41,6 @@ def main():
     sinPath = f"{prefix}_{input_token_num}_{head_dim_rope}_sin.bin"
     slotPath = f"{prefix}_{input_token_num}_slot.bin"
     
-
     if not os.path.exists(xPath):
         x.flatten().tofile(xPath)
     else:
