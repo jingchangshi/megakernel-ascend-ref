@@ -3,7 +3,7 @@
 # add_subdirectory(swiglu_forward)
 # add_subdirectory(mix_example)
 # add_subdirectory(rms_norm)
-# add_subdirectory(moe_finalize_routing_v2)
+ add_subdirectory(moe_finalize_routing_v2)
 # add_subdirectory(moe_compute_expert_tokens)
 add_subdirectory(fai)
 # add_subdirectory(add_rms_norm)
