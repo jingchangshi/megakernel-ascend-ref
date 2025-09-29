@@ -180,7 +180,7 @@ int main(int argc, char* argv[])
 
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData)));
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
@@ -190,7 +190,7 @@ int main(int argc, char* argv[])
     std::vector<double> time_list;
     for(int i = 0; i < test_num; i++){
         CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData)));
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
         CHECK_ACL(aclrtRecordEvent(evStop, stm));
         CHECK_ACL(aclrtSynchronizeEvent(evStop));
         float ms = 0.0f;

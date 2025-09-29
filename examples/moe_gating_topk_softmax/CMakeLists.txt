@@ -45,7 +45,7 @@ set(MOE_GATING_TOPK_SOFTMAX_LINK_LIBRARIES
 )
 
 set(MOE_GATING_TOPK_SOFTMAX_EXE moe_gating_topk_softmax_exe)
-set(MOE_GATING_TOPK_SOFTMAX_BUILD_DIR ${MK_BUILD_DIR}/examples/matmul)
+set(MOE_GATING_TOPK_SOFTMAX_BUILD_DIR ${MK_BUILD_DIR}/examples/moe_gating_topk_softmax)
 
 set(MOE_GATING_TOPK_SOFTMAX_MACROS
     -DROW=${ROW}
