@@ -151,7 +151,7 @@ __aicore__ inline void MoeSortOneCore::Process(uint16_t tileId, uint16_t numTile
         SortCompute();
         CopyOut();
     }
-    this->SyncAll();
+    // this->SyncAll();
 }
 } // namespace MoeInitRouting
 #endif // MOE_SORT_ONE_CORE_H

@@ -1,6 +1,6 @@
 #include "kernel_operator.h"
 #include "acl/acl.h"
-#include "tiling/norm_and_rope_tiling_data.h"
+#include "../tiling/norm_and_rope_tiling_data.h"
 
 using namespace AscendC;
 
@@ -27,7 +27,7 @@ public:
 
     __aicore__ inline void Init(TPipe* pipeIn, GM_ADDR x, GM_ADDR gamma,
         GM_ADDR keyRope, GM_ADDR cos, GM_ADDR sin, GM_ADDR slotMapping, GM_ADDR keycacheOut,
-        const RmsNormAndRopeAndReshapeAndCacheTilingData& tiling, uint32_t coreIdx)
+        const RmsNormAndRopeAndReshapeAndCacheTilingData& tiling)
     {
         numRow_ = tiling.numRow; // B*S
         numCol_ = tiling.numCol; // H
@@ -42,10 +42,10 @@ public:
         rACHeadSizeK_ = tiling.racHeadSizeK; // HeadDim
         rotaryCoeff_ = tiling.rotaryCoeff;
         maxRow_ = tiling.maxRow; // ub
-        currentCoreIdx = coreIdx;
-        if (currentCoreIdx >= numCore_) {
-            return;
-        }
+        currentCoreIdx = GetBlockIdx();
+        // if (currentCoreIdx >= numCore_) {
+        //     return;
+        // }
         rowWork = (numRow_ + numCore_ - 1) / numCore_;
         rowWork_ = (currentCoreIdx < numCore_ - 1) ? rowWork : (numRow_ - rowWork * (numCore_ - 1));
         xGmOffset = static_cast<uint32_t>(rowWork) * numCol_;
@@ -100,9 +100,9 @@ public:
     {
         uint16_t hiddenSizeBlk = static_cast<uint16_t>(hiddenSizeTmp * rowWorkNum / ELE_NUM_FP16); // 4
         DataCopy(tempBuf[oriPos_], src[ropeOffset], {1, hiddenSizeBlk, 0, 0}); // 搬运keyRope
-        PipeBarrier<PIPE_MTE2>();
-        // SetFlag<HardEvent::MTE2_V>(EVENT_ID1);
-        // WaitFlag<HardEvent::MTE2_V>(EVENT_ID1);
+        SetFlag<HardEvent::MTE2_V>(EVENT_ID1);
+        WaitFlag<HardEvent::MTE2_V>(EVENT_ID1);
+        // {2, 32, 32, 32}  rotaryStrideOffset:32
         DataCopyParams copyParams = {static_cast<uint16_t>(headNumTemp * rowWorkNum),
             static_cast<uint16_t>(rotaryStrideOffset / ELE_NUM_FP16),
             static_cast<uint16_t>(rotaryStrideOffset / ELE_NUM_FP16),
@@ -118,9 +118,8 @@ public:
         Mul(tmp, in, in, count);
         PipeBarrier<PIPE_V>();
         ReduceSum(tmp, tmp, workLocal, count);
-        PipeBarrier<PIPE_V>();
-        // SetFlag<HardEvent::V_S>(EVENT_ID0);
-        // WaitFlag<HardEvent::V_S>(EVENT_ID0);
+        SetFlag<HardEvent::V_S>(EVENT_ID0);
+        WaitFlag<HardEvent::V_S>(EVENT_ID0);
         return tmp.GetValue(0);
     }
 
@@ -135,9 +134,8 @@ public:
         PipeBarrier<PIPE_V>();
         Mul(in, gammaFp32, tmp, count);
         PipeBarrier<PIPE_V>();
-        // SetFlag<HardEvent::MTE3_V>(EVENT_ID1);
-        // WaitFlag<HardEvent::MTE3_V>(EVENT_ID1);
-        PipeBarrier<PIPE_MTE3>();
+        SetFlag<HardEvent::MTE3_V>(EVENT_ID1);
+        WaitFlag<HardEvent::MTE3_V>(EVENT_ID1);
         Cast(out, in, RoundMode::CAST_RINT, count);
         PipeBarrier<PIPE_V>();
     }
@@ -225,6 +223,9 @@ public:
 
     __aicore__ inline void Process()
     {
+        // if (currentCoreIdx >= numCore_) {
+        //     return;
+        // }
         uint32_t loopNums = (rowWork_ + maxRow_ - 1) / maxRow_;
         uint32_t tailLoopRowNums = rowWork_ % maxRow_ == 0 ? maxRow_ : rowWork_ % maxRow_;
         for (uint32_t loopNum = 0; loopNum < loopNums; ++loopNum) {
@@ -245,9 +246,8 @@ public:
             DataCopy(xFp16, xGm[loopNum * maxRow_ * numCol_], numCol_ * rowWorkNum);
             PipeBarrier<PIPE_MTE2>();
             DataCopy(gamma, gammaGm[0], numCol_);
-            PipeBarrier<PIPE_MTE2>();
-            // SetFlag<HardEvent::MTE2_V>(eventIdMTE22VA1);
-            // WaitFlag<HardEvent::MTE2_V>(eventIdMTE22VA1);
+            SetFlag<HardEvent::MTE2_V>(eventIdMTE22VA1);
+            WaitFlag<HardEvent::MTE2_V>(eventIdMTE22VA1);
             Cast(gammaFp32, gamma, RoundMode::CAST_NONE, numCol_); // AIV
 
             ExpandNeg(keyRopeFp16, ropeHeadNumK_, rowWorkNum); // 填充-1,1
@@ -276,16 +276,15 @@ public:
                 if (slotValue < 0) {
                     continue;
                 }
-                // SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
-                // WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
-                PipeBarrier<PIPE_V>();
+                SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
+                WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
                 CopykVCache(RACTokenLocal, keyCacheOutGm, cacheStart, copyParams);
                 PipeBarrier<PIPE_ALL>();
             }
         }
     }
 
-protected:
+public:
     GlobalTensor<bfloat16_t> xGm, gammaGm, ropeGm, cosGm, sinGm, keyCacheOutGm;
     GlobalTensor<int32_t> slotMappingGm;
     TBuf<TPosition::VECCALC> xFp16TmpBuffer, xFp32TmpBuffer, gammaFp16TmpBuffer, gammaFp32TmpBuffer, calcBuffer,
@@ -332,50 +331,43 @@ protected:
 
 private:
     TPipe* pipe;
+    int32_t eventIdMTE22VA1 = 2;
 };
 
-
-extern "C" __attribute__((noinline)) __aicore__ void rms_norm_and_rope_and_reshape_and_cache_new_impl(
-    __gm__ uint8_t* args, uint32_t coreIdx, uint32_t coreNum)
+extern "C" __global__ __aicore__ void rms_norm_and_rope_and_reshape_and_cache_normal(
+    __gm__ uint8_t *x, __gm__ uint8_t *gamma, __gm__ uint8_t *keyRope, __gm__ uint8_t *cos,
+    __gm__ uint8_t *sin, __gm__ uint8_t *slotMapping, __gm__ uint8_t *keycacheout)
 {
-    // 该融合算子当前规格只支持float16
-    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    __gm__ uint8_t *x = (__gm__ uint8_t*)(args_ptr[0]);
-    __gm__ uint8_t *gamma = (__gm__ uint8_t*)(args_ptr[1]);
-    __gm__ uint8_t *keyRope = (__gm__ uint8_t*)(args_ptr[2]);
-    __gm__ uint8_t *cos = (__gm__ uint8_t*)(args_ptr[3]);
-    __gm__ uint8_t *sin = (__gm__ uint8_t*)(args_ptr[4]);
-    __gm__ uint8_t *slotMapping = (__gm__ uint8_t*)(args_ptr[5]);
-    __gm__ uint8_t *keycacheout = (__gm__ uint8_t*)(args_ptr[6]);
-
     RmsNormAndRopeAndReshapeAndCacheTilingData tilingData;
-    __gm__ RmsNormAndRopeAndReshapeAndCacheTilingData *ptr2 = (__gm__ RmsNormAndRopeAndReshapeAndCacheTilingData*)args;
-    tilingData.numRow = ptr2->numRow;
-    tilingData.numCol = ptr2->numCol;
-    tilingData.numCore = ptr2->numCore;
-    tilingData.avgFactor = ptr2->avgFactor;
-    tilingData.precisionMode = ptr2->precisionMode;
-    tilingData.epsilon = ptr2->epsilon;
-    tilingData.ropeNumTokens = ptr2->ropeNumTokens;
-    tilingData.ropeHiddenSizeK = ptr2->ropeHiddenSizeK;
-    tilingData.ropeHeadDimK = ptr2->ropeHeadDimK;
-    tilingData.ropeHeadNumK = ptr2->ropeHeadNumK;
-    tilingData.racNumTokens = ptr2->racNumTokens;
-    tilingData.slotMappingLen = ptr2->slotMappingLen;
-    tilingData.racNumHeads = ptr2->racNumHeads;
-    tilingData.racHeadSizeK = ptr2->racHeadSizeK;
-    tilingData.rotaryCoeff = ptr2->rotaryCoeff;
-    tilingData.maxRow = ptr2->maxRow;
+    tilingData.numRow = 64;
+    tilingData.numCol = 512;
+    tilingData.numCore = 16;
+    tilingData.avgFactor = 0.00195312;
+    tilingData.precisionMode = 0;
+    tilingData.epsilon = 1e-05;
+    tilingData.ropeNumTokens = 64;
+    tilingData.ropeHiddenSizeK = 64;
+    tilingData.ropeHeadDimK = 64;
+    tilingData.ropeHeadNumK = 1;
+    tilingData.racNumTokens = 64;
+    tilingData.slotMappingLen = 64;
+    tilingData.racNumHeads = 1;
+    tilingData.racHeadSizeK = 576;
+    tilingData.rotaryCoeff = 2;
+    tilingData.maxRow = 13;
+    tilingData.inData0 = nullptr;
+    tilingData.inData1 = nullptr;
+    tilingData.inData2 = nullptr;
+    tilingData.inData3 = nullptr;
+    tilingData.inData4 = nullptr;
+    tilingData.inData6 = nullptr;
+    tilingData.outData = nullptr;
 
     RmsNormAndRopeAndReshapeAndCache op;
     AscendC::TPipe pipe;
-    op.Init(&pipe, x, gamma, keyRope, cos, sin, slotMapping, keycacheout, tilingData, coreIdx);
+    op.Init(&pipe, x, gamma, keyRope, cos, sin, slotMapping, keycacheout, tilingData);
     op.Process();
     return;
+
 }
 
-extern "C" __global__ __aicore__ void rms_norm_and_rope_and_reshape_and_cache_new()
-{
-    rms_norm_and_rope_and_reshape_and_cache_new_impl(nullptr, 0, 0);
-    return;
-}

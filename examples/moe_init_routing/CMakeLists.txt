@@ -8,6 +8,7 @@ install(TARGETS moe_init_cb
 
 set(MOE_INIT_TEST_SRC
         ${MK_SOURCE_DIR}/examples/moe_init_routing/test_moe_init_routing.cpp
+        ${MK_SOURCE_DIR}/examples/moe_init_routing/tiling/*
         #${MK_SOURCE_DIR}/examples/moe_init_routing/v35/*
 )
 set(MOE_INIT_TEST_FLAGS
@@ -120,14 +121,26 @@ install(FILES ${MOE_MERGE_SORT_OUT_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/moe_init_routing
 )
 
-# src_to_dst index&gather算子 
-set(MOE_INDEX_GATHER_KERNEL_SRC ${MK_SOURCE_DIR}/examples/moe_init_routing/moe_index_and_gather.cpp)
-set(MOE_INDEX_GATHER_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/moe_index_and_gather.o)
-add_custom_target(build_moe_index_and_gather ALL
-        COMMAND ${CCEC} ${MOE_INIT_KERNEL_FLAGS} ${MOE_INIT_KERNEL_INCLUDE_DIR} -o ${MOE_INDEX_GATHER_KERNEL_OBJ} ${MOE_INDEX_GATHER_KERNEL_SRC}
+# src_to_dst算子 
+set(MOE_SRC_TO_DST_KERNEL_SRC ${MK_SOURCE_DIR}/examples/moe_init_routing/moe_src_to_dst.cpp)
+set(MOE_SRC_TO_DST_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/moe_src_to_dst.o)
+add_custom_target(build_moe_src_to_dst ALL
+        COMMAND ${CCEC} ${MOE_INIT_KERNEL_FLAGS} ${MOE_INIT_KERNEL_INCLUDE_DIR} -o ${MOE_SRC_TO_DST_KERNEL_OBJ} ${MOE_SRC_TO_DST_KERNEL_SRC}
         WORKING_DIRECTORY ${MK_DEMO_BUILD_DIR}
 )
 
-install(FILES ${MOE_INDEX_GATHER_KERNEL_OBJ}
+install(FILES ${MOE_SRC_TO_DST_KERNEL_OBJ}
+        DESTINATION ${MK_OUTPUT_DIR}/examples/moe_init_routing
+)
+
+# gather out算子 
+set(MOE_GATHER_OUT_KERNEL_SRC ${MK_SOURCE_DIR}/examples/moe_init_routing/moe_gather_out.cpp)
+set(MOE_GATHER_OUT_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/moe_gather_out.o)
+add_custom_target(build_moe_gather_out ALL
+        COMMAND ${CCEC} ${MOE_INIT_KERNEL_FLAGS} ${MOE_INIT_KERNEL_INCLUDE_DIR} -o ${MOE_GATHER_OUT_KERNEL_OBJ} ${MOE_GATHER_OUT_KERNEL_SRC}
+        WORKING_DIRECTORY ${MK_DEMO_BUILD_DIR}
+)
+
+install(FILES ${MOE_GATHER_OUT_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/moe_init_routing
 )

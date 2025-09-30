@@ -104,18 +104,22 @@ __aicore__ inline void MoeFullLoad<T>::ArithProgressionPerf(const LocalTensor<in
             for (int32_t i = 1; i < BLOCK_B32_SIZE; i++) {
                 offset = i * BLOCK_B32_SIZE;
                 Adds(dst[offset], dst, diffValue * offset, BLOCK_B32_SIZE, 1, { 1, 1, 1, 1 });
+                AscendC::PipeBarrier<PIPE_V>();
             }
             int32_t loopTimes = (countAlign + REPEAT_B32_SIZE - 1) / REPEAT_B32_SIZE;
             for (int32_t i = 1; i < loopTimes - 1; i++) {
                 offset = i * REPEAT_B32_SIZE;
                 Adds(dst[offset], dst, diffValue * offset, REPEAT_B32_SIZE, 1, { 1, 1, 1, 1 });
+                AscendC::PipeBarrier<PIPE_V>();
             }
             offset = (loopTimes - 1) * REPEAT_B32_SIZE;
             Adds(dst[offset], dst, diffValue * offset, countAlign - offset, 1, { 1, 1, 1, 1 });
+            AscendC::PipeBarrier<PIPE_V>();
         } else {
             for (int32_t i = 1; i < countAlign / BLOCK_B32_SIZE; i++) {
                 offset = i * BLOCK_B32_SIZE;
                 Adds(dst[offset], dst, diffValue * offset, BLOCK_B32_SIZE, 1, { 1, 1, 1, 1 });
+                AscendC::PipeBarrier<PIPE_V>();
             }
         }
     }
@@ -129,7 +133,9 @@ template <typename T> __aicore__ inline void MoeFullLoad<T>::CopyIn()
         static_cast<uint32_t>(this->totalLength * sizeof(int32_t)), 0, 0, 0 };
     DataCopyPadExtParams<int32_t> dataCopyPadParams{ false, 0, 0, 0 };
     DataCopyPad(inLocal[0], expertIdxGm_, dataCopyParams, dataCopyPadParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
     DataCopyPad(inLocal[this->sortNum_], rowIdxGm_, dataCopyParams, dataCopyPadParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
 
     DataCopyExtParams dataXCopyParams{ static_cast<uint16_t>(this->coreRows_),
         static_cast<uint32_t>(this->cols_ * sizeof(T)), 0, 0, 0 };
@@ -150,7 +156,9 @@ template <typename T> __aicore__ inline void MoeFullLoad<T>::SortCompute()
     LocalTensor<uint32_t> rowIdxLocal = inLocal[this->sortNum_].template ReinterpretCast<uint32_t>();
     LocalTensor<float> expertIdxLocalFp32 = expertIdxLocal.ReinterpretCast<float>();
     Cast(expertIdxLocalFp32, expertIdxLocal, RoundMode::CAST_ROUND, this->totalLength);
+    AscendC::PipeBarrier<PIPE_V>();
     Muls(expertIdxLocalFp32, expertIdxLocalFp32, (float)-1, this->totalLength);
+    AscendC::PipeBarrier<PIPE_V>();
     int64_t duplicateNum = this->totalLength % ONE_REPEAT_SORT_NUM;
     if (duplicateNum > 0) {
         int duplicateIndex = this->totalLength - duplicateNum;
@@ -159,27 +167,35 @@ template <typename T> __aicore__ inline void MoeFullLoad<T>::SortCompute()
         mask0 = mask0 & (UINT64_MAX >> ONE_REPEAT_SORT_NUM);
         uint64_t mask[2] = {mask0, 0};
         Duplicate(expertIdxLocalFp32[duplicateIndex], MIN_FP32, mask, 1, DST_BLK_STRIDE, DST_REP_STRIDE);
+        AscendC::PipeBarrier<PIPE_V>();
     }
     LocalTensor<float> concatLocal;
     LocalTensor<float> tempTensor = tempBuffer.Get<float>(GetSortLen<float>(this->sortNum_));
     Concat(concatLocal, expertIdxLocalFp32, tempTensor, this->sortNum_ / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
     LocalTensor<float> sortedLocal = sortedBuffer.Get<float>(GetSortLen<float>(this->sortNum_));
     Sort<float, true>(sortedLocal, concatLocal, rowIdxLocal, tempTensor, this->sortNum_ / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
     LocalTensor<float> expandedExpertIdxLocal = expandedExpertIdxCopyOutQueue_.AllocTensor<float>();
     LocalTensor<uint32_t> expandDstToSrcRowLocal = expandDstToSrcRowQueue_.AllocTensor<uint32_t>();
     LocalTensor<float> expandDstToSrcRowLocalFp32 = expandDstToSrcRowLocal.ReinterpretCast<float>();
     Extract(expandedExpertIdxLocal, expandDstToSrcRowLocal, sortedLocal, this->sortNum_ / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
     Cast(expandDstToSrcRowLocalFp32, expandDstToSrcRowLocal.ReinterpretCast<int32_t>(), RoundMode::CAST_ROUND,
         this->totalLength);
+    AscendC::PipeBarrier<PIPE_V>();
     Muls(expandedExpertIdxLocal, expandedExpertIdxLocal, (float)-1, this->totalLength);
+    AscendC::PipeBarrier<PIPE_V>();
     LocalTensor<int32_t> expandedExpertIdxLocalInt32;
     expandedExpertIdxLocalInt32 = expandedExpertIdxLocal.ReinterpretCast<int32_t>();
     Cast(expandedExpertIdxLocalInt32, expandedExpertIdxLocal, RoundMode::CAST_ROUND, this->totalLength);
+    AscendC::PipeBarrier<PIPE_V>();
     expandedExpertIdxCopyOutQueue_.EnQue<int32_t>(expandedExpertIdxLocalInt32);
 
     LocalTensor<uint32_t> expandedRowIdx = expandedRowIdxCopyOutQueue_.AllocTensor<uint32_t>();
     LocalTensor<uint32_t> expandedRowIdxU32 = expandedRowIdx.ReinterpretCast<uint32_t>();
     Muls(expandDstToSrcRowLocalFp32, expandDstToSrcRowLocalFp32, (float)-1, this->totalLength);
+    AscendC::PipeBarrier<PIPE_V>();
     ArithProgressionPerf(inLocal[this->sortNum_], 0, 1, this->totalLength);
     if (duplicateNum > 0) {
         int duplicateIndex = this->totalLength - duplicateNum;
@@ -188,10 +204,14 @@ template <typename T> __aicore__ inline void MoeFullLoad<T>::SortCompute()
         mask0 = mask0 & (UINT64_MAX >> ONE_REPEAT_SORT_NUM);
         uint64_t mask[2] = {mask0, 0};
         Duplicate(expandDstToSrcRowLocalFp32[duplicateIndex], MIN_FP32, mask, 1, DST_BLK_STRIDE, DST_REP_STRIDE);
+        AscendC::PipeBarrier<PIPE_V>();
     }
     Concat(concatLocal, expandDstToSrcRowLocalFp32, tempTensor, this->sortNum_ / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
     Sort<float, true>(sortedLocal, concatLocal, rowIdxLocal, tempTensor, this->sortNum_ / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
     Extract(tempTensor, expandedRowIdxU32, sortedLocal, this->sortNum_ / ONE_REPEAT_SORT_NUM);
+    AscendC::PipeBarrier<PIPE_V>();
     expandedRowIdxCopyOutQueue_.EnQue<uint32_t>(expandedRowIdx);
     sortDataCopyInQueue.FreeTensor(inLocal);
 
@@ -206,6 +226,7 @@ template <typename T> __aicore__ inline void MoeFullLoad<T>::CopyOutIdx()
     intriParams.blockCount = 1;
     intriParams.blockLen = this->totalLength * sizeof(int32_t);
     DataCopyPad(expandedExpertIdxGm_, expandedExpertIdx, intriParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
     DataCopyPad(expandedRowIdxGm_, expandedRowIdx, intriParams);
     expandedExpertIdxCopyOutQueue_.FreeTensor(expandedExpertIdx);
     expandedRowIdxCopyOutQueue_.EnQue(expandedRowIdx);
@@ -234,6 +255,7 @@ template <typename T> __aicore__ inline void MoeFullLoad<T>::CopyOutX()
                 SetFlag<HardEvent::S_MTE3>(eventIdSToMte3);
                 WaitFlag<HardEvent::S_MTE3>(eventIdSToMte3);
                 DataCopyPad(expandedXGm_[outIndex * this->cols_], x[i * inFactor], intriParams);
+                AscendC::PipeBarrier<PIPE_ALL>();
             }
         }
     }

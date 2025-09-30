@@ -1,6 +1,6 @@
 set(ORIGIN_DEMO_SRC 
-    ${MK_SOURCE_DIR}/examples/norm_rope_reshape_cache/origin_kernel/origin_norm_rope_reshape_cache_demo.cpp
-    ${MK_SOURCE_DIR}/examples/norm_rope_reshape_cache/tiling/*
+    ${MK_SOURCE_DIR}/examples/norm_rope_reshape_cache_dsv3/origin_kernel/origin_norm_rope_reshape_cache_demo.cpp
+    ${MK_SOURCE_DIR}/examples/norm_rope_reshape_cache_dsv3/tiling/*
 )
 set(ORIGIN_DEMO_FLAGS
     -g
@@ -31,7 +31,7 @@ set(ORIGIN_DEMO_LINK_LIBRARIES
 )
 
 set(ORIGIN_DEMO_EXE origin_demo_exe)
-set(MK_ORIGIN_BUILD_DIR ${MK_BUILD_DIR}/examples/norm_rope_reshape_cache/origin_kernel)
+set(MK_ORIGIN_BUILD_DIR ${MK_BUILD_DIR}/examples/norm_rope_reshape_cache_dsv3/origin_kernel)
 
 add_custom_target(build_origin_demo ALL
     COMMAND ${CCEC} ${ORIGIN_DEMO_FLAGS} ${ORIGIN_DEMO_INCLUDE_DIR} ${ORIGIN_DEMO_SRC} 
@@ -41,10 +41,10 @@ add_custom_target(build_origin_demo ALL
 
 
 install(PROGRAMS ${MK_ORIGIN_BUILD_DIR}/${ORIGIN_DEMO_EXE}
-    DESTINATION ${MK_OUTPUT_DIR}/examples/norm_rope_reshape_cache/origin_kernel
+    DESTINATION ${MK_OUTPUT_DIR}/examples/norm_rope_reshape_cache_dsv3/origin_kernel
 )
 
-set(ORIGIN_SRC ${MK_SOURCE_DIR}/examples/norm_rope_reshape_cache/origin_kernel/origin_norm_rope_reshape_cache_kernel.cpp)
+set(ORIGIN_SRC ${MK_SOURCE_DIR}/examples/norm_rope_reshape_cache_dsv3/origin_kernel/origin_norm_rope_reshape_cache_kernel.cpp)
 set(ORIGIN_FLAGS
     -c 
     -O2
@@ -69,6 +69,6 @@ add_custom_target(build_norm_origin ALL
 )
 
 install(FILES ${ORIGIN_OBJ}
-    DESTINATION ${MK_OUTPUT_DIR}/examples/norm_rope_reshape_cache/origin_kernel
+    DESTINATION ${MK_OUTPUT_DIR}/examples/norm_rope_reshape_cache_dsv3/origin_kernel
 )
 
