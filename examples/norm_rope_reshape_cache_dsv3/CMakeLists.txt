@@ -76,7 +76,7 @@ set(NORMROPE_KERNEL_INCLUDE_DIR
 )
 
 set(NORMROPE_KERNEL_OBJ ${NORM_ROPE_BUILD_DIR}/norm_rope.o)
-add_custom_target(build_tile_norm_rope_op ALL
+add_custom_target(build_tile_norm_rope_op_dsv3 ALL
         COMMAND ${CCEC} ${NORMROPE_KERNEL_FLAGS} ${NORMROPE_KERNEL_INCLUDE_DIR} -o ${NORMROPE_KERNEL_OBJ} ${NORMROPE_KERNEL_SRC}
         WORKING_DIRECTORY ${NORM_ROPE_BUILD_DIR}
 )
