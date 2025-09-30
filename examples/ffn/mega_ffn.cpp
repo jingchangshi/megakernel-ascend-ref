@@ -8,7 +8,7 @@
 #include <cstdlib>
 
 #include "megakernel.h"
-#include "data_pack.h"
+
 #include "build_tile_graph.h"
 
 #include "swiglu_tiling/swiglu_forward_backward_common_tiling.h"
@@ -98,31 +98,6 @@ int main(int argc, char* argv[]){
 
     ProjArgs down_args = ProjArgs(swiglu_out, down_weight, down_out, seq_len, hidden_size, intermediate_size, projTM, projTN);
 
-    // 可以由converter生成，但是需要修改megakernel文件的结构
-    OpHandle op[] = {
-        {
-            .kernel_name = "tile_up_proj",
-            .obj_name = "tile_up_proj_op.o",
-            .args = &up_and_gate_args,
-            .args_size = sizeof(up_and_gate_args),
-            .type = 0,
-        },
-        {
-            .kernel_name = "swiglu_forward",
-            .obj_name = "swiglu_forward.o",
-            .args = &swiglu_args,
-            .args_size = sizeof(swiglu_args),
-            .type = 1,
-        },
-        {
-            .kernel_name = "tile_up_proj",
-            .obj_name = "tile_up_proj_op.o",
-            .args = &down_args,
-            .args_size = sizeof(down_args),
-            .type = 0,
-        }
-    };
-
     // 准备callback的数据
     // 将tiling等信息定义为attribute
     // tensor信息定义为data
@@ -142,23 +117,27 @@ int main(int argc, char* argv[]){
     auto inputCNode = std::make_shared<InputNode>(down_weight,
                       std::vector<int>{int(intermediate_size), int(hidden_size)});
 
-    auto matmulNode = std::make_shared<OpNode>(up_and_gate_out, /*OpType::MATMUL,*/
+    auto matmulNode = std::make_shared<OpNode>(std::vector<void*>{up_and_gate_out},
                       std::vector<void*>{hidden_states, up_and_gate_weight},
-                      std::vector<int>{int(seq_len), int(intermediate_size * 2)}, 
-                      TileInfo{256, 256});
+                      std::vector<std::vector<int>>{std::vector<int>{int(seq_len), int(intermediate_size * 2)}},
+                      std::vector<TileInfo>{TileInfo{256, 256}}, 
+                      "tile_up_proj", "tile_up_proj_op.o",
+                      &up_and_gate_args, sizeof(up_and_gate_args), 0);
 
-    auto swigluNode = std::make_shared<OpNode>(swiglu_out, /*OpType::SWIGLU,*/
+    auto swigluNode = std::make_shared<OpNode>(std::vector<void*>{swiglu_out},
                       std::vector<void*>{up_and_gate_out},
-                      std::vector<int>{int(seq_len), int(intermediate_size)}, 
-                      TileInfo{static_cast<int>(swiglu_args.rowLenPerTile), 
-                               static_cast<int>(swiglu_args.colLenPerTile)});
+                      std::vector<std::vector<int>>{std::vector<int>{int(seq_len), int(intermediate_size)}},
+                      std::vector<TileInfo>{TileInfo{static_cast<int>(swiglu_args.rowLenPerTile),
+                                            static_cast<int>(swiglu_args.colLenPerTile)}},
+                      "swiglu_forward", "swiglu_forward.o", 
+                      &swiglu_args, sizeof(swiglu_args), 1);
 
-    auto downpjNode = std::make_shared<OpNode>(down_out, /*OpType::MATMUL,*/
+    auto downpjNode = std::make_shared<OpNode>(std::vector<void*>{down_out},
                       std::vector<void*>{swiglu_out, down_weight}, 
-                      std::vector<int>{int(seq_len), int(hidden_size)}, 
-                      TileInfo{256, 256});
-
-    cout << swiglu_args.rowLenPerTile << " " << swiglu_args.colLenPerTile << endl;
+                      std::vector<std::vector<int>>{std::vector<int>{int(seq_len), int(hidden_size)}},
+                      std::vector<TileInfo>{TileInfo{256, 256}}, 
+                      "tile_up_proj", "tile_up_proj_op.o",
+                      &down_args, sizeof(down_args), 0);
 
     // TODO：索引计算拓展到多维
     OpGraphTileConverter ffnConverter;
@@ -174,39 +153,13 @@ int main(int argc, char* argv[]){
     ffnConverter.process();
 
     // ffnConverter.printResults();
-
-    auto tileGraph = ffnConverter.getDependencyGraph();
-    auto scoreboard = ffnConverter.getScoreboard();
-    auto opRanges = ffnConverter.getOpRanges();
-
-    auto readyTiles = ffnConverter.buildReadyList();
-
-    // std::vector<OpHandle> op = ffnConverter.generateOpHandles();
-
     // ffnConverter.printTileList(readyTiles);
 
-    DepCbCtx ctx;
-    ctx.opNum = ffnConverter.getOpNum();
-    ctx.inputNum = 3; // 可以删除了，没啥用
-    ctx.opRangesSize = opRanges.size();
-    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
-    // ctx不需要维度信息
-    for(int i = 0; i < ctx.opRangesSize; i++){
-        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
-        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
-    }
-    ctx.scoreboard = scoreboard.data();
-    ctx.scoreboardSize = scoreboard.size();
-    ctx.row_ptr = tileGraph.row_ptr.data();
-    ctx.row_ptrSize = tileGraph.row_ptr.size();
-    ctx.col_indices = tileGraph.col_indices.data();
-    ctx.col_indicesSize = tileGraph.col_indices.size();
-    ctx.readyTiles = readyTiles.data();
-    ctx.readyTilesSize = readyTiles.size();
-
+    std::vector<OpHandle> op = ffnConverter.generateOpHandles();
+    auto ctx = ffnConverter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 1, stm, libcb_path,
+    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
@@ -228,38 +181,6 @@ int main(int argc, char* argv[]){
     CompareData(host_up_and_gate_out, host_up_and_gate_out_golden, hidden_size);
     CompareData(host_swiglu_out, host_swiglu_out_golden, hidden_size);
     CompareData(host_down_out, host_down_out_golden, intermediate_size);
-
-    // float rtol = 1.0f / 128;
-    // float golden_value = 10.24f;
-    // for(int i = 0; i < host_up_and_gate_out.size(); i++){
-    //     float diff = std::fabs(static_cast<float>(host_up_and_gate_out[i]) - golden_value);
-    //     if(diff > rtol * std::max(golden_value, 1.0f)){
-    //         std::cout << "up_and_gate_out_golden[" << i << "] = " 
-    //                   << static_cast<float>(host_up_and_gate_out[i]) 
-    //                   << ", golden_value = " << golden_value << std::endl;
-    //     }
-    // }
-
-    // golden_value = golden_value * (1.0f / (1.0f + expf(-1 * golden_value))) * golden_value;
-    // for(int i = 0; i < host_swiglu_out.size(); i++){
-    //     float diff = std::fabs(static_cast<float>(host_swiglu_out[i]) - golden_value);
-    //     if(diff > rtol * std::max(golden_value, 1.0f)){
-    //         std::cout << "swiglu_out[" << i << "] = " 
-    //                   << static_cast<float>(host_swiglu_out[i]) 
-    //                   << ", golden_value = " << golden_value << std::endl;
-    //     }
-    // }
-
-    // golden_value = golden_value * 10.24f;
-    // for(int i = 0; i < host_down_out.size(); i++){
-    //     float diff = std::fabs(static_cast<float>(host_down_out[i]) - golden_value);
-    //     if(diff > rtol * std::max(golden_value, 1.0f)){
-    //         std::cout << "down_out[" << i << "] = " 
-    //                   << static_cast<float>(host_down_out[i]) 
-    //                   << ", golden_value = " << golden_value << std::endl;
-    //     }
-    // }
-    // cout << "Compare success\n";
 
     return ret;
 }
