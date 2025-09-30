@@ -7,12 +7,16 @@
 #include <cstdlib>
 #include <cmath>
 #include <math.h>
+#include <memory>
 
 #include "megakernel.h"
+#include "data_pack.h"
+#include "build_tile_graph.h"
 #include "tiling/moe_compute_expert_tokens_tiling.h"
 
 using std::cout;
 using std::endl;
+using std::string;
 
 #include "prof_utils.h"
 
@@ -111,6 +115,8 @@ int main(int argc, char* argv[])
     // prepare input data
     void *data[3];
     uint64_t M = 8;
+    int inputExpertNum = 128;
+    void* ExpertNum = &inputExpertNum;
     // Currently, it can only perform aclrtLaunchMega once
     int warm_up = 1, test_num = 1;
     aclrtEvent evStart = nullptr, evStop = nullptr;
@@ -165,10 +171,73 @@ int main(int argc, char* argv[])
             }
     };
 
+        // 准备callback的数据
+    // 将tiling等信息定义为attribute
+    // tensor信息定义为data
+    // 依赖构建仅需要data
+    auto inputANode = std::make_shared<InputNode>(tilingData.inData,
+                      std::vector<int>{int(M)});
+    
+    // 在debug阶段也可以使用如下构建方式，使得依赖图和计分板更加可读
+    // auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
+    //                   std::vector<std::string>{},
+    //                   std::vector<int>{int(seq_len), int(hidden_size)}, 
+    //                   TileInfo(int(seq_len), int(hidden_size)));
+
+    auto inputBNode = std::make_shared<InputNode>(ExpertNum, 
+                      std::vector<int>{1});
+
+    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(tilingData.outData, /*OpType::MATMUL,*/
+                      std::vector<void*>{tilingData.inData, ExpertNum},
+                      std::vector<int>{128}, 
+                      TileInfo{128, 1});
+
+    // TODO：索引计算拓展到多维
+    OpGraphTileConverter moeComputeConverter;
+
+    moeComputeConverter.addInputNode(inputANode);
+    moeComputeConverter.addInputNode(inputBNode);
+    
+    moeComputeConverter.addOp(moeComputeExpertTokensNode);
+
+    moeComputeConverter.process();
+
+    // ffnConverter.printResults();
+
+    auto tileGraph = moeComputeConverter.getDependencyGraph();
+    auto scoreboard = moeComputeConverter.getScoreboard();
+    auto opRanges = moeComputeConverter.getOpRanges();
+
+    auto readyTiles = moeComputeConverter.buildReadyList();
+
+    // std::vector<OpHandle> op = ffnConverter.generateOpHandles();
+
+    // ffnConverter.printTileList(readyTiles);
+
+    DepCbCtx ctx;
+    ctx.opNum = moeComputeConverter.getOpNum();
+    ctx.opRangesSize = opRanges.size();
+    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
+    // ctx不需要维度信息
+    for(int i = 0; i < ctx.opRangesSize; i++){
+        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
+        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
+    }
+    ctx.scoreboard = scoreboard.data();
+    ctx.scoreboardSize = scoreboard.size();
+    ctx.row_ptr = tileGraph.row_ptr.data();
+    ctx.row_ptrSize = tileGraph.row_ptr.size();
+    ctx.col_indices = tileGraph.col_indices.data();
+    ctx.col_indicesSize = tileGraph.col_indices.size();
+    ctx.readyTiles = readyTiles.data();
+    ctx.readyTilesSize = readyTiles.size();
+
+    void* cbData = ctx.serialize();
+
 
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
@@ -178,7 +247,7 @@ int main(int argc, char* argv[])
     std::vector<double> time_list;
     for(int i = 0; i < test_num; i++){
         CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
+        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtRecordEvent(evStop, stm));
         CHECK_ACL(aclrtSynchronizeEvent(evStop));
         float ms = 0.0f;
@@ -217,5 +286,3 @@ int main(int argc, char* argv[])
 
     return 0;
 }
-
-
