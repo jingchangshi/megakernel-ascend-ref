@@ -203,15 +203,15 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     TileOps::DataType dataType = TileOps::DataType::FLOAT16;
     TileOps::Tiling4MoeFinalizeRoutingV2(inputs, tilingData, tileNums, ubSize, dataType);
     CHECK_ACL(aclrtMalloc(&(tilingData.userWS), tilingData.workSpaceSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    OpHandle op[] = {
-            {
-                    .kernel_name = fn,
-                    .obj_name = target_obj.c_str(),
-                    .args = &tilingData,
-                    .args_size = sizeof(tilingData),
-                    .type = 1,
-            }
-    };
+    // OpHandle op[] = {
+    //         {
+    //                 .kernel_name = fn,
+    //                 .obj_name = target_obj.c_str(),
+    //                 .args = &tilingData,
+    //                 .args_size = sizeof(tilingData),
+    //                 .type = 1,
+    //         }
+    // };
 
     auto expandedPermutedRows = std::make_shared<InputNode>(tilingData.expandedPermutedRows,
                                                   inputs.expandedXShape);
@@ -224,14 +224,15 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                                            inputs.expertIdxOptionalShape);
 
 
-    auto moeFinalizeRoutingNode = std::make_shared<OpNode>(tilingData.out, /*OpType::NormRope,*/
+    auto moeFinalizeRoutingNode = std::make_shared<OpNode>(std::vector<void*>{tilingData.out}, /*OpType::NormRope,*/
                                                  std::vector<void*>{tilingData.expandedPermutedRows,
                                                                     tilingData.scales,
                                                                     tilingData.expandedSrcToDstRow,
                                                                     tilingData.expertForSourceRow
                                                                     },
-                                                 std::vector<int>{BATCH_SIZE, COL},
-                                                 TileInfo(tilingData.normalCoreHandleNum , tilingData.normalH)); // (2, 1632)
+                                                 std::vector<std::vector<int>>{std::vector<int>{BATCH_SIZE, COL}},
+                                                 std::vector<TileInfo>{TileInfo(tilingData.normalCoreHandleNum, tilingData.normalH)},
+                                                 fn, target_obj.c_str(), &tilingData, sizeof(tilingData), 1); // (2, 1632)
     OpGraphTileConverter moeConverter;
 
     moeConverter.addInputNode(expandedPermutedRows);
@@ -242,39 +243,14 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
 
     moeConverter.process();
 
-    auto tileGraph = moeConverter.getDependencyGraph();
-    auto scoreboard = moeConverter.getScoreboard();
-    auto opRanges = moeConverter.getOpRanges();
-
-    auto readyTiles = moeConverter.buildReadyList();
-
-    // std::vector<OpHandle> op = ffnConverter.generateOpHandles();
-
-    // ffnConverter.printTileList(readyTiles);
-
-    DepCbCtx ctx;
-    ctx.opNum = moeConverter.getOpNum();
-    ctx.opRangesSize = opRanges.size();
-    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
-    // ctx不需要维度信息
-    for(int i = 0; i < ctx.opRangesSize; i++){
-        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
-        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
-    }
-    ctx.scoreboard = scoreboard.data();
-    ctx.scoreboardSize = scoreboard.size();
-    ctx.row_ptr = tileGraph.row_ptr.data();
-    ctx.row_ptrSize = tileGraph.row_ptr.size();
-    ctx.col_indices = tileGraph.col_indices.data();
-    ctx.col_indicesSize = tileGraph.col_indices.size();
-    ctx.readyTiles = readyTiles.data();
-    ctx.readyTilesSize = readyTiles.size();
+    std::vector<OpHandle> op = moeConverter.generateOpHandles();
+    auto ctx = moeConverter.buildDepCbCtx();
 
     void* cbData = ctx.serialize();
 
     std::string libcb_path(argv[2]);
 //    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), tilingData.usedCoreNum, 3, stm, libcb_path, &tilingData, sizeof(tilingData)));
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), tilingData.usedCoreNum, 1, stm, libcb_path,
+    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), tilingData.usedCoreNum, 1, stm, libcb_path,
                               cbData, ctx.getSerializedSize(), 0));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
