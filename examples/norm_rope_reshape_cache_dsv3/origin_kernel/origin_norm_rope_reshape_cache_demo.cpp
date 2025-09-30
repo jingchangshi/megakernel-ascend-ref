@@ -30,6 +30,7 @@ static constexpr float ABS_TOL = 1e-3f;
 #include <cstdint>
 #include <iostream>
 #include <iomanip>
+#include <fstream>
 
 using std::to_string;
 using std::string;
@@ -44,15 +45,25 @@ using bf16 = uint16_t;   // 占位 bfloat16
         }                                                                                   \
     } while (0);
 
+bool write_fp16_vector(const std::string& filename,
+                       const std::vector<fp16_t>& host6)
+{
+    FILE* fp = std::fopen(filename.c_str(), "wb");
+    if (!fp) return false;
 
+    // 一次性写入整个向量
+    std::size_t n = host6.size();
+    std::size_t written = std::fwrite(host6.data(), sizeof(fp16_t), n, fp);
+    std::fclose(fp);
 
+    return written == n;
+}
 
 int main(int argc, char* argv[])
 {
     if (argc != 3) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
-        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
-
+        fprintf(stderr, "用法: %s <path to kernel obj file> <path of data file>\n", argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -84,18 +95,18 @@ int main(int argc, char* argv[])
     std::vector<fp16_t> host2(input_token_num * rope_hidden_size);      // keyRope
     std::vector<fp16_t> host3(input_token_num * head_dim_rope);         // cos
     std::vector<fp16_t> host4(input_token_num * head_dim_rope);         // sin
-    std::vector<int32_t> host5(input_token_num);                        // slotMapping
+    std::vector<int32_t> host5(input_token_num);                        // slotMapping, 数据必须为不重复的值
     std::vector<fp16_t> host6(block_num * block_size * head_num * head_dim_RAC); // keycacheout
     fill_random<fp16_t>(host6, 0.0f, 0.0f);
 
-    // read data
-    string data_path = argv[2];
-    string matrix_x = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(head_num) + "_" + to_string(head_dim_x) + "_x.bin";
-    string matrix_gamma = data_path + "matrix_" + to_string(head_dim_x) + "_gamma.bin";
-    string matrix_keyrope = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(rope_hidden_size) + "_keyrope.bin";
-    string matrix_cos = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(head_dim_rope) + "_cos.bin";
-    string matrix_sin = data_path + "matrix_" + to_string(input_token_num) + "_" + to_string(head_dim_rope) + "_sin.bin";
-    string matrix_slot = data_path + "matrix_" + to_string(input_token_num) + "_slot.bin";
+    // read golden data
+    std::string data_path = argv[2];
+    string matrix_x = data_path + "/x.bin";
+    string matrix_gamma = data_path + "/gamma.bin";
+    string matrix_keyrope = data_path + "/key_rope.bin";
+    string matrix_cos = data_path + "/cos.bin";
+    string matrix_sin = data_path + "/sin.bin";
+    string matrix_slot = data_path + "/slot_mapping_continuous.bin";
     readFile(matrix_x, host0.data(), input_token_num * head_num * head_dim_x * sizeof(uint16_t));
     readFile(matrix_gamma, host1.data(), head_dim_x * sizeof(uint16_t));
     readFile(matrix_keyrope, host2.data(), input_token_num * rope_hidden_size * sizeof(uint16_t));
@@ -127,13 +138,14 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMemcpy(data[6], block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), host6.data(),
                           block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
     
+    uint32_t tileNum = 16;
     RmsNormAndRopeAndReshapeAndCacheTilingData tilingData;
     std::vector<int64_t> xShape {(int64_t)input_token_num, (int64_t)head_num, (int64_t)head_dim_x};
     std::vector<int64_t> keyRopeShape {(int64_t)input_token_num, (int64_t)rope_hidden_size};
     std::vector<int64_t> cosShape {(int64_t)input_token_num, (int64_t)head_dim_rope};
     std::vector<int64_t> slotMappingShape {(int64_t)input_token_num};
     RmsNormAndRopeAndReshapeAndCacheTiling(data[0], data[1], data[2], data[3], data[4], data[5], data[6], xShape,
-                                            keyRopeShape, cosShape, slotMappingShape, 1, tilingData);
+                                            keyRopeShape, cosShape, slotMappingShape, tileNum, tilingData);
 
     printf("start %ld \n", (long)getpid());
     void *buf = NULL;
@@ -150,25 +162,32 @@ int main(int argc, char* argv[])
     void *binHdl = NULL;
     CHECK_ACL(rtDevBinaryRegister(&binary, &binHdl));
 
-    uint32_t tileNum = 1;
     std::vector<void *> args(std::begin(data), std::end(data));
     CHECK_ACL(rtFunctionRegister(binHdl, fn ,fn, fn , 0));
     CHECK_ACL(rtKernelLaunch(fn, tileNum, args.data(), args.size() * sizeof(args[0]), NULL, stm));
     CHECK_ACL(aclrtSynchronizeStream(stm));
+    printf("sync done\n");
 
-    /*
-    // result print
-    CHECK_ACL(aclrtMemcpy(host6.data(), block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), data[6],
-                        block_num * block_size * head_num * head_dim_RAC *sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    const int64_t total = block_num * block_size * head_num * head_dim_RAC;
-    printf("shape=(%ld,%ld,%ld,%ld)  total=%ld\n", block_num, block_size, head_num, head_dim_RAC, total);
-    printf("npu value: \n");
-    for (int64_t i = 0; i < total; ++i) {
-        if (float(host6[i]) > 0.0f || float(host6[i]) < 0.0f) {
-            printf("%ld, %f, ", i, float(host6[i]));   // fp16_t → float
-        }
-    }
-    */
+    
+    // 1) save output result
+    // CHECK_ACL(aclrtMemcpy(host6.data(), block_num * block_size * head_num * head_dim_RAC * sizeof(uint16_t), data[6],
+    //                       block_num * block_size * head_num * head_dim_RAC *sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    // if (write_fp16_vector(data_path + "/out_16core_ok.bin", host6)) {
+    //     std::cout << "write ok\n";
+    // } else {
+    //     std::cout << "write failed\n";
+    // }
+    
+    // 2) print output result
+    // const int64_t total = block_num * block_size * head_num * head_dim_RAC;
+    // printf("shape=(%ld,%ld,%ld,%ld)  total=%ld\n", block_num, block_size, head_num, head_dim_RAC, total);
+    // printf("npu value: \n");
+    // for (int64_t i = 0; i < 576 * 64; ++i) {
+    //     if (i % 576 == 0) {
+    //         printf("\n");
+    //     }
+    //     printf("%f, ", float(host6[i]));
+    // }
     
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));

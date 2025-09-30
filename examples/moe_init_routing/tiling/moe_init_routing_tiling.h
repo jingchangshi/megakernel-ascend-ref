@@ -14,9 +14,32 @@
 #include <vector>
 
 namespace TileOps {
-constexpr int64_t NUM_TWO = 2;
-constexpr int64_t NUM_THREE = 3;
-constexpr int64_t SORT32_ALIGN_ELEMENT = 32;
+// constexpr int64_t NUM_TWO = 2;
+// constexpr int64_t NUM_THREE = 3;
+// constexpr int64_t SORT32_ALIGN_ELEMENT = 32;
+
+
+const static int64_t SPLIT_N = 0;
+const static int64_t SPLIT_K = 1;
+const static int64_t SPLIT_ACTIVATE_ROW = 2;
+const static int64_t NUM_TWO = 2;
+const static int64_t NUM_THREE = 3;
+const static int64_t NUM_FOUR = 4;
+const static int64_t MRG_LIST_NUM = 4;
+const static int64_t SORT32_ALIGN_ELEMENT = 32;
+const static int64_t ONE_BLOCK_BYTE = 32;
+const static size_t DIM_ONE = 1;
+const static size_t DIM_TWO = 2;
+const static int32_t SIZE_16 = 16;
+const static int32_t SIZE_31 = 31;
+const static int32_t LENGTH_1024 = 1024;
+const static int64_t MAX_COLS_ONE_LOOP = 16376;
+const static int64_t ASSIST_NUM = 256;
+const static int64_t SPLIT_K_THRESHOLD = 512;
+const static int64_t KV_FACTOR = 2;
+const static int64_t ONE_CORE_SORT_BUFFER = 6;
+
+constexpr int32_t OutputNum = 3;
 
 #pragma pack(1)
 struct GatherOutComputeTilingData {
@@ -77,6 +100,7 @@ struct MoeInitRoutingTilingData {
     SortOutComputeTilingData sortOutComputeParamsOp;
     GatherOutComputeTilingData srcToDstComputeParamsOp;
     GatherOutComputeTilingData gatherOutComputeParamsOp;
+    int64_t tilingkey = 0;
 };
 #pragma pack()
 
@@ -93,7 +117,7 @@ const std::vector<uint32_t> assist = {
     28, 0, 0, 0, 0, 0, 0, 0, 29, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 31, 0, 0, 0, 0, 0, 0, 0
 };
 
-void print_tiling(const MoeInitRoutingTilingData *tilingPrint)
+inline void print_tiling(const MoeInitRoutingTilingData *tilingPrint)
 {
     std::cout << "coreNum " << tilingPrint->coreNum << std::endl;
     std::cout << "n " <<  tilingPrint->n << std::endl;
@@ -153,7 +177,105 @@ void print_tiling(const MoeInitRoutingTilingData *tilingPrint)
     std::cout << "gatherOutComputeParamsOp.lastCoreLastLoopRows " << tilingPrint->gatherOutComputeParamsOp.lastCoreLastLoopRows << std::endl;
     std::cout << "gatherOutComputeParamsOp.maxColsOneLoop " << tilingPrint->gatherOutComputeParamsOp.maxColsOneLoop << std::endl;
     std::cout << "gatherOutComputeParamsOp.splitFlag " << tilingPrint->gatherOutComputeParamsOp.splitFlag << std::endl;
+
+    std::cout << "tilingkey " << tilingPrint->tilingkey << std::endl;
 }
+
+struct MoeInitRoutingTensorShape{
+    std::vector<int64_t>DimInfo;
+    size_t GetDimNum() const{
+        return DimInfo.size();
+    }
+    int64_t GetDim(int idx) const{
+        if(DimInfo.size()<=idx)return -1;
+        return DimInfo[idx];
+    }
+    bool operator !=(const MoeInitRoutingTensorShape &x)const{
+        if(DimInfo.size()!=x.DimInfo.size())return false;
+        for(int i=0;i<DimInfo.size();++i)if(DimInfo[i]!=x.DimInfo[i])return true;
+        return false;
+    }
+};
+
+struct AiCoreParams {
+    uint64_t ubSize;
+    uint64_t blockDim;
+    uint64_t aicNum;
+    uint64_t l1Size;
+    uint64_t l0aSize;
+    uint64_t l0bSize;
+    uint64_t l0cSize;
+};
+
+enum class TilingStatus{
+    TILING_SUCCESS=0,
+    TILING_FAILED=1
+};
+
+
+class MoeInitRoutingTilingBase {
+ public:
+  explicit MoeInitRoutingTilingBase() {}
+  ~MoeInitRoutingTilingBase() = default;
+  // 8、do tiling
+  TilingStatus DoTiling(MoeInitRoutingTilingData *TilingData, const char* OpName, size_t active_rows,
+                                                std::vector<MoeInitRoutingTensorShape>InputShape, std::vector<MoeInitRoutingTensorShape>OutputShape);
+  uint64_t GetUserWorkspace();
+
+ protected:
+
+  uint32_t blockDim_{0};
+  uint64_t workspaceSize_{0};
+  uint64_t tilingKey_{0};
+  AiCoreParams aicoreParams_{0, 0, 0, 0, 0, 0, 0};
+
+  bool IsCapable() {
+    return true;
+  }
+  // 1、获取平台信息比如CoreNum、UB/L1/L0C资源大小
+  TilingStatus GetPlatformInfo();
+  // 2、获取INPUT/OUTPUT/ATTR信息
+  TilingStatus GetShapeAttrsInfo(const char* OpNodeName, size_t active_row, std::vector<MoeInitRoutingTensorShape>InputShape,
+                                                            std::vector<MoeInitRoutingTensorShape>OutputShape);
+  // 3、计算数据切分TilingData
+  TilingStatus DoOpTiling();
+  // 4、计算高阶API的TilingData
+  TilingStatus DoLibApiTiling();
+  // 5、计算TilingKey
+  uint64_t GetTilingKey() const;
+  // 6、计算Workspace 大小
+  TilingStatus GetWorkspaceSize();
+  // 7、保存Tiling数据
+  TilingStatus PostTiling();
+  void Reset();
+
+ private:
+  TilingStatus CheckOutShape(std::vector<MoeInitRoutingTensorShape>OutputShape);
+  void Tiling4GatherOutComputeSplitK();
+  void Tiling4GatherOutComputeSplitN();
+  void Tiling4GatherOutComputeRow();
+  void Tiling4GatherOutCompute();
+  void Tiling4SrcToDstCompute();
+  void Tiling4SortOutCompute();
+  void Tiling4VMSMiddleCompute();
+  void Tiling4VBSCompute();
+  void Tinlig4VBSMultiCoreCompute(VBSComputeTilingData* tilingData);
+  void Tinlig4VBSOneCoreCompute(VBSComputeTilingData* tilingData);
+  bool IsFullLoad();
+
+  int64_t aivNum;
+  int64_t sortLoopMaxElement = 0;
+  int64_t mrgSortListMaxElement = 1024;
+  int64_t totalLength = 0;
+  int64_t activateNum = 0;
+  int64_t n_ = 0;
+  int64_t k_ = 0;
+  int64_t cols_ = 0;
+  int64_t inuptXDtypeSize_;
+
+  const char* opName = "";
+  MoeInitRoutingTilingData moeInitRoutingTilingData;
+};
 
 } // namespace TileOps
 

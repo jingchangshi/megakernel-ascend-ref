@@ -4,51 +4,9 @@
 #include <stdlib.h>
 #include <cstdint>
 
-#ifndef MatrixM
-#define MatrixM 2048
-#endif
-
-#ifndef MatrixN
-#define MatrixN 2048
-#endif
-
-#ifndef MatrixTM
-#define MatrixTM 256
-#endif
-
-#ifndef MatrixTN
-#define MatrixTN 512
-#endif
-
-struct RmsNormAndRopeAndReshapeAndCacheTilingData1 {
-    void *inData0;
-    void *inData1;
-    void *inData2;
-    void *inData3;
-    void *inData4;
-    void *inData6;
-    void *outData;
-    uint32_t numRow;
-    uint32_t numCol;
-    uint32_t numCore;
-    float avgFactor;
-    uint32_t precisionMode;
-    float epsilon;
-    uint32_t ropeNumTokens;
-    uint32_t ropeHiddenSizeK;
-    uint32_t ropeHeadDimK;
-    uint32_t ropeHeadNumK;
-    uint32_t racNumTokens;
-    uint32_t slotMappingLen;
-    uint32_t racNumHeads;
-    uint32_t racHeadSizeK;
-    uint32_t rotaryCoeff;
-    uint32_t maxRow;
-};
-
 
 extern "C" {
-__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void *data){
+__attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt){
     return 0;
 }
 
@@ -73,23 +31,21 @@ if(g_logfp){             \
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileJ) {
     p_info("cbFunc xp op %d ti %d tj %d", opCode, tileI, tileJ);
-    uint64_t* cbData = (uint64_t*) ctx;
-
     switch(opCode){
         case -1:{
 
 //            for(int i=0;i<MatrixM/MatrixTM;i++){
 //                for(int j=0;j<MatrixN/MatrixTN;j++){
-//                    tileLaunch(0, i, j, nullptr);
+//                    tileLaunch(0, i, j);
 //                }
 //            }
-            // tileLaunch(0, 0, 1, nullptr);
+            //tileLaunch(0, 0, 20);
             for(int i=0;i<20;i++){
 
-                    tileLaunch(0, i, 20, nullptr);
+                    tileLaunch(0, i, 20);
             }
 
-//            tileLaunch(0, 0, 0, nullptr);
+//            tileLaunch(0, 0, 0);
             return 0;
         }
         case 0:{

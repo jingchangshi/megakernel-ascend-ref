@@ -4,20 +4,20 @@ CUR_DIR=$(dirname "$(readlink -f "$0")")
 PROJECT_DIR=$(cd "$CUR_DIR/../.." && pwd)
 
 
-source /usr/local/Ascend/ascend-toolkit/set_env.sh
-export ASCEND_PROCESS_LOG_PATH=$(pwd)/p_logs
+export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
+. /usr/local/Ascend/ascend-toolkit/set_env.sh
 
-cd ${PROJECT_DIR}/output/examples/norm_rope_reshape_cache
+cd ${PROJECT_DIR}/output/examples/moe_gating_topk_softmax
 source ${PROJECT_DIR}/mega_env.sh
 
 sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
 
 sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/mod/aic_pt_sig.ko HwHiAiUser@${DEVICE_IP}:~/
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'echo Huawei12#$ | su root  -c "insmod aic_pt_sig.ko"'
-sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/pk_log.log'
 
 
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
-./norm_rope_demo_exe norm_rope_reshape_cache.o libmix_cb.so /data/
+./moe_gating_topk_softmax_exe moe_gating_topk_softmax.o libmoe_gating_topk_softmax_cb.so
+# gdb --args ./mega_demo_exe add_custom_op.o libdemo_cb.so
 
 cd -

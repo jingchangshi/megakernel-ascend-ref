@@ -5,7 +5,10 @@
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
+#include <memory>
 #include "megakernel.h"
+#include "build_tile_graph.h"
+#include "data_pack.h"
 #include "tiling/moe_finalize_routing_v2_tiling.h"
 using std::cout;
 using std::endl;
@@ -209,8 +212,70 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                     .type = 1,
             }
     };
+
+    auto expandedPermutedRows = std::make_shared<InputNode>(tilingData.expandedPermutedRows,
+                                                  inputs.expandedXShape);
+
+    auto scales = std::make_shared<InputNode>(tilingData.scales,
+                                                         inputs.scalesOptionalShape);
+    auto expandedSrcToDstRow = std::make_shared<InputNode>(tilingData.expandedSrcToDstRow,
+                                           inputs.expandedRowIdxShape);
+    auto expertForSourceRow = std::make_shared<InputNode>(tilingData.expertForSourceRow,
+                                           inputs.expertIdxOptionalShape);
+
+
+    auto moeFinalizeRoutingNode = std::make_shared<OpNode>(tilingData.out, /*OpType::NormRope,*/
+                                                 std::vector<void*>{tilingData.expandedPermutedRows,
+                                                                    tilingData.scales,
+                                                                    tilingData.expandedSrcToDstRow,
+                                                                    tilingData.expertForSourceRow
+                                                                    },
+                                                 std::vector<int>{BATCH_SIZE, COL},
+                                                 TileInfo(tilingData.normalCoreHandleNum , tilingData.normalH)); // (2, 1632)
+    OpGraphTileConverter moeConverter;
+
+    moeConverter.addInputNode(expandedPermutedRows);
+    moeConverter.addInputNode(scales);
+    moeConverter.addInputNode(expandedSrcToDstRow);
+    moeConverter.addInputNode(expertForSourceRow);
+    moeConverter.addOp(moeFinalizeRoutingNode);
+
+    moeConverter.process();
+
+    auto tileGraph = moeConverter.getDependencyGraph();
+    auto scoreboard = moeConverter.getScoreboard();
+    auto opRanges = moeConverter.getOpRanges();
+
+    auto readyTiles = moeConverter.buildReadyList();
+
+    // std::vector<OpHandle> op = ffnConverter.generateOpHandles();
+
+    // ffnConverter.printTileList(readyTiles);
+
+    DepCbCtx ctx;
+    ctx.opNum = moeConverter.getOpNum();
+    ctx.opRangesSize = opRanges.size();
+    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
+    // ctx不需要维度信息
+    for(int i = 0; i < ctx.opRangesSize; i++){
+        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
+        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
+    }
+    ctx.scoreboard = scoreboard.data();
+    ctx.scoreboardSize = scoreboard.size();
+    ctx.row_ptr = tileGraph.row_ptr.data();
+    ctx.row_ptrSize = tileGraph.row_ptr.size();
+    ctx.col_indices = tileGraph.col_indices.data();
+    ctx.col_indicesSize = tileGraph.col_indices.size();
+    ctx.readyTiles = readyTiles.data();
+    ctx.readyTilesSize = readyTiles.size();
+
+    void* cbData = ctx.serialize();
+
     std::string libcb_path(argv[2]);
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), tilingData.usedCoreNum, 3, stm, libcb_path, &tilingData, sizeof(tilingData)));
+//    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), tilingData.usedCoreNum, 3, stm, libcb_path, &tilingData, sizeof(tilingData)));
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), tilingData.usedCoreNum, 1, stm, libcb_path,
+                              cbData, ctx.getSerializedSize(), 0));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;

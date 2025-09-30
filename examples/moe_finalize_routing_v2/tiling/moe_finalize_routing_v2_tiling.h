@@ -34,15 +34,15 @@ enum class GraphStatus {
 
 // 这边都是shape
 struct MoeFinalizeRoutingV2InputShapes{
-    std::vector<int64_t> expandedXShape;  // Input, MoeF的FN输出，2D tensor; 数据类型是 FLOAT16、BFLOAT16、FLOAT32
-    std::vector<int64_t> expandedRowIdxShape;  // Input, 1D tensor
-    std::vector<int64_t> x1OptionalShape;  // Input, 2D tensor
-    std::vector<int64_t> x2OptionalShape;  // Input, 2D tensor
-    std::vector<int64_t> biasOptionalShape;  // Input, 2D tensor
-    std::vector<int64_t> scalesOptionalShape;  // Input, 2D tensor
-    std::vector<int64_t> expertIdxOptionalShape;  // Input, 2D tensor
-    std::vector<int64_t> outShape; // Output, out, 2D tensor
-    std::vector<int64_t> workspaceSizeShape;  // Output, 需要在Device侧申请的workspace大小
+    std::vector<int> expandedXShape;  // Input, MoeF的FN输出，2D tensor; 数据类型是 FLOAT16、BFLOAT16、FLOAT32
+    std::vector<int> expandedRowIdxShape;  // Input, 1D tensor
+    std::vector<int> x1OptionalShape;  // Input, 2D tensor
+    std::vector<int> x2OptionalShape;  // Input, 2D tensor
+    std::vector<int> biasOptionalShape;  // Input, 2D tensor
+    std::vector<int> scalesOptionalShape;  // Input, 2D tensor
+    std::vector<int> expertIdxOptionalShape;  // Input, 2D tensor
+    std::vector<int> outShape; // Output, out, 2D tensor
+    std::vector<int> workspaceSizeShape;  // Output, 需要在Device侧申请的workspace大小
     int64_t dropPadModeOptional;  //  Input, int64数据类型，表示是否支持丢弃模式，取值范围为0，默认值为0
 };
 
