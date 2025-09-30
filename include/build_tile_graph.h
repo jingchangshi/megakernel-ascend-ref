@@ -151,18 +151,20 @@ public:
     size_t args_size;
     int ktype; //kernel type 0:cube 1:vec 2:mix
 
-    // 单输出构造函数
+    // debug用
+    // 单输出 指定OpType
     OpNode(const std::string& outputName, OpType type,
            const std::vector<std::string>& inputs,
            const std::vector<int>& shape, const TileInfo& tileInfo)
         : opId(-1), outputs({outputName}), opType(type), inputs(inputs),
           outputShapes({shape}), tileInfos({tileInfo}) {}
     
+    // 单输出 不指定OpType
     OpNode(const std::string& outputName, const std::vector<std::string>& inputs,
            const std::vector<int>& shape, const TileInfo& tileInfo)
         : OpNode(outputName, OpType::UNKNOWN, inputs, shape, tileInfo) {}
 
-    // 多输出构造函数
+    // 多输出 指定OpType
     OpNode(const std::vector<std::string>& outputNames, OpType type,
            const std::vector<std::string>& inputs,
            const std::vector<std::vector<int>>& shapes,
@@ -173,13 +175,14 @@ public:
         assert(outputs.size() == tileInfos.size());
     }
 
+    // 多输出 不指定OpType
     OpNode(const std::vector<std::string>& outputNames,
            const std::vector<std::string>& inputs,
            const std::vector<std::vector<int>>& shapes,
            const std::vector<TileInfo>& tileInfos)
         : OpNode(outputNames, OpType::UNKNOWN, inputs, shapes, tileInfos) {}
 
-    // 使用指针的构造函数
+    // 单输出 指定OpType
     OpNode(void* outputAddr, OpType type, const std::vector<void*>& inputsAddr,
            const std::vector<int>& shape, const TileInfo& tileInfo)
         : opId(-1), opType(type), outputShapes({shape}), tileInfos({tileInfo}) {
@@ -189,10 +192,12 @@ public:
         }
     }
 
+    // 单输出 不指定OpType
     OpNode(void* outputAddr, const std::vector<void*>& inputsAddr,
            const std::vector<int>& shape, const TileInfo& tileInfo)
         : OpNode(outputAddr, OpType::UNKNOWN, inputsAddr, shape, tileInfo) {}
     
+    // 多输出 指定OpType
     OpNode(const std::vector<void*>& outputAddrs, OpType type,
            const std::vector<void*>& inputsAddr,
            const std::vector<std::vector<int>>& shapes,
@@ -209,11 +214,13 @@ public:
         }
     }
 
+    // 多输出 不指定OpType
     OpNode(const std::vector<void*>& outputAddrs, const std::vector<void*>& inputsAddr,
            const std::vector<std::vector<int>>& shapes,
            const std::vector<TileInfo>& tileInfos)
         : OpNode(outputAddrs, OpType::UNKNOWN, inputsAddr, shapes, tileInfos) {}
 
+    // 多输出 不指定OpType 提供kernel信息
     OpNode(const std::vector<void*>& outputAddrs, const std::vector<void*>& inputsAddr,
            const std::vector<std::vector<int>>& shapes,
            const std::vector<TileInfo>& tileInfos,
