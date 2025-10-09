@@ -1,4 +1,4 @@
-set(MOE_FINAL_ROUTING_CB_SRC ${MK_SOURCE_DIR}/examples/moe_finalize_routing_v2/cb.cpp)
+set(MOE_FINAL_ROUTING_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(moe_finalize_routing_cb SHARED ${MOE_FINAL_ROUTING_CB_SRC})
 

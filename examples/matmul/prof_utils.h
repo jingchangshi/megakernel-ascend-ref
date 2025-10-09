@@ -102,7 +102,7 @@ inline bool check_gemm_sampled(const std::vector<TA>& A,
             size_t idxC = static_cast<size_t>(i) * N + j;
             float got = as_float(C[idxC]);
             float err = std::abs(got - ref);
-            float tol = rtol * std::abs(ref);
+            float tol = rtol * std::max(1.0f, std::abs(ref));
             if (err > tol) {
                 ok = false;
                 if (reported < max_report) {

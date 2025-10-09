@@ -108,7 +108,7 @@ set(PROJ_KERNEL_INCLUDE_DIR
 )
 
 set(PROJ_KERNEL_OBJ ${FFN_BUILD_DIR}/tile_up_proj_op.o)
-add_custom_target(build_tiled_matmul_op ALL
+add_custom_target(build_tiled_up_proj_op ALL
         COMMAND ${CCEC} ${PROJ_KERNEL_FLAGS} ${PROJ_KERNEL_INCLUDE_DIR} -o ${PROJ_KERNEL_OBJ} ${PROJ_KERNEL_SRC}
         WORKING_DIRECTORY ${FFN_BUILD_DIR}
 )
