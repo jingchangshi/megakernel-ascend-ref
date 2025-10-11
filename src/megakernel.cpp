@@ -348,7 +348,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData, 
-                    size_t cbDataSize, uint32_t flags){
+                    size_t cbDataSize, uint32_t flags) {
     int ret;
     std::lock_guard<std::mutex> lk(g_mutex);
 

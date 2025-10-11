@@ -678,27 +678,29 @@ extern "C" void aicpu_mq_agent(void *_args) {
     p_info("=========aicpu_mq_agent done===================");
 }
 
+// 第一次cb 被调用时调用这个aipu, opcode -2
+// 根据 cpudim数量下发启动任务,每个任务通过barrier同步,都到达时同时下发任务,确保每个aicore都有task执行
 extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
     p_info("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
-    TaskEle ele;
-    ele.opId = opCode;
-    ele.tileId = MEGA_KERNEL_LAUNCH_MODE; // kernel launch mode
-    ele.tileCnt = tileCnt;
-    ele.data = data;
-    size_t index = -1;
     {
         std::lock_guard<std::mutex> lk(g_tasks_mtx);
-        g_tasks.push_back(ele);
-        index = g_tasks.size() - 1;
+        for (size_t cpuId = 0; cpuId < g_lctx.cpuDim; cpuId++) {
+            TaskEle ele;
+            ele.opId = opCode;
+            ele.tileId = MEGA_KERNEL_LAUNCH_MODE; // kernel launch mode
+            ele.tileCnt = tileCnt;
+            ele.data = data;
+            g_tasks.push_back(ele);
+            size_t index = g_tasks.size() - 1;
+            p_debug("rte_ring_enqueue with index: %d ", index);
+            p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
+            ++g_lctx.tileLaunchedCnt;
+        }
     }
-
-    // p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
-    // p_info("rte_ring_enqueue with index: %d ", index);
-    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
-    ++g_lctx.tileLaunchedCnt;
-    if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
-        g_lctx.tileLaunchedCnt += g_lctx.vdc;
-    }
+    
+    // if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
+    //     g_lctx.tileLaunchedCnt += g_lctx.vdc;
+    // }
     return 0;
 }
 
