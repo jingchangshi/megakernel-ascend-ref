@@ -28,7 +28,9 @@ enum AicDfxSts {
 // };
 
 struct TaskEle {
-    uint16_t opId, tileId, tileCnt;
+    int opId;
+    uint16_t tileId;
+    uint16_t tileCnt;
     __gm__ void *data = nullptr; // args ptr
 };
 

@@ -590,17 +590,18 @@ extern "C" int testFunc(void *_args){
         if (ci.startBID < ci.endBID) {
             size_t idx;
             if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
-                // p_info("rte_ring_dequeue with idx: %d ", idx);
+                p_debug("rte_ring_dequeue with idx: %d ", idx);
                 TaskEle ele = g_tasks[idx];
-                if (ele.tileId == MEGA_KERNEL_LAUNCH_MODE) {
+                if (ele.opId == MEGA_KERNEL_LAUNCH_MODE) {
+                    p_debug("kernel launch real task..........");
                     // 每个线程都拿到任务之后才启动对应数量的任务
                     kernel_launch_barrier_.wait();
-                    p_debug("kernel launch real task..........");
                     for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
                         TaskEle e;
                         e.data = ele.data;
+                        e.opId = 0;
                         e.tileCnt = ele.tileCnt;
-                        e.tileId = bid; // TODO 谁来确定
+                        e.tileId = bid;
                         p_assert(0 == doLaunch(bid, e));
                     }
                     
@@ -687,13 +688,12 @@ extern "C" void aicpu_mq_agent(void *_args) {
 // 第一次cb 被调用时调用这个aipu, opcode -2
 // 根据 cpudim数量下发启动任务,每个任务通过barrier同步,都到达时同时下发任务,确保每个aicore都有task执行
 extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
-    p_info("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
+    p_debug("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
     {
         std::lock_guard<std::mutex> lk(g_tasks_mtx);
         for (size_t cpuId = 0; cpuId < g_lctx.cpuDim; cpuId++) {
             TaskEle ele;
             ele.opId = opCode;
-            ele.tileId = MEGA_KERNEL_LAUNCH_MODE; // kernel launch mode
             ele.tileCnt = tileCnt;
             ele.data = data;
             g_tasks.push_back(ele);

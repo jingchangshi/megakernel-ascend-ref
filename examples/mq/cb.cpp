@@ -52,22 +52,20 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt) {
             void *data = ctx; // 来自于aclrtLaunchMegaTask函数的第二个参数
             p_info("=========cbFunc with -2==============");
             // tileLaunch(0, 1, 2, data); // op[0]
-            kernelLaunch(0, 2, data);
+            kernelLaunch(-1, 2, data);
             return 0;
         }
-        // case -1: {
-        //     for (int i = 0; i < 20; i++) {
-        //         tileLaunch(0, i, 100, nullptr);
-        //     }
-        //     return 0;
-        // }
+        case -1: {
+            
+            return 0;
+        }
         case 0: { // B
             // 仅测试h2d算子, 结束所有op,通知aicpu agent 结束任务
 
             // void *data;
             // // 创建op1的参数数组
             // tileLaunch(0, 1, 2, data); // A op[1]
-            p_info("===========cbFunc: call notifyTaskDone====================");
+            p_info("opcode: -2===========cbFunc: call notifyTaskDone====================");
             notifyTaskDone();
             return 0;
         }
