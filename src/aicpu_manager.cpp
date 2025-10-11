@@ -23,6 +23,7 @@
 #include <sched.h>
  
 #include "aicpu_manager.h"
+#include "aicpu_barrier.h"
 
 FILE *g_logfp = NULL;
 
@@ -161,7 +162,7 @@ struct AicpuLocal{
         uint16_t globalBlockID;
         void *regBase;
         AicLocal *al;
-        uint64_t finishedIdx, lastDMB;//DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
+        uint64_t finishedIdx, lastDMB; // DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
     };
     struct __attribute__((aligned(64))) ThreadInfo{
         uint32_t startBID, endBID;
@@ -474,7 +475,7 @@ int start_afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileI
 
 extern "C" int testFunc(void *_args){
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
-    p_info("testFunc start");
+    p_debug("++++++++++++testFunc------------------ start");
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
     uint32_t flags = args->flags;
@@ -508,6 +509,9 @@ extern "C" int testFunc(void *_args){
         g_lk.unlock();
         if(!tid){
             // init local ctx
+            p_debug("testFunc:  init local ctx : %p ", &g_lctx);
+            p_debug("kernel_launch_barrier reset with aicpuDim: %d ", args->aicpuDim);
+            kernel_launch_barrier_.reset(args->aicpuDim);
             g_lctx.blockDim = totalDim;
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
@@ -574,7 +578,7 @@ extern "C" int testFunc(void *_args){
 
     pthread_barrier_wait(&g_barrier);
 
-    for(;checkFinish() == false;) {
+    for (; checkFinish() == false;) {
         // polling completeQueue
         for(int bid = ci.startBID; bid < ci.endBID; ++bid){
             checkComplete(bid, cb, cbData);
@@ -588,16 +592,25 @@ extern "C" int testFunc(void *_args){
             if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
                 // p_info("rte_ring_dequeue with idx: %d ", idx);
                 TaskEle ele = g_tasks[idx];
-                auto &opCtx = ctx->opCtx[ele.opId];
-                int cid = getCIDToLaunch(tid, opCtx.type);
-                p_assert(0 == doLaunch(cid, ele));
-                if (opCtx.type == OP_TYPE_MIX) {
-                    int vecId = 0;
-                    for (int i = 0; i < g_lctx.vdc; ++i) {
-                        vecId = g_lctx.blockDim + cid * (int)g_lctx.vdc + i;
-                        p_assert(0 == doLaunch(vecId, ele));
+                if (ele.tileId == MEGA_KERNEL_LAUNCH_MODE) {
+                    // 每个线程都拿到任务之后才启动对应数量的任务
+                    kernel_launch_barrier_.wait();
+                    // TODO 下发任务
+                    p_debug("kernel launch task..........");
+
+                } else {
+                    auto &opCtx = ctx->opCtx[ele.opId];
+                    int cid = getCIDToLaunch(tid, opCtx.type);
+                    p_assert(0 == doLaunch(cid, ele));
+                    if (opCtx.type == OP_TYPE_MIX) {
+                        int vecId = 0;
+                        for (int i = 0; i < g_lctx.vdc; ++i) {
+                            vecId = g_lctx.blockDim + cid * (int)g_lctx.vdc + i;
+                            p_assert(0 == doLaunch(vecId, ele));
+                        }
                     }
                 }
+                
             }
         }
     }
@@ -663,5 +676,29 @@ extern "C" void aicpu_mq_agent(void *_args) {
         cv2.wait(lock, [] { return cv2_ready == true; });
     }
     p_info("=========aicpu_mq_agent done===================");
+}
+
+extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
+    p_info("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
+    TaskEle ele;
+    ele.opId = opCode;
+    ele.tileId = MEGA_KERNEL_LAUNCH_MODE; // kernel launch mode
+    ele.tileCnt = tileCnt;
+    ele.data = data;
+    size_t index = -1;
+    {
+        std::lock_guard<std::mutex> lk(g_tasks_mtx);
+        g_tasks.push_back(ele);
+        index = g_tasks.size() - 1;
+    }
+
+    // p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
+    // p_info("rte_ring_enqueue with index: %d ", index);
+    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
+    ++g_lctx.tileLaunchedCnt;
+    if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
+        g_lctx.tileLaunchedCnt += g_lctx.vdc;
+    }
+    return 0;
 }
 

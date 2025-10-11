@@ -9,6 +9,10 @@ __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void *
     return 0;
 }
 
+__attribute__((weak))  int kernelLaunch(int opCode, int tileCnt, void *data) {
+    return 0;
+}
+
 __attribute__((weak)) void *pullTask(int opCode, int tileId, int tileCnt) {
     return 0;
 }
@@ -47,7 +51,8 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt) {
         case -2: {            // TILE_OP_TASK
             void *data = ctx; // 来自于aclrtLaunchMegaTask函数的第二个参数
             p_info("=========cbFunc with -2==============");
-            tileLaunch(0, 1, 2, data); // op[0]
+            // tileLaunch(0, 1, 2, data); // op[0]
+            kernelLaunch(0, 2, data);
             return 0;
         }
         // case -1: {
