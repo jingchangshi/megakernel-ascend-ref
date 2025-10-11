@@ -164,7 +164,7 @@ struct AicpuLocal{
         AicLocal *al;
         uint64_t finishedIdx, lastDMB; // DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
     };
-    struct __attribute__((aligned(64))) ThreadInfo{
+    struct __attribute__((aligned(64))) ThreadInfo {
         uint32_t startBID, endBID;
         uint64_t seed;
     };
@@ -475,7 +475,7 @@ int start_afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileI
 
 extern "C" int testFunc(void *_args){
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
-    p_debug("++++++++++++testFunc------------------ start");
+    p_debug("testFunc start");
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
     uint32_t flags = args->flags;
@@ -543,7 +543,7 @@ extern "C" int testFunc(void *_args){
                     x.startBID = i * perThreadCnt;
                     x.endBID = std::min(x.startBID + perThreadCnt, (uint32_t)totalDim);
                     x.seed = i * 10000;
-                    p_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
+                    p_debug("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
                 }
             }
         }
@@ -595,9 +595,15 @@ extern "C" int testFunc(void *_args){
                 if (ele.tileId == MEGA_KERNEL_LAUNCH_MODE) {
                     // 每个线程都拿到任务之后才启动对应数量的任务
                     kernel_launch_barrier_.wait();
-                    // TODO 下发任务
-                    p_debug("kernel launch task..........");
-
+                    p_debug("kernel launch real task..........");
+                    for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
+                        TaskEle e;
+                        e.data = ele.data;
+                        e.tileCnt = ele.tileCnt;
+                        e.tileId = bid; // TODO 谁来确定
+                        p_assert(0 == doLaunch(bid, e));
+                    }
+                    
                 } else {
                     auto &opCtx = ctx->opCtx[ele.opId];
                     int cid = getCIDToLaunch(tid, opCtx.type);
