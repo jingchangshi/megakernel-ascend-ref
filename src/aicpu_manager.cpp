@@ -602,8 +602,16 @@ extern "C" int testFunc(void *_args){
                         e.tileCnt = ele.tileCnt;
                         e.tileId = bid;
                         p_assert(0 == doLaunch(bid, e));
+                        // mix mode
+                        auto &opCtx = ctx->opCtx[ele.opId];
+                        if (opCtx.type == OP_TYPE_MIX) {
+                            int vecId = 0;
+                            for (int i = 0; i < g_lctx.vdc; ++i) {
+                                vecId = g_lctx.blockDim + bid * (int)g_lctx.vdc + i;
+                                p_assert(0 == doLaunch(vecId, ele));
+                            }
+                        }
                     }
-                    
                 } else {
                     auto &opCtx = ctx->opCtx[ele.opId];
                     int cid = getCIDToLaunch(tid, opCtx.type);
@@ -616,7 +624,6 @@ extern "C" int testFunc(void *_args){
                         }
                     }
                 }
-                
             }
         }
     }

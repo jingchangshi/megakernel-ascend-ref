@@ -103,7 +103,7 @@ int main(int argc, char *argv[]) // ./a.out [path to kernel object file ] [path 
     printf("create aicpu agent stream \n");
     CHECK_ACL(aclrtCreateStream(&aicpu_agent_stream)); // req stream
     printf("create aicpu agent stream success!\n");
-
+    // blockdim是分配的aicore的数量
     CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 6, 3, stm, libcb_path, nullptr, 4, 1));
     std::vector<uint32_t> vec_h{1, 2, 3, 4};
     uint32_t *data_h = vec_h.data();
