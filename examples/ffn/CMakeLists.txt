@@ -53,8 +53,8 @@ install(PROGRAMS ${FFN_BUILD_DIR}/${FFN_EXE}
         DESTINATION ${MK_OUTPUT_DIR}/examples/ffn
 )
 
-set(SWIGLU_KERNEL_SRC ${MK_SOURCE_DIR}/examples/ffn/kernels/swiglu_forward.cpp)
-set(SWIGLU_KERNEL_FLAGS
+set(SWIGLUKERNEL_SRC ${MK_SOURCE_DIR}/examples/ffn/kernels/swiglu_forward.cpp)
+set(SWIGLUKERNEL_FLAGS
         -c
         -O2
         -g
@@ -65,7 +65,7 @@ set(SWIGLU_KERNEL_FLAGS
         --cce-enable-print
 )
 
-set(SWIGLU_KERNEL_INCLUDE_DIR
+set(SWIGLUKERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
         -I${ASCEND_TOOLKIT_HOME}/acllib/include
         -I${ASCEND_TOOLKIT_HOME}/
@@ -75,13 +75,13 @@ set(SWIGLU_KERNEL_INCLUDE_DIR
         -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
 )
 
-set(SWIGLU_KERNEL_OBJ ${FFN_BUILD_DIR}/swiglu_forward.o)
-add_custom_target(build_tile_swiglu_op ALL
-        COMMAND ${CCEC} ${SWIGLU_KERNEL_FLAGS} ${SWIGLU_KERNEL_INCLUDE_DIR} -o ${SWIGLU_KERNEL_OBJ} ${SWIGLU_KERNEL_SRC}
+set(SWIGLUKERNEL_OBJ ${FFN_BUILD_DIR}/swiglu_forward.o)
+add_custom_target(build_tiled_swiglu_op ALL
+        COMMAND ${CCEC} ${SWIGLUKERNEL_FLAGS} ${SWIGLUKERNEL_INCLUDE_DIR} -o ${SWIGLUKERNEL_OBJ} ${SWIGLUKERNEL_SRC}
         WORKING_DIRECTORY ${FFN_BUILD_DIR}
 )
 
-install(FILES ${SWIGLU_KERNEL_OBJ}
+install(FILES ${SWIGLUKERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/ffn
 )
 

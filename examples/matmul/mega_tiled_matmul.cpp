@@ -79,16 +79,26 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
+    // prepare args for op and pass to opHandle
+    struct MatmulArgs{
+        void *A, *B, *C;
+        uint64_t M, N, K;
+        uint64_t TM, TN;
+    };
+    MatmulArgs args{A, B, C, m, n, m, tm, tn};
+
     auto inputANode = std::make_shared<InputNode>(A,
                       std::vector<int>{int(m), int(k)});
     
     auto inputBNode = std::make_shared<InputNode>(B,
                       std::vector<int>{int(k), int(n)});
 
-    auto matmulNode = std::make_shared<OpNode>(C,
+    auto matmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
                       std::vector<void*>{A, B},
-                      std::vector<int>{int(m), int(n)},
-                      TileInfo{int(tm), int(tn)});
+                      std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
+                      std::vector<TileInfo>{TileInfo{int(tm), int(tn)}},
+                      fn, target_obj.c_str(),
+                      &args, sizeof(MatmulArgs), 0);
 
     OpGraphTileConverter converter;
 
@@ -99,64 +109,13 @@ int main(int argc, char* argv[])
 
     converter.process();
 
-    // prepare args for op and pass to opHandle
-    struct MatmulArgs{
-        void *A, *B, *C;
-        uint64_t M, N, K;
-        uint64_t TM, TN;
-    };
-    MatmulArgs args{A, B, C, m, n, m, tm, tn};
-
-    // create opHandle
-    OpHandle op[] = {
-        {
-            .kernel_name = fn,
-            .obj_name = target_obj.c_str(),
-            .args = &args,
-            .args_size = sizeof(MatmulArgs),
-            .type = 0,
-        }
-    };
-
-    // struct CallbackArgs{
-    //     uint64_t M, N;
-    //     uint64_t TM, TN;
-    // };
-
-    // CallbackArgs cbData{m, n, tm, tn};
-    auto tileGraph = converter.getDependencyGraph();
-    auto scoreboard = converter.getScoreboard();
-    auto opRanges = converter.getOpRanges();
-
-    auto readyTiles = converter.buildReadyList();
-
-    // std::vector<OpHandle> op = converter.generateOpHandles();
-
-    // converter.printTileList(readyTiles);
-
-    DepCbCtx ctx;
-    ctx.opNum = converter.getOpNum();
-    ctx.opRangesSize = opRanges.size();
-    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
-    // ctx不需要维度信息
-    for(int i = 0; i < ctx.opRangesSize; i++) {
-        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
-        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
-    }
-    ctx.scoreboard = scoreboard.data();
-    ctx.scoreboardSize = scoreboard.size();
-    ctx.row_ptr = tileGraph.row_ptr.data();
-    ctx.row_ptrSize = tileGraph.row_ptr.size();
-    ctx.col_indices = tileGraph.col_indices.data();
-    ctx.col_indicesSize = tileGraph.col_indices.size();
-    ctx.readyTiles = readyTiles.data();
-    ctx.readyTilesSize = readyTiles.size();
-
+    std::vector<OpHandle> op = converter.generateOpHandles();
+    auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
@@ -164,7 +123,7 @@ int main(int argc, char* argv[])
 
     // test performance
     for(int i = 0; i < test_num; i++){
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
     CHECK_ACL(aclrtSynchronizeStream(stm));

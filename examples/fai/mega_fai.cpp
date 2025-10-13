@@ -10,6 +10,9 @@
 #include "megakernel.h"
 #include "helper_func.hpp"
 
+#include "build_tile_graph.h"
+#include "data_pack.h"
+
 #include "./fai_tiling.cpp"
 
 #include "common_type.hpp"
@@ -175,8 +178,6 @@ int main(int argc, char* argv[]){
 
     tilingHost = reinterpret_cast<void *>(&faTilingData);
 
-    uint32_t tilingKey = 0;
-
     ACL_CHECK(aclrtMemcpy(tilingDevice, tilingSize, tilingHost, tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     fai_args args{qDevice, kDevice, vDevice, oDevice,
@@ -185,23 +186,36 @@ int main(int argc, char* argv[]){
                   oUpdateDevice, tilingDevice,
                   numHeadsInTile, kvHeadsInTile, (uint32_t)embeddingSize, numSeqlenInTile};
 
+    auto inputQNode = std::make_shared<InputNode>(qDevice,
+                      std::vector<int>{int(numTokens), int(numHeads), int(embeddingSize)});
+    auto inputKNode = std::make_shared<InputNode>(kDevice,
+                      std::vector<int>{int(numBlocks), int(blockSize), int(kvHeads), int(embeddingSize)});
+    auto inputVNode = std::make_shared<InputNode>(vDevice,
+                      std::vector<int>{int(numBlocks), int(blockSize), int(kvHeads), int(embeddingSize)});
 
-    OpHandle op[] = {
-        {
-            .kernel_name = fn,
-            .obj_name = target_obj.c_str(),
-            .args = &args,
-            .args_size = sizeof(fai_args),
-            .type = 2,
-        }
-    };
+    auto faiNode = std::make_shared<OpNode>(std::vector<void*>{oDevice}, // output
+                   std::vector<void*>{qDevice, kDevice, vDevice}, // input
+                   std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}}, // output shape
+                   std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})}, // tile info
+                   fn, target_obj.c_str(),
+                   &args, sizeof(fai_args), 2);
 
-    std::vector<void*> cbData;
-    cbData.push_back((void*)((uintptr_t)numHeads));
-    cbData.push_back((void*)((uintptr_t)numHeadsInTile));
+    OpGraphTileConverter faiConverter;
 
-    ACL_CHECK(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path,
-                              cbData.data(), cbData.size() * sizeof(cbData[0]), 0));
+    faiConverter.addInputNode(inputQNode);
+    faiConverter.addInputNode(inputKNode);
+    faiConverter.addInputNode(inputVNode);
+
+    faiConverter.addOp(faiNode);
+
+    faiConverter.process();
+
+    std::vector<OpHandle> op = faiConverter.generateOpHandles();
+    auto ctx = faiConverter.buildDepCbCtx();
+    void* cbData = ctx.serialize();
+
+    ACL_CHECK(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+                              cbData, ctx.getSerializedSize(), 0));
     std::cout << "mega done" << std::endl;
     ACL_CHECK(aclrtSynchronizeStream(stm));
     std::cout << "mega sync done" << std::endl;

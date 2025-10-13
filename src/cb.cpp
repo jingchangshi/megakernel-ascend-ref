@@ -21,7 +21,8 @@ static inline void get_now_time_str(char ts[TM_STR_LEN]) {
     ctime_r(&now_time, ts);
     for(int i=0;i<TM_STR_LEN;i++)if(ts[i] == '\n')ts[i] = '\0';
 }
-#define p_info(fmt, ...) \
+#define p_info(fmt, ...) 
+#define p_debug(fmt, ...) \
 {                        \
 if(g_logfp){             \
   char ts[TM_STR_LEN];   \
