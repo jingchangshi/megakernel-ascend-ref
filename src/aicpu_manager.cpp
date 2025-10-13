@@ -23,7 +23,6 @@
 #include <sched.h>
  
 #include "aicpu_manager.h"
-#include "aicpu_barrier.h"
 
 FILE *g_logfp = NULL;
 
@@ -511,7 +510,7 @@ extern "C" int testFunc(void *_args){
             // init local ctx
             p_debug("testFunc:  init local ctx : %p ", &g_lctx);
             p_debug("kernel_launch_barrier reset with aicpuDim: %d ", args->aicpuDim);
-            kernel_launch_barrier_.reset(args->aicpuDim);
+            kernel_launch_barrier_.init(args->aicpuDim);
             g_lctx.blockDim = totalDim;
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
