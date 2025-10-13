@@ -27,7 +27,7 @@ inline std::once_flag aicpu_agent_flag;
 
 #define MEGA_KERNEL_TASK_SIZE 4096
 
-#define MEGA_KERNEL_TASK_MODE -3
+#define MEGA_KERNEL_TASK_MODE 1
 
 
 class MegaKernelBarrier {

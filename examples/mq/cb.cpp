@@ -52,7 +52,7 @@ int cbFunc(void *ctx, int opCode, int tileId, int tileCnt) {
             void *data = ctx; // 来自于aclrtLaunchMegaTask函数的第二个参数
             p_info("=========cbFunc with -2==============");
             // tileLaunch(0, 1, 2, data); // op[0]
-            kernelLaunch(-1, 2, data);
+            kernelLaunch(0, 2, data);
             return 0;
         }
         case -1: {

@@ -108,23 +108,31 @@ int main(int argc, char* argv[])
 
     converter.process();
 
-    std::vector<OpHandle> op = converter.generateOpHandles();
+    // prepare args for op and pass to opHandle
+    struct MatmulArgs{
+        void *A, *B, *C;
+        uint64_t M, N, K;
+        uint64_t TM, TN;
+    };
+    MatmulArgs args{A, B, C, m, n, m, tm, tn};
+    
+    // std::vector<OpHandle> op = converter.generateOpHandles();
+    // create opHandle
+    OpHandle op[] = {
+        {
+            .kernel_name = fn,
+            .obj_name = target_obj.c_str(),
+            .args = &args,
+            .args_size = sizeof(MatmulArgs),
+            .type = 0,
+        }
+    };
+    
     auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    // warm up
-    for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
-        std::cout<<"mega done"<<std::endl;
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-        std::cout << "mega sync done" << std::endl;
-    }
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
 
-    // test performance
-    for(int i = 0; i < test_num; i++){
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-    }
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
     // copy result to host

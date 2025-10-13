@@ -31,7 +31,7 @@ struct TaskEle {
     uint16_t opId;
     uint16_t tileId;
     uint16_t tileCnt;
-    uint16_t taskMode = 0;
+    uint16_t taskMode = 0; // default mode
     __gm__ void *data = nullptr; // args ptr
 };
 
