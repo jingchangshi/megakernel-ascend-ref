@@ -8,7 +8,6 @@ export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
 . /usr/local/Ascend/ascend-toolkit/set_env.sh
 
 cd ${PROJECT_DIR}/output/examples/matmul
-export DEVICE_ID=3
 source ${PROJECT_DIR}/mega_env.sh
 
 sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/

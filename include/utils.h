@@ -9,7 +9,7 @@
 #define DFX_AIV_FLAG (1<<16)
 #define DFX_AIC_FLAG (2<<16)
 #define DFX_STS_MASK 0xffff
-enum AicDfxSts {
+enum AicDfxSts{
     STAGE_INIT = 0,
     STAGE_START, //1
     STAGE_AICPU_HS, //2
@@ -35,7 +35,7 @@ struct TaskEle {
     __gm__ void *data = nullptr; // args ptr
 };
 
-struct __attribute__((aligned(64))) AicLocal {
+struct __attribute__((aligned(64))) AicLocal{
     volatile uint64_t _lastInfo; // for debug
     uint16_t blockID;
     uint16_t coreID;
@@ -45,13 +45,13 @@ struct __attribute__((aligned(64))) AicLocal {
     TaskEle ring[TASK_RING_SIZE]__attribute__((aligned(64))); //aicore read-only, or will have data inconsistency
 };
 
-enum {
+enum{
     OP_TYPE_CUBE = 101,
     OP_TYPE_VEC,
     OP_TYPE_MIX,
 };
 
-struct OpCtx {
+struct OpCtx{
     void *addr;
     // In mix ops, addr stands for the addr of mix_aic, and addr + mix_aiv_offset stands for mix_aiv
     int64_t mix_aiv_offset;
@@ -60,7 +60,7 @@ struct OpCtx {
     char _end_pos[0];
 };
 
-struct AicCtx {
+struct AicCtx{
     __gm__ struct AicLocal* local;
     size_t cbHash;
     uint16_t opLen;
@@ -101,7 +101,7 @@ struct AicCtx {
 #define p_assert(b) p_err_assert(b, "")
 
 
-struct CbLoadArgs {
+struct CbLoadArgs{
     char kernelName[32];
     char soName[32];
     size_t hash;
@@ -109,7 +109,7 @@ struct CbLoadArgs {
     char soBuf[0];
 };
 
-struct AicpuCtxArgs {
+struct AicpuCtxArgs{
     char kernelName[32];
     char soName[32];
     void *cbData;

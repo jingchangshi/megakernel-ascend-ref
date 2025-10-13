@@ -161,9 +161,9 @@ struct AicpuLocal{
         uint16_t globalBlockID;
         void *regBase;
         AicLocal *al;
-        uint64_t finishedIdx, lastDMB; // DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
+        uint64_t finishedIdx, lastDMB;//DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
     };
-    struct __attribute__((aligned(64))) ThreadInfo {
+    struct __attribute__((aligned(64))) ThreadInfo{
         uint32_t startBID, endBID;
         uint64_t seed;
     };
@@ -474,7 +474,7 @@ int start_afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileI
 
 extern "C" int testFunc(void *_args){
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
-    p_debug("testFunc start");
+    p_info("testFunc start");
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
     uint32_t flags = args->flags;
@@ -508,8 +508,8 @@ extern "C" int testFunc(void *_args){
         g_lk.unlock();
         if(!tid){
             // init local ctx
-            p_debug("testFunc:  init local ctx : %p ", &g_lctx);
-            p_debug("kernel_launch_barrier reset with aicpuDim: %d ", args->aicpuDim);
+            p_info("testFunc:  init local ctx : %p ", &g_lctx);
+            p_info("kernel_launch_barrier reset with aicpuDim: %d ", args->aicpuDim);
             kernel_launch_barrier_.init(args->aicpuDim);
             g_lctx.blockDim = totalDim;
             g_lctx.cpuDim = totalThread;
@@ -542,7 +542,7 @@ extern "C" int testFunc(void *_args){
                     x.startBID = i * perThreadCnt;
                     x.endBID = std::min(x.startBID + perThreadCnt, (uint32_t)totalDim);
                     x.seed = i * 10000;
-                    p_debug("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
+                    p_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
                 }
             }
         }
@@ -577,7 +577,7 @@ extern "C" int testFunc(void *_args){
 
     pthread_barrier_wait(&g_barrier);
 
-    for (; checkFinish() == false;) {
+    for(;checkFinish() == false;) {
         // polling completeQueue
         for(int bid = ci.startBID; bid < ci.endBID; ++bid){
             checkComplete(bid, cb, cbData);
@@ -589,10 +589,10 @@ extern "C" int testFunc(void *_args){
         if (ci.startBID < ci.endBID) {
             size_t idx;
             if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
-                p_debug("rte_ring_dequeue with idx: %d ", idx);
+                p_info("rte_ring_dequeue with idx: %d ", idx);
                 TaskEle ele = g_tasks[idx];
                 if (ele.taskMode == MEGA_KERNEL_TASK_MODE) {
-                    p_debug("kernel launch real task..........");
+                    p_info("kernel launch real task..........");
                     // 每个线程都拿到任务之后才启动对应数量的任务
                     kernel_launch_barrier_.wait();
                     for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
@@ -684,7 +684,7 @@ extern "C" void aicpu_mq_agent(void *_args) {
     p_info("=========aicpu_mq_agent done===================");
 }
 
-// 第一次cb 被调用时调用这个aipu, opcode -2
+// 第一次cb 被调用时调用这个api, opcode -2
 // 根据 cpudim数量下发启动任务,每个任务通过barrier同步,都到达时同时下发任务,确保每个aicore都有task执行
 extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
     p_debug("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
