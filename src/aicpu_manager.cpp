@@ -591,14 +591,14 @@ extern "C" int testFunc(void *_args){
             if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
                 p_debug("rte_ring_dequeue with idx: %d ", idx);
                 TaskEle ele = g_tasks[idx];
-                if (ele.opId == MEGA_KERNEL_LAUNCH_MODE) {
+                if (ele.taskMode == MEGA_KERNEL_TASK_MODE) {
                     p_debug("kernel launch real task..........");
                     // 每个线程都拿到任务之后才启动对应数量的任务
                     kernel_launch_barrier_.wait();
                     for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
                         TaskEle e;
                         e.data = ele.data;
-                        e.opId = 0;
+                        e.opId = ele.opId;
                         e.tileCnt = ele.tileCnt;
                         e.tileId = bid;
                         p_assert(0 == doLaunch(bid, e));
@@ -695,6 +695,7 @@ extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
             ele.opId = opCode;
             ele.tileCnt = tileCnt;
             ele.data = data;
+            ele.taskMode = MEGA_KERNEL_TASK_MODE;
             g_tasks.push_back(ele);
             size_t index = g_tasks.size() - 1;
             p_debug("rte_ring_enqueue with index: %d ", index);
