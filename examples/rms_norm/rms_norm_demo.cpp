@@ -173,10 +173,10 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     uint32_t *xinfo=(uint32_t*)malloc(3*sizeof(uint32_t));
     uint32_t *gammainfo=(uint32_t*)malloc(2*sizeof(uint32_t));
     uint32_t *rstdinfo=(uint32_t*)malloc(sizeof(uint32_t));
-    xinfo[0]=2048;
+    xinfo[0]=1048;
     xinfo[1]=gammainfo[0]=128;
     xinfo[2]=gammainfo[1]=256;
-    rstdinfo[0]=2048;
+    rstdinfo[0]=1048;
     xShape.info=xinfo;
     gammaShape.info=gammainfo;
     rstdShape.info=rstdinfo;

@@ -91,6 +91,7 @@ __aicore__ inline void InitTilingData(const __gm__ uint8_t *tiling, MoeInitRouti
      const_data->n = src->n;
      const_data->k = src->k;
      const_data->cols = src->cols;
+     const_data->tilingkey = src->tilingkey;
 
      // VBSComputeTilingData
      const_data->vbsComputeParamsOp.needCoreNum = src->vbsComputeParamsOp.needCoreNum;

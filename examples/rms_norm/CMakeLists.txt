@@ -1,4 +1,4 @@
-set(RMS_NORM_CB_SRC ${MK_SOURCE_DIR}/examples/rms_norm/cb.cpp)
+set(RMS_NORM_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(rms_norm_cb SHARED ${RMS_NORM_CB_SRC})
 
@@ -6,7 +6,7 @@ install(TARGETS rms_norm_cb
     LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/rms_norm
 )
 
-set(RMS_NORM_DEMO_SRC ${MK_SOURCE_DIR}/examples/rms_norm/rms_norm_demo.cpp)
+set(RMS_NORM_DEMO_SRC ${MK_SOURCE_DIR}/examples/rms_norm/RmsNormNodeTest.cpp)
 set(RMS_NORM_DEMO_FLAGS
     -g
     -O2

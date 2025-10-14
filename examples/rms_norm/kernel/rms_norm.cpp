@@ -45,11 +45,20 @@ extern "C" __attribute__((noinline)) __aicore__ void rms_norm_forward_impl(GM_AD
     GM_ADDR gamma = (GM_ADDR)(args_ptr[1]);
     GM_ADDR y = (GM_ADDR)(args_ptr[2]);
     GM_ADDR rstd = (GM_ADDR)(args_ptr[3]);
-    GM_ADDR tiling = (GM_ADDR)(args_ptr[4]);
+
+    __gm__ RmsNormForwardTilingData *ptr2 = (__gm__ RmsNormForwardTilingData*)args;
+    RmsNormForwardTilingData tilingData;
+    tilingData.numRow = ptr2->numRow;
+    tilingData.numCol = ptr2->numCol;
+    tilingData.blockFactor = ptr2->blockFactor;
+    tilingData.rowFactor = ptr2->rowFactor;
+    tilingData.ubFactor = ptr2->ubFactor;
+    tilingData.epsilon = ptr2->epsilon;
+    tilingData.avgFactor = ptr2->avgFactor;
+    tilingData.tilingkey = ptr2->tilingkey;
+
     uint64_t current_work_idx= i;
     uint64_t total_row_num= j;
-    AsdOps::RmsNormForwardTilingData tilingData;
-    InitTilingData(tiling,&tilingData);
     uint32_t dtypekey= tilingData.tilingkey;
     if (dtypekey==10) { // 进入half分支
         KernelRmsNorm<half> op;

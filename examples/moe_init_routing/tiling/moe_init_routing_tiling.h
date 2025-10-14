@@ -91,6 +91,15 @@ struct VBSComputeTilingData {
 
 #pragma pack(1)
 struct MoeInitRoutingTilingData {
+    void* x;
+    void* rowIdx;
+    void* expertIdx;
+    void* expandedX;
+    void* expandedRowIdx;
+    void* expandedExpertIdx;
+    void* workspace;
+    void* assist;
+
     int64_t coreNum = 0;
     int64_t n = 0;
     int64_t cols = 0;

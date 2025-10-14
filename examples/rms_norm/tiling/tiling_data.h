@@ -15,6 +15,10 @@ namespace AsdOps {
 constexpr uint32_t UB_SIZE = 192 * 1024;
 
 struct RmsNormForwardTilingData {
+    void* InputX;
+    void* InputGamma;
+    void* OutputY;
+    void* OutputRstd;
     uint32_t numRow;
     uint32_t numCol;
     uint32_t blockFactor;
@@ -69,7 +73,8 @@ static T CeilDiv(T x, T y)
     return y == 0 ? x : (x + y - 1) / y;
 }
 
-Status RmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
+Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* OutputRstd,
+                        TilingTensor xTensor,TilingTensor gammaTensor,
                         const float epsilon, RmsNormForwardTilingData *tiling_)
 {
     if(tiling_==nullptr)return puts("tiling ptr is null"), WRONG_STATUS;
@@ -117,6 +122,10 @@ Status RmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
     tiling_->epsilon = epsilon;
     tiling_->avgFactor = avgFactor;
     tiling_->tilingkey = tilingKey;
+    tiling_->InputX = InputX;
+    tiling_->InputGamma = InputGamma;
+    tiling_->OutputY = OutputY;
+    tiling_->OutputRstd = OutputRstd;
     return puts("Tiling success!"),OK_STATUS;
 }
 

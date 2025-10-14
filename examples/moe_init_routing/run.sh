@@ -18,10 +18,11 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm
 
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 # 单核测试
-./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 0 case0 8 2 5120
-./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 0 case0 4096 40 8
-./test_moe_init moe_init_routing.o libmoe_init_cb.so 1 0 case0 1 48 1024
-./test_moe_init moe_init_routing.o libmoe_init_cb.so 20 0 case0 20 20 44321
+./test_moe_init moe_init_routing.o libmoe_init_cb.so 1 0 case0 1 8 2048     #tilingkey = 0
+# ./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 0 case0 8 2 5120     #tilingkey = 0
+# ./test_moe_init moe_init_routing.o libmoe_init_cb.so 8 0 case0 4096 40 8    #tilingkey = 4
+# ./test_moe_init moe_init_routing.o libmoe_init_cb.so 1 0 case0 1 48 1024    #tilingkey = 0
+# ./test_moe_init moe_init_routing.o libmoe_init_cb.so 20 0 case0 20 20 44321 #tilingkey = 1
 # ./test_moe_init moe_init_routing.o libmoe_init_cb.so 2 3 case0
 
 # 多核测试

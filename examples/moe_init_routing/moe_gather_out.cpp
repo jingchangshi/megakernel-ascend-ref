@@ -39,6 +39,19 @@ using namespace TileOps;
 extern "C" __attribute__((noinline)) __aicore__ void moe_gather_out_impl(
         __gm__ uint8_t *args, uint16_t tileId, uint16_t numTiles)
 {
+    // __gm__ uint64_t *args_ptr = (__gm__ uint64_t *)args;
+    // GM_ADDR x = (GM_ADDR)(args_ptr[0]);
+    // GM_ADDR rowIdx = (GM_ADDR)(args_ptr[1]);
+    // GM_ADDR expertIdx = (GM_ADDR)(args_ptr[2]);
+    // GM_ADDR expandedX = (GM_ADDR)(args_ptr[3]);
+    // GM_ADDR expandedRowIdx = (GM_ADDR)(args_ptr[4]);
+    // GM_ADDR expandedExpertIdx = (GM_ADDR)(args_ptr[5]);
+    // GM_ADDR workspace = (GM_ADDR)(args_ptr[6]);
+    // GM_ADDR tiling = (GM_ADDR)(args_ptr[7]);
+    // uint64_t tilingKey = (uint64_t)(args_ptr[8]);
+    // GM_ADDR assistArr = (GM_ADDR)(args_ptr[9]);
+
+    
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t *)args;
     GM_ADDR x = (GM_ADDR)(args_ptr[0]);
     GM_ADDR rowIdx = (GM_ADDR)(args_ptr[1]);
@@ -47,9 +60,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_gather_out_impl(
     GM_ADDR expandedRowIdx = (GM_ADDR)(args_ptr[4]);
     GM_ADDR expandedExpertIdx = (GM_ADDR)(args_ptr[5]);
     GM_ADDR workspace = (GM_ADDR)(args_ptr[6]);
-    GM_ADDR tiling = (GM_ADDR)(args_ptr[7]);
-    uint64_t tilingKey = (uint64_t)(args_ptr[8]);
-    GM_ADDR assistArr = (GM_ADDR)(args_ptr[9]);
+    GM_ADDR assistArr = (GM_ADDR)(args_ptr[7]);
 
     if (g_coreType == AIC) {
         return;
@@ -58,8 +69,10 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_gather_out_impl(
         return;
     }
 
+    __gm__ MoeInitRoutingTilingData* ptr2 = (__gm__ MoeInitRoutingTilingData*)args;
     MoeInitRoutingTilingData tilingData;
-    InitTilingData(tiling, &tilingData);
+    InitTilingData(args, &tilingData);
+    uint64_t tilingKey = tilingData.tilingkey;
    
     GM_ADDR userWS = workspace; //GetUserWorkspace(workspace);
     if (userWS == nullptr) {

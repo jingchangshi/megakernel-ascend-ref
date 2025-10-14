@@ -43,7 +43,7 @@ using BlockEpilogue = void;
 using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 1>;
 
 // kernel level
-using MatmulKernel = Gemm::Kernel::GroupedMatmulSliceM<BlockMmad, BlockEpilogue, BlockScheduler, int64_t>;
+using MatmulKernel = Gemm::Kernel::GroupedMatmulSliceM<BlockMmad, BlockEpilogue, BlockScheduler, int32_t>;
 
 using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 

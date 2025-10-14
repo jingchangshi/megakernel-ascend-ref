@@ -8,6 +8,7 @@
 #include <cmath>
 #include <math.h>
 
+#include "build_tile_graph.h"
 #include "megakernel.h"
 #include "data_utils.h"
 #include "tiling/moe_init_routing_tiling.h"
@@ -65,7 +66,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
 
     MoeInitRoutingTilingBase tiling_;
     if(tiling_.DoTiling((MoeInitRoutingTilingData *)tilingHost.data(),OpName,active_rows,Input,Output) == TilingStatus::TILING_FAILED)puts("tiling failed");
-    auto tiling = (const MoeInitRoutingTilingData *)tilingHost.data();
+    auto tiling = (MoeInitRoutingTilingData *)tilingHost.data();
 
 
 
@@ -104,6 +105,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     CHECK_ACL(aclrtMalloc(&xDevice, x_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(xDevice, x_FileSize, xHost.data(), x_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
     args.push_back((void *)xDevice);    // 0
+    tiling->x = xDevice;
     
     // auto xFloat = reinterpret_cast<const float *>(xHost.data());
     // std::cout << "\033[32;1mData X: \033[0m" << std::endl;
@@ -119,12 +121,13 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     CHECK_ACL(aclrtMalloc(&rowIdxDevice, rowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(rowIdxDevice, rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
     args.push_back((void *)rowIdxDevice);   // 1
+    tiling->rowIdx = rowIdxDevice;
 
-    // auto rowIdxPtr = (const int32_t *)rowIdxHost.data();
-    // for (auto i = 0; i < 16; i++) {
-    //     std::cout << *(rowIdxPtr + i) << " ";
-    // }
-    // std::cout << std::endl;
+    auto rowIdxPtr = (const int32_t *)rowIdxHost.data();
+    for (auto i = 0; i < 16; i++) {
+        std::cout << *(rowIdxPtr + i) << " ";
+    }
+    std::cout << std::endl;
 
     // input: expertIdx
     std::vector<uint8_t> expertIdxHostData(expertIdx_FileSize);
@@ -136,34 +139,39 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     CHECK_ACL(aclrtMalloc(&expertIdxDevice, expertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(expertIdxDevice, expertIdx_FileSize, expertIdxHost, expertIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
     args.push_back((void *)expertIdxDevice);    // 2
+    tiling->expertIdx = expertIdxDevice;
 
     // printf("==== expertIdxDevice %p\n", expertIdxDevice);
-    // auto pointers = (const int32_t *)expertIdxHost;
-    // for (auto i = 0; i < 16; i++) {
-    //     std::cout << *(pointers + i) << ", ";
-    // }
-    // std::cout << std::endl;
+    auto pointers = (const int32_t *)expertIdxHost;
+    for (auto i = 0; i < 16; i++) {
+        std::cout << *(pointers + i) << ", ";
+    }
+    std::cout << std::endl;
 
     // output: expandedX
     void *expandedXDevice;
     CHECK_ACL(aclrtMalloc(&expandedXDevice, expandedX_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     args.push_back((void *)expandedXDevice);    // 3
+    tiling->expandedX = expandedXDevice;
 
     // output: expandedRowIdx
     void *expandedRowIdxDevice;
     CHECK_ACL(aclrtMalloc(&expandedRowIdxDevice, expandedRowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     args.push_back((void *)expandedRowIdxDevice);   // 4
+    tiling->expandedRowIdx = expandedRowIdxDevice;
 
     // output: expandedExpertIdx
     void *expandedExpertIdxDevice;
     CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     args.push_back((void *)expandedExpertIdxDevice); // 5
+    tiling->expandedExpertIdx = expandedExpertIdxDevice;
     printf("=== expandedExpertIdxDevice %p\n", expandedExpertIdxDevice);
 
     // workspace
     void *workspaceDevice;
     CHECK_ACL(aclrtMalloc(&workspaceDevice, workspace_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     args.push_back((void *)workspaceDevice);    // 6
+    tiling->workspace = workspaceDevice;
 
     // tiling
     CHECK_ACL(aclrtMalloc((void **)&tilingDevice, tiling_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -179,6 +187,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     CHECK_ACL(aclrtMalloc(&assistDevice, assistSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(assistDevice, assistSize, assist.data(), assistSize, ACL_MEMCPY_HOST_TO_DEVICE));
     args.push_back((void *)assistDevice);   // 1
+    tiling->assist = assistDevice;
 
     return true;
 }
@@ -223,95 +232,165 @@ int main(int argc, char* argv[])
     // return 0;
 
     // create opHandle
-    OpHandle op[5];
-    size_t opLen = 0; 
-    if (g_tilingKey == 0) {
-        op[opLen++] = {
-            .kernel_name = fn,
-            .obj_name = target_obj.c_str(),
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-    }
-    else if (g_tilingKey == 1 || g_tilingKey == 3){
-        op[opLen++] = {
-            .kernel_name = fn,
-            .obj_name = target_obj.c_str(),
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-        op[opLen++] = {
-            .kernel_name = "moe_src_to_dst",
-            .obj_name = "moe_src_to_dst.o",
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-        op[opLen++] = {
-            .kernel_name = "moe_gather_out",
-            .obj_name = "moe_gather_out.o",
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-    } 
-    else if (g_tilingKey == 2 || g_tilingKey == 4) {
-        op[opLen++] = {
-            .kernel_name = "moe_block_sort",
-            .obj_name = "moe_block_sort.o",
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-        op[opLen++] = {
-            .kernel_name = "moe_merge_sort",
-            .obj_name = "moe_merge_sort.o",
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-        op[opLen++] = {
-            .kernel_name = "moe_merge_sort_out",
-            .obj_name = "moe_merge_sort_out.o",
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-        op[opLen++] = {
-            .kernel_name = "moe_src_to_dst",
-            .obj_name = "moe_src_to_dst.o",
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-        op[opLen++] = {
-            .kernel_name = "moe_gather_out",
-            .obj_name = "moe_gather_out.o",
-            .args = moe_init_routing_args.data(),
-            .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
-            .type = 1,
-        };
-    }
+    // OpHandle op[5];
+    // size_t opLen = 0; 
+    // if (g_tilingKey == 0) {
+    //     // op[opLen++] = {
+    //     //     .kernel_name = fn,
+    //     //     .obj_name = target_obj.c_str(),
+    //     //     .args = moe_init_routing_args.data(),
+    //     //     .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //     //     .type = 1,
+    //     // };
+    //     op[opLen++] = {
+    //         .kernel_name = fn,
+    //         .obj_name = target_obj.c_str(),
+    //         .args = tilingInfo.data(),
+    //         .args_size = tilingInfo.size(),
+    //         .type = 1,
+    //     };
+    // }
+    // else if (g_tilingKey == 1 || g_tilingKey == 3){
+    //     op[opLen++] = {
+    //         .kernel_name = fn,
+    //         .obj_name = target_obj.c_str(),
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    //     op[opLen++] = {
+    //         .kernel_name = "moe_src_to_dst",
+    //         .obj_name = "moe_src_to_dst.o",
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    //     op[opLen++] = {
+    //         .kernel_name = "moe_gather_out",
+    //         .obj_name = "moe_gather_out.o",
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    // } 
+    // else if (g_tilingKey == 2 || g_tilingKey == 4) {
+    //     //两个一维输入 expertIdx, RowIdx , 每个 tile输出一部分 expertIdx排序结果，保存在workspace里
+    //     op[opLen++] = {
+    //         .kernel_name = "moe_block_sort",
+    //         .obj_name = "moe_block_sort.o",
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    //     //等所有bsort做完排序后，每个mergesort在workspace里取连续的4个block排序，结果还是保存在workspace里
+    //     /*
+    //     std::vector<int>pre_round;
+    //     while(block_cnt>4){
+    //         for(int i=0;i<Ceil(block_cnt>>2);++i){
+    //             TileOp cur_tile;
+    //             cur_tile.Input=pre_round;
+    //             cur_tile.....
+    //             tileop[++cnt]=cur_tile;
+    //         }
+    //         block_cnt=Ceil(block_cnt>>2);
+    //     }
 
-    std::vector<void *> cbData;
-    auto tiling = (const MoeInitRoutingTilingData *)tilingInfo.data();
-    cbData.push_back((void*)(g_tilingKey));    // tilingKey
-    cbData.push_back((void*)(tiling->vbsComputeParamsOp.needCoreNum));  // block sort使用核数
-    cbData.push_back((void*)(tiling->vmsMiddleComputeParamsOp.needCoreNum));    // merge sort可用核数
-    cbData.push_back((void*)(tiling->gatherOutComputeParamsOp.needCoreNum));    // gather out可用核数
-    cbData.push_back((void*)(tiling->srcToDstComputeParamsOp.needCoreNum));    // gather out可用核数
+    //     一直merge直到剩下<=4个block
+    //     */
+    //     op[opLen++] = {
+    //         .kernel_name = "moe_merge_sort",
+    //         .obj_name = "moe_merge_sort.o",
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    //     //将最后剩下的workspace中的<=4个block进行merge，并将结果从workspace中copy out到 expandedexpertIdx 中
+    //     //这个小算子只有一个tile，做最后的merge和copy out
+    //     op[opLen++] = {
+    //         .kernel_name = "moe_merge_sort_out",
+    //         .obj_name = "moe_merge_sort_out.o",
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    //     /*
+    //     输入前序的sort得到的expandedDstToSrc的结果（从workspace中取），计算后结果输出到expandedRowIdx里
+    //     */
+    //     op[opLen++] = {
+    //         .kernel_name = "moe_src_to_dst",
+    //         .obj_name = "moe_src_to_dst.o",
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    //     op[opLen++] = {
+    //         .kernel_name = "moe_gather_out",
+    //         .obj_name = "moe_gather_out.o",
+    //         .args = moe_init_routing_args.data(),
+    //         .args_size = moe_init_routing_args.size() * sizeof(moe_init_routing_args[0]),
+    //         .type = 1,
+    //     };
+    // }
+
+    // std::vector<void *> cbData;
+    // auto tiling = (const MoeInitRoutingTilingData *)tilingInfo.data();
+    // cbData.push_back((void*)(g_tilingKey));    // tilingKey
+    // cbData.push_back((void*)(tiling->vbsComputeParamsOp.needCoreNum));  // block sort使用核数
+    // cbData.push_back((void*)(tiling->vmsMiddleComputeParamsOp.needCoreNum));    // merge sort可用核数
+    // cbData.push_back((void*)(tiling->gatherOutComputeParamsOp.needCoreNum));    // gather out可用核数
+    // cbData.push_back((void*)(tiling->srcToDstComputeParamsOp.needCoreNum));    // gather out可用核数
 
 
-    int warm_up = 1, test_num = 1;
-    // warm up
-    for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op, opLen, 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0]), 0));
-        std::cout<<"mega done"<<std::endl;
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-        std::cout << "mega sync done" << std::endl;
-    }
+    // int warm_up = 1, test_num = 1;
+    // // warm up
+    // for(int i = 0; i < warm_up; i++) {
+    //     CHECK_ACL(aclrtLaunchMega(op, opLen, 20, 3, stm, libcb_path, cbData.data(), cbData.size() * sizeof(cbData[0]), 0));
+    //     std::cout<<"mega done"<<std::endl;
+    //     CHECK_ACL(aclrtSynchronizeStream(stm));
+    //     std::cout << "mega sync done" << std::endl;
+    // }
+
+    //tilingkey = 0 测试
+    auto routing_args = (MoeInitRoutingTilingData*)tilingInfo.data();
+    auto inputXNode = std::make_shared<InputNode>(routing_args->x,
+                      std::vector<int>{int(routing_args->n), int(routing_args->cols)});
+    auto inputRowIdxNode = std::make_shared<InputNode>(routing_args->rowIdx,
+                      std::vector<int>{int(routing_args->n), int(routing_args->k)});
+    auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
+                      std::vector<int>{int(routing_args->n), int(routing_args->k)});
+    auto InitRoutingNode = std::make_shared<OpNode>(
+                      std::vector<void*>{routing_args->expandedX, routing_args->expandedRowIdx, routing_args->expandedExpertIdx},
+                      std::vector<void*>{routing_args->x, routing_args->rowIdx, routing_args->expertIdx},
+                      std::vector<std::vector<int>>{{int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},
+                                                    {int(routing_args->n * routing_args->k)},
+                                                    {int(routing_args->n * routing_args->k)}},
+                      std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
+                      "moe_init_routing","moe_init_routing.o",
+                      tilingInfo.data(), tilingInfo.size(), 1);
+    
+    InitRoutingNode->opType = OpType::MoeInitRouting;
+
+    OpGraphTileConverter InitRoutingConverter;
+
+    InitRoutingConverter.addInputNode(inputXNode);
+    InitRoutingConverter.addInputNode(inputRowIdxNode);
+    InitRoutingConverter.addInputNode(inputExpertIdxNode);
+    
+    InitRoutingConverter.addOp(InitRoutingNode);
+
+    InitRoutingConverter.process();
+
+    std::vector<OpHandle> op = InitRoutingConverter.generateOpHandles();
+    auto ctx = InitRoutingConverter.buildDepCbCtx();
+    void* cbData = ctx.serialize();
+
+    // InitRoutingConverter.printResults();
+
+    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+                                  cbData, ctx.getSerializedSize(), 0));
+    std::cout<<"mega done"<<std::endl;
+    CHECK_ACL(aclrtSynchronizeStream(stm));
+    std::cout<<"mega sync done"<<std::endl;
 
     // test performance
     // std::vector<double> time_list;
@@ -389,6 +468,7 @@ int main(int argc, char* argv[])
 
     // CHECK_ACL(aclrtDestroyEvent(evStart));
     // CHECK_ACL(aclrtDestroyEvent(evStop));
+    std::cout<<"!!!"<<endl;
     CHECK_ACL(aclrtFree(moe_init_routing_args[0]));
     CHECK_ACL(aclrtFree(moe_init_routing_args[1]));
     CHECK_ACL(aclrtFreeHost(expandedExpertIdxOut));

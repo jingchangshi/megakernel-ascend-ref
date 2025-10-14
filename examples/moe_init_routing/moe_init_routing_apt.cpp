@@ -39,6 +39,19 @@ using namespace TileOps;
 extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
         __gm__ uint8_t *args, uint16_t tileId, uint16_t numTiles)
 {
+    // __gm__ uint64_t *args_ptr = (__gm__ uint64_t *)args;
+    // GM_ADDR x = (GM_ADDR)(args_ptr[0]);
+    // GM_ADDR rowIdx = (GM_ADDR)(args_ptr[1]);
+    // GM_ADDR expertIdx = (GM_ADDR)(args_ptr[2]);
+    // GM_ADDR expandedX = (GM_ADDR)(args_ptr[3]);
+    // GM_ADDR expandedRowIdx = (GM_ADDR)(args_ptr[4]);
+    // GM_ADDR expandedExpertIdx = (GM_ADDR)(args_ptr[5]);
+    // GM_ADDR workspace = (GM_ADDR)(args_ptr[6]);
+    // GM_ADDR tiling = (GM_ADDR)(args_ptr[7]);
+    // uint64_t tilingKey = (uint64_t)(args_ptr[8]);
+    // GM_ADDR assistArr = (GM_ADDR)(args_ptr[9]);
+
+    
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t *)args;
     GM_ADDR x = (GM_ADDR)(args_ptr[0]);
     GM_ADDR rowIdx = (GM_ADDR)(args_ptr[1]);
@@ -47,9 +60,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
     GM_ADDR expandedRowIdx = (GM_ADDR)(args_ptr[4]);
     GM_ADDR expandedExpertIdx = (GM_ADDR)(args_ptr[5]);
     GM_ADDR workspace = (GM_ADDR)(args_ptr[6]);
-    GM_ADDR tiling = (GM_ADDR)(args_ptr[7]);
-    uint64_t tilingKey = (uint64_t)(args_ptr[8]);
-    GM_ADDR assistArr = (GM_ADDR)(args_ptr[9]);
+    GM_ADDR assistArr = (GM_ADDR)(args_ptr[7]);
 
     if (g_coreType == AIC) {
         return;
@@ -58,8 +69,10 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
         return;
     }
 
+    __gm__ MoeInitRoutingTilingData* ptr2 = (__gm__ MoeInitRoutingTilingData*)args;
     MoeInitRoutingTilingData tilingData;
-    InitTilingData(tiling, &tilingData);
+    InitTilingData(args, &tilingData);
+    uint64_t tilingKey = tilingData.tilingkey;
    
     GM_ADDR userWS = workspace; //GetUserWorkspace(workspace);
     if (userWS == nullptr) {
@@ -78,10 +91,12 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
     TPipe sortPipe;
     // sort
     if (tilingKey == 1 || tilingKey == 3) {
-        MoeSortOneCore op;
-        op.Init(expertIdx, rowIdx, expandedExpertIdx, userWS, t, &sortPipe);
-        op.Process(tileId, numTiles);
-        return;
+        if(tileId == 0){
+            MoeSortOneCore op;
+            op.Init(expertIdx, rowIdx, expandedExpertIdx, userWS, t, &sortPipe);
+            op.Process(tileId, numTiles);
+            return;
+        }
     } else if (tilingKey == 2 || tilingKey == 4) {
         MoeSortMultiCore op;
         op.Init(expertIdx, rowIdx, expandedExpertIdx/*sorted expertId*/, userWS/*dst_to_src*/, t, &sortPipe, tileId, numTiles);
@@ -89,17 +104,45 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
     }
     sortPipe.Destroy();
 
+    if(tilingKey == 1 || tilingKey == 3) tileId--;
+    else {
+        /*
+            Todo 计算sort阶段的总tile数，并让tileId减去总tile数，得到当前的局部tileId
+        */
+        // tileId -= tilingData.vbsComputeParamsOp.needCoreNum;
+        // int block_cnt = tilingData.vbsComputeParamsOp.needCoreNum;
+        // while (block_cnt > 4){
+        //     tileId -= (block_cnt + 3)/4;
+        //     block_cnt = (block_cnt + 3)/4;
+        // }
+        // --tileId;
+    }
+    assert(tileId >= 0);
+
+    if(tileId >= 0 && tileId < tilingData.srcToDstComputeParamsOp.needCoreNum){
 #ifdef __DAV_C310__
-    MoeSrcToDstSimtOp srcToDstSimtOp;
-    srcToDstSimtOp.Init(expandedRowIdx, userWS, t, tileId, numTiles);
-    srcToDstSimtOp.Process();
+        MoeSrcToDstSimtOp srcToDstSimtOp;
+        srcToDstSimtOp.Init(expandedRowIdx, userWS, t, tileId, numTiles);
+        srcToDstSimtOp.Process();
 #else
-    TPipe srcToDstPipe;
-    MoeSrcToDstOp srcToDstOp;
-    srcToDstOp.Init(expandedRowIdx/*src_to_dst*/, userWS/*dst_to_src*/, assistArr, t, &srcToDstPipe, tileId, numTiles);
-    srcToDstOp.Process();
-    srcToDstPipe.Destroy();
+        TPipe srcToDstPipe;
+        MoeSrcToDstOp srcToDstOp;
+        srcToDstOp.Init(expandedRowIdx/*src_to_dst*/, userWS/*dst_to_src*/, assistArr, t, &srcToDstPipe, tileId, numTiles);
+        srcToDstOp.Process();
+        srcToDstPipe.Destroy();
 #endif
+        return;
+    }
+
+    if(tilingKey == 1 || tilingKey == 3){
+        tileId -= tilingData.srcToDstComputeParamsOp.needCoreNum;
+    }
+    else {
+        /*
+            Todo 计算sort和srcTodst阶段的总tile数，并让tileId减去总tile数，得到当前局部tileId
+        */
+        // tileId -= tilingData.srcToDstComputeParamsOp.needCoreNum;
+    }
 
     TPipe gatherPipe;
     if (tilingKey == 1 || tilingKey == 2) {

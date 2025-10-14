@@ -1,4 +1,4 @@
-set(MOE_INIT_CB_SRC ${MK_SOURCE_DIR}/examples/moe_init_routing/cb.cpp)
+set(MOE_INIT_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(moe_init_cb SHARED ${MOE_INIT_CB_SRC})
 
