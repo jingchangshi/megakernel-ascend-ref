@@ -7,8 +7,11 @@
 #include <cstdlib>
 #include <cmath>
 #include <math.h>
+#include <memory>
 
 #include "megakernel.h"
+#include "data_pack.h"
+#include "build_tile_graph.h"
 #include "tiling/tiling.h"
 
 using std::cout;
@@ -135,7 +138,11 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtCreateStream(&stm));
     // prepare input data
     void *data[4];
-    
+    int topk = 8;
+    void* k = &topk;
+    uint32_t tileNum = 20;
+    int tileRow = ROW/tileNum;
+
     // Currently, it can only perform aclrtLaunchMega once
     int warm_up = 1, test_num = 1;
     aclrtEvent evStart = nullptr, evStop = nullptr;
@@ -157,7 +164,7 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMalloc(&data[3],  ROW * sizeK * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     // prepare args for op and pass to opHandle
 
-    MoeGatingTopKSoftmaxPerfTilingData tilingData = DoOpTiling(ROW, COL, sizeK, 98304, 20);
+    MoeGatingTopKSoftmaxPerfTilingData tilingData = DoOpTiling(ROW, COL, sizeK, 98304, tileNum);
     MoeGatingTopKSoftmaxPerfParamsHost params {
         data[0],
         data[1],
@@ -167,20 +174,65 @@ int main(int argc, char* argv[])
     };
     printMoeGatingTopKSoftmaxPerfTilingData(tilingData);
     // create opHandle
-    OpHandle op[] = {
-            {
-                    .kernel_name = fn,
-                    .obj_name = target_obj.c_str(),
-                    .args = &params,
-                    .args_size = sizeof(params),
-                    .type = 1,
-            }
+    // OpHandle op[] = {
+    //         {
+    //                 .kernel_name = fn,
+    //                 .obj_name = target_obj.c_str(),
+    //                 .args = &params,
+    //                 .args_size = sizeof(params),
+    //                 .type = 1,
+    //         }
+    // };
+
+    // 准备callback的数据
+    // 将tiling等信息定义为attribute
+    // tensor信息定义为data
+    // 依赖构建仅需要data
+    auto inputANode = std::make_shared<InputNode>(params.in0,
+                      std::vector<int>{ROW * COL});
+    
+    // 在debug阶段也可以使用如下构建方式，使得依赖图和计分板更加可读
+    // auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
+    //                   std::vector<std::string>{},
+    //                   std::vector<int>{int(seq_len), int(hidden_size)}, 
+    //                   TileInfo(int(seq_len), int(hidden_size)));
+ 
+    auto inputBNode = std::make_shared<InputNode>(k, 
+                      std::vector<int>{1});
+
+    std::vector<std::vector<int>> outputShapes = {
+        {ROW, sizeK},
+        {ROW, sizeK},
+        {ROW, sizeK}
     };
 
+ 
+    auto moeTopkNode = std::make_shared<OpNode>(std::vector<void*>{params.out0,params.out1,params.out2}, /*OpType::MATMUL,*/
+                      std::vector<void*>{params.in0, k},
+                      outputShapes,
+                      std::vector<TileInfo>{TileInfo{tileRow, sizeK},TileInfo{tileRow, sizeK},TileInfo{tileRow, sizeK}},
+                      "moe_gating_topk_softmax","moe_gating_topk_softmax.o",
+                      &params, sizeof(params), 1);
+ 
+    // TODO：索引计算拓展到多维
+    OpGraphTileConverter moeTopkConverter;
+ 
+    moeTopkConverter.addInputNode(inputANode);
+    moeTopkConverter.addInputNode(inputBNode);
+    
+    moeTopkConverter.addOp(moeTopkNode);
+ 
+    moeTopkConverter.process();
+ 
+    // ffnConverter.printResults();
+ 
+    std::vector<OpHandle> op = moeTopkConverter.generateOpHandles();
+    auto ctx = moeTopkConverter.buildDepCbCtx();
+    void* cbData = ctx.serialize();
 
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
@@ -190,7 +242,7 @@ int main(int argc, char* argv[])
     std::vector<double> time_list;
     for(int i = 0; i < test_num; i++){
         CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtRecordEvent(evStop, stm));
         CHECK_ACL(aclrtSynchronizeEvent(evStop));
         float ms = 0.0f;
