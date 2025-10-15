@@ -1,5 +1,6 @@
 add_subdirectory(demo)
 add_subdirectory(matmul)
+add_subdirectory(grouped_matmul)
 add_subdirectory(swiglu_forward)
 add_subdirectory(mix_example)
 add_subdirectory(rms_norm)
