@@ -57,7 +57,6 @@ int main(int argc, char* argv[])
     uint64_t m = std::stoi(argv[3]), n = std::stoi(argv[4]), k = std::stoi(argv[5]);
     uint64_t tm = std::stoi(argv[6]), tn = std::stoi(argv[7]); // the shape of out tile
 
-    // Currently, it can only perform aclrtLaunchMega once
     int warm_up = 1, test_num = 0;
 
     std::vector<fp16_t> hostA(m * k), hostB(k * n), hostC(m * n);
@@ -71,9 +70,9 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMemcpy(A, m * k * sizeof(uint16_t), hostA.data(),
                           m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    CHECK_ACL(aclrtMalloc(&B,  k * m * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(B, k * m * sizeof(uint16_t), hostB.data(),
-                          k * m * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&B,  k * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(B, k * n * sizeof(uint16_t), hostB.data(),
+                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     CHECK_ACL(aclrtMalloc(&C,  m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
@@ -85,7 +84,7 @@ int main(int argc, char* argv[])
         uint64_t M, N, K;
         uint64_t TM, TN;
     };
-    MatmulArgs args{A, B, C, m, n, m, tm, tn};
+    MatmulArgs args{A, B, C, m, n, k, tm, tn};
 
     auto inputANode = std::make_shared<InputNode>(A,
                       std::vector<int>{int(m), int(k)});
