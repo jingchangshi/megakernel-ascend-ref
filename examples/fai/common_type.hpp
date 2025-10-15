@@ -5,5 +5,5 @@ struct fai_args{
     void *mask, *blockTables;
     void *qSeq, *kvSeq, *s, *p, *oTemp;
     void *oUpdate, *tiling;
-    uint64_t numHeadsInTile, kvHeadsInTile, embeddingSize, numSeqlenInTile;
+    uint64_t numHeadsInTile, kvHeadsInTile, embeddingSize, numSeqlenInTile, numHTilePerGroup;
 };
