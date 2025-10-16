@@ -9,6 +9,10 @@
 #include <math.h>
 
 #include "megakernel.h"
+
+#include "build_tile_graph.h"
+#include "data_pack.h"
+
 #include "tiling/swiglu_forward_tiling.h"
 #include "tiling/swiglu_forward_backward_common_tiling.h"
 
@@ -125,11 +129,6 @@ int main(int argc, char* argv[])
     // prepare input data
     void *data[2];
     uint64_t M = MatrixM, N = MatrixN;
-    // Currently, it can only perform aclrtLaunchMega once
-    int warm_up = 1, test_num = 1;
-    aclrtEvent evStart = nullptr, evStop = nullptr;
-    CHECK_ACL(aclrtCreateEvent(&evStart));
-    CHECK_ACL(aclrtCreateEvent(&evStop));
 
     std::vector<fp16_t> hostA(M * N), hostC(M * N / 2);
     // fill matrix with random values
@@ -160,38 +159,33 @@ int main(int argc, char* argv[])
               << "tilingData.basicColLen " <<tilingData.basicColLen << "\n"
               << "tilingData.dataType " <<tilingData.dataType << "\n"
               << std::endl;
-    // create opHandle
-    OpHandle op[] = {
-            {
-                    .kernel_name = fn,
-                    .obj_name = target_obj.c_str(),
-                    .args = &tilingData,
-                    .args_size = sizeof(tilingData),
-                    .type = 1,
-            }
-    };
 
+    auto inputNode = std::make_shared<InputNode>(tilingData.inData,
+                     std::vector<int>{int(tilingData.rowLen), int(tilingData.colLen)});
+    
+    auto swigluNode = std::make_shared<OpNode>(std::vector<void*>{tilingData.outData},
+                      std::vector<void*>{tilingData.outData},
+                      std::vector<std::vector<int>>{{int(M), int(N/2)}},
+                      std::vector<TileInfo>{TileInfo{int(tilingData.rowLenPerTile), int(tilingData.colLenPerTile)}},
+                      fn, target_obj.c_str(),
+                      &tilingData, sizeof(tilingData), 1);
 
-    // warm up
-    for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
-        std::cout<<"mega done"<<std::endl;
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-        std::cout << "mega sync done" << std::endl;
-    }
+    OpGraphTileConverter converter;
 
-    // test performance
-    std::vector<double> time_list;
-    for(int i = 0; i < test_num; i++){
-        CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path, &tilingData, sizeof(tilingData), 0));
-        CHECK_ACL(aclrtRecordEvent(evStop, stm));
-        CHECK_ACL(aclrtSynchronizeEvent(evStop));
-        float ms = 0.0f;
-        CHECK_ACL(aclrtEventElapsedTime(&ms, evStart, evStop));
-        time_list.push_back(static_cast<double>(ms));
-    }
+    converter.addInputNode(inputNode);
+
+    converter.addOp(swigluNode);
+
+    converter.process();
+
+    std::vector<OpHandle> op = converter.generateOpHandles();
+    auto ctx = converter.buildDepCbCtx();
+    void* cbData = ctx.serialize();
+
+    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+    std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
+    std::cout << "mega sync done" << std::endl;
 
     // copy result to host
     CHECK_ACL(aclrtMemcpy(hostC.data(), M * N * sizeof(uint16_t) / 2, data[1],
@@ -203,8 +197,6 @@ int main(int argc, char* argv[])
 
 //    report_time_stats(time_list, M, N, K);
 
-    CHECK_ACL(aclrtDestroyEvent(evStart));
-    CHECK_ACL(aclrtDestroyEvent(evStop));
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());

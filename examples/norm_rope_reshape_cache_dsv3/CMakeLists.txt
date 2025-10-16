@@ -1,5 +1,5 @@
 # set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
-set(NORM_ROPE_CB_SRC ${MK_SOURCE_DIR}/examples/norm_rope_reshape_cache_dsv3/cb.cpp)
+set(NORM_ROPE_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(norm_rope_cb SHARED ${NORM_ROPE_CB_SRC})
 

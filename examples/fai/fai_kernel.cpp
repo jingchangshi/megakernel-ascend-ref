@@ -197,7 +197,8 @@
          uint64_t strideQO = qHeadsTotal * embed; // ** tile后stride不能变 ** //
          uint64_t strideKV = kvHeadsTotal * embed; // ** tile后stride不能变 ** //
          uint32_t embedRound = RoundUp<BLOCK_SIZE>(embed);
-         uint32_t groupSize = qHeadsTotal / kvHeadsTotal;
+        //  uint32_t groupSize = qHeadsTotal / kvHeadsTotal;
+        uint32_t groupSize = qHeads / kvHeads;
  
          uint32_t coreIdx = 0;
          uint32_t coreNum = 1;
@@ -468,7 +469,8 @@
          AscendC::GlobalTensor<ElementOTmp> gOUpdate;
          gOUpdate.SetGlobalBuffer((__gm__ ElementOTmp *)params.oUpdate);
  
-         uint32_t groupSize = qHeadsTotal / kvHeadsTotal;
+        //  uint32_t groupSize = qHeadsTotal / kvHeadsTotal;
+        uint32_t groupSize = qHeads / kvHeads;
          uint32_t embedRound = RoundUp(embed, BLOCK_SIZE);
  
          EpilogueOnlineSoftmax epilogueOnlineSoftmax(resource, scaleValue);
