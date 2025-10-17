@@ -174,8 +174,8 @@ int main(int argc, char* argv[])
                       std::vector<void*>{tilingData.outData},
                       std::vector<void*>{tilingData.inData, ExpertNum},
                       std::vector<std::vector<int>>{std::vector<int>{128}},
-                      std::vector<TileInfo>{TileInfo{128, 1}},
-                      fn, target_obj.c_str(),
+                      std::vector<TileInfo>{TileInfo{int(tilingData.usedCoreNumBefore)}},
+                      "moe_compute_expert_tokens","moe_compute_expert_tokens.o",
                       &tilingData, sizeof(tilingData), 1);
 
     // TODO：索引计算拓展到多维

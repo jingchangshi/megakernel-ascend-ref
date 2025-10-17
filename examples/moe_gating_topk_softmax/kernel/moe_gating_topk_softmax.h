@@ -79,6 +79,7 @@ class MoeGatingTopKSoftmaxPerf {
     pipe.InitBuffer(finishedQueue, DB_BUFFER_NUM,
                     (tilingData->ubFormer * sizeof(bool) + BLOCK_BYTES - 1) / BLOCK_BYTES * BLOCK_BYTES);
     pipe.InitBuffer(topKOutsQueue, 1, bufferSize * CONSTANT_TWO);
+    // pipe.InitBuffer(tmpQueue, 1, bufferSize * CONSTANT_TWO);
     pipe.InitBuffer(sourceRowsOutQueue, 1, tilingData->ubFormer * tilingData->kAlign * sizeof(int32_t));
     pipe.InitBuffer(patternTensor, BLOCK_BYTES + BLOCK_BYTES + BLOCK_BYTES);
     pipe.InitBuffer(tmpTensor, bufferSize * CONSTANT_TWO);
@@ -292,6 +293,17 @@ class MoeGatingTopKSoftmaxPerf {
     }
     pipe_barrier(PIPE_V);
   }
+  // 只能支持K=8
+  __aicore__ inline void ReduceSumFP32ForK(const LocalTensor<float>& dst, const LocalTensor<float>& src,
+                                           const LocalTensor<float>& tmpBuffer, const int32_t curRowsNum,
+                                           const MoeGatingTopKSoftmaxPerfTilingData* __restrict tilingData) {
+    AscendCUtils::SetMaskCount<float>();
+    set_vector_mask(0, curRowsNum * BLOCK_B32_SIZE);
+    BlockReduceSumIntrinsicsImpl((__ubuf__ float*)dst.GetPhyAddr(), (__ubuf__ float*)src.GetPhyAddr(), 1, 1, 1,
+                                  CONSTANT_EIGHT);
+    AscendCUtils::SetMaskNorm<float>();
+    pipe_barrier(PIPE_V);
+  }
 
   __aicore__ inline void SubInlineBrcFP32Perf(const LocalTensor<float>& dst, const LocalTensor<float>& src0,
                                               const LocalTensor<float>& src1, const LocalTensor<float>& tmpBuffer,
@@ -354,6 +366,18 @@ class MoeGatingTopKSoftmaxPerf {
       offset = (loopTimes - 1) * REPEAT_B32_SIZE;
       Div(dst[offset], src0[offset], tmpBuffer, tilingData->colBytesAlign - offset, curRowsNum, intriParams);
     }
+    pipe_barrier(PIPE_V);
+  }
+
+  __aicore__ inline void DivInlineBrcFP32ForK(const LocalTensor<float>& dst, const LocalTensor<float>& src0,
+                                              const LocalTensor<float>& src1, const LocalTensor<float>& tmpBuffer,
+                                              const int32_t curRowsNum,
+                                              const MoeGatingTopKSoftmaxPerfTilingData* __restrict tilingData) {
+#ifndef __CCE_KT_TEST__
+    Brcb(tmpBuffer, src1, curRowsNum, {1, CONSTANT_EIGHT});
+#endif
+    pipe_barrier(PIPE_V);
+    Div(dst, src0, tmpBuffer, curRowsNum * tilingData->k);
     pipe_barrier(PIPE_V);
   }
 
@@ -626,6 +650,7 @@ class MoeGatingTopKSoftmaxPerf {
     // step0: init ub space
     LocalTensor<T> gatingLocal = gatingQueue.DeQue<T>();
     LocalTensor<int32_t> topKOutsLocal = topKOutsQueue.AllocTensor<int32_t>();
+    // LocalTensor<float> tmpTensorLocal = tmpQueue.AllocTensor<float>();
     LocalTensor<float> tmpTensorLocal = tmpTensor.Get<float>();
     LocalTensor<uint32_t> patternTensorLocal = patternTensor.Get<uint32_t>();
     // step1: compute softmax and first stage of topk
@@ -661,6 +686,7 @@ class MoeGatingTopKSoftmaxPerf {
     TopKFP32PerfPhase2(topKOutsLocal, patternTensorLocal, tmpTensorLocal, curRowsNum, tilingData);
     // step4: enque
     topKOutsQueue.EnQue(topKOutsLocal);
+    // tmpQueue.EnQue(tmpTensorLocal);
   }
 
   __aicore__ inline void computeRowIdxPerf(const LocalTensor<int32_t>& sourceRowsOutLocal,
@@ -707,6 +733,9 @@ class MoeGatingTopKSoftmaxPerf {
       UpdateIndices(topKOutsLocal[tilingData->bufferElemSize], tmpTensorLocal.ReinterpretCast<int32_t>(),
                     patternTensorLocal, curRowsNum, tilingData);
     }
+    // 对topkoutslocal做reducesum+div
+    ReduceSumFP32ForK(tmpTensorLocal, topKOutsLocal.ReinterpretCast<float>(), tmpTensorLocal, curRowsNum, tilingData);
+    DivInlineBrcFP32ForK(topKOutsLocal.ReinterpretCast<float>(), topKOutsLocal.ReinterpretCast<float>(), tmpTensorLocal, tmpTensorLocal, curRowsNum, tilingData);
     if constexpr (IsSameType<T, bfloat16_t>::value) {
       pipe_barrier(PIPE_V);
       Cast(topKOutsLocal.ReinterpretCast<T>(), topKOutsLocal.ReinterpretCast<float>(), RoundMode::CAST_ROUND,
@@ -721,14 +750,17 @@ class MoeGatingTopKSoftmaxPerf {
   __aicore__ inline void CopyOutPhase0(const int32_t OuterIdx, const int32_t curRowsNum,
                                        const MoeGatingTopKSoftmaxPerfTilingData* __restrict tilingData) {
     LocalTensor<int32_t> topKOutsLocal = topKOutsQueue.DeQue<int32_t>();
+    // LocalTensor<float> tmpTensorLocal = tmpQueue.DeQue<float>();
     int64_t gmIndex = tilingData->ubFormer * tilingData->k * OuterIdx;
     DataCopyParams intriParams;
     intriParams.blockCount = 1;
     intriParams.blockLen = curRowsNum * tilingData->k * sizeof(T);
+    // intriParams.blockLen = curRowsNum * 1 * sizeof(T);
     intriParams.srcStride = 0;
     intriParams.dstStride = 0;
 #ifndef __CCE_KT_TEST__
     DataCopyPad(outTensorGM[gmIndex], topKOutsLocal.ReinterpretCast<T>(), intriParams);
+    // DataCopyPad(outTensorGM[gmIndex], tmpTensorLocal.ReinterpretCast<int32_t>(), intriParams);
 #endif
     intriParams.blockLen = curRowsNum * tilingData->k * sizeof(int32_t);
 #ifndef __CCE_KT_TEST__
@@ -759,6 +791,7 @@ class MoeGatingTopKSoftmaxPerf {
   TQue<QuePosition::VECIN, DB_BUFFER_NUM> gatingQueue;
   TQue<QuePosition::VECIN, DB_BUFFER_NUM> finishedQueue;
   TQue<QuePosition::VECOUT, 1> topKOutsQueue;
+  // TQue<QuePosition::VECOUT, 1> tmpQueue;
   TQue<QuePosition::VECOUT, 1> sourceRowsOutQueue;
 
   TBuf<> tmpTensor;
