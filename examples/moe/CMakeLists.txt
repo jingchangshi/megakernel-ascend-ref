@@ -26,6 +26,7 @@ set(MOE_TEST_INCLUDE_DIR
         -I${MK_INCLUDE_DIR}
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
 )
 
 set(MOE_TEST_LINK_DIR
@@ -76,6 +77,8 @@ set(MOE_INIT_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
         -I${MK_SOURCE_DIR}/examples/moe/moe_init_routing/kernel/
         -I${MK_SOURCE_DIR}/examples/moe/moe_init_routing/tiling/
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
 )
 
 set(MOE_INIT_KERNEL_OBJ ${MOE_TEST_BUILD_DIR}/moe_init_routing.o)
@@ -108,6 +111,7 @@ set(MOE_COMPUTE_EXPERT_TOKENS_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
 )
 
 set(MOE_COMPUTE_EXPERT_TOKENS_KERNEL_OBJ ${MOE_TEST_BUILD_DIR}/moe_compute_expert_tokens.o)

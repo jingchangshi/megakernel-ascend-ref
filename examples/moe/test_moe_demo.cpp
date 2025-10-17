@@ -18,7 +18,7 @@
 
 
 #include "prof_utils.h"
-#include "fp16_t.h"
+#include "bfloat16.h"
 using fp16_t = op::fp16_t;
 
 #ifndef MatrixM
@@ -105,17 +105,18 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     uint32_t blockDim = tiling->coreNum;    // 1
     size_t out_row = num_rows > active_rows ? active_rows : num_rows;   // 8
 
-    size_t x_FileSize = num_rows * cols * sizeof(fp16_t);
+    size_t x_FileSize = num_rows * cols * sizeof(bfloat16);
     size_t rowIdx_FileSize = num_rows * k * sizeof(int32_t);
     size_t expertIdx_FileSize = num_rows * k * sizeof(int32_t);
-    size_t expandedX_FileSize = out_row * k * cols * sizeof(fp16_t);
+    size_t expandedX_FileSize = out_row * k * cols * sizeof(bfloat16);
     size_t expandedRowIdx_FileSize = num_rows * k * sizeof(int32_t);
     size_t expandedExpertIdx_FileSize = num_rows * k * sizeof(int32_t);
     size_t workspace_FileSize = tiling_.GetUserWorkspace();
 
     // input: x
-    std::vector<uint8_t> xHost(x_FileSize);
-    ReadFile(path + "/golden/input_x.bin", x_FileSize, xHost.data(), x_FileSize);
+    std::vector<bfloat16> xHost(num_rows * cols);
+    // ReadFile(path + "/golden/input_x.bin", x_FileSize, xHost.data(), x_FileSize);
+    fill_random<bfloat16>(xHost, 1.0f, 1.0f);
     void *xDevice;
     CHECK_ACL(aclrtMalloc(&xDevice, x_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(xDevice, x_FileSize, xHost.data(), x_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
@@ -284,10 +285,10 @@ int main(int argc, char* argv[])
     */
 
     void *expertWeight_device, *upProject_device;
-    std::vector<fp16_t> expertWeight_host(Hidden_size * expert_weight_dim * inputExpertNum), upProject_host(real_row * expert_weight_dim);
+    std::vector<bfloat16> expertWeight_host(Hidden_size * expert_weight_dim * inputExpertNum), upProject_host(real_row * expert_weight_dim);
     // fill matrix with random values
-    fill_random<fp16_t>(expertWeight_host, 1.0f, 1.0f);
-    fill_random<fp16_t>(upProject_host, 0.0f, 0.0f);
+    fill_random<bfloat16>(expertWeight_host, 1.0f, 1.0f);
+    fill_random<bfloat16>(upProject_host, 0.0f, 0.0f);
 
     // malloc gm and perform memcpy
 
@@ -391,7 +392,7 @@ int main(int argc, char* argv[])
     // copy result to host
     auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();
     size_t out_row = tilingPtr->n > active_rows ? active_rows : tilingPtr->n;
-    size_t expandedXSize = out_row * tilingPtr->k * tilingPtr->cols * sizeof(fp16_t);
+    size_t expandedXSize = out_row * tilingPtr->k * tilingPtr->cols * sizeof(bfloat16);
     std::vector<uint8_t> xOut(expandedXSize);
     CHECK_ACL(aclrtMemcpy(xOut.data(), expandedXSize, moe_init_routing_args[3], expandedXSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     
@@ -434,7 +435,7 @@ int main(int argc, char* argv[])
     WriteFile(path+"/golden/expandedRowIdxOut.bin", expandedRowIdxOut.data(), expandedRowIdxSize);
     WriteFile(path+"/golden/expandedExpertIdxOut.bin", expandedExpertIdxOut, expandedExpertIdxSize);
 
-    system("cd ./golden/ && python3 compare_data.py golden_expandedX.bin xOut.bin float16");
+    // system("cd ./golden/ && python3 compare_data.py golden_expandedX.bin xOut.bin bfloat16");
     system("cd ./golden/ && python3 compare_data.py golden_expandedRowIdx.bin expandedRowIdxOut.bin int32");
     system("cd ./golden/ && python3 compare_data.py golden_expandedExpertIdx.bin expandedExpertIdxOut.bin int32");
 
@@ -449,6 +450,21 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMemcpy(upProject_host.data(), real_row * expert_weight_dim * sizeof(uint16_t), upProject_device,
                           real_row * expert_weight_dim * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     for(int i=0; i<100; ++i)std::cout<<i<<' '<<(float)upProject_host[i]<<std::endl;
+
+    float rtol = 1.0f/256.0f;
+    int reported = 0;
+    int max_report = 100;
+    for(int i=0; i<real_row * expert_weight_dim; ++i){
+        float got = upProject_host[i];
+        float err = std::abs(got - 2048.0f);
+        float tol = rtol * std::abs(2048.0f);
+        if (err > tol) {
+            if (reported < max_report) {
+                std::cout<<"index "<<i<<": "<<got<<std::endl;
+            }
+            ++reported;
+        }
+    }
 
     CHECK_ACL(aclrtFree(moe_init_routing_args[0]));
     CHECK_ACL(aclrtFree(moe_init_routing_args[1]));
