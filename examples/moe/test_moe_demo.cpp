@@ -292,6 +292,51 @@ int main(int argc, char* argv[])
     aclrtStream stm = nullptr;
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
+
+    //prepare data ---- gate
+    std::vector<bfloat16> host_hidden_states(Num_rows * Hidden_size);
+    std::vector<bfloat16> host_gate_weight(Hidden_size * inputExpertNum);
+
+    // 输出tensor
+    std::vector<bfloat16> host_gate_out(Num_rows * inputExpertNum);
+
+    // 分配显存，并搬移数据
+    void* hidden_states, *gate_weight, *gate_out;
+
+    fill_random<bfloat16>(host_hidden_states, 0.001f, 0.001f);
+    for(int i=0; i<Hidden_size; ++i){
+        for(int j=0; j<Topk; ++j){
+            int Off = i*inputExpertNum + j;
+            host_gate_weight[Off] = (bfloat16)(0.1f*(j + 1));
+        }
+    }
+
+    size_t hidden_states_size = Num_rows * Hidden_size * sizeof(bfloat16);
+    size_t gate_weight_size = Hidden_size * inputExpertNum * sizeof(bfloat16);
+    size_t gate_out_size = Num_rows * inputExpertNum * sizeof(bfloat16);
+
+    CHECK_ACL(aclrtMalloc(&hidden_states, hidden_states_size, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(hidden_states, hidden_states_size, host_hidden_states.data(), hidden_states_size, ACL_MEMCPY_HOST_TO_DEVICE));
+    
+    CHECK_ACL(aclrtMalloc(&gate_weight, gate_weight_size, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(gate_weight, gate_weight_size, host_gate_weight.data(), gate_weight_size, ACL_MEMCPY_HOST_TO_DEVICE));
+
+
+    CHECK_ACL(aclrtMalloc(&gate_out, gate_out_size, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    struct GateArgs{
+        void* hidden_states_;
+        void* gate_weight_;
+        void* gate_out_;
+        uint64_t M_, N_, K_;
+        uint64_t projTM_, projTN_;
+
+        GateArgs(void* hidden_states, void* up_and_gate_weight, void* up_and_gate_out, uint64_t M, uint64_t N, uint64_t K, uint64_t projTM, uint64_t projTN):hidden_states_(hidden_states), gate_weight_(up_and_gate_weight), gate_out_(up_and_gate_out), M_(M), N_(N), K_(K), projTM_(projTM), projTN_(projTN) {}
+    };
+
+    GateArgs gate_args = GateArgs(hidden_states, gate_weight, gate_out, Num_rows, inputExpertNum, Hidden_size, 1, 32);
+
+
     // prepare data ---- moe_init_routing
     std::vector<void *> moe_init_routing_args;
     std::vector<uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
@@ -462,6 +507,20 @@ int main(int argc, char* argv[])
     TileOps::Tiling4MoeFinalizeRoutingV2(inputs_MoeFinalize, tilingData_finalize, tileNums_MoeFinalize, ubSize_MoeFinalize, dataType_MoeFinalize);
     CHECK_ACL(aclrtMalloc(&(tilingData_finalize.userWS), tilingData_finalize.workSpaceSize, ACL_MEM_MALLOC_HUGE_FIRST));
     
+    //---------------------- gate node
+    auto inputHiddenStateNode = std::make_shared<InputNode>(hidden_states,
+                      std::vector<int>{int(Num_rows), int(Hidden_size)});
+
+    auto inputGateWeightNode = std::make_shared<InputNode>(gate_weight, 
+                      std::vector<int>{int(Hidden_size), int(inputExpertNum)});
+
+    auto gateNode = std::make_shared<OpNode>(std::vector<void*>{gate_out},
+                      std::vector<void*>{hidden_states, gate_weight},
+                      std::vector<std::vector<int>>{std::vector<int>{int(Num_rows), int(inputExpertNum)}},
+                      std::vector<TileInfo>{TileInfo{1, 32}}, 
+                      "tile_up_proj", "tile_up_proj_op.o",
+                      &gate_args, sizeof(gate_args), 0);
+
     //----------------------- moe_init_routing node
     auto inputXNode = std::make_shared<InputNode>(routing_args->x,
                       std::vector<int>{int(routing_args->n), int(routing_args->cols)});
@@ -545,6 +604,10 @@ int main(int argc, char* argv[])
 
     OpGraphTileConverter MoeConverter;
 
+    MoeConverter.addInputNode(inputHiddenStateNode);
+    MoeConverter.addInputNode(inputGateWeightNode);
+    MoeConverter.addOp(gateNode);
+
     MoeConverter.addInputNode(inputXNode);
     MoeConverter.addInputNode(inputRowIdxNode);
     MoeConverter.addInputNode(inputExpertIdxNode);
@@ -582,6 +645,17 @@ int main(int argc, char* argv[])
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;
+
+    // gate out check
+    CHECK_ACL(aclrtMemcpy(host_gate_out.data(), gate_out_size, gate_out, gate_out_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    for(int i=0; i<Num_rows; ++i){
+        for(int j=0; j<inputExpertNum; ++j){
+            int Off = i*inputExpertNum + j;
+            std::cout<<"row#"<<i<<", expert#"<<j<<":  "<<host_gate_out[Off]<<std::endl;
+        }
+    }
+    
+
 
     // copy result to host
     auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();
