@@ -65,7 +65,7 @@ def gen_golden_data_simple(num_rows, k, hidden_size, active_rows, dtype):
     print("input_rowIdx")
     print(input_rowIdx)
     # input_expertIdx = np.random.randint(0, 100, size=(num_rows, k)).astype("int32")
-    input_expertIdx = np.arange(num_rows * k, 0, -1).reshape([num_rows, k]).astype("int32")
+    input_expertIdx = np.arange(num_rows * k).reshape([num_rows, k]).astype("int32")
     print("input_expertIdx")
     print(input_expertIdx)
     # input_rowIdx = np.array([[ 0,  8],

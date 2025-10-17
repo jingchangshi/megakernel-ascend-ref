@@ -39,14 +39,13 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ 
         SwigluForward<float, float> op;
         op.Init(input_gm, output_gm, tiling);
         op.Process(i, j);
-    }
-#if defined(__CCE_KT_TEST__) || (__CCE_AICORE__ == 220)
-    if (tiling.dataType == TENSOR_DTYPE_BF16) { // 27代表bf16 type
+    } else if (tiling.dataType ==  TENSOR_DTYPE_BF16) {
+// #if defined(__CCE_KT_TEST__) || (__CCE_AICORE__ == 220)
         SwigluForward<bfloat16_t, bfloat16_t> op;
         op.Init(input_gm, output_gm, tiling);
         op.Process(i, j);
+// #endif
     }
-#endif
 }
 
 extern "C" __global__ __aicore__ void swiglu_forward(){

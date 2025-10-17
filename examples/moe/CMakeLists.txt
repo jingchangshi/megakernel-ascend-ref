@@ -10,6 +10,8 @@ set(MOE_TEST_SRC
         ${MK_SOURCE_DIR}/examples/moe/test_moe_demo.cpp
         ${MK_SOURCE_DIR}/examples/moe/moe_init_routing/tiling/*
         ${MK_SOURCE_DIR}/examples/moe/moe_compute_expert_tokens/tiling/*
+        ${MK_SOURCE_DIR}/examples/swiglu_forward/tiling/*
+        ${MK_SOURCE_DIR}/examples/moe_finalize_routing_v2/tiling/*
         #${MK_SOURCE_DIR}/examples/moe_init_routing/v35/*
 )
 set(MOE_TEST_FLAGS
@@ -153,5 +155,69 @@ add_custom_target(build_tiled_grouped_matmul_op ALL
 )
 
 install(FILES ${GROUPED_MATMUL_KERNEL_OBJ}
+    DESTINATION ${MK_OUTPUT_DIR}/examples/moe
+)
+
+#swiglu op
+
+set(SWIGLU_KERNEL_SRC ${MK_SOURCE_DIR}/examples/swiglu_forward/kernel/swiglu_forward.cpp)
+set(SWIGLU_KERNEL_FLAGS
+        -c
+        -O2
+        -g
+        -x cce
+        -std=c++17
+        --cce-aicore-only
+#        --cce-aicore-arch=dav-c220-cube
+        --cce-aicore-arch=dav-c220-vec
+        --cce-enable-print
+)
+
+set(SWIGLU_KERNEL_INCLUDE_DIR
+        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
+        -I${ASCEND_TOOLKIT_HOME}/acllib/include
+        -I${ASCEND_TOOLKIT_HOME}/
+        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
+        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
+        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
+)
+
+set(SWIGLU_KERNEL_OBJ ${MOE_TEST_BUILD_DIR}/swiglu_forward.o)
+add_custom_target(build_tile_swiglu_op ALL
+        COMMAND ${CCEC} ${SWIGLU_KERNEL_FLAGS} ${SWIGLU_KERNEL_INCLUDE_DIR} -o ${SWIGLU_KERNEL_OBJ} ${SWIGLU_KERNEL_SRC}
+        WORKING_DIRECTORY ${MOE_TEST_BUILD_DIR}
+)
+
+install(FILES ${SWIGLU_KERNEL_OBJ}
+        DESTINATION ${MK_OUTPUT_DIR}/examples/moe
+)
+
+#Moe_finalize_routing_v2 op
+set(MOE_FINAL_ROUTING_SRC ${MK_SOURCE_DIR}/examples/moe_finalize_routing_v2/kernel/moe_finalize_routing_v2.cpp)
+set(MOE_FINAL_ROUTING_FLAGS
+    -c 
+    -O2
+    -g 
+    -x cce 
+    -std=c++17
+    --cce-aicore-only
+    --cce-aicore-arch=dav-c220-vec
+)
+
+set(MOE_FINAL_ROUTING_INCLUDE_DIR
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
+    -I${ASCEND_TOOLKIT_HOME}/acllib/include
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+)
+
+set(MOE_FINAL_ROUTING_OBJ ${MOE_TEST_BUILD_DIR}/moe_finalize_routing_demo.o)
+add_custom_target(build_moe_final_routing_op ALL
+    COMMAND ${CCEC} ${MOE_FINAL_ROUTING_FLAGS} ${MOE_FINAL_ROUTING_INCLUDE_DIR} -o ${MOE_FINAL_ROUTING_OBJ} ${MOE_FINAL_ROUTING_SRC}
+    WORKING_DIRECTORY ${MOE_TEST_BUILD_DIR}
+)
+
+install(FILES ${MOE_FINAL_ROUTING_OBJ}
     DESTINATION ${MK_OUTPUT_DIR}/examples/moe
 )
