@@ -44,51 +44,32 @@ using fp16_t = op::fp16_t;
     } while (0);
 
 
-// 前向传播
-template <typename TA, typename TB>
-void swiglu_forward(
-    const std::vector<TA>& input,   // 输入张量指针
-    const std::vector<TB>& output,   // 输入张量指针
-    int M,
-    int N,
-    float beta = 1.0f,     // Swish激活参数β，默认为1.0
-    float rtol = 1.0f/256.0f,
-    int max_report = 10
-) {
-    const int col = N / 2;
-    int reported = 0;
-    long long checked = 0;
-    auto as_float = [](auto v) { return static_cast<float>(v); };
-    // 并行处理所有元素（实际实现中应使用并行化优化）
-    for (int i = 0; i < M; i ++) {
-        for (int j = 0; j < col; ++j) {
-            // 分割输入为A和B两部分
-            const TA a = input[i * N + j];
-            const TA b = input[i * N + col + j];
-
-            // 计算Swish(A) = A * σ(βA)
-            const TA swish_a = as_float(a) * (1.0f / (1.0f + expf(-beta * as_float(a))));
-
-            // 计算输出元素：Swish(A) * B
-            float ref = as_float(swish_a) * as_float(b);
-            uint32_t idxC = i * col + j;
-            float got = as_float( output[idxC] );
-            float err = std::abs(got - ref);
-            float tol = rtol * std::abs(ref);
-            if (err > tol) {
-                if (reported < max_report) {
-                    std::cout << "[" << "swiglu " << "] Mismatch at ("
-                              << i << "," << j << ") idx=" << idxC
-                              << "  got=" << got
-                              << "  ref=" << ref
-                              << "  |diff|=" << err
-                              << "  tol=" << tol << "\n";
-                }
-                ++reported;
-            }
-            ++checked;
+bool compareTensors(const std::vector<fp16_t>& hostB, const std::vector<fp16_t>& hostC) {
+    // 检查大小是否相同
+    if (hostB.size() != hostC.size()) {
+        std::cout << "❌ Size mismatch: hostB=" << hostB.size() 
+                  << ", hostC=" << hostC.size() << std::endl;
+        return false;
+    }
+    
+    // 快速memcmp比较
+    if (memcmp(hostB.data(), hostC.data(), hostB.size() * sizeof(fp16_t)) == 0) {
+        std::cout << "✅ Tensors are identical" << std::endl;
+        return true;
+    }
+    
+    // 找出第一个不匹配的位置
+    for (size_t i = 0; i < hostB.size(); ++i) {
+        if (hostB[i] != hostC[i]) {
+            std::cout << "❌ First mismatch at index " << i 
+                      << ": hostB=" << static_cast<float>(hostB[i]) 
+                      << ", hostC=" << static_cast<float>(hostC[i]) 
+                      << std::endl;
+            return false;
         }
     }
+    
+    return true;
 }
 
 void printMoeGatingTopKSoftmaxPerfTilingData(const MoeGatingTopKSoftmaxPerfTilingData& data) {
@@ -140,8 +121,6 @@ int main(int argc, char* argv[])
     void *data[4];
     int topk = 8;
     void* k = &topk;
-    uint32_t tileNum = 20;
-    int tileRow = ROW/tileNum;
 
     // Currently, it can only perform aclrtLaunchMega once
     int warm_up = 1, test_num = 1;
@@ -151,9 +130,11 @@ int main(int argc, char* argv[])
 
     std::vector<fp16_t> hostA(ROW * COL);
     std::vector<fp16_t> hostB(ROW * sizeK);
+    std::vector<fp16_t> hostC(ROW * sizeK);
     // fill matrix with random values
     //fill_random<fp16_t>(hostA, -5.0f, 5.0f);
-    ReadFile("/home/j00848061/moe_gating_top_k_softmax_case/npu_input.bin", hostA.data(), ROW * COL * sizeof(fp16_t));
+    ReadFile("/home/l30075062/npu_input.bin", hostA.data(), ROW * COL * sizeof(fp16_t));
+    ReadFile("/home/l30075062/topk_weights.bin", hostC.data(), ROW * sizeK * sizeof(uint16_t));
 
     // malloc gm and perform memcpy
     CHECK_ACL(aclrtMalloc(&data[0],  ROW * COL * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -164,7 +145,7 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMalloc(&data[3],  ROW * sizeK * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     // prepare args for op and pass to opHandle
 
-    MoeGatingTopKSoftmaxPerfTilingData tilingData = DoOpTiling(ROW, COL, sizeK, 98304, tileNum);
+    MoeGatingTopKSoftmaxPerfTilingData tilingData = DoOpTiling(ROW, COL, sizeK, 98304, 20);
     MoeGatingTopKSoftmaxPerfParamsHost params {
         data[0],
         data[1],
@@ -210,7 +191,7 @@ int main(int argc, char* argv[])
     auto moeTopkNode = std::make_shared<OpNode>(std::vector<void*>{params.out0,params.out1,params.out2}, /*OpType::MATMUL,*/
                       std::vector<void*>{params.in0, k},
                       outputShapes,
-                      std::vector<TileInfo>{TileInfo{tileRow, sizeK},TileInfo{tileRow, sizeK},TileInfo{tileRow, sizeK}},
+                      std::vector<TileInfo>{TileInfo{int(tilingData.blockFormer), sizeK},TileInfo{int(tilingData.blockFormer), sizeK},TileInfo{int(tilingData.blockFormer), sizeK}},
                       "moe_gating_topk_softmax","moe_gating_topk_softmax.o",
                       &params, sizeof(params), 1);
  
@@ -253,7 +234,8 @@ int main(int argc, char* argv[])
 
     // copy result to host
     CHECK_ACL(aclrtMemcpy(hostB.data(), ROW * sizeK * sizeof(uint16_t), data[1], ROW * sizeK * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    WriteFile("hostB.bin", hostB.data(), ROW * sizeK * sizeof(uint16_t));
+    compareTensors(hostB, hostC);
+    // WriteFile("hostB.bin", hostB.data(), ROW * sizeK * sizeof(uint16_t));
 
     // check result with a stride of 16
     //swiglu_forward<fp16_t>(hostA, hostC, M, N);
@@ -266,6 +248,7 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());
 
+    // std::cout << "finish" << std::endl;
     return 0;
 }
 

@@ -181,7 +181,7 @@ int main(int argc, char* argv[])
     auto moeComputeExpertTokensNode = std::make_shared<OpNode>(std::vector<void*>{tilingData.outData}, /*OpType::MATMUL,*/
                       std::vector<void*>{tilingData.inData, ExpertNum},
                       std::vector<std::vector<int>>{std::vector<int>{128}},
-                      std::vector<TileInfo>{TileInfo{128, 1}},
+                      std::vector<TileInfo>{TileInfo{int(tilingData.usedCoreNumBefore)}},
                       "moe_compute_expert_tokens","moe_compute_expert_tokens.o",
                       &tilingData, sizeof(tilingData), 1);
 
