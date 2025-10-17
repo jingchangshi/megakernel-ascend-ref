@@ -508,10 +508,14 @@ private:
         
         indexToOpOutput_.push_back({opNode->opId, tileCountByOpId_[opNode->opId]});
         tileCountByOpId_[opNode->opId]++;
+
+        std::vector<int> uniqInputIdx(inputIdxs.begin(), inputIdxs.end());
+        std::sort(uniqInputIdx.begin(), uniqInputIdx.end());
+        uniqInputIdx.erase(std::unique(uniqInputIdx.begin(), uniqInputIdx.end()), uniqInputIdx.end());
         
         auto tileOp = std::make_shared<TileOp>(
             opNode->opId, outputIdx, opNode->getOutput(outputIdx),
-            opNode->opType, inputIdxs, globalIdx
+            opNode->opType, uniqInputIdx, globalIdx
         );
         tileOps_.push_back(tileOp);
         
@@ -533,10 +537,14 @@ private:
         for (int idx : outputIndices) {
             outputNames.push_back(opNode->getOutput(idx));
         }
+
+        std::vector<int> uniqInputIdx(inputIdxs.begin(), inputIdxs.end());
+        std::sort(uniqInputIdx.begin(), uniqInputIdx.end());
+        uniqInputIdx.erase(std::unique(uniqInputIdx.begin(), uniqInputIdx.end()), uniqInputIdx.end());
         
         auto tileOp = std::make_shared<TileOp>(
             opNode->opId, outputIndices, outputNames,
-            opNode->opType, inputIdxs, globalIdx
+            opNode->opType, uniqInputIdx, globalIdx
         );
         tileOps_.push_back(tileOp);
         

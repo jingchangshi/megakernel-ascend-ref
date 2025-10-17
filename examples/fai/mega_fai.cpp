@@ -10,6 +10,9 @@
 #include "megakernel.h"
 #include "helper_func.hpp"
 
+#include "build_tile_graph.h"
+#include "data_pack.h"
+
 #include "./fai_tiling.cpp"
 
 #include "common_type.hpp"
@@ -122,7 +125,8 @@ int main(int argc, char* argv[]){
     ReadFile(dataPath + "/block_table.bin", blockTableHost, blockTableSize);
     ACL_CHECK(aclrtMemcpy(blockTableDevice, blockTableSize, blockTableHost, blockTableSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
-    // 20 suppose to be aicorenum
+    // maybe should change 20 to tlie num
+    // but the priority is low
     uint64_t mm1OutSize = 20 * FAInferTiling::WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * FAInferTiling::NUM3;
     uint64_t smOnlineOutSize = 20 * FAInferTiling::WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * FAInferTiling::NUM3;
     uint64_t mm2OutSize = 20 * FAInferTiling::WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * FAInferTiling::NUM3;
@@ -148,9 +152,12 @@ int main(int argc, char* argv[]){
     void *tilingHost = nullptr;
     ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
 
-    uint32_t numHeadsInTile = 4;
+    uint32_t numHeadsInTile = 1;
     uint32_t group = numHeads / kvHeads;
-    uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
+    assert(group % numHeadsInTile == 0 &&
+        "Currently only support evenly division. "
+        "Will support arbitrary numHeadsInTile after defined processFAI funcs in tile graph");
+    uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile; // 每组的Head Tile数量
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
     uint32_t numSeqlenInTile = 128;
     uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
@@ -175,33 +182,45 @@ int main(int argc, char* argv[]){
 
     tilingHost = reinterpret_cast<void *>(&faTilingData);
 
-    uint32_t tilingKey = 0;
-
     ACL_CHECK(aclrtMemcpy(tilingDevice, tilingSize, tilingHost, tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     fai_args args{qDevice, kDevice, vDevice, oDevice,
                   maskDevice, blockTableDevice,
                   qSeqDevice, kvSeqDevice, sDevice, pDevice, oTempDevice,
                   oUpdateDevice, tilingDevice,
-                  numHeadsInTile, kvHeadsInTile, (uint32_t)embeddingSize, numSeqlenInTile};
+                  numHeadsInTile, kvHeadsInTile, (uint32_t)embeddingSize, numSeqlenInTile,
+                  numHTilePerGroup};
 
+    auto inputQNode = std::make_shared<InputNode>(qDevice,
+                      std::vector<int>{int(numTokens), int(numHeads), int(embeddingSize)});
+    auto inputKNode = std::make_shared<InputNode>(kDevice,
+                      std::vector<int>{int(numBlocks), int(blockSize), int(kvHeads), int(embeddingSize)});
+    auto inputVNode = std::make_shared<InputNode>(vDevice,
+                      std::vector<int>{int(numBlocks), int(blockSize), int(kvHeads), int(embeddingSize)});
 
-    OpHandle op[] = {
-        {
-            .kernel_name = fn,
-            .obj_name = target_obj.c_str(),
-            .args = &args,
-            .args_size = sizeof(fai_args),
-            .type = 2,
-        }
-    };
+    auto faiNode = std::make_shared<OpNode>(std::vector<void*>{oDevice}, // output
+                   std::vector<void*>{qDevice, kDevice, vDevice}, // input
+                   std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}}, // output shape
+                   std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})}, // tile info
+                   fn, target_obj.c_str(),
+                   &args, sizeof(fai_args), 2);
 
-    std::vector<void*> cbData;
-    cbData.push_back((void*)((uintptr_t)numHeads));
-    cbData.push_back((void*)((uintptr_t)numHeadsInTile));
+    OpGraphTileConverter faiConverter;
 
-    ACL_CHECK(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 3, stm, libcb_path,
-                              cbData.data(), cbData.size() * sizeof(cbData[0]), 0));
+    faiConverter.addInputNode(inputQNode);
+    faiConverter.addInputNode(inputKNode);
+    faiConverter.addInputNode(inputVNode);
+
+    faiConverter.addOp(faiNode);
+
+    faiConverter.process();
+
+    std::vector<OpHandle> op = faiConverter.generateOpHandles();
+    auto ctx = faiConverter.buildDepCbCtx();
+    void* cbData = ctx.serialize();
+
+    ACL_CHECK(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+                              cbData, ctx.getSerializedSize(), 0));
     std::cout << "mega done" << std::endl;
     ACL_CHECK(aclrtSynchronizeStream(stm));
     std::cout << "mega sync done" << std::endl;
@@ -220,7 +239,6 @@ int main(int argc, char* argv[]){
     } else {
         std::cerr << "Compare failed. Error count: " << errorIndices.size() << std::endl;
     }
-
 
     ACL_CHECK(aclrtDestroyStream(stm));
     ACL_CHECK(aclrtResetDevice(deviceId));

@@ -10,6 +10,7 @@
 #include <numeric>
 
 #include "megakernel.h"
+
 #include "data_pack.h"
 #include "build_tile_graph.h"
 
@@ -119,114 +120,59 @@ int main(int argc, char* argv[]){
     RmsNormAndRopeAndReshapeAndCacheTiling(x, gamma, key_rope, cos, sin, slot_mapping, key_cache_out, xShape,
                                             keyRopeShape, cosShape, slotMappingShape, tileNum, norm_rope_args);
 
-    // 可以由converter生成，但是需要修改megakernel文件的结构
-    OpHandle op[] = {
-        {
-            .kernel_name = "rms_norm_and_rope_and_reshape_and_cache_new",
-            .obj_name = "norm_rope.o",
-            .args = &norm_rope_args,
-            .args_size = sizeof(norm_rope_args),
-            .type = 1,
-        }
-    };
 
     // 准备callback的数据
     // 将tiling等信息定义为attribute
     // tensor信息定义为data
     // 依赖构建仅需要data
-    auto inputXNode = std::make_shared<OpNode>(x, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(input_token_num), int(head_num), int(head_dim_x)}, 
-                      TileInfo({int(input_token_num), int(head_num), int(head_dim_x)}));
+    auto inputXNode = std::make_shared<InputNode>(x,
+                      std::vector<int>{int(input_token_num), int(head_num), int(head_dim_x)});
+
+    auto inputGammaNode = std::make_shared<InputNode>(gamma,
+                      std::vector<int>{int(head_dim_x)});
+
+    auto inputKeyRopeNode = std::make_shared<InputNode>(key_rope,
+                      std::vector<int>{int(input_token_num), int(rope_hidden_size)});
+
+    auto inputCosNode = std::make_shared<InputNode>(cos,
+                      std::vector<int>{int(input_token_num), int(head_dim_rope)});
+
+    auto inputSinNode = std::make_shared<InputNode>(sin,
+                      std::vector<int>{int(input_token_num), int(head_dim_rope)});
     
-    // 在debug阶段也可以使用如下构建方式，使得依赖图和计分板更加可读
-    // auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
-    //                   std::vector<std::string>{},
-    //                   std::vector<int>{int(seq_len), int(hidden_size)}, 
-    //                   TileInfo(int(seq_len), int(hidden_size)));
+    auto inputSlotNode = std::make_shared<InputNode>(slot_mapping,
+                      std::vector<int>{int(input_token_num)});
 
-    auto inputGammaNode = std::make_shared<OpNode>(gamma, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(head_dim_x)}, 
-                      TileInfo({int(head_dim_x)}));
-
-    auto inputKeyRopeNode = std::make_shared<OpNode>(key_rope, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(input_token_num), int(rope_hidden_size)}, 
-                      TileInfo(int(input_token_num), int(rope_hidden_size)));
-
-    auto inputCosNode = std::make_shared<OpNode>(cos, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(input_token_num), int(head_dim_rope)}, 
-                      TileInfo(int(input_token_num), int(head_dim_rope)));
-
-    auto inputSinNode = std::make_shared<OpNode>(sin, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(input_token_num), int(head_dim_rope)}, 
-                      TileInfo(int(input_token_num), int(head_dim_rope)));
-    
-    auto inputSlotNode = std::make_shared<OpNode>(slot_mapping, OpType::INPUT,
-                      std::vector<void*>{},
-                      std::vector<int>{int(input_token_num)}, 
-                      TileInfo({int(input_token_num)}));
-
-    auto normRopeNode = std::make_shared<OpNode>(key_cache_out, /*OpType::NormRope,*/
+    auto normRopeNode = std::make_shared<OpNode>(
+                      std::vector<void*>{key_cache_out},
                       std::vector<void*>{x, gamma, key_rope, cos, sin, slot_mapping},
-                      std::vector<int>{int(block_num) * int(block_size) * int(head_num), int(head_dim_RAC)}, 
-                      TileInfo(int(block_num) * int(block_size) * int(head_num) / tileNum, int(head_dim_RAC))); // (6176, 576)
+                      std::vector<std::vector<int>>{std::vector<int>{int(block_num) * int(block_size) * int(head_num), int(head_dim_RAC)}},
+                      std::vector<TileInfo>{TileInfo(int(block_num) * int(block_size) * int(head_num) / tileNum, int(head_dim_RAC))},
+                      "rms_norm_and_rope_and_reshape_and_cache_new", "norm_rope.o",
+                      &norm_rope_args, sizeof(norm_rope_args), 1);
 
-    // TODO：索引计算拓展到多维
-    OpGraphTileConverter ffnConverter;
+    OpGraphTileConverter converter;
 
-    ffnConverter.addOp(inputXNode);
-    ffnConverter.addOp(inputGammaNode);
-    ffnConverter.addOp(inputKeyRopeNode);
-    ffnConverter.addOp(inputCosNode);
-    ffnConverter.addOp(inputSinNode);
-    ffnConverter.addOp(inputSlotNode);
+    converter.addInputNode(inputXNode);
+    converter.addInputNode(inputGammaNode);
+    converter.addInputNode(inputKeyRopeNode);
+    converter.addInputNode(inputCosNode);
+    converter.addInputNode(inputSinNode);
+    converter.addInputNode(inputSlotNode);
     
-    ffnConverter.addOp(normRopeNode);
+    converter.addOp(normRopeNode);
 
-    ffnConverter.process();
+    converter.process();
 
-    // ffnConverter.printResults();
-
-    auto tileGraph = ffnConverter.getDependencyGraph();
-    auto scoreboard = ffnConverter.getScoreboard();
-    auto opRanges = ffnConverter.getOpRanges();
-
-    auto readyTiles = ffnConverter.buildReadyList();
-
-    // std::vector<OpHandle> op = ffnConverter.generateOpHandles();
-
-    // ffnConverter.printTileList(readyTiles);
-
-    DepCbCtx ctx;
-    ctx.opNum = ffnConverter.getOpNum();
-    ctx.opRangesSize = opRanges.size();
-    ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opRangesSize);
-    // ctx不需要维度信息
-    for(int i = 0; i < ctx.opRangesSize; i++){
-        ctx.opRanges[i].baseIndex = opRanges[i].baseIndex;
-        ctx.opRanges[i].totalTiles = opRanges[i].totalTiles;
-    }
-    ctx.scoreboard = scoreboard.data();
-    ctx.scoreboardSize = scoreboard.size();
-    ctx.row_ptr = tileGraph.row_ptr.data();
-    ctx.row_ptrSize = tileGraph.row_ptr.size();
-    ctx.col_indices = tileGraph.col_indices.data();
-    ctx.col_indicesSize = tileGraph.col_indices.size();
-    ctx.readyTiles = readyTiles.data();
-    ctx.readyTilesSize = readyTiles.size();
-
+    std::vector<OpHandle> op = converter.generateOpHandles();
+    auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), tileNum, 1, stm, libcb_path,
+    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), tileNum, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
     std::cout<<"mega done"<<std::endl;
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout << "mega sync done" << std::endl;
-
     
     // print output result
     copyTensorD2H(host_out, key_cache_out, block_num * block_size * head_num * head_dim_RAC);

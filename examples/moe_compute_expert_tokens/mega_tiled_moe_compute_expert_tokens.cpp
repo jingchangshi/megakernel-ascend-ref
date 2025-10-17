@@ -160,25 +160,18 @@ int main(int argc, char* argv[])
     tilingData.outData = data[1];
     CHECK_ACL(aclrtMalloc(&data[2],  tilingData.userWorkspaceSize * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     tilingData.ws = data[2];
-    // create opHandle
 
-        // 准备callback的数据
     // 将tiling等信息定义为attribute
     // tensor信息定义为data
     // 依赖构建仅需要data
     auto inputANode = std::make_shared<InputNode>(tilingData.inData,
                       std::vector<int>{int(M)});
-    
-    // 在debug阶段也可以使用如下构建方式，使得依赖图和计分板更加可读
-    // auto inputANode = std::make_shared<OpNode>("hidden_states", OpType::INPUT,
-    //                   std::vector<std::string>{},
-    //                   std::vector<int>{int(seq_len), int(hidden_size)}, 
-    //                   TileInfo(int(seq_len), int(hidden_size)));
 
     auto inputBNode = std::make_shared<InputNode>(ExpertNum, 
                       std::vector<int>{1});
 
-    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(std::vector<void*>{tilingData.outData}, /*OpType::MATMUL,*/
+    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(
+                      std::vector<void*>{tilingData.outData},
                       std::vector<void*>{tilingData.inData, ExpertNum},
                       std::vector<std::vector<int>>{std::vector<int>{128}},
                       std::vector<TileInfo>{TileInfo{int(tilingData.usedCoreNumBefore)}},
@@ -195,14 +188,13 @@ int main(int argc, char* argv[])
 
     moeComputeConverter.process();
 
-    // ffnConverter.printResults();
     std::vector<OpHandle> op = moeComputeConverter.generateOpHandles();
     auto ctx = moeComputeConverter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
