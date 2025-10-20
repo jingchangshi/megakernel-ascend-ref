@@ -897,8 +897,6 @@ private:
                     inPlaceConsumers.insert(inPlaceConsumers.end(), consumers.begin(), consumers.end());
                 }
             }
-            std::sort(inPlaceConsumers.begin(), inPlaceConsumers.end());
-            inPlaceConsumers.erase(std::unique(inPlaceConsumers.begin(), inPlaceConsumers.end()), inPlaceConsumers.end());
 
             for(int i=0; i<*ptr5; ++i){// gatherOut->needCoreNum个tile
                 std::vector<int> InputIdxs = inPlaceConsumers;
@@ -910,6 +908,8 @@ private:
                         InputIdxs.push_back(baseIdx + j);
                     }
                 }
+                std::sort(InputIdxs.begin(), InputIdxs.end());
+                InputIdxs.erase(std::unique(InputIdxs.begin(), InputIdxs.end()), InputIdxs.end());
                 if(i == 0){
                     allocateTile(opNode, {0,1,2}, InputIdxs);
                 }
@@ -935,8 +935,6 @@ private:
                 auto consumers = findConsumerTiles(name, opNode->opId);
                 inPlaceConsumers0.insert(inPlaceConsumers0.end(), consumers.begin(), consumers.end());
             }
-            std::sort(inPlaceConsumers0.begin(), inPlaceConsumers0.end());
-            inPlaceConsumers0.erase(std::unique(inPlaceConsumers0.begin(), inPlaceConsumers0.end()), inPlaceConsumers0.end());
             std::vector<int> InputIdxs0 = inPlaceConsumers0;
             //依赖于第2/3个输入，idx从1开始
             for(int idx=1; idx<opNode->inputs.size(); ++idx){
@@ -948,6 +946,8 @@ private:
                     InputIdxs0.push_back(baseIdx + j);
                 }
             }
+            std::sort(InputIdxs0.begin(), InputIdxs0.end());
+            InputIdxs0.erase(std::unique(InputIdxs0.begin(), InputIdxs0.end()), InputIdxs0.end());
 
             allocateTile(opNode, 2, InputIdxs0);
 
@@ -959,11 +959,11 @@ private:
                 auto consumers = findConsumerTiles(name, opNode->opId);
                 inPlaceConsumers1.insert(inPlaceConsumers1.end(), consumers.begin(), consumers.end());
             }
-            std::sort(inPlaceConsumers1.begin(), inPlaceConsumers1.end());
-            inPlaceConsumers1.erase(std::unique(inPlaceConsumers1.begin(), inPlaceConsumers1.end()), inPlaceConsumers1.end());
             std::vector<int> InputIdxs1 = inPlaceConsumers1;
             //当前op的tile0完整计算了第一阶段，第二阶段的所有tile直接依赖当前op的tile0
             InputIdxs1.push_back(getOpBaseTileIndex(opNode->opId));
+            std::sort(InputIdxs1.begin(), InputIdxs1.end());
+            InputIdxs1.erase(std::unique(InputIdxs1.begin(), InputIdxs1.end()), InputIdxs1.end());
             for(int i=0; i<*ptr4; ++i){
                 allocateTile(opNode, 1, InputIdxs1);
             }
@@ -976,8 +976,6 @@ private:
                 auto consumers = findConsumerTiles(name, opNode->opId);
                 inPlaceConsumers2.insert(inPlaceConsumers2.end(), consumers.begin(), consumers.end());
             }
-            std::sort(inPlaceConsumers2.begin(), inPlaceConsumers2.end());
-            inPlaceConsumers2.erase(std::unique(inPlaceConsumers2.begin(), inPlaceConsumers2.end()), inPlaceConsumers2.end());
             
             for(int i=0; i<*ptr5; ++i){
                 std::vector<int> InputIdxs2 = inPlaceConsumers2;
@@ -995,6 +993,8 @@ private:
                 for(int j=1; j<=*ptr4; ++j){
                     InputIdxs2.push_back(baseIdx + j);
                 }
+                std::sort(InputIdxs2.begin(), InputIdxs2.end());
+                InputIdxs2.erase(std::unique(InputIdxs2.begin(), InputIdxs2.end()), InputIdxs2.end());
 
                 allocateTile(opNode, 0, InputIdxs2);
             }

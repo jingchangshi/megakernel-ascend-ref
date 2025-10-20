@@ -58,7 +58,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_gating_topk_softmax_imp
     tiling.topKIndicesMask = params->tilingData.topKIndicesMask;
     tiling.bufferElemSize = params->tilingData.bufferElemSize;
 
-    MOE_GATING_TOP_K_SOFTMAX_PERF_IMPL(half, ColRangeEnum::BIGGER_THAN_64);
+    MOE_GATING_TOP_K_SOFTMAX_PERF_IMPL(bfloat16_t, ColRangeEnum::BIGGER_THAN_64);
 }
 
 extern "C" __global__ __aicore__ void moe_gating_topk_softmax(){

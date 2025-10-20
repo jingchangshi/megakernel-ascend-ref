@@ -17,6 +17,8 @@
 #include "tiling/platform/platform_ascendc.h"
 #include "../swiglu_forward/tiling/swiglu_forward_tiling.h"
 #include "../moe_finalize_routing_v2/tiling/moe_finalize_routing_v2_tiling.h"
+#include "../moe_gating_topk_softmax/tiling/tiling.h"
+#include "../moe_gating_topk_softmax/tiling/tiling_def.h"
 
 
 #include "prof_utils.h"
@@ -50,7 +52,8 @@ size_t Topk=2;
 size_t Hidden_size=5120;
 
 
-bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
+bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost,
+                    void *xDevice_, void *rowIdxDevice_, void *expertIdxDevice_)
 {
     /*
     手动设置Input args, Output args
@@ -116,19 +119,19 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     size_t workspace_FileSize = tiling_.GetUserWorkspace();
 
     // input: x
-    std::vector<bfloat16> xHost(num_rows * cols);
-    // ReadFile(path + "/golden/input_x.bin", x_FileSize, xHost.data(), x_FileSize);
-    fill_random<bfloat16>(xHost, 0.001f, 0.001f);
-    void *xDevice;
-    CHECK_ACL(aclrtMalloc(&xDevice, x_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(xDevice, x_FileSize, xHost.data(), x_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)xDevice);    // 0
-    tiling->x = xDevice;
+    // std::vector<bfloat16> xHost(num_rows * cols);
+    // // ReadFile(path + "/golden/input_x.bin", x_FileSize, xHost.data(), x_FileSize);
+    // fill_random<bfloat16>(xHost, 0.001f, 0.001f);
+    // void *xDevice;
+    // CHECK_ACL(aclrtMalloc(&xDevice, x_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    // CHECK_ACL(aclrtMemcpy(xDevice, x_FileSize, xHost.data(), x_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)xDevice_);    // 0
+    tiling->x = xDevice_;
     
-    for(int i=0; i<16; ++i){
-        std::cout<<(float)(*(xHost.data()+i))<<", ";
-    }
-    std::cout<<std::endl;
+    // for(int i=0; i<16; ++i){
+    //     std::cout<<(float)(*(xHost.data()+i))<<", ";
+    // }
+    // std::cout<<std::endl;
 
     // auto xFloat = reinterpret_cast<const float *>(xHost.data());
     // std::cout << "\033[32;1mData X: \033[0m" << std::endl;
@@ -138,38 +141,38 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost)
     // std::cout << std::endl;
 
     // input: rowIdx
-    std::vector<uint8_t> rowIdxHost(rowIdx_FileSize);
-    ReadFile(path + "/golden/input_rowIdx.bin", rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize);
-    void *rowIdxDevice;
-    CHECK_ACL(aclrtMalloc(&rowIdxDevice, rowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(rowIdxDevice, rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)rowIdxDevice);   // 1
-    tiling->rowIdx = rowIdxDevice;
+    // std::vector<uint8_t> rowIdxHost(rowIdx_FileSize);
+    // ReadFile(path + "/golden/input_rowIdx.bin", rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize);
+    // void *rowIdxDevice;
+    // CHECK_ACL(aclrtMalloc(&rowIdxDevice, rowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    // CHECK_ACL(aclrtMemcpy(rowIdxDevice, rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)rowIdxDevice_);   // 1
+    tiling->rowIdx = rowIdxDevice_;
 
-    auto rowIdxPtr = (const int32_t *)rowIdxHost.data();
-    for (auto i = 0; i < 16; i++) {
-        std::cout << *(rowIdxPtr + i) << " ";
-    }
-    std::cout << std::endl;
+    // auto rowIdxPtr = (const int32_t *)rowIdxHost.data();
+    // for (auto i = 0; i < 16; i++) {
+    //     std::cout << *(rowIdxPtr + i) << " ";
+    // }
+    // std::cout << std::endl;
 
     // input: expertIdx
-    std::vector<uint8_t> expertIdxHostData(expertIdx_FileSize);
-    ReadFile(path + "/golden/input_expertIdx.bin", expertIdx_FileSize, expertIdxHostData.data(), expertIdx_FileSize);
-    void *expertIdxDevice;
-    void *expertIdxHost;
-    CHECK_ACL(aclrtMallocHost((void **)(&expertIdxHost), expertIdx_FileSize));
-    CHECK_ACL(aclrtMemcpy(expertIdxHost, expertIdx_FileSize, expertIdxHostData.data(), expertIdx_FileSize, ACL_MEMCPY_HOST_TO_HOST));
-    CHECK_ACL(aclrtMalloc(&expertIdxDevice, expertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(expertIdxDevice, expertIdx_FileSize, expertIdxHost, expertIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)expertIdxDevice);    // 2
-    tiling->expertIdx = expertIdxDevice;
+    // std::vector<uint8_t> expertIdxHostData(expertIdx_FileSize);
+    // ReadFile(path + "/golden/input_expertIdx.bin", expertIdx_FileSize, expertIdxHostData.data(), expertIdx_FileSize);
+    // void *expertIdxDevice;
+    // void *expertIdxHost;
+    // CHECK_ACL(aclrtMallocHost((void **)(&expertIdxHost), expertIdx_FileSize));
+    // CHECK_ACL(aclrtMemcpy(expertIdxHost, expertIdx_FileSize, expertIdxHostData.data(), expertIdx_FileSize, ACL_MEMCPY_HOST_TO_HOST));
+    // CHECK_ACL(aclrtMalloc(&expertIdxDevice, expertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    // CHECK_ACL(aclrtMemcpy(expertIdxDevice, expertIdx_FileSize, expertIdxHost, expertIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)expertIdxDevice_);    // 2
+    tiling->expertIdx = expertIdxDevice_;
 
     // printf("==== expertIdxDevice %p\n", expertIdxDevice);
-    auto pointers = (const int32_t *)expertIdxHost;
-    for (auto i = 0; i < 16; i++) {
-        std::cout << *(pointers + i) << ", ";
-    }
-    std::cout << std::endl;
+    // auto pointers = (const int32_t *)expertIdxHost;
+    // for (auto i = 0; i < 16; i++) {
+    //     std::cout << *(pointers + i) << ", ";
+    // }
+    // std::cout << std::endl;
 
     // output: expandedX
     void *expandedXDevice;
@@ -301,7 +304,7 @@ int main(int argc, char* argv[])
     std::vector<bfloat16> host_gate_out(Num_rows * inputExpertNum);
 
     // 分配显存，并搬移数据
-    void* hidden_states, *gate_weight, *gate_out;
+    void *hidden_states, *gate_weight, *gate_out;
 
     fill_random<bfloat16>(host_hidden_states, 0.001f, 0.001f);
     for(int i=0; i<Hidden_size; ++i){
@@ -336,18 +339,38 @@ int main(int argc, char* argv[])
 
     GateArgs gate_args = GateArgs(hidden_states, gate_weight, gate_out, Num_rows, inputExpertNum, Hidden_size, 1, 32);
 
+    // prepare data ---- moe_gating_topk_softmax
+
+    void *topk_weight_, *expertIdx_, *rowIdx_;
+     
+    uint64_t topk_weights_size_ = Num_rows  * Topk * sizeof(uint16_t);
+    size_t rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+    size_t expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+
+    CHECK_ACL(aclrtMalloc(&topk_weight_, topk_weights_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&rowIdx_, rowIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&expertIdx_, expertIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    MoeGatingTopKSoftmaxPerfTilingData tilingData_topk = DoOpTiling(Num_rows, inputExpertNum, Topk, 98304, 20);
+    MoeGatingTopKSoftmaxPerfParamsHost params_topk {
+        gate_args.gate_out_,
+        topk_weight_,
+        expertIdx_,
+        rowIdx_,
+        tilingData_topk
+    };
 
     // prepare data ---- moe_init_routing
+
     std::vector<void *> moe_init_routing_args;
     std::vector<uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
-    prepare_data(moe_init_routing_args, tilingInfo);    
-    // print_tiling((const MoeInitRoutingTilingData *)tilingInfo.data());
+    prepare_data(moe_init_routing_args, tilingInfo, hidden_states, rowIdx_, expertIdx_);    
+    auto routing_args = (MoeInitRoutingTilingData*)tilingInfo.data();
+    print_tiling((const MoeInitRoutingTilingData *)tilingInfo.data());
 
-    // --------------------
     // prepare input data ---- moe_compute_expert_tokens
     void *data[3];
     void* ExpertNum = &inputExpertNum;
-    // Currently, it can only perform aclrtLaunchMega once
 
     std::vector<uint32_t> hostC(inputExpertNum);
     fill_random<uint32_t>(hostC, 0, 0);
@@ -363,7 +386,6 @@ int main(int argc, char* argv[])
     std::vector<int64_t> inShape_computeToken {M};
     
     TileOps::Tiling4MoeComputeExpertTokens(inShape_computeToken, inputExpertNum, tilingData_computeToken, 20);
-    auto routing_args = (MoeInitRoutingTilingData*)tilingInfo.data();
     tilingData_computeToken.outData = data[1];
     CHECK_ACL(aclrtMalloc(&data[2],  tilingData_computeToken.userWorkspaceSize * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     tilingData_computeToken.ws = data[2];
@@ -478,9 +500,10 @@ int main(int argc, char* argv[])
     TileOps::MoeFinalizeRoutingV2TilingData tilingData_finalize;
     tilingData_finalize.expandedPermutedRows = group_matmul_args2.C;
 
-    CHECK_ACL(aclrtMalloc(&(tilingData_finalize.scales),  topk_weights_size, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(tilingData_finalize.scales, topk_weights_size, topk_weights.data(),
-                          topk_weights_size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    // CHECK_ACL(aclrtMalloc(&(tilingData_finalize.scales),  topk_weights_size, ACL_MEM_MALLOC_HUGE_FIRST));
+    // CHECK_ACL(aclrtMemcpy(tilingData_finalize.scales, topk_weights_size, topk_weights.data(),
+    //                       topk_weights_size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    tilingData_finalize.scales = topk_weight_;
 
     tilingData_finalize.expandedSrcToDstRow = routing_args->expandedRowIdx;
     tilingData_finalize.expertForSourceRow = routing_args->expertIdx;
@@ -521,6 +544,21 @@ int main(int argc, char* argv[])
                       "tile_up_proj", "tile_up_proj_op.o",
                       &gate_args, sizeof(gate_args), 0);
 
+    //----------------------- moe_gating_topk_softmax
+
+    std::vector<std::vector<int>> outputShapes_topk = {
+        {int(Num_rows), int(Topk)},
+        {int(Num_rows), int(Topk)},
+        {int(Num_rows), int(Topk)}
+    };
+ 
+    auto moeTopkNode = std::make_shared<OpNode>(std::vector<void*>{params_topk.out0, params_topk.out1, params_topk.out2}, /*OpType::MATMUL,*/
+                      std::vector<void*>{params_topk.in0},
+                      outputShapes_topk,
+                      std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},TileInfo{int(tilingData_topk.blockFormer), int(Topk)},TileInfo{int(tilingData_topk.blockFormer), int(Topk)}},
+                      "moe_gating_topk_softmax","moe_gating_topk_softmax.o",
+                      &params_topk, sizeof(params_topk), 1);
+
     //----------------------- moe_init_routing node
     auto inputXNode = std::make_shared<InputNode>(routing_args->x,
                       std::vector<int>{int(routing_args->n), int(routing_args->cols)});
@@ -541,10 +579,9 @@ int main(int argc, char* argv[])
     
                       
     //----------------------- moe_compute_expert_tokens node 
-    auto inputBNode = std::make_shared<InputNode>(ExpertNum, 
-                      std::vector<int>{1});
+
     auto moeComputeExpertTokensNode = std::make_shared<OpNode>(std::vector<void*>{tilingData_computeToken.outData}, /*OpType::MATMUL,*/
-                      std::vector<void*>{tilingData_computeToken.inData, ExpertNum},
+                      std::vector<void*>{tilingData_computeToken.inData},
                       std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
                       std::vector<TileInfo>{TileInfo({1})},
                       "moe_compute_expert_tokens","moe_compute_expert_tokens.o",
@@ -608,13 +645,14 @@ int main(int argc, char* argv[])
     MoeConverter.addInputNode(inputGateWeightNode);
     MoeConverter.addOp(gateNode);
 
-    MoeConverter.addInputNode(inputXNode);
-    MoeConverter.addInputNode(inputRowIdxNode);
-    MoeConverter.addInputNode(inputExpertIdxNode);
+    MoeConverter.addOp(moeTopkNode);
+
+
+    // MoeConverter.addInputNode(inputXNode);
+    // MoeConverter.addInputNode(inputRowIdxNode);
+    // MoeConverter.addInputNode(inputExpertIdxNode);
     
     MoeConverter.addOp(InitRoutingNode);
-    
-    MoeConverter.addInputNode(inputBNode);
 
     MoeConverter.addOp(moeComputeExpertTokensNode);
 
@@ -626,19 +664,17 @@ int main(int argc, char* argv[])
     MoeConverter.addInputNode(inputExpertWeight2Node);
     MoeConverter.addOp(groupedMatmul2Node);
 
-    MoeConverter.addInputNode(inputscales);
+    // MoeConverter.addInputNode(inputscales);
     MoeConverter.addOp(moeFinalizeRoutingNode);
 
 
     MoeConverter.process();
 
-    MoeConverter.printResults();
-
     std::vector<OpHandle> op = MoeConverter.generateOpHandles();
     auto ctx = MoeConverter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    MoeConverter.printResults();
+    // MoeConverter.printResults();
 
     CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
@@ -655,7 +691,40 @@ int main(int argc, char* argv[])
         }
     }
     
+    // moe_gating_topk_softmax check
 
+    std::vector<bfloat16> topk_weight_host(Num_rows * Topk);
+    std::vector<int32_t> expertIdx_host(Num_rows * Topk), rowIdx_host(Num_rows * Topk);
+    
+    CHECK_ACL(aclrtMemcpy(topk_weight_host.data(), topk_weights_size_, params_topk.out0, topk_weights_size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(expertIdx_host.data(), expertIdx_Size_, params_topk.out1, expertIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(rowIdx_host.data(), rowIdx_Size_, params_topk.out2, rowIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+    for(int i=0; i<Num_rows; ++i){
+        std::cout<<"topk_weight: [";
+        for(int j=0; j<Topk; ++j){
+            int Off = i*Topk + j;
+            std::cout<<(float)topk_weight_host[Off]<<',';
+        }
+        std::cout<<']'<<std::endl;
+    }
+    for(int i=0; i<Num_rows; ++i){
+        std::cout<<"expertIdx: [";
+        for(int j=0; j<Topk; ++j){
+            int Off = i*Topk + j;
+            std::cout<<expertIdx_host[Off]<<',';
+        }
+        std::cout<<']'<<std::endl;
+    }
+    for(int i=0; i<Num_rows; ++i){
+        std::cout<<"rowIdx: [";
+        for(int j=0; j<Topk; ++j){
+            int Off = i*Topk + j;
+            std::cout<<rowIdx_host[Off]<<',';
+        }
+        std::cout<<']'<<std::endl;
+    }
+    std::cout<<std::endl;
 
     // copy result to host
     auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();

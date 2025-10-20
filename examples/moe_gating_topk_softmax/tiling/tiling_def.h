@@ -15,11 +15,6 @@
 
 #include <cstdint>
 
-enum DATA_TYPE{
-    TENSOR_DTYPE_FLOAT16 = 0,
-    TENSOR_DTYPE_BF16 = 1,
-    TENSOR_DTYPE_FLOAT = 2,
-};
 
 
 struct MoeGatingTopKSoftmaxPerfTilingData {

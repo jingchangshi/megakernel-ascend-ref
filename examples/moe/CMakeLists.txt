@@ -12,6 +12,7 @@ set(MOE_TEST_SRC
         ${MK_SOURCE_DIR}/examples/moe/moe_compute_expert_tokens/tiling/*
         ${MK_SOURCE_DIR}/examples/swiglu_forward/tiling/*
         ${MK_SOURCE_DIR}/examples/moe_finalize_routing_v2/tiling/*
+        ${MK_SOURCE_DIR}/examples/moe_gating_topk_softmax/tiling/*
         #${MK_SOURCE_DIR}/examples/moe_init_routing/v35/*
 )
 set(MOE_TEST_FLAGS
@@ -252,5 +253,40 @@ add_custom_target(build_tiled_up_proj_op ALL
 )
 
 install(FILES ${PROJ_KERNEL_OBJ}
+        DESTINATION ${MK_OUTPUT_DIR}/examples/moe
+)
+
+# gating_topk_softmax
+
+set(MOE_GATING_TOPK_SOFTMAX_KERNEL_SRC ${MK_SOURCE_DIR}/examples/moe_gating_topk_softmax/kernel/moe_gating_topk_softmax.cpp)
+set(MOE_GATING_TOPK_SOFTMAX_KERNEL_FLAGS
+        -c
+        -O2
+        -g
+        -x cce
+        -std=c++17
+        --cce-aicore-only
+#        --cce-aicore-arch=dav-c220-cube
+        --cce-aicore-arch=dav-c220-vec
+        --cce-enable-print
+)
+
+set(MOE_GATING_TOPK_SOFTMAX_KERNEL_INCLUDE_DIR
+        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
+        -I${ASCEND_TOOLKIT_HOME}/acllib/include
+        -I${ASCEND_TOOLKIT_HOME}/
+        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
+        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
+        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
+)
+
+set(MOE_GATING_TOPK_SOFTMAX_KERNEL_OBJ ${MOE_TEST_BUILD_DIR}/moe_gating_topk_softmax.o)
+add_custom_target(build_tile_moe_gating_topk_softmax_op ALL
+        COMMAND ${CCEC} ${MOE_GATING_TOPK_SOFTMAX_KERNEL_FLAGS} ${MOE_GATING_TOPK_SOFTMAX_KERNEL_INCLUDE_DIR} -o ${MOE_GATING_TOPK_SOFTMAX_KERNEL_OBJ} ${MOE_GATING_TOPK_SOFTMAX_KERNEL_SRC}
+        WORKING_DIRECTORY ${MOE_TEST_BUILD_DIR}
+)
+
+install(FILES ${MOE_GATING_TOPK_SOFTMAX_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/moe
 )
