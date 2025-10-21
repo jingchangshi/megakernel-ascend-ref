@@ -508,6 +508,9 @@ extern "C" int testFunc(void *_args){
         g_lk.unlock();
         if(!tid){
             // init local ctx
+            p_info("testFunc:  init local ctx : %p ", &g_lctx);
+            p_info("kernel_launch_barrier reset with aicpuDim: %d ", args->aicpuDim);
+            kernel_launch_barrier_.init(args->aicpuDim);
             g_lctx.blockDim = totalDim;
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
@@ -586,16 +589,39 @@ extern "C" int testFunc(void *_args){
         if (ci.startBID < ci.endBID) {
             size_t idx;
             if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
-                // p_info("rte_ring_dequeue with idx: %d ", idx);
+                p_info("rte_ring_dequeue with idx: %d ", idx);
                 TaskEle ele = g_tasks[idx];
-                auto &opCtx = ctx->opCtx[ele.opId];
-                int cid = getCIDToLaunch(tid, opCtx.type);
-                p_assert(0 == doLaunch(cid, ele));
-                if (opCtx.type == OP_TYPE_MIX) {
-                    int vecId = 0;
-                    for (int i = 0; i < g_lctx.vdc; ++i) {
-                        vecId = g_lctx.blockDim + cid * (int)g_lctx.vdc + i;
-                        p_assert(0 == doLaunch(vecId, ele));
+                if (ele.taskMode == MEGA_KERNEL_TASK_MODE) {
+                    p_info("kernel launch real task..........");
+                    // 每个线程都拿到任务之后才启动对应数量的任务
+                    kernel_launch_barrier_.wait();
+                    for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
+                        TaskEle e;
+                        e.data = ele.data;
+                        e.opId = ele.opId;
+                        e.tileCnt = ele.tileCnt;
+                        e.tileId = bid;
+                        p_assert(0 == doLaunch(bid, e));
+                        // mix mode
+                        auto &opCtx = ctx->opCtx[ele.opId];
+                        if (opCtx.type == OP_TYPE_MIX) {
+                            int vecId = 0;
+                            for (int i = 0; i < g_lctx.vdc; ++i) {
+                                vecId = g_lctx.blockDim + bid * (int)g_lctx.vdc + i;
+                                p_assert(0 == doLaunch(vecId, ele));
+                            }
+                        }
+                    }
+                } else {
+                    auto &opCtx = ctx->opCtx[ele.opId];
+                    int cid = getCIDToLaunch(tid, opCtx.type);
+                    p_assert(0 == doLaunch(cid, ele));
+                    if (opCtx.type == OP_TYPE_MIX) {
+                        int vecId = 0;
+                        for (int i = 0; i < g_lctx.vdc; ++i) {
+                            vecId = g_lctx.blockDim + cid * (int)g_lctx.vdc + i;
+                            p_assert(0 == doLaunch(vecId, ele));
+                        }
                     }
                 }
             }
@@ -663,5 +689,31 @@ extern "C" void aicpu_mq_agent(void *_args) {
         cv2.wait(lock, [] { return cv2_ready == true; });
     }
     p_info("=========aicpu_mq_agent done===================");
+}
+
+// 第一次cb 被调用时调用这个api, opcode -2
+// 根据 cpudim数量下发启动任务,每个任务通过barrier同步,都到达时同时下发任务,确保每个aicore都有task执行
+extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
+    p_debug("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
+    {
+        std::lock_guard<std::mutex> lk(g_tasks_mtx);
+        for (size_t cpuId = 0; cpuId < g_lctx.cpuDim; cpuId++) {
+            TaskEle ele;
+            ele.opId = opCode;
+            ele.tileCnt = tileCnt;
+            ele.data = data;
+            ele.taskMode = MEGA_KERNEL_TASK_MODE;
+            g_tasks.push_back(ele);
+            size_t index = g_tasks.size() - 1;
+            p_debug("rte_ring_enqueue with index: %d ", index);
+            p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
+            ++g_lctx.tileLaunchedCnt;
+        }
+    }
+    
+    // if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
+    //     g_lctx.tileLaunchedCnt += g_lctx.vdc;
+    // }
+    return 0;
 }
 
