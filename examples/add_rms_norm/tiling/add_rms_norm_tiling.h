@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <climits>
 #include <cstdio>
+#include <vector>
 
 namespace AsdOps {
     
@@ -25,6 +26,12 @@ using Status = uint32_t;
 constexpr uint32_t UB_SIZE = 192 * 1024;
 
 struct AddRmsNormForwardTilingData {
+    void* InputX1;
+    void* InputX2;
+    void* InputGamma;
+    void* OutputY;
+    void* OutputRstd;
+    void* OutputX;
     uint32_t numRow;
     uint32_t numCol;
     uint32_t blockFactor;
@@ -37,11 +44,10 @@ struct AddRmsNormForwardTilingData {
 
 struct TilingTensor{
     uint64_t DimCnt;
-    uint32_t *info;
-    uint32_t dtype;
+    std::vector<uint32_t>info;
     uint32_t* GetShape()
     {
-        return info;
+        return info.data();
     }
     uint64_t size()
     {
@@ -56,6 +62,8 @@ struct TilingTensor{
         }
         return res;
     }
+    TilingTensor(){};
+    TilingTensor(uint64_t DimCnt_, std::vector<uint32_t>info_) : DimCnt(DimCnt_), info(info_){}
 };
 
 template <typename T>
@@ -79,12 +87,13 @@ constexpr uint32_t TENSOR_DTYPE_FLOAT = 1;
 constexpr uint32_t TENSOR_DTYPE_BF16 = 2;
 
 
-Status AddRmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
-                        const float epsilon, AddRmsNormForwardTilingData *tiling_)
+Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, void* OutputX, void* OutputY, void* OutputRstd,
+                        TilingTensor xTensor,TilingTensor gammaTensor,
+                        const float epsilon, AddRmsNormForwardTilingData *tiling_, uint32_t dtype)
 {
     if(tiling_==nullptr)return puts("tiling ptr is null"), WRONG_STATUS;
-    auto xShape = xTensor.info;
-    auto gammaShape = gammaTensor.info;
+    auto xShape = xTensor.GetShape();
+    auto gammaShape = gammaTensor.GetShape();
     uint32_t ubFactor = UB_FACTOR_B16;
     uint32_t numCore = 20;
     uint32_t numCol = static_cast<uint32_t>(gammaTensor.GetNumel());
@@ -107,7 +116,7 @@ Status AddRmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
     blockFactor *= tileNum;
 
     uint32_t rowFactor = 64;
-    auto dataType = xTensor.dtype;
+    auto dataType = dtype;
     uint32_t dtypeKey = DTYPE_KEY_FP16;
     if (dataType == TENSOR_DTYPE_FLOAT) {
         dtypeKey = DTYPE_KEY_FP32;
@@ -135,6 +144,12 @@ Status AddRmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
     tiling_->epsilon = epsilon;
     tiling_->avgFactor = avgFactor;
     tiling_->tilingkey = tilingKey;
+    tiling_->InputX1 = InputX1;
+    tiling_->InputX2 = InputX2;
+    tiling_->InputGamma = InputGamma;
+    tiling_->OutputX = OutputX;
+    tiling_->OutputY = OutputY;
+    tiling_->OutputRstd = OutputRstd;
     return puts("Tiling success!"),OK_STATUS;
 }
 

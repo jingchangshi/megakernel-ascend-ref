@@ -1,4 +1,4 @@
-set(ADD_RMS_NORM_CB_SRC ${MK_SOURCE_DIR}/examples/add_rms_norm/cb.cpp)
+set(ADD_RMS_NORM_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(add_rms_norm_cb SHARED ${ADD_RMS_NORM_CB_SRC})
 

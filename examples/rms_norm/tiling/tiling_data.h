@@ -33,11 +33,10 @@ using Status = uint32_t;
 
 struct TilingTensor{
     uint64_t DimCnt;
-    uint32_t *info;
-    uint32_t dtype;
+    std::vector<uint32_t>info;
     uint32_t* GetShape()
     {
-        return info;
+        return info.data();
     }
     uint64_t size()
     {
@@ -52,6 +51,8 @@ struct TilingTensor{
         }
         return res;
     }
+    TilingTensor(){};
+    TilingTensor(uint64_t DimCnt_, std::vector<uint32_t>info_) : DimCnt(DimCnt_), info(info_){}
 };
 
 constexpr uint32_t DTYPE_KEY_FP16 = 1;
@@ -75,11 +76,11 @@ static T CeilDiv(T x, T y)
 
 Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* OutputRstd,
                         TilingTensor xTensor,TilingTensor gammaTensor,
-                        const float epsilon, RmsNormForwardTilingData *tiling_)
+                        const float epsilon, RmsNormForwardTilingData *tiling_, int dtype)
 {
     if(tiling_==nullptr)return puts("tiling ptr is null"), WRONG_STATUS;
-    auto xShape = xTensor.info;
-    auto gammaShape = gammaTensor.info;
+    auto xShape = xTensor.GetShape();
+    auto gammaShape = gammaTensor.GetShape();
     uint32_t ubFactor = UB_FACTOR_B16;
     uint32_t numCore = 20;
     uint32_t numCol = static_cast<uint32_t>(gammaTensor.GetNumel());
@@ -102,7 +103,7 @@ Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* Output
     blockFactor *= tileNum;
 
     uint32_t rowFactor = 64;
-    auto dataType = xTensor.dtype;
+    auto dataType = dtype;
     uint32_t dtypeKey = DTYPE_KEY_FP16;
     if (dataType == TENSOR_DTYPE_FLOAT) {
         dtypeKey = DTYPE_KEY_FP32;
