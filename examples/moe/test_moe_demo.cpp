@@ -27,9 +27,11 @@
 
 #include "prof_utils.h"
 #include "bfloat16.h"
+#include "common.h"
+using namespace Mega;
 using fp16_t = op::fp16_t;
-using OpsInputAddr = std::vector<void*>;
-using OpsOutputAddr = std::vector<void*>;
+// using OpsInputAddr = std::vector<void*>;
+// using OpsOutputAddr = std::vector<void*>;
 
 #ifndef MatrixM
 #define MatrixM 8

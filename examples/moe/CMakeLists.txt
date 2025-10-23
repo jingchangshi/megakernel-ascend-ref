@@ -31,6 +31,7 @@ set(MOE_TEST_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
+        -I${MK_SOURCE_DIR}/examples/moe/common
 )
 
 set(MOE_TEST_LINK_DIR

@@ -29,13 +29,16 @@
 using fp16_t = op::fp16_t;
 #include "../../fai/common_type.hpp"
 #include "../../fai/helper_func.hpp"
+#include "common.h"
+#include "model_args.h"
+namespace Mega {
 
 using std::cout;
 using std::endl;
 using std::string;
 
-using OpsInputAddr = std::vector<void*>;
-using OpsOutputAddr = std::vector<void*>;
+// using OpsInputAddr = std::vector<void*>;
+// using OpsOutputAddr = std::vector<void*>;
 
 template <typename T>
 bool save_vector_bin(const std::vector<T>& v, const std::string& filename)
@@ -74,7 +77,7 @@ struct ModelArgs{
     std::string DataPath;
 };
 
-uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs)
+uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, Mega::ModelArgs &OpArgs)
 {
     
     // prepare input data
@@ -442,7 +445,7 @@ uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto MatmulNode = std::make_shared<OpNode>(std::vector<void*>{matmul_output},
                       std::vector<void*>{input_mat, weight_mat},
                       std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-                      std::vector<TileInfo>{TileInfo{1, 256}}, 
+                      std::vector<TileInfo>{TileInfo{1, 256}},
                       "tile_up_proj", "tile_up_proj_op.o",
                       matmul_args, sizeof(*matmul_args), 0);
 
@@ -452,4 +455,5 @@ uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
 
     OpOutput.push_back(matmul_output);
     return 0;
+}
 }

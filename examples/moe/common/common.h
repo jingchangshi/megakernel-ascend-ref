@@ -1,0 +1,14 @@
+//
+// Created by x00464572 on 2025/10/23.
+//
+
+#ifndef MEGAKERNEL_COMMON_H
+#define MEGAKERNEL_COMMON_H
+
+namespace Mega {
+using OpsInputAddr = std::vector<void*>;
+using OpsOutputAddr = std::vector<void*>;
+using Result = uint32_t;
+}
+
+#endif //MEGAKERNEL_COMMON_H
