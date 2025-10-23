@@ -232,7 +232,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     std::vector<uint64_t> kShape {(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
     std::vector<uint64_t> vShape {(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
     ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCacheOut, valueCacheOut, kShape, vShape,
-                            dataType, tileNum, reshape_cache_args_);
+                            dataType, tileNum, reshape_cache_args_,  0 ,0 , headSize * kvHeads, headSize * kvHeads);
 
     auto reshape_cache_args = (ReshapeAndCacheTilingData*)malloc(sizeof(ReshapeAndCacheTilingData));
     *reshape_cache_args = reshape_cache_args_;

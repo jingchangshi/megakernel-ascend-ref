@@ -12,7 +12,7 @@ def main():
     if output_dir and not os.path.exists(output_dir):
         os.makedirs(output_dir)
 
-    input_token_num = 24
+    input_token_num = 2
     q_heads = 32
     k_heads = 8
     v_heads = 8

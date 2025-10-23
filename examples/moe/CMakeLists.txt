@@ -354,7 +354,7 @@ install(FILES ${NORMROPE_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/moe
 )
 
-set(RESHAPE_CACHE_KERNEL_SRC ${MK_SOURCE_DIR}/examples/attn_gqa/kernel/tiled_reshape_and_cache_nd.cpp)
+set(RESHAPE_CACHE_KERNEL_SRC ${MK_SOURCE_DIR}/examples/moe/attn_gqa/kernel/tiled_reshape_and_cache_nd.cpp)
 set(RESHAPE_CACHE_KERNEL_FLAGS
         -c
         -O2

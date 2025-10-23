@@ -34,13 +34,18 @@ void PrintTiling(const ReshapeAndCacheTilingData tilingData)
               << "tilingData.headSizeV " <<tilingData.headSizeV << "\n"
               << "tilingData.typeByte " <<tilingData.typeByte << "\n"
               << "tilingData.tilingKey " <<tilingData.tilingKey << "\n"
+              << "tilingData.offsetK " <<tilingData.offsetK << "\n"
+              << "tilingData.offsetV " <<tilingData.offsetV << "\n"
+              << "tilingData.strideK " <<tilingData.strideK << "\n"
+              << "tilingData.strideV " <<tilingData.strideV << "\n"
               << std::endl;
 }
 
 uint32_t ReshapeAndCacheTilingND(void *keyIn, void *valueIn, void *keyCacheIn, void *valueCacheIn, void *slotMapping,
                             void *keyCacheOut, void *valueCacheOut, 
                             std::vector<uint64_t> kShape, std::vector<uint64_t> vShape, uint64_t dataType,
-                            uint32_t &tileCount, ReshapeAndCacheTilingData &tilingData)
+                            uint32_t &tileCount, ReshapeAndCacheTilingData &tilingData,
+                            uint32_t offsetK, uint32_t offsetV, uint32_t strideK, uint32_t strideV)
 {
     uint32_t numTokens = static_cast<uint32_t>(kShape.at(DIM_0));
     uint32_t numHeads = static_cast<uint32_t>(kShape.at(DIM_1));
@@ -132,6 +137,10 @@ uint32_t ReshapeAndCacheTilingND(void *keyIn, void *valueIn, void *keyCacheIn, v
     tilingData.slotMapping = slotMapping;
     tilingData.keyCacheOut = keyCacheOut;
     tilingData.valueCacheOut = valueCacheOut;
+    tilingData.offsetK = offsetK;
+    tilingData.offsetV = offsetV;
+    tilingData.strideK = strideK;
+    tilingData.strideV = strideV;
 
     PrintTiling(tilingData);
     return 0;

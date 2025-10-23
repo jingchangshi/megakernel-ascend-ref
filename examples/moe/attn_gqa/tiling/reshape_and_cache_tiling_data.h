@@ -17,5 +17,9 @@ struct ReshapeAndCacheTilingData {
     uint32_t headSizeV;
     uint32_t typeByte;
     uint32_t tilingKey;
+    uint32_t offsetK;
+    uint32_t offsetV;
+    uint32_t strideK;
+    uint32_t strideV;
 };
 #endif // RESHAPE_AND_CACHE_TILING_DATA_H_
