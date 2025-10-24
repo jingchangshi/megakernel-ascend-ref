@@ -10,6 +10,7 @@
 // #include <mki/launch_param.h>
 // #include <mki/kernel_info.h>
 #include "tiling_data.h"
+#include <vector>
 
 namespace AsdOps {
 constexpr uint32_t UB_SIZE = 192 * 1024;
@@ -21,6 +22,7 @@ struct RmsNormForwardTilingData {
     void* OutputRstd;
     uint32_t numRow;
     uint32_t numCol;
+    uint32_t stride;
     uint32_t blockFactor;
     uint32_t rowFactor;
     uint32_t ubFactor;
@@ -76,7 +78,7 @@ static T CeilDiv(T x, T y)
 
 Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* OutputRstd,
                         TilingTensor xTensor,TilingTensor gammaTensor,
-                        const float epsilon, RmsNormForwardTilingData *tiling_, int dtype)
+                        const float epsilon, RmsNormForwardTilingData *tiling_, int dtype, uint32_t stride)
 {
     if(tiling_==nullptr)return puts("tiling ptr is null"), WRONG_STATUS;
     auto xShape = xTensor.GetShape();
@@ -94,9 +96,9 @@ Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* Output
         if(xShape[i] > 0 && numRowTmp <= UINT_MAX / xShape[i])numRowTmp *= xShape[i];
         else return puts("numRowTmp is invalid!"), WRONG_STATUS;
     }
-    for (size_t i = startDim; i < xDimNum; i++) {
-        if(xShape[i] != gammaShape[i - startDim])return puts("gamma shape invalid!"), WRONG_STATUS;
-    }
+    // for (size_t i = startDim; i < xDimNum; i++) {
+    //     if(xShape[i] != gammaShape[i - startDim])return puts("gamma shape invalid!"), WRONG_STATUS;
+    // }
     uint32_t numRow = static_cast<uint32_t>(numRowTmp);
     uint32_t blockFactor = 1;
     uint32_t tileNum = CeilDiv(numRow, numCore * blockFactor);
@@ -117,6 +119,7 @@ Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* Output
     uint32_t tilingKey = dtypeKey * DTYPE_KEY_WEIGHT + splitD;
     tiling_->numRow = numRow;
     tiling_->numCol = numCol;
+    tiling_->stride = stride;
     tiling_->blockFactor = blockFactor;
     tiling_->rowFactor = rowFactor;
     tiling_->ubFactor = ubFactor;

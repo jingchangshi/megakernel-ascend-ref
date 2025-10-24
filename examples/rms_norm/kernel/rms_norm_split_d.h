@@ -24,6 +24,7 @@ public:
                                 GM_ADDR y, GM_ADDR rstd,
                                 uint32_t numRow_,
                                 uint32_t numCol_,
+                                uint32_t stride_,
                                 uint32_t blockFactor_,
                                 uint32_t rowFactor_,
                                 uint32_t ubFactor_,
@@ -34,6 +35,7 @@ public:
     {
         this->numRow = numRow_;
         this->numCol = numCol_;
+        this->stride = stride_;
         this->blockFactor = blockFactor_;
         this->rowFactor = rowFactor_;
         this->ubFactor = ubFactor_;
@@ -291,6 +293,7 @@ private:
 
     uint32_t numRow;
     uint32_t numCol;
+    uint32_t stride;
     uint32_t blockFactor; // number of calculations rows on each core
     uint32_t rowFactor;
     uint32_t ubFactor;
