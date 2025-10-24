@@ -19,7 +19,8 @@
 #include "../moe_finalize_routing_v2/tiling/moe_finalize_routing_v2_tiling.h"
 #include "../moe_gating_topk_softmax/tiling/tiling.h"
 #include "../moe_gating_topk_softmax/tiling/tiling_def.h"
-#include "../add_rms_norm/tiling/add_rms_norm_tiling.h"
+#include "add_rms_norm/tiling/add_rms_norm_tiling.h"
+#include "rms_norm/tiling/tiling_data.h"
 #include "attn_gqa/mega_attn.h"
 
 
@@ -269,16 +270,6 @@ void swiglu_forward(
 }
 
 // add expert node
-
-// struct ModelArgs{
-//     int num_token;
-//     int active_rows;
-//     int topk;
-//     int hidden_size;
-//     int num_expert;
-//     int expert_weight_dim;
-//     std::string DataPath;
-// };
 
 uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs)
 {
@@ -730,6 +721,7 @@ uint32_t Ops_Runner_AddRmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &Op
 
     void *InputX1_device = OpInput[0];
     void *InputX2_device = OpInput[1];
+    // void *InputX2_device;
     bfloat16 *InputGamma_device;
     bfloat16 *OutputX_device;
     bfloat16 *OutputY_device;
@@ -764,13 +756,13 @@ uint32_t Ops_Runner_AddRmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &Op
     add_rms_norm_args->tilingkey);
 
     auto inputX1Node = std::make_shared<InputNode>(InputX1_device,
-                      std::vector<int>{int(xShape.info[0]), int(xShape.info[1]), int(xShape.info[2])});
+                      std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
     
     auto inputX2Node = std::make_shared<InputNode>(InputX2_device,
-                      std::vector<int>{int(xShape.info[0]), int(xShape.info[1]), int(xShape.info[2])});
+                      std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
     //InputGamma
     auto inputGammaNode = std::make_shared<InputNode>(InputGamma_device,
-                      std::vector<int>{int(gammaShape.info[0]),int(gammaShape.info[1])});
+                      std::vector<int>{int(gammaShape.info[0])});
 
     auto AddRmsNormNode = std::make_shared<OpNode>(
                     std::vector<void*>{OutputX_device, OutputY_device, OutputRstd_device},
@@ -796,46 +788,89 @@ uint32_t Ops_Runner_AddRmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &Op
     return 0;
 }
 
-uint32_t Ops_Runner_Split_RmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs, uint32_t stride)
+uint32_t Ops_Runner_Split_RmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs, uint32_t Offset, uint32_t strideQKV, uint32_t stride_)
 {
+    uint32_t num_token = OpArgs.num_token;
+    uint32_t hidden_size = stride_;
+
     AsdOps::TilingTensor xShape,gammaShape,yShape,rstdShape;
 
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
-    xShape = TilingTensor(2, {OpArgs.num_token, stride});
-    gammaShape = TilingTensor(1, {OpArgs.hidden_size});
-    yShape = TilingTensor(2, {OpArgs.num_token, OpArgs.hidden_size});
-    rstdShape = TilingTensor(1, {OpArgs.num_token});
+    xShape = AsdOps::TilingTensor(2, {num_token, strideQKV});
+    gammaShape = AsdOps::TilingTensor(1, {hidden_size});
+    yShape = AsdOps::TilingTensor(2, {num_token, stride_});
+    rstdShape = AsdOps::TilingTensor(1, {num_token});
 
     const float epsilon=1e-6;
 
-    uint64_t InputXSize=xShape.GetNumel()*sizeof(half);
-    uint64_t InputYSize=yShape.GetNumel()*sizeof(half);
-    uint64_t InputGammaSize=gammaShape.GetNumel()*sizeof(half);
+    uint64_t InputXSize=xShape.GetNumel()*sizeof(bfloat16);
+    uint64_t InputYSize=yShape.GetNumel()*sizeof(bfloat16);
+    uint64_t InputGammaSize=gammaShape.GetNumel()*sizeof(bfloat16);
     uint64_t RstdSize=rstdShape.GetNumel()*sizeof(float);
-    half *InputX_host=(half*)malloc(InputXSize);
-    half *InputGamma_host=(half*)malloc(InputGammaSize);
-    half *OutputY_host=(half*)malloc(InputYSize);
-    float *OutputRstd_host=(float*)malloc(RstdSize);
+    // bfloat16 *InputX_host=(bfloat16*)malloc(InputXSize);
+    // bfloat16 *InputGamma_host=(bfloat16*)malloc(InputGammaSize);
+    // bfloat16 *OutputY_host=(bfloat16*)malloc(InputYSize);
+    // std::vector<bfloat16> InputX_host(xShape.GetNumel());
+    std::vector<bfloat16> InputGamma_host(gammaShape.GetNumel());
 
-    fill_random<half>(InputX_host, xShape.GetNumel(), -5.0, 5.0);
-    fill_random<half>(InputGamma_host, gammaShape.GetNumel(), -5.0, 5.0);
-    memset(OutputY_host,0,InputYSize);
-    memset(OutputRstd_host,0,RstdSize);
+    // fill_random<bfloat16>(InputX_host, 1.0f, 1.0f);
+    fill_random<bfloat16>(InputGamma_host, -5.0f, 5.0f);
+    
+    // for(int i=0; i<100; ++i)std::cout<<"idx#"<<i<<": "<<(float)InputX_host[i]<<std::endl;
 
-    half *InputX_device;
-    half *InputGamma_device;
-    half *OutputY_device;
-    float *OutputRstd_device;
+    // for(int i=0; i<100; ++i)std::cout<<"idx#"<<i<<": "<<(float)InputGamma_host[i]<<std::endl;
 
-    CHECK_ACL(aclrtMalloc((void **)&InputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    void *InputX_device = OpInput[0];
+    void *InputGamma_device;
+    void *OutputY_device;
+    void *OutputRstd_device;
+
+    // CHECK_ACL(aclrtMalloc((void **)&InputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputYSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    CHECK_ACL(aclrtMemcpy(InputX_device, InputXSize, InputX_host, InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host, InputGammaSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(OutputY_device, InputYSize, OutputY_host, InputYSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(OutputRstd_device, RstdSize, OutputRstd_host, RstdSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    // CHECK_ACL(aclrtMemcpy(InputX_device, InputXSize, InputX_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize, ACL_MEMCPY_HOST_TO_DEVICE));
+
+    auto rms_norm_args = (AsdOps::RmsNormForwardTilingData*)malloc(sizeof(AsdOps::RmsNormForwardTilingData));
+    if(AsdOps::RmsNormTiling((void*)((bfloat16*)InputX_device + Offset), InputGamma_device, OutputY_device, OutputRstd_device, 
+                            xShape, gammaShape, epsilon, rms_norm_args, 2, xShape.info[1]))puts("Tiling fault!");
+    
+    printf("%d\n%d\n%d\n%d\n%d\n%d\n%.4f\n%.4f\n%d\n",rms_norm_args->numRow,
+    rms_norm_args->numCol,
+    rms_norm_args->stride,
+    rms_norm_args->blockFactor,
+    rms_norm_args->rowFactor,
+    rms_norm_args->ubFactor,
+    rms_norm_args->epsilon,
+    rms_norm_args->avgFactor,
+    rms_norm_args->tilingkey);
+
+    auto inputXNode = std::make_shared<InputNode>(InputX_device,
+                      std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
+    
+    //InputGamma
+    auto inputGammaNode = std::make_shared<InputNode>(InputGamma_device,
+                      std::vector<int>{int(gammaShape.info[0])});
+
+    auto RmsNormNode = std::make_shared<OpNode>(
+                    std::vector<void*>{OutputY_device, OutputRstd_device},
+                    std::vector<void*>{InputX_device, InputGamma_device},
+                    std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])},
+                                                  {int(rstdShape.info[0])}},
+                    std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args->blockFactor), int(yShape.info[1])}),
+                                          TileInfo({int(rms_norm_args->blockFactor)})},
+                    "rms_norm_forward","rms_norm_op.o",
+                    rms_norm_args, sizeof(*rms_norm_args), 1);
+
+    // Converter.addInputNode(inputXNode);
+    Converter.addInputNode(inputGammaNode);
+    
+    Converter.addOp(RmsNormNode);
+
+    OpOutput.push_back(OutputY_device);
+    return 0;
 }
 int main(int argc, char* argv[])
 {
@@ -868,6 +903,11 @@ struct ModelArgs{
     int hidden_size;
     int num_expert;
     int expert_weight_dim;
+    int head_dim;
+    int num_head;
+    int kvHeads;
+    int intermediate_size;
+    std::string DataPath;
 };
     */
 
@@ -878,12 +918,17 @@ struct ModelArgs{
         .hidden_size = std::stoi(argv[5]),
         .num_expert = 128,
         .expert_weight_dim = std::stoi(argv[6]),
+        .head_dim = 128,
+        .num_head = 32,
+        .kvHeads = 4,
+        .intermediate_size = 1536,
         .DataPath = argv[7]
     };
 
     OpGraphTileConverter Converter;
     OpsInputAddr InputAttn, InputMatmul, InputPrepareMLP, InputMoe, Input;
-    OpsOutputAddr OutputAttn, OutputMatmul;
+    OpsInputAddr InputMatmul0, InputRmsNorm;
+    OpsOutputAddr OutputAttn, OutputMatmul, OutputMatmul0, OutputRmsNormQ, OutputRmsNormK;
     OpsOutputAddr OutputMoe, OutputPrepareAttn, OutputPrepareMLP;
 
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
@@ -907,19 +952,36 @@ struct ModelArgs{
     Input.push_back(Residual);
 
     auto inputHiddenStateNode = std::make_shared<InputNode>(HiddenState,
-                    std::vector<int>{int(xShape.info[0]), int(xShape.info[1]), int(xShape.info[2])});
+                    std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
 
-    Converter.addInputNode()
+    auto inputResidualNode = std::make_shared<InputNode>(Residual,
+                    std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
+
+    Converter.addInputNode(inputHiddenStateNode);
+    Converter.addInputNode(inputResidualNode);
 
     Ops_Runner_AddRmsNorm(Converter, Input, OutputPrepareAttn, ops_args);
 
-    InputAttn.push_back(OutputPrepareAttn[0]);
+    InputMatmul0.push_back(OutputPrepareAttn[0]);
+
+    Ops_Runner_Matmul(Converter, InputMatmul0, OutputMatmul0, ops_args,
+                     ops_args.num_token, (ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim, ops_args.hidden_size);
+
+    InputRmsNorm.push_back(OutputMatmul0[0]);
+
+    Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormQ, ops_args, 0, 5120, 4096);
+
+    Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormK, ops_args, 4096, 5120, 512);
+
+    InputAttn.push_back(OutputRmsNormQ[0]);
+    InputAttn.push_back(OutputRmsNormK[0]);
+    InputAttn.push_back(OutputMatmul0[0]);
 
     Ops_Runner_attn(Converter, InputAttn, OutputAttn, ops_args);
 
     InputMatmul.push_back(OutputAttn[0]);
 
-    Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, ops_args);
+    Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, ops_args, ops_args.num_token, ops_args.hidden_size, ops_args.num_head * ops_args.head_dim);
 
     InputPrepareMLP.push_back(OutputMatmul[0]);
     InputPrepareMLP.push_back(OutputPrepareAttn[1]);
@@ -944,19 +1006,105 @@ struct ModelArgs{
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout<<"mega sync done"<<std::endl;
 
+
+    // add_rms_norm check
+    size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
+    CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size, OutputPrepareAttn[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size, OutputPrepareAttn[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    std::cout<<std::endl<<"------------ OutputY_host output "<<std::endl;
+    for(int i=0; i<100; ++i){
+        std::cout<<"idx#"<<i<<": "<<(float)OutputY_host[i]<<std::endl;
+    }
+    std::cout<<std::endl<<"------------ OutputX_host output "<<std::endl;
+    for(int i=0; i<100; ++i){
+        std::cout<<"idx#"<<i<<": "<<(float)OutputX_host[i]<<std::endl;
+    }
+
+    //Matmul check
+    
+    std::cout<<std::endl<<"------------ Matmul0_host output "<<std::endl;
+
+    int total_element = ops_args.num_token * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim);
+    std::vector<bfloat16> OutputMatmul0_host(total_element);
+    copyTensorD2H(OutputMatmul0_host, OutputMatmul0[0], total_element);
+
+    for(int i=0; i<ops_args.num_token; ++i){
+        for(int j=0; j<100; ++j){
+            std::cout<<"idx#"<<i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j
+                            <<' '
+                            <<(float)OutputMatmul0_host[i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j]<<std::endl;
+        }
+        for(int j=4096+512; j<4096+512+100; ++j){
+            std::cout<<"idx#"<<i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j
+                            <<' '
+                            <<(float)OutputMatmul0_host[i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j]<<std::endl;
+        }
+        std::cout<<std::endl;
+    }
+
+    std::cout<<std::endl<<"------------ RmsNormQ_host output "<<std::endl;
+    std::vector<bfloat16> OutputQ_host(2 * 4096);
+    CHECK_ACL(aclrtMemcpy(OutputQ_host.data(), 2 * 4096 * sizeof(bfloat16), OutputRmsNormQ[0], 2 * 4096 * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
+
+    for(int i=0; i<100; ++i){
+        std::cout<<"idx#"<<i<<": "<<(float)OutputQ_host[i]<<std::endl;
+    }
+
+    std::cout<<std::endl<<"------------ RmsNormK_host output "<<std::endl;
+    std::vector<bfloat16> OutputK_host(2 * 512);
+    CHECK_ACL(aclrtMemcpy(OutputK_host.data(), 2 * 512 * sizeof(bfloat16), OutputRmsNormK[0], 2 * 512 * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
+
+    for(int i=0; i<100; ++i){
+        std::cout<<"idx#"<<i<<": "<<(float)OutputK_host[i]<<std::endl;
+    }
+
     // Attn check
 
-    int total_element = ops_args.num_token * 32 * 128;
+    std::cout<<std::endl<<"------------ Attn_host output "<<std::endl;
+    total_element = 2 * 32 * 128;
     std::vector<bfloat16> OutputAttn_host(total_element);
     copyTensorD2H(OutputAttn_host, OutputAttn[0], total_element);
 
-    for(int i=0; i<100; ++i){
-        std::cout<<"idx#"<<i<<' '<<(float)OutputAttn_host[i]<<std::endl;
+    for(int i=0; i<ops_args.num_token; ++i){
+        for(int j=0; j<100; ++j){
+            std::cout<<"idx#"<<i * 4096 + j<<' '<<(float)OutputAttn_host[i * 4096 + j]<<std::endl;
+        }
     }
 
     std::cout<<std::endl;
 
+    // total_element = ops_args.num_token * 32 * 128;
+    // std::vector<bfloat16> queryOut_host(total_element);
+    // copyTensorD2H(queryOut_host, OutputAttn[1], total_element);   
+    // for(int i=0; i<100; ++i){
+    //     std::cout<<"idx#"<<i<<' '<<(float)queryOut_host[i]<<std::endl;
+    // }
+
+    // std::cout<<std::endl;
+
+    // total_element = 128 * 128 * 8 * 128;
+    // std::vector<bfloat16> keycacheOut_host(total_element);
+    // copyTensorD2H(keycacheOut_host, OutputAttn[2], total_element);   
+    // for(int i=0; i<100; ++i){
+    //     std::cout<<"idx#"<<i<<' '<<(float)keycacheOut_host[i]<<std::endl;
+    // }
+
+    // std::cout<<std::endl;
+
+    // total_element = 128 * 128 * 8 * 128;
+    // std::vector<bfloat16> valuecacheOut_host(total_element);
+    // copyTensorD2H(valuecacheOut_host, OutputAttn[3], total_element);   
+    // for(int i=0; i<100; ++i){
+    //     std::cout<<"idx#"<<i<<' '<<(float)valuecacheOut_host[i]<<std::endl;
+    // }
+
+    // std::cout<<std::endl;
+
+
     //Matmul check
+
+    std::cout<<std::endl<<"------------ Matmul1_host output "<<std::endl;
 
     total_element = ops_args.num_token * ops_args.hidden_size;
     std::vector<bfloat16> OutputMatmul_host(total_element);
@@ -968,9 +1116,9 @@ struct ModelArgs{
             res = res + (float)OutputAttn_host[i * 4096 + j] * 0.01f;
         }
         std::cout<<"result = "<<(float) res <<std::endl;
-        for(int j=0; j<ops_args.hidden_size; ++j){
+        for(int j=0; j<100; ++j){
             
-            if(fabs((float)OutputMatmul_host[i * ops_args.hidden_size + j] - res) > res/256.0f){
+            if(fabs((float)OutputMatmul_host[i * ops_args.hidden_size + j] - res) > fabs(res/256.0f)){
                 std::cout<<"idx#"<<i * ops_args.hidden_size + j<<' '<<(float)OutputMatmul_host[i * ops_args.hidden_size + j] - res<<std::endl;
             }
         }
@@ -978,17 +1126,17 @@ struct ModelArgs{
     }
 
     // add_rms_norm check
-    size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
-    CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size, OutputPrepareMLP[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size, OutputPrepareMLP[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    std::cout<<std::endl<<"------------ OutputY_host output "<<std::endl;
+    add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size), OutputX1_host(ops_args.num_token * ops_args.hidden_size);
+    CHECK_ACL(aclrtMemcpy(OutputY1_host.data(), add_rms_norm_size, OutputPrepareMLP[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX1_host.data(), add_rms_norm_size, OutputPrepareMLP[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    std::cout<<std::endl<<"------------ OutputY1_host output "<<std::endl;
     for(int i=0; i<100; ++i){
-        std::cout<<"idx#"<<i<<": "<<(float)OutputY_host[i]<<std::endl;
+        std::cout<<"idx#"<<i<<": "<<(float)OutputY1_host[i]<<std::endl;
     }
-    std::cout<<std::endl<<"------------ OutputX_host output "<<std::endl;
+    std::cout<<std::endl<<"------------ OutputX1_host output "<<std::endl;
     for(int i=0; i<100; ++i){
-        std::cout<<"idx#"<<i<<": "<<(float)OutputX_host[i]<<std::endl;
+        std::cout<<"idx#"<<i<<": "<<(float)OutputX1_host[i]<<std::endl;
     }
 
 

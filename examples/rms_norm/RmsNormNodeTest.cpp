@@ -71,9 +71,9 @@ bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, uint64_t stride, T *X_in, 
                 printf("row = %d , col = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n",
                         i,
                         j,
-                        Y_out[Off],
+                        Y_out[i * numCol + j],
                         cur,
-                        fabs(cur-Y_out[Off]));
+                        fabs(cur-Y_out[i * numCol + j]));
                 return 0;
             }
         }
@@ -127,8 +127,8 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
 
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
     xShape = TilingTensor(2, {2, 5120});
-    gammaShape = TilingTensor(1, {4096});
-    yShape = TilingTensor(2, {2, 4096});
+    gammaShape = TilingTensor(1, {512});
+    yShape = TilingTensor(2, {2, 512});
     rstdShape = TilingTensor(1, {2});
 
     //输入向量x的类型DTYPE 0：half 1：float 2：bfloat16_t
@@ -168,7 +168,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
 
     AsdOps::RmsNormForwardTilingData rms_norm_args;
     if(AsdOps::RmsNormTiling((void*)((half*)InputX_device + 4096), InputGamma_device, OutputY_device, OutputRstd_device, 
-                            xShape, gammaShape, epsilon, &rms_norm_args, 0, 512))puts("Tiling fault!");
+                            xShape, gammaShape, epsilon, &rms_norm_args, 0, 5120))puts("Tiling fault!");
 
     
     printf("%d\n%d\n%d\n%d\n%d\n%d\n%.4f\n%.4f\n%d\n",rms_norm_args.numRow,
@@ -226,7 +226,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     CHECK_ACL(aclrtMemcpy(OutputY_host, InputYSize, OutputY_device, InputYSize, ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(OutputRstd_host, RstdSize, OutputRstd_device, RstdSize, ACL_MEMCPY_DEVICE_TO_HOST));
 
-    if(Rms_Norm_Check<half>(rms_norm_args.numRow, rms_norm_args.numCol, rms_norm_args.stride,
+    if(Rms_Norm_Check<half>(rms_norm_args.numRow, rms_norm_args.numCol, 5120,
                 InputX_host, InputGamma_host, epsilon,
                 OutputY_host, OutputRstd_host))puts("rms_norm calc success!!! yeah!!");
     else puts("rms_norm calc wrong, noooo!! ToT");

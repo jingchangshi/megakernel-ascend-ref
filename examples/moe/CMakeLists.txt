@@ -294,7 +294,7 @@ install(FILES ${MOE_GATING_TOPK_SOFTMAX_KERNEL_OBJ}
 
 # add_rms_norm op
 
-set(ADD_RMS_NORM_SRC ${MK_SOURCE_DIR}/examples/add_rms_norm/kernel/add_rms_norm.cpp)
+set(ADD_RMS_NORM_SRC ${MK_SOURCE_DIR}/examples/moe/add_rms_norm/kernel/add_rms_norm.cpp)
 set(ADD_RMS_NORM_FLAGS
     -c 
     -O2
@@ -396,4 +396,34 @@ add_custom_target(build_fai ALL
 
 install(FILES ${FAI_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/moe
+)
+
+# rms_norm op
+
+set(RMS_NORM_SRC ${MK_SOURCE_DIR}/examples/moe/rms_norm/kernel/rms_norm.cpp)
+set(RMS_NORM_FLAGS
+    -c 
+    -O2
+    -g 
+    -x cce 
+    -std=c++17
+    --cce-aicore-only
+    --cce-aicore-arch=dav-c220-vec
+)
+
+set(RMS_NORM_INCLUDE_DIR
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
+    -I${ASCEND_TOOLKIT_HOME}/acllib/include
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+)
+
+set(RMS_NORM_OBJ ${MOE_TEST_BUILD_DIR}/rms_norm_op.o)
+add_custom_target(build_rms_norm_op ALL
+    COMMAND ${CCEC} ${RMS_NORM_FLAGS} ${RMS_NORM_INCLUDE_DIR} -o ${RMS_NORM_OBJ} ${RMS_NORM_SRC}
+    WORKING_DIRECTORY ${MOE_TEST_BUILD_DIR}
+)
+
+install(FILES ${RMS_NORM_OBJ}
+    DESTINATION ${MK_OUTPUT_DIR}/examples/moe
 )

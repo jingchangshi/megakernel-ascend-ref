@@ -14,8 +14,8 @@ def main():
 
     input_token_num = 2
     q_heads = 32
-    k_heads = 8
-    v_heads = 8
+    k_heads = 4
+    v_heads = 4
     head_size = 128
     rotary_dim = 32
     block_size = 128

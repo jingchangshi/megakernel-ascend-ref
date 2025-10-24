@@ -67,6 +67,10 @@ struct ModelArgs{
     int hidden_size;
     int num_expert;
     int expert_weight_dim;
+    int head_dim;
+    int num_head;
+    int kvHeads;
+    int intermediate_size;
     std::string DataPath;
 };
 
@@ -77,11 +81,11 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     uint64_t dataType = 1; // fp16
     uint32_t tileNum = 8;
     int32_t batch = 1;
-    int32_t qSeqlen = 24;
-    int32_t kvSeqlen = 512;
-    int32_t numHeads = 32;
-    int32_t kvHeads = 8;
-    int32_t embeddingSize = 128;
+    int32_t qSeqlen = OpArgs.num_token;
+    int32_t kvSeqlen = OpArgs.num_token;
+    int32_t numHeads = OpArgs.num_head;
+    int32_t kvHeads = OpArgs.kvHeads;
+    int32_t embeddingSize = OpArgs.head_dim;
     int32_t blockSize = 128;
     int32_t maskType = 1;
     int32_t maxKvSeqlen = kvSeqlen;
@@ -124,13 +128,14 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     // }
     // copyTensorH2D(host_query, query);
     query = OpInput[0];
-    readFile(dataPath + "/key.bin", host_key.data(), host_key.size() * sizeof(fp16_t));
-    for(int i=0; i<host_key.size(); ++i){
-        fp16_t *ptr = host_key.data();
-        bfloat16 tmp = (bfloat16)host_key[i];
-        ((bfloat16*)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_key, key);
+    // readFile(dataPath + "/key.bin", host_key.data(), host_key.size() * sizeof(fp16_t));
+    // for(int i=0; i<host_key.size(); ++i){
+    //     fp16_t *ptr = host_key.data();
+    //     bfloat16 tmp = (bfloat16)host_key[i];
+    //     ((bfloat16*)ptr)[i] = tmp;
+    // }
+    // copyTensorH2D(host_key, key);
+    key = OpInput[1];
     readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(), host_cos_sin_cache.size() * sizeof(fp16_t));
     for(int i=0; i<host_cos_sin_cache.size(); ++i){
         fp16_t *ptr = host_cos_sin_cache.data();
@@ -159,13 +164,14 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
     allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
     allocateTensor(host_slot_mapping, slotMapping, numTokens);
-    readFile(dataPath + "/value.bin", host_value.data(), host_value.size() * sizeof(fp16_t));
-    for(int i=0; i<host_value.size(); ++i){
-        fp16_t *ptr = host_value.data();
-        bfloat16 tmp = (bfloat16)host_value[i];
-        ((bfloat16*)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_value, value);
+    // readFile(dataPath + "/value.bin", host_value.data(), host_value.size() * sizeof(fp16_t));
+    // for(int i=0; i<host_value.size(); ++i){
+    //     fp16_t *ptr = host_value.data();
+    //     bfloat16 tmp = (bfloat16)host_value[i];
+    //     ((bfloat16*)ptr)[i] = tmp;
+    // }
+    // copyTensorH2D(host_value, value);
+    value = OpInput[2];
     readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
     for(int i=0; i<host_key_cache.size(); ++i){
         fp16_t *ptr = host_key_cache.data();
@@ -233,7 +239,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     std::vector<uint64_t> kShape {(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
     std::vector<uint64_t> vShape {(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
     ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCacheOut, valueCacheOut, kShape, vShape,
-                            dataType, tileNum, reshape_cache_args_,  0 ,0 , headSize * kvHeads, headSize * kvHeads);
+                            dataType, tileNum, reshape_cache_args_,  0 ,(numHeads + kvHeads) * headSize , headSize * kvHeads, (numHeads + kvHeads * 2) * headSize);
 
     auto reshape_cache_args = (ReshapeAndCacheTilingData*)malloc(sizeof(ReshapeAndCacheTilingData));
     *reshape_cache_args = reshape_cache_args_;
@@ -366,11 +372,11 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
 
     Converter.addInputNode(inputPNode);
     // Converter.addInputNode(inputQRNode);
-    Converter.addInputNode(inputKRNode);
+    // Converter.addInputNode(inputKRNode);
     Converter.addInputNode(inputCosNode);
     Converter.addOp(ropeCacheNode);
 
-    Converter.addInputNode(inputVRNode);
+    // Converter.addInputNode(inputVRNode);
     Converter.addInputNode(inputKCacheNode);
     Converter.addInputNode(inputVCacheNode);
     Converter.addInputNode(inputSlotNode);
@@ -379,25 +385,27 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     Converter.addOp(faiNode);
 
     OpOutput.push_back(oDevice);
+    OpOutput.push_back(queryOut);
+    OpOutput.push_back(keyCacheOut);
+    OpOutput.push_back(valueCacheOut);
 
     return 0;
 }
 
-uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs)
+uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs, int m, int n, int k)
 {
-    int num_token = OpArgs.num_token;
-    int hidden_size = OpArgs.hidden_size;
-    int num_attn_head = 32;
-    int attn_head_dim = 128;
+    // int m = OpArgs.num_token;
+    // int n = (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim;
+    // int k = OpArgs.hidden_size;
     
-    int input_mat_size = num_token * num_attn_head * attn_head_dim * sizeof(bfloat16);
-    int weight_size = num_attn_head * attn_head_dim * hidden_size * sizeof(bfloat16);
-    int output_size = num_token * hidden_size * sizeof(bfloat16);
+    int input_mat_size = m * k * sizeof(bfloat16);
+    int weight_size = k * n * sizeof(bfloat16);
+    int output_size = m * n * sizeof(bfloat16);
     void *input_mat = OpInput[0];
     void *weight_mat, *matmul_output;
     // std::vector<bfloat16> input_mat_host(num_token * num_attn_head * attn_head_dim);
     // fill_random<bfloat16>(input_mat_host, 0.1f, 0.1f);
-    std::vector<bfloat16> weight_mat_host(num_attn_head * attn_head_dim * hidden_size);
+    std::vector<bfloat16> weight_mat_host(k * n);
     fill_random<bfloat16>(weight_mat_host, 0.01f, 0.01f);
 
     // CHECK_ACL(aclrtMalloc(&input_mat, input_mat_size, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -423,18 +431,18 @@ uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     weight_mat --- [4096,2048]
     matmul_output --- [24,2048]
     */
-    *matmul_args = MatmulArgs(input_mat, weight_mat, matmul_output, num_token, hidden_size, num_attn_head * attn_head_dim, 12, 256);
+    *matmul_args = MatmulArgs(input_mat, weight_mat, matmul_output, m, n, k, 1, 256);
 
     // auto inputMatNode = std::make_shared<InputNode>(input_mat,
     //                   std::vector<int>{int(num_token), int(num_attn_head * attn_head_dim)});
 
     auto inputWeightNode = std::make_shared<InputNode>(weight_mat, 
-                      std::vector<int>{int(num_attn_head * attn_head_dim), int(hidden_size)});
+                      std::vector<int>{int(k), int(n)});
 
     auto MatmulNode = std::make_shared<OpNode>(std::vector<void*>{matmul_output},
                       std::vector<void*>{input_mat, weight_mat},
-                      std::vector<std::vector<int>>{std::vector<int>{int(num_token), int(hidden_size)}},
-                      std::vector<TileInfo>{TileInfo{12, 256}}, 
+                      std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
+                      std::vector<TileInfo>{TileInfo{1, 256}}, 
                       "tile_up_proj", "tile_up_proj_op.o",
                       matmul_args, sizeof(*matmul_args), 0);
 
