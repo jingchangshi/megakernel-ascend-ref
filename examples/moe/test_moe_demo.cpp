@@ -101,12 +101,12 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost,
     string path(path_);
 
     // golden生成
-    system("cp -r ../../../examples/moe/moe_init_routing/golden ./");
-    system("chmod -R 755 ./golden/");
-    system("cd ./golden/ && rm -rf ./*bin");
-    std::string genDataCmd = "cd ./golden/ && python3 gen_data.py " + std::to_string(tiling->n) + " " + std::to_string(tiling->k)
-                                + " " + std::to_string(tiling->cols) + " "+ std::to_string(active_rows) + " float16";
-    system(genDataCmd.data());   
+    // system("cp -r ../../../examples/moe/moe_init_routing/golden ./");
+    // system("chmod -R 755 ./golden/");
+    // system("cd ./golden/ && rm -rf ./*bin");
+    // std::string genDataCmd = "cd ./golden/ && python3 gen_data.py " + std::to_string(tiling->n) + " " + std::to_string(tiling->k)
+    //                             + " " + std::to_string(tiling->cols) + " "+ std::to_string(active_rows) + " float16";
+    // system(genDataCmd.data());   
 
     size_t num_rows = tiling->n;    // 8
     size_t k = tiling->k;   // 2
@@ -195,7 +195,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost,
     CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     args.push_back((void *)expandedExpertIdxDevice); // 5
     tiling->expandedExpertIdx = expandedExpertIdxDevice;
-    printf("=== expandedExpertIdxDevice %p\n", expandedExpertIdxDevice);
+    // printf("=== expandedExpertIdxDevice %p\n", expandedExpertIdxDevice);
 
     // workspace
     void *workspaceDevice;
@@ -706,44 +706,44 @@ uint32_t Ops_Runner_AddRmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &Op
     //输入向量x的类型DTYPE 0：half 1：float 2：bfloat16_t
     //rstd是均方根的倒数，固定设置为float类型
 
-    xShape = AsdOps::TilingTensor(2, {2, 2048});
-    x1Shape = AsdOps::TilingTensor(2, {2, 2048});
-    x2Shape = AsdOps::TilingTensor(2, {2, 2048});
-    gammaShape = AsdOps::TilingTensor(1, {2048});
-    yShape = AsdOps::TilingTensor(2, {2, 2048});
-    rstdShape = AsdOps::TilingTensor(1, {2});
+    uint32_t num_token = OpArgs.num_token;
+    uint32_t hidden_size = OpArgs.hidden_size;
+
+    xShape = AsdOps::TilingTensor(2, {num_token, hidden_size});
+    x1Shape = AsdOps::TilingTensor(2, {num_token, hidden_size});
+    x2Shape = AsdOps::TilingTensor(2, {num_token, hidden_size});
+    gammaShape = AsdOps::TilingTensor(1, {hidden_size});
+    yShape = AsdOps::TilingTensor(2, {num_token, hidden_size});
+    rstdShape = AsdOps::TilingTensor(1, {num_token});
 
     uint64_t InputXSize=xShape.GetNumel()*sizeof(bfloat16);
     uint64_t InputGammaSize=gammaShape.GetNumel()*sizeof(bfloat16);
     uint64_t RstdSize=rstdShape.GetNumel()*sizeof(float);
 
-    std::vector<bfloat16> InputX1_host(2 * 2048);
-    std::vector<bfloat16> InputX2_host(2 * 2048);
-    std::vector<bfloat16> InputGamma_host(2048);
-
-    // InputX1_host[0] = InputX2_host[0] = (bfloat16)1.0f;
-    // InputX1_host[1] = InputX2_host[1] = (bfloat16)0.5f;
+    std::vector<bfloat16> InputX1_host(num_token * hidden_size);
+    std::vector<bfloat16> InputX2_host(num_token * hidden_size);
+    std::vector<bfloat16> InputGamma_host(hidden_size);
 
     fill_random<bfloat16>(InputX1_host, -2.0f, 2.0f);
     fill_random<bfloat16>(InputX2_host, -2.0f, 2.0f);
     fill_random<bfloat16>(InputGamma_host, 1.0f, 1.0f);
 
     void *InputX1_device = OpInput[0];
-    bfloat16 *InputX2_device;
+    void *InputX2_device = OpInput[1];
     bfloat16 *InputGamma_device;
     bfloat16 *OutputX_device;
     bfloat16 *OutputY_device;
     float *OutputRstd_device;
 
     // CHECK_ACL(aclrtMalloc((void **)&InputX1_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&InputX2_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    // CHECK_ACL(aclrtMalloc((void **)&InputX2_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
     // CHECK_ACL(aclrtMemcpy(InputX1_device, InputXSize, InputX1_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(InputX2_device, InputXSize, InputX2_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    // CHECK_ACL(aclrtMemcpy(InputX2_device, InputXSize, InputX2_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     const float epsilon=1e-6;
@@ -786,7 +786,7 @@ uint32_t Ops_Runner_AddRmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &Op
     
 
     // Converter.addInputNode(inputX1Node);
-    Converter.addInputNode(inputX2Node);
+    // Converter.addInputNode(inputX2Node);
     Converter.addInputNode(inputGammaNode);
     
     Converter.addOp(AddRmsNormNode);    
@@ -796,6 +796,47 @@ uint32_t Ops_Runner_AddRmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &Op
     return 0;
 }
 
+uint32_t Ops_Runner_Split_RmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs, uint32_t stride)
+{
+    AsdOps::TilingTensor xShape,gammaShape,yShape,rstdShape;
+
+    //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
+    xShape = TilingTensor(2, {OpArgs.num_token, stride});
+    gammaShape = TilingTensor(1, {OpArgs.hidden_size});
+    yShape = TilingTensor(2, {OpArgs.num_token, OpArgs.hidden_size});
+    rstdShape = TilingTensor(1, {OpArgs.num_token});
+
+    const float epsilon=1e-6;
+
+    uint64_t InputXSize=xShape.GetNumel()*sizeof(half);
+    uint64_t InputYSize=yShape.GetNumel()*sizeof(half);
+    uint64_t InputGammaSize=gammaShape.GetNumel()*sizeof(half);
+    uint64_t RstdSize=rstdShape.GetNumel()*sizeof(float);
+    half *InputX_host=(half*)malloc(InputXSize);
+    half *InputGamma_host=(half*)malloc(InputGammaSize);
+    half *OutputY_host=(half*)malloc(InputYSize);
+    float *OutputRstd_host=(float*)malloc(RstdSize);
+
+    fill_random<half>(InputX_host, xShape.GetNumel(), -5.0, 5.0);
+    fill_random<half>(InputGamma_host, gammaShape.GetNumel(), -5.0, 5.0);
+    memset(OutputY_host,0,InputYSize);
+    memset(OutputRstd_host,0,RstdSize);
+
+    half *InputX_device;
+    half *InputGamma_device;
+    half *OutputY_device;
+    float *OutputRstd_device;
+
+    CHECK_ACL(aclrtMalloc((void **)&InputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputYSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    CHECK_ACL(aclrtMemcpy(InputX_device, InputXSize, InputX_host, InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host, InputGammaSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(OutputY_device, InputYSize, OutputY_host, InputYSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(OutputRstd_device, RstdSize, OutputRstd_host, RstdSize, ACL_MEMCPY_HOST_TO_DEVICE));
+}
 int main(int argc, char* argv[])
 {
     if (argc != 8) {
@@ -841,17 +882,53 @@ struct ModelArgs{
     };
 
     OpGraphTileConverter Converter;
-    OpsInputAddr InputAttn;
+    OpsInputAddr InputAttn, InputMatmul, InputPrepareMLP, InputMoe, Input;
     OpsOutputAddr OutputAttn, OutputMatmul;
-    OpsOutputAddr MoeOutput, AddRmsNormOutput;
+    OpsOutputAddr OutputMoe, OutputPrepareAttn, OutputPrepareMLP;
+
+    size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+
+    std::vector<bfloat16> InputHiddenState_host(ops_args.num_token * ops_args.hidden_size);
+    std::vector<bfloat16> InputResidual_host(ops_args.num_token * ops_args.hidden_size);
+
+    fill_random<bfloat16>(InputHiddenState_host, -2.0f, 2.0f);
+    fill_random<bfloat16>(InputResidual_host, 0.0f, 0.0f);
+
+    void *HiddenState, *Residual;
+
+    CHECK_ACL(aclrtMalloc((void **)&HiddenState, HiddenStateSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&Residual, ResidualSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    CHECK_ACL(aclrtMemcpy(HiddenState, HiddenStateSize, InputHiddenState_host.data(), HiddenStateSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(Residual, ResidualSize, InputResidual_host.data(), ResidualSize, ACL_MEMCPY_HOST_TO_DEVICE));
+
+    Input.push_back(HiddenState);
+    Input.push_back(Residual);
+
+    auto inputHiddenStateNode = std::make_shared<InputNode>(HiddenState,
+                    std::vector<int>{int(xShape.info[0]), int(xShape.info[1]), int(xShape.info[2])});
+
+    Converter.addInputNode()
+
+    Ops_Runner_AddRmsNorm(Converter, Input, OutputPrepareAttn, ops_args);
+
+    InputAttn.push_back(OutputPrepareAttn[0]);
 
     Ops_Runner_attn(Converter, InputAttn, OutputAttn, ops_args);
 
-    Ops_Runner_Matmul(Converter, OutputAttn, OutputMatmul, ops_args);
+    InputMatmul.push_back(OutputAttn[0]);
 
-    Ops_Runner_AddRmsNorm(Converter, OutputMatmul, AddRmsNormOutput, ops_args);
+    Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, ops_args);
 
-    Ops_Runner_Expert(Converter, AddRmsNormOutput, MoeOutput, ops_args);
+    InputPrepareMLP.push_back(OutputMatmul[0]);
+    InputPrepareMLP.push_back(OutputPrepareAttn[1]);
+
+    Ops_Runner_AddRmsNorm(Converter, InputPrepareMLP, OutputPrepareMLP, ops_args);
+
+    InputMoe.push_back(OutputPrepareMLP[0]);
+
+    Ops_Runner_Expert(Converter, InputMoe, OutputMoe, ops_args);
 
     Converter.process();
 
@@ -869,7 +946,7 @@ struct ModelArgs{
 
     // Attn check
 
-    int total_element = 2 * 32 * 128;
+    int total_element = ops_args.num_token * 32 * 128;
     std::vector<bfloat16> OutputAttn_host(total_element);
     copyTensorD2H(OutputAttn_host, OutputAttn[0], total_element);
 
@@ -881,30 +958,30 @@ struct ModelArgs{
 
     //Matmul check
 
-    total_element = 2 * 2048;
+    total_element = ops_args.num_token * ops_args.hidden_size;
     std::vector<bfloat16> OutputMatmul_host(total_element);
     copyTensorD2H(OutputMatmul_host, OutputMatmul[0], total_element);
 
-    for(int i=0; i<2; ++i){
+    for(int i=0; i<ops_args.num_token; ++i){
         float res = 0;
         for(int j=0; j<4096; ++j){
             res = res + (float)OutputAttn_host[i * 4096 + j] * 0.01f;
         }
         std::cout<<"result = "<<(float) res <<std::endl;
-        for(int j=0; j<2048; ++j){
+        for(int j=0; j<ops_args.hidden_size; ++j){
             
-            if(fabs((float)OutputMatmul_host[i * 2048 + j] - res) > res/256.0f){
-                std::cout<<"idx#"<<i * 2048 + j<<' '<<(float)OutputMatmul_host[i * 2048 + j] - res<<std::endl;
+            if(fabs((float)OutputMatmul_host[i * ops_args.hidden_size + j] - res) > res/256.0f){
+                std::cout<<"idx#"<<i * ops_args.hidden_size + j<<' '<<(float)OutputMatmul_host[i * ops_args.hidden_size + j] - res<<std::endl;
             }
         }
         std::cout<<std::endl;
     }
 
     // add_rms_norm check
-    size_t add_rms_norm_size = 2 * 2048 * sizeof(bfloat16);
-    std::vector<bfloat16> OutputY_host(2 * 2048), OutputX_host(2 * 2048);
-    CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size, AddRmsNormOutput[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size, AddRmsNormOutput[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
+    CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size, OutputPrepareMLP[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size, OutputPrepareMLP[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     std::cout<<std::endl<<"------------ OutputY_host output "<<std::endl;
     for(int i=0; i<100; ++i){
         std::cout<<"idx#"<<i<<": "<<(float)OutputY_host[i]<<std::endl;
@@ -1073,7 +1150,7 @@ struct ModelArgs{
 
     std::cout<<"----------moe_finalize_routing_v2 check"<<std::endl;
     std::vector<bfloat16> Final_Output(Num_rows * Hidden_size);
-    CHECK_ACL(aclrtMemcpy(Final_Output.data(), Num_rows * Hidden_size * sizeof(uint16_t), MoeOutput[0],
+    CHECK_ACL(aclrtMemcpy(Final_Output.data(), Num_rows * Hidden_size * sizeof(uint16_t), OutputMoe[0],
                           Num_rows * Hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     for(int i=0; i<100; ++i)std::cout<<i<<' '<<(float)Final_Output[i]<<std::endl;

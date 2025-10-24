@@ -21,6 +21,7 @@ public:
                                 GM_ADDR y, GM_ADDR rstd,
                                 uint32_t numRow_,
                                 uint32_t numCol_,
+                                uint32_t stride_,
                                 uint32_t blockFactor_,
                                 uint32_t rowFactor_,
                                 uint32_t ubFactor_,
@@ -31,6 +32,7 @@ public:
     {
         this->numRow = numRow_;
         this->numCol = numCol_;
+        this->stride = stride_;
         this->blockFactor = blockFactor_;
         this->rowFactor = rowFactor_;
         this->ubFactor = ubFactor_;
@@ -43,7 +45,7 @@ public:
             this->row_work = numRow - (total_row_num_ - 1) * blockFactor;
         } else {}
         // get start index for current core, core parallel
-        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ * blockFactor * numCol, row_work * numCol);
+        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ * blockFactor * stride, row_work * stride);
         gammaGm.SetGlobalBuffer((__gm__ T*)gamma, numCol);
         yGm.SetGlobalBuffer((__gm__ T*)y + current_work_idx_ * blockFactor * numCol, row_work * numCol);
         rstdGm.SetGlobalBuffer((__gm__ float*)rstd + current_work_idx_ * blockFactor, blockFactor);
@@ -80,10 +82,11 @@ public:
     {
         LocalTensor<float> rstdLocal = outQueueRstd.AllocTensor<float>();
         for (uint64_t i_i = 0; i_i < calc_row_num; i_i++) {
-            uint64_t gm_bias = (i_o * rowFactor + i_i) * numCol;
-            CopyIn(gm_bias);
+            uint64_t gm_biasX = (i_o * rowFactor + i_i) * stride;
+            uint64_t gm_biasY = (i_o * rowFactor + i_i) * numCol;
+            CopyIn(gm_biasX);
             Compute(i_i, gammaLocal, rstdLocal);
-            CopyOutY(gm_bias);
+            CopyOutY(gm_biasY);
         }
         outQueueRstd.EnQue<float>(rstdLocal);
         CopyOutRstd(i_o, calc_row_num);
@@ -270,6 +273,7 @@ private:
 
     uint32_t numRow;
     uint32_t numCol;
+    uint32_t stride;
     uint32_t blockFactor; // number of calculations rows on each core
     uint32_t rowFactor;
     uint32_t ubFactor;

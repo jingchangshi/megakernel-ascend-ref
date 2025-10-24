@@ -116,13 +116,14 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     std::string dataPath = OpArgs.DataPath;
     readFile(dataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
     copyTensorH2D(host_position, position);
-    readFile(dataPath + "/query.bin", host_query.data(), host_query.size() * sizeof(fp16_t));
-    for(int i=0; i<host_query.size(); ++i){
-        fp16_t *ptr = host_query.data();
-        bfloat16 tmp = (bfloat16)host_query[i];
-        ((bfloat16*)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_query, query);
+    // readFile(dataPath + "/query.bin", host_query.data(), host_query.size() * sizeof(fp16_t));
+    // for(int i=0; i<host_query.size(); ++i){
+    //     fp16_t *ptr = host_query.data();
+    //     bfloat16 tmp = (bfloat16)host_query[i];
+    //     ((bfloat16*)ptr)[i] = tmp;
+    // }
+    // copyTensorH2D(host_query, query);
+    query = OpInput[0];
     readFile(dataPath + "/key.bin", host_key.data(), host_key.size() * sizeof(fp16_t));
     for(int i=0; i<host_key.size(); ++i){
         fp16_t *ptr = host_key.data();
@@ -364,7 +365,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
                    args, sizeof(fai_args), 2);
 
     Converter.addInputNode(inputPNode);
-    Converter.addInputNode(inputQRNode);
+    // Converter.addInputNode(inputQRNode);
     Converter.addInputNode(inputKRNode);
     Converter.addInputNode(inputCosNode);
     Converter.addOp(ropeCacheNode);

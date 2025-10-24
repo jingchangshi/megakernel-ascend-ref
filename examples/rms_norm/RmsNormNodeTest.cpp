@@ -16,6 +16,7 @@
 
 using std::cout;
 using std::endl;
+using namespace AsdOps;
 
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
@@ -44,12 +45,12 @@ bool Eql(const T a, const T b)
     return fabs(a-b)<fabs(a*eps)||fabs(a-b)<1e-6;
 }
 template<typename T>
-bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, T *X_in, T *Gamma_in, const float epsilon, T *Y_out, float *Rstd_out)
+bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, uint64_t stride, T *X_in, T *Gamma_in, const float epsilon, T *Y_out, float *Rstd_out)
 {  
     for(int i=0;i<numRow;++i){
         float sum=0;
         for(int j=0;j<numCol;++j){
-            uint64_t Off=i*numCol+j;
+            uint64_t Off=i * stride + j + 4096;
             sum+=(float)X_in[Off]*(float)X_in[Off];
             // printf("%.6f ",X_in[Off]);
         }
@@ -64,11 +65,12 @@ bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, T *X_in, T *Gamma_in, cons
             return 0;
         }
         for(int j=0;j<numCol;++j){
-            uint64_t Off=i*numCol+j;
+            uint64_t Off=i * stride + j + 4096;
             float cur=(float)X_in[Off]*sum*(float)Gamma_in[j];
-            if(!Eql<T>(cur, Y_out[Off])){
-                printf("row = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n",
+            if(!Eql<T>(cur, Y_out[i * numCol + j])){
+                printf("row = %d , col = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n",
                         i,
+                        j,
                         Y_out[Off],
                         cur,
                         fabs(cur-Y_out[Off]));
@@ -124,39 +126,28 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     AsdOps::TilingTensor xShape,gammaShape,yShape,rstdShape;
 
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
-    xShape.DimCnt=yShape.DimCnt=XDIM;
-    gammaShape.DimCnt=GAMMADIM;
-    rstdShape.DimCnt=XDIM-GAMMADIM;
+    xShape = TilingTensor(2, {2, 5120});
+    gammaShape = TilingTensor(1, {4096});
+    yShape = TilingTensor(2, {2, 4096});
+    rstdShape = TilingTensor(1, {2});
 
     //输入向量x的类型DTYPE 0：half 1：float 2：bfloat16_t
     //rstd是均方根的倒数，固定设置为float类型
-    xShape.dtype=gammaShape.dtype=yShape.dtype=DTYPE;
-    rstdShape.dtype=1;
-
-    uint32_t *xinfo=(uint32_t*)malloc(3*sizeof(uint32_t));
-    uint32_t *gammainfo=(uint32_t*)malloc(2*sizeof(uint32_t));
-    uint32_t *rstdinfo=(uint32_t*)malloc(sizeof(uint32_t));
-    xinfo[0]=1024;
-    xinfo[1]=gammainfo[0]=128;
-    xinfo[2]=gammainfo[1]=64;
-    rstdinfo[0]=1024;
-    xShape.info=xinfo;
-    gammaShape.info=gammainfo;
-    rstdShape.info=rstdinfo;
     
-    const float epsilon=1.0;
+    const float epsilon=1e-6;
 
     uint64_t InputXSize=xShape.GetNumel()*sizeof(half);
+    uint64_t InputYSize=yShape.GetNumel()*sizeof(half);
     uint64_t InputGammaSize=gammaShape.GetNumel()*sizeof(half);
     uint64_t RstdSize=rstdShape.GetNumel()*sizeof(float);
     half *InputX_host=(half*)malloc(InputXSize);
     half *InputGamma_host=(half*)malloc(InputGammaSize);
-    half *OutputY_host=(half*)malloc(InputXSize);
+    half *OutputY_host=(half*)malloc(InputYSize);
     float *OutputRstd_host=(float*)malloc(RstdSize);
 
     fill_random<half>(InputX_host, xShape.GetNumel(), -5.0, 5.0);
     fill_random<half>(InputGamma_host, gammaShape.GetNumel(), -5.0, 5.0);
-    memset(OutputY_host,0,InputXSize);
+    memset(OutputY_host,0,InputYSize);
     memset(OutputRstd_host,0,RstdSize);
 
     half *InputX_device;
@@ -166,34 +157,23 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
 
     CHECK_ACL(aclrtMalloc((void **)&InputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputYSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
     CHECK_ACL(aclrtMemcpy(InputX_device, InputXSize, InputX_host, InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host, InputGammaSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(OutputY_device, InputXSize, OutputY_host, InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy(OutputY_device, InputYSize, OutputY_host, InputYSize, ACL_MEMCPY_HOST_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy(OutputRstd_device, RstdSize, OutputRstd_host, RstdSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
 
     AsdOps::RmsNormForwardTilingData rms_norm_args;
-    if(AsdOps::RmsNormTiling(InputX_device, InputGamma_device, OutputY_device, OutputRstd_device, 
-                            xShape,gammaShape,epsilon,&rms_norm_args))puts("Tiling fault!");
+    if(AsdOps::RmsNormTiling((void*)((half*)InputX_device + 4096), InputGamma_device, OutputY_device, OutputRstd_device, 
+                            xShape, gammaShape, epsilon, &rms_norm_args, 0, 512))puts("Tiling fault!");
 
-    // memset(InputX_host,0,InputXSize);
-    // memset(InputGamma_host,0,InputGammaSize);
-    // memset(OutputY_host,0,InputXSize);
-    // memset(OutputRstd_host,0,RstdSize);
-
-
-    // void *rms_norm_args[5];
-    // rms_norm_args[0]=(void*)InputX_device;
-    // rms_norm_args[1]=(void*)InputGamma_device;
-    // rms_norm_args[2]=(void*)OutputY_device;
-    // rms_norm_args[3]=(void*)OutputRstd_device;
-    // rms_norm_args[4]=(void*)tiling_data_device;
     
-    printf("%d\n%d\n%d\n%d\n%d\n%.4f\n%.4f\n%d\n",rms_norm_args.numRow,
+    printf("%d\n%d\n%d\n%d\n%d\n%d\n%.4f\n%.4f\n%d\n",rms_norm_args.numRow,
     rms_norm_args.numCol,
+    rms_norm_args.stride,
     rms_norm_args.blockFactor,
     rms_norm_args.rowFactor,
     rms_norm_args.ubFactor,
@@ -203,18 +183,18 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
 
     //InputX
     auto inputANode = std::make_shared<InputNode>(InputX_device,
-                      std::vector<int>{int(xinfo[0]), int(xinfo[1]), int(xinfo[2])});
+                      std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
     
     //InputGamma
     auto inputBNode = std::make_shared<InputNode>(InputGamma_device,
-                      std::vector<int>{int(gammainfo[0]),int(gammainfo[1])});
+                      std::vector<int>{int(gammaShape.info[0])});
 
     auto RmsNormNode = std::make_shared<OpNode>(
                     std::vector<void*>{OutputY_device, OutputRstd_device},
                     std::vector<void*>{InputX_device, InputGamma_device},
-                    std::vector<std::vector<int>>{{int(xinfo[0]), int(xinfo[1]), int(xinfo[2])},
-                                                  {int(xinfo[0])}},
-                    std::vector<TileInfo>{TileInfo({int(rms_norm_args.blockFactor), int(xinfo[1]), int(xinfo[2])}),
+                    std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])},
+                                                  {int(xShape.info[0])}},
+                    std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args.blockFactor), int(yShape.info[1])}),
                                           TileInfo({int(rms_norm_args.blockFactor)})},
                     "rms_norm_forward","rms_norm_op.o",
                     &rms_norm_args, sizeof(rms_norm_args), 1);
@@ -228,12 +208,14 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
 
     RmsNormConverter.process();
 
+    RmsNormConverter.printResults();
+
     std::vector<OpHandle> op = RmsNormConverter.generateOpHandles();
     auto ctx = RmsNormConverter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
 
-    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path,
+    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
     // CHECK_ACL(aclrtLaunchMega(op, sizeof(op)/sizeof(op[0]), 20, 3, stm, libcb_path, rms_norm_args, sizeof(rms_norm_args), 0));
     std::cout<<"mega done"<<std::endl;
@@ -241,10 +223,10 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     std::cout<<"mega sync done"<<std::endl;
 
     
-    CHECK_ACL(aclrtMemcpy(OutputY_host, InputXSize, OutputY_device, InputXSize, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY_host, InputYSize, OutputY_device, InputYSize, ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(OutputRstd_host, RstdSize, OutputRstd_device, RstdSize, ACL_MEMCPY_DEVICE_TO_HOST));
 
-    if(Rms_Norm_Check<half>(rms_norm_args.numRow, rms_norm_args.numCol,
+    if(Rms_Norm_Check<half>(rms_norm_args.numRow, rms_norm_args.numCol, rms_norm_args.stride,
                 InputX_host, InputGamma_host, epsilon,
                 OutputY_host, OutputRstd_host))puts("rms_norm calc success!!! yeah!!");
     else puts("rms_norm calc wrong, noooo!! ToT");
