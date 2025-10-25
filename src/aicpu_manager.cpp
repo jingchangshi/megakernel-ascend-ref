@@ -458,6 +458,7 @@ extern "C" int testFunc(void *_args){
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
     p_info("testFunc start");
     INIT_TRACE
+    //TRACE_BEGIN(startup)
     TRACE_BEGIN(Prepare)
     auto args = (AicpuCtxArgs *)_args;
     auto ctx = (AicCtx *)args->ctx;
@@ -553,7 +554,7 @@ extern "C" int testFunc(void *_args){
         if(tlc == tfc)return true;
         return false;
     };
-
+    //TRACE_END(startup)
     auto &ci = g_lctx.tInfo[tid];
     // 调度主逻辑
     TRACE_BEGIN(FirstCB)
@@ -570,10 +571,14 @@ extern "C" int testFunc(void *_args){
 
     pthread_barrier_wait(&g_barrier);
     TRACE_END(FirstCB)
+//    TRACE_PRINT(startup)
+//    TRACE_PRINT(FirstCB)
 
     TRACE_RECORD_BEGIN(checkComplete);
     TRACE_RECORD_BEGIN(doLaunch);
     TRACE_BEGIN(WorkLoop)
+    int cid = 0;
+    int vid = 0;
     for(;checkFinish() == false;) {
         // polling completeQueue
         // auto start1 = GET_CURRENT_TIME;
@@ -589,43 +594,51 @@ extern "C" int testFunc(void *_args){
         // auto start2 = GET_CURRENT_TIME;
         if (ci.startBID < ci.endBID) {
             size_t idx;
-            if (0 == rte_ring_dequeue(g_taskQueue, (void **)&idx)) {
-                p_info("rte_ring_dequeue with idx: %d ", idx);
-                TaskEle ele = g_tasks[idx];
-                if (likely(ele.taskMode != MEGA_KERNEL_TASK_MODE)) {
-                    auto &opCtx = ctx->opCtx[ele.opId];
-                    int cid = getCIDToLaunch(tid, opCtx.type);
-                    p_assert(0 == doLaunch(cid, ele));
-                    if (opCtx.type == OP_TYPE_MIX) {
-                        int vecId = 0;
-                        for (int i = 0; i < g_lctx.vdc; ++i) {
-                            vecId = g_lctx.blockDim + cid * (int)g_lctx.vdc + i;
-                            p_assert(0 == doLaunch(vecId, ele));
+            for (uint32_t i = 0; i < 20; i++) {
+                if (0 == rte_ring_dequeue(g_taskQueue, (void**) &idx)) {
+                    p_info("rte_ring_dequeue with idx: %d ", idx);
+                    TaskEle ele = g_tasks[idx];
+                    if (likely(ele.taskMode != MEGA_KERNEL_TASK_MODE)) {
+                        auto& opCtx = ctx->opCtx[ele.opId];
+//                    int cid = getCIDToLaunch(tid, opCtx.type);
+                        if (opCtx.type == OP_TYPE_VEC) {
+                            vid = (vid + 1) % 40;
+                            p_assert(0 == doLaunch(vid + 20, ele));
+                        } else {
+                            cid = (cid + 1) % 20;
+                            p_assert(0 == doLaunch(cid, ele));
                         }
-                    }
-                } else {
-                    p_info("kernel launch real task..........");
-                    // 每个线程都拿到任务之后才启动对应数量的任务
-                    kernel_launch_barrier_.wait();
-                    for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
-                        TaskEle e;
-                        e.data = ele.data;
-                        e.opId = ele.opId;
-                        e.tileCnt = ele.tileCnt;
-                        e.tileId = bid;
-                        p_assert(0 == doLaunch(bid, e));
-                        // mix mode
-                        auto &opCtx = ctx->opCtx[ele.opId];
                         if (opCtx.type == OP_TYPE_MIX) {
                             int vecId = 0;
                             for (int i = 0; i < g_lctx.vdc; ++i) {
-                                vecId = g_lctx.blockDim + bid * (int)g_lctx.vdc + i;
+                                vecId = g_lctx.blockDim + cid * (int) g_lctx.vdc + i;
                                 p_assert(0 == doLaunch(vecId, ele));
                             }
                         }
+                    } else {
+                        p_info("kernel launch real task..........");
+                        // 每个线程都拿到任务之后才启动对应数量的任务
+                        kernel_launch_barrier_.wait();
+                        for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
+                            TaskEle e;
+                            e.data = ele.data;
+                            e.opId = ele.opId;
+                            e.tileCnt = ele.tileCnt;
+                            e.tileId = bid;
+                            p_assert(0 == doLaunch(bid, e));
+                            // mix mode
+                            auto& opCtx = ctx->opCtx[ele.opId];
+                            if (opCtx.type == OP_TYPE_MIX) {
+                                int vecId = 0;
+                                for (int i = 0; i < g_lctx.vdc; ++i) {
+                                    vecId = g_lctx.blockDim + bid * (int) g_lctx.vdc + i;
+                                    p_assert(0 == doLaunch(vecId, ele));
+                                }
+                            }
+                        }
                     }
+                    // TRACE_RECORD_TICK(doLaunch, 1);
                 }
-                // TRACE_RECORD_TICK(doLaunch, 1);
             }
         }
         // auto end2 = GET_CURRENT_TIME;
@@ -648,9 +661,9 @@ extern "C" int testFunc(void *_args){
     TRACE_END(UnInit)
 
     // TRACE_PRINT(Prepare)
-    TRACE_PRINT(WorkLoop)   // 1504.8
-    TRACE_RECORD_PRINT(checkComplete)   // 1122.12
-    TRACE_RECORD_PRINT(doLaunch)    // 335.833
+//    TRACE_PRINT(WorkLoop)   // 1504.8
+//    TRACE_RECORD_PRINT(checkComplete)   // 1122.12
+//    TRACE_RECORD_PRINT(doLaunch)    // 335.833
     // TRACE_PRINT(QuitLoop)
     // TRACE_PRINT(FirstCB)
     // TRACE_PRINT(UnInit)

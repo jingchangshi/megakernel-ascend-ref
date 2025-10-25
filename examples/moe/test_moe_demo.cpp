@@ -22,6 +22,7 @@
 #include "add_rms_norm/tiling/add_rms_norm_tiling.h"
 #include "rms_norm/tiling/tiling_data.h"
 #include "attn_gqa/mega_attn.h"
+#include "log.h"
 
 
 #include "prof_utils.h"
@@ -579,7 +580,9 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto moeTopkNode = std::make_shared<OpNode>(std::vector<void*>{params_topk->out0, params_topk->out1, params_topk->out2}, /*OpType::MATMUL,*/
                       std::vector<void*>{params_topk->in0},
                       outputShapes_topk,
-                      std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},TileInfo{int(tilingData_topk.blockFormer), int(Topk)},TileInfo{int(tilingData_topk.blockFormer), int(Topk)}},
+                      std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
+                                            TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
+                                            TileInfo{int(tilingData_topk.blockFormer), int(Topk)}},
                       "moe_gating_topk_softmax","moe_gating_topk_softmax.o",
                       params_topk, sizeof(*params_topk), 1);
 
@@ -607,7 +610,8 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto moeComputeExpertTokensNode = std::make_shared<OpNode>(std::vector<void*>{tilingData_computeToken->outData}, /*OpType::MATMUL,*/
                       std::vector<void*>{tilingData_computeToken->inData},
                       std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
-                      std::vector<TileInfo>{TileInfo({1})},
+                      std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
+//                                                               std::vector<TileInfo>{TileInfo({1})},
                       "moe_compute_expert_tokens","moe_compute_expert_tokens.o",
                       tilingData_computeToken, sizeof(*tilingData_computeToken), 1);
 
@@ -872,6 +876,7 @@ uint32_t Ops_Runner_Split_RmsNorm(OpGraphTileConverter &Converter, OpsInputAddr 
     OpOutput.push_back(OutputY_device);
     return 0;
 }
+
 int main(int argc, char* argv[])
 {
     if (argc != 8) {
@@ -998,12 +1003,30 @@ struct ModelArgs{
     auto ctx = Converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
+    std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
     Converter.printResults();
+    uint64_t time = 0;
+    for (uint32_t i = 0; i < 3 ; i++) {
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+                                  cbData, ctx.getSerializedSize(), 0, time));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
+    }
+    std::cout << "warmup done " << std::endl;
 
-    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
-                                  cbData, ctx.getSerializedSize(), 0));
-    std::cout<<"mega done"<<std::endl;
-    CHECK_ACL(aclrtSynchronizeStream(stm));
+    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
+    for (uint32_t i = 0; i < 100; i++) {
+//        uint64_t start = GetTimeNs();
+        TRACE_BEGIN(aclrtLaunchMega);
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+                                  cbData, ctx.getSerializedSize(), 0, time));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
+        uint64_t end = GetTimeNs() - time;
+        TRACE_END_PRINT(aclrtLaunchMega);
+        TRACE_RECORD_TICK(aclrtLaunchMega_sync, end);
+        std::cout<<"aclrtLaunchMega TIME "<< end <<std::endl;
+    }
+    // std::cout<<"mega done"<<std::endl;
+    TRACE_RECORD_PRINT(aclrtLaunchMega_sync);
     std::cout<<"mega sync done"<<std::endl;
 
 
