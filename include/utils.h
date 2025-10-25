@@ -20,7 +20,7 @@ enum AicDfxSts{
 
 #define QUIT_OPCODE ((uint16_t)(-1))
 #define TASK_RING_SIZE 128
-// union TaskEle{
+// union TaskEle {
 //     struct { ;
 //         uint16_t opId, tileId, tileCnt;
 //     };
@@ -28,7 +28,10 @@ enum AicDfxSts{
 // };
 
 struct TaskEle {
-    uint16_t opId, tileId, tileCnt;
+    uint16_t opId;
+    uint16_t tileId;
+    uint16_t tileCnt;
+    uint16_t taskMode = 0; // default mode
     __gm__ void *data = nullptr; // args ptr
 };
 
@@ -56,6 +59,7 @@ struct OpCtx{
     uint32_t type;
     char _end_pos[0];
 };
+
 struct AicCtx{
     __gm__ struct AicLocal* local;
     size_t cbHash;

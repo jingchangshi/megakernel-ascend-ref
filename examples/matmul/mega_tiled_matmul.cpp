@@ -57,6 +57,7 @@ int main(int argc, char* argv[])
     uint64_t m = std::stoi(argv[3]), n = std::stoi(argv[4]), k = std::stoi(argv[5]);
     uint64_t tm = std::stoi(argv[6]), tn = std::stoi(argv[7]); // the shape of out tile
 
+    // Currently, it can only perform aclrtLaunchMega once
     int warm_up = 1, test_num = 0;
 
     std::vector<fp16_t> hostA(m * k), hostB(k * n), hostC(m * n);
@@ -70,21 +71,13 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMemcpy(A, m * k * sizeof(uint16_t), hostA.data(),
                           m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    CHECK_ACL(aclrtMalloc(&B,  k * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(B, k * n * sizeof(uint16_t), hostB.data(),
-                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&B,  k * m * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(B, k * m * sizeof(uint16_t), hostB.data(),
+                          k * m * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     CHECK_ACL(aclrtMalloc(&C,  m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-
-    // prepare args for op and pass to opHandle
-    struct MatmulArgs{
-        void *A, *B, *C;
-        uint64_t M, N, K;
-        uint64_t TM, TN;
-    };
-    MatmulArgs args{A, B, C, m, n, k, tm, tn};
 
     auto inputANode = std::make_shared<InputNode>(A,
                       std::vector<int>{int(m), int(k)});
@@ -92,12 +85,10 @@ int main(int argc, char* argv[])
     auto inputBNode = std::make_shared<InputNode>(B,
                       std::vector<int>{int(k), int(n)});
 
-    auto matmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
+    auto matmulNode = std::make_shared<OpNode>(C,
                       std::vector<void*>{A, B},
-                      std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-                      std::vector<TileInfo>{TileInfo{int(tm), int(tn)}},
-                      fn, target_obj.c_str(),
-                      &args, sizeof(MatmulArgs), 0);
+                      std::vector<int>{int(m), int(n)},
+                      TileInfo{int(tm), int(tn)});
 
     OpGraphTileConverter converter;
 
@@ -108,23 +99,31 @@ int main(int argc, char* argv[])
 
     converter.process();
 
-    std::vector<OpHandle> op = converter.generateOpHandles();
+    // prepare args for op and pass to opHandle
+    struct MatmulArgs{
+        void *A, *B, *C;
+        uint64_t M, N, K;
+        uint64_t TM, TN;
+    };
+    MatmulArgs args{A, B, C, m, n, m, tm, tn};
+    
+    // std::vector<OpHandle> op = converter.generateOpHandles();
+    // create opHandle
+    OpHandle op[] = {
+        {
+            .kernel_name = fn,
+            .obj_name = target_obj.c_str(),
+            .args = &args,
+            .args_size = sizeof(MatmulArgs),
+            .type = 0,
+        }
+    };
+    
     auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    // warm up
-    for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
-        std::cout<<"mega done"<<std::endl;
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-        std::cout << "mega sync done" << std::endl;
-    }
+    CHECK_ACL(aclrtLaunchMega(op, sizeof(op) / sizeof(op[0]), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
 
-    // test performance
-    for(int i = 0; i < test_num; i++){
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
-        CHECK_ACL(aclrtSynchronizeStream(stm));
-    }
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
     // copy result to host

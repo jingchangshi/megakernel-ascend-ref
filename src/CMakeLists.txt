@@ -1,7 +1,7 @@
 set(AICORE_FLAGS
     -c 
-    -O0
-    -g
+    -O2
+    #-g
     -x cce 
     -std=c++17
     --cce-aicore-only
@@ -44,11 +44,17 @@ add_custom_target(build_kernel_host ALL
 )
 
 set(LIBMEGA_FLAGS
-    -g
-    -O0
+    #-g
+    -O2
     -fPIC
     -std=c++17 
 )
+
+set(LIBMEGA_EXTRA_FLAGS "")
+if ($ENV{ENABLE_PROFILE} MATCHES "ON")
+    message(STATUS "ENABLE_PROFILE is ON")
+    set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DENABLE_PROFILE)
+endif()
 
 set(LIBMEGA_INCLUDE_DIR
     -I${MK_INCLUDE_DIR}
@@ -64,7 +70,7 @@ set(LIBMEGA_LINK_DIR
 set(LIBMEGA_SRC ${MK_SOURCE_DIR}/src/megakernel.cpp)
 set(LIBMEGA_PATH ${MEGA_KERNEL_BUILD_DIR}/libmega.so)
 add_custom_target(build_libmega ALL
-    COMMAND g++ ${LIBMEGA_FLAGS} ${LIBMEGA_INCLUDE_DIR} -o libmega_cpu.o -c ${LIBMEGA_SRC}
+    COMMAND g++ ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBMEGA_INCLUDE_DIR} -o libmega_cpu.o -c ${LIBMEGA_SRC}
     COMMAND ld -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime
     COMMAND mkdir -p  ${MK_OUTPUT_DIR}/lib
     COMMAND cp ${LIBMEGA_PATH} ${MK_OUTPUT_DIR}/lib
@@ -80,7 +86,7 @@ set(AICPU_MANAGER_INCLUDE_DIR
 
 set(AICPU_MANAGER_LIB_PATH ${MEGA_KERNEL_BUILD_DIR}/libaicpu_manager.so)
 add_custom_target(build_aicpu_manager_lib ALL
-    COMMAND g++ -std=c++17 -fPIC -shared ${AICPU_MANAGER_INCLUDE_DIR} ${AICPU_MANAGER_SRC} -o ${AICPU_MANAGER_LIB_PATH}
+    COMMAND g++ -std=c++17 -fPIC -shared ${LIBMEGA_EXTRA_FLAGS} ${AICPU_MANAGER_INCLUDE_DIR} ${AICPU_MANAGER_SRC} -o ${AICPU_MANAGER_LIB_PATH}
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
 )
 
