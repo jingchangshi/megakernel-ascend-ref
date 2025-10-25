@@ -3,3 +3,5 @@
 # Main Environment Variables of MegaKernel
 export DEVICE_ID="${DEVICE_ID:-5}"
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
+
+export ENABLE_PROFILE=ON
