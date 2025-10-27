@@ -31,7 +31,7 @@ enum class OpType {
     UNKNOWN
 };
 
-std::string opTypeToString(OpType type) {
+inline std::string opTypeToString(OpType type) {
     switch (type) {
         case OpType::MATMUL:     return "matmul";
         case OpType::ELEMENTWISE:return "elementwise";

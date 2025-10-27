@@ -19,4 +19,4 @@
 # add_subdirectory(rope_with_sin_cos_cache)
 # add_subdirectory(reshape_and_cache_nd)
 # add_subdirectory(attn_gqa)
-add_subdirectory(moe)
+add_subdirectory(qwen3-30B)
