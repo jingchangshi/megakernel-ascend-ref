@@ -19,21 +19,21 @@
 #include "megakernel.h"
 #include "data_pack.h"
 
-#include "../moe_init_routing/tiling/moe_init_routing_tiling.h"
-#include "../moe_compute_expert_tokens/tiling/moe_compute_expert_tokens_tiling.h"
+#include "moe_init_routing_tiling.h"
+#include "moe_compute_expert_tokens_tiling.h"
 #include "tiling/platform/platform_ascendc.h"
-#include "../swiglu_forward/tiling/swiglu_forward_tiling.h"
-#include "../moe_finalize_routing_v2/tiling/moe_finalize_routing_v2_tiling.h"
-#include "../moe_gating_topk_softmax/tiling/tiling.h"
-#include "../moe_gating_topk_softmax/tiling/tiling_def.h"
+#include "swiglu_forward_tiling.h"
+#include "moe_finalize_routing_v2_tiling.h"
+#include "moe_gating_top_k_softmax_tiling.h"
+#include "moe_gating_top_k_softmax_tiling_def.h"
 
 #include "helper_funcs.hpp"
 #include "prof_utils.h"
 #include "fp16_t.h"
 #include "bfloat16.h"
 using fp16_t = op::fp16_t;
-#include "../fai/common_type.hpp"
-#include "../fai/helper_func.hpp"
+#include "common_type.hpp"
+#include "helper_func.hpp"
 namespace Mega {
 //size_t active_rows = 8;
 size_t g_tilingKey = 1;
