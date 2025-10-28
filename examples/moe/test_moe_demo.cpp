@@ -565,7 +565,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto gateNode = std::make_shared<OpNode>(std::vector<void*>{gate_out},
                       std::vector<void*>{hidden_states, gate_weight},
                       std::vector<std::vector<int>>{std::vector<int>{int(Num_rows), int(inputExpertNum)}},
-                      std::vector<TileInfo>{TileInfo{1, 32}}, 
+                      int(gate_args->N_ / 1) * int(gate_args->M_ / 32),
                       "tile_up_proj", "tile_up_proj_op.o",
                       gate_args, sizeof(*gate_args), 0);
 
@@ -580,9 +580,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto moeTopkNode = std::make_shared<OpNode>(std::vector<void*>{params_topk->out0, params_topk->out1, params_topk->out2}, /*OpType::MATMUL,*/
                       std::vector<void*>{params_topk->in0},
                       outputShapes_topk,
-                      std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
-                                            TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
-                                            TileInfo{int(tilingData_topk.blockFormer), int(Topk)}},
+                      int(Num_rows / tilingData_topk.blockFormer),
                       "moe_gating_topk_softmax","moe_gating_topk_softmax.o",
                       params_topk, sizeof(*params_topk), 1);
 
@@ -599,7 +597,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
                       std::vector<std::vector<int>>{{int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},
                                                     {int(routing_args->n * routing_args->k)},
                                                     {int(routing_args->n * routing_args->k)}},
-                      std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
+                      0,
                       "moe_init_routing","moe_init_routing.o",
                       routing_args, tilingInfo.size(), 1);
     InitRoutingNode->opType = OpType::MoeInitRouting;
@@ -610,8 +608,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto moeComputeExpertTokensNode = std::make_shared<OpNode>(std::vector<void*>{tilingData_computeToken->outData}, /*OpType::MATMUL,*/
                       std::vector<void*>{tilingData_computeToken->inData},
                       std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
-                      std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
-//                                                               std::vector<TileInfo>{TileInfo({1})},
+                      int(tilingData_computeToken->usedCoreNumBefore),
                       "moe_compute_expert_tokens","moe_compute_expert_tokens.o",
                       tilingData_computeToken, sizeof(*tilingData_computeToken), 1);
 
@@ -628,7 +625,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto groupedMatmul1Node = std::make_shared<OpNode>(std::vector<void*>{upProject_device},
                       std::vector<void*>{group_matmul_args1->A, group_matmul_args1->B, group_matmul_args1->groupList},
                       std::vector<std::vector<int>>{std::vector<int>{int(real_row), int(expert_weight_dim)}},
-                      std::vector<TileInfo>{TileInfo{averageRowPerTile, int(expert_weight_dim)}},
+                      int(real_row / averageRowPerTile),
                       "tiled_grouped_matmul", "tiled_grouped_matmul_op.o",
                       group_matmul_args1, sizeof(GroupedMatmulArgs), 0);
 
@@ -637,7 +634,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto swigluNode = std::make_shared<OpNode>(std::vector<void*>{tilingData_swiglu->outData},
                       std::vector<void*>{tilingData_swiglu->inData},
                       std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim/2)}},
-                      std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
+                      int(real_row / tilingData_swiglu->rowLenPerTile) * int(expert_weight_dim / 2 / tilingData_swiglu->colLenPerTile),
                       "swiglu_forward", "swiglu_forward.o",
                       tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
 
@@ -648,7 +645,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
     auto groupedMatmul2Node = std::make_shared<OpNode>(std::vector<void*>{downProject_device},
                       std::vector<void*>{group_matmul_args2->A, group_matmul_args2->B, group_matmul_args2->groupList},
                       std::vector<std::vector<int>>{std::vector<int>{int(real_row), int(Hidden_size)}},
-                      std::vector<TileInfo>{TileInfo{averageRowPerTile, int(Hidden_size)}},
+                      int(real_row / averageRowPerTile),
                       "tiled_grouped_matmul", "tiled_grouped_matmul_op.o",
                       group_matmul_args2, sizeof(GroupedMatmulArgs), 0);
 
@@ -664,7 +661,7 @@ uint32_t Ops_Runner_Expert(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
                                                                     tilingData_finalize->expertForSourceRow
                                                                     },
                                                  std::vector<std::vector<int>>{std::vector<int>{int(Num_rows), int(Hidden_size)}},
-                                                 std::vector<TileInfo>{TileInfo(tilingData_finalize->normalCoreHandleNum, tilingData_finalize->normalH)},
+                                                 int(Num_rows / tilingData_finalize->normalCoreHandleNum) * int(Hidden_size / tilingData_finalize->normalH),
                                                  "moe_finalize_routing_v2", "moe_finalize_routing_demo.o", tilingData_finalize, sizeof(*tilingData_finalize), 1); // (2, 1632)
 
 
@@ -774,9 +771,7 @@ uint32_t Ops_Runner_AddRmsNorm(OpGraphTileConverter &Converter, OpsInputAddr &Op
                     std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
                                                   {int(xShape.info[0]), int(xShape.info[1])},
                                                   {int(xShape.info[0])}},
-                    std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                                          TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                                          TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
+                    int(xShape.info[0] / add_rms_norm_args->blockFactor),
                     "add_rms_norm","add_rms_norm_op.o",
                     add_rms_norm_args, sizeof(*add_rms_norm_args), 1);
     
@@ -863,8 +858,7 @@ uint32_t Ops_Runner_Split_RmsNorm(OpGraphTileConverter &Converter, OpsInputAddr 
                     std::vector<void*>{InputX_device, InputGamma_device},
                     std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])},
                                                   {int(rstdShape.info[0])}},
-                    std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args->blockFactor), int(yShape.info[1])}),
-                                          TileInfo({int(rms_norm_args->blockFactor)})},
+                    int(yShape.info[0] / rms_norm_args->blockFactor),
                     "rms_norm_forward","rms_norm_op.o",
                     rms_norm_args, sizeof(*rms_norm_args), 1);
 

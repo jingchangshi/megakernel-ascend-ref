@@ -112,7 +112,7 @@ int main(int argc, char* argv[])
     auto groupedMatmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
                       std::vector<void*>{A, B, groupList},
                       std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-                      std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}},
+                      int(problemCnt),
                       fn, target_obj.c_str(),
                       &args, sizeof(GroupedMatmulArgs), 0);
 

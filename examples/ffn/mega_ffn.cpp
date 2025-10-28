@@ -120,22 +120,21 @@ int main(int argc, char* argv[]){
     auto matmulNode = std::make_shared<OpNode>(std::vector<void*>{up_and_gate_out},
                       std::vector<void*>{hidden_states, up_and_gate_weight},
                       std::vector<std::vector<int>>{std::vector<int>{int(seq_len), int(intermediate_size * 2)}},
-                      std::vector<TileInfo>{TileInfo{256, 256}}, 
+                      int(seq_len / 256) * int(intermediate_size * 2 / 256),
                       "tile_up_proj", "tile_up_proj_op.o",
                       &up_and_gate_args, sizeof(up_and_gate_args), 0);
 
     auto swigluNode = std::make_shared<OpNode>(std::vector<void*>{swiglu_out},
                       std::vector<void*>{up_and_gate_out},
                       std::vector<std::vector<int>>{std::vector<int>{int(seq_len), int(intermediate_size)}},
-                      std::vector<TileInfo>{TileInfo{static_cast<int>(swiglu_args.rowLenPerTile),
-                                            static_cast<int>(swiglu_args.colLenPerTile)}},
+                      int(seq_len / swiglu_args.rowLenPerTile) * int(intermediate_size / swiglu_args.colLenPerTile),
                       "swiglu_forward", "swiglu_forward.o", 
                       &swiglu_args, sizeof(swiglu_args), 1);
 
     auto downpjNode = std::make_shared<OpNode>(std::vector<void*>{down_out},
                       std::vector<void*>{swiglu_out, down_weight}, 
                       std::vector<std::vector<int>>{std::vector<int>{int(seq_len), int(hidden_size)}},
-                      std::vector<TileInfo>{TileInfo{256, 256}}, 
+                      int(seq_len / 256) * int(seq_len / 256),
                       "tile_up_proj", "tile_up_proj_op.o",
                       &down_args, sizeof(down_args), 0);
 
