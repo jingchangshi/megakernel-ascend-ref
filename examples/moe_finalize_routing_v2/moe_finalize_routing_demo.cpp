@@ -231,7 +231,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                                                                     tilingData.expertForSourceRow
                                                                     },
                                                  std::vector<std::vector<int>>{std::vector<int>{BATCH_SIZE, COL}},
-                                                 std::vector<TileInfo>{TileInfo(tilingData.normalCoreHandleNum, tilingData.normalH)},
+                                                 int(BATCH_SIZE / tilingData.normalCoreHandleNum) * int(COL / tilingData.normalH),
                                                  fn, target_obj.c_str(), &tilingData, sizeof(tilingData), 1); // (2, 1632)
     OpGraphTileConverter moeConverter;
 
