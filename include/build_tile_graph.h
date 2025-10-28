@@ -630,9 +630,9 @@ private:
 
     void processUnknownOpOutput(const std::shared_ptr<OpNode>& opNode) {
         const int numOutputs = static_cast<int>(opNode->getOutputCount());
-        const int tileCnt = opNode->tileNum;
-        // auto tileCounts = getTileCount(opNode->getOutputShape(0), opNode->getTileInfo(0));
-        // auto allCoords = generateAllTileCoords(tileCounts);
+//        const int tileCnt = opNode->tileNum;
+         auto tileCounts = getTileCount(opNode->getOutputShape(0), opNode->getTileInfo(0));
+         auto allCoords = generateAllTileCoords(tileCounts);
 
         std::vector<int> inPlaceConsumers;
         for (int outIdx = 0; outIdx < numOutputs; ++outIdx) {
@@ -645,8 +645,8 @@ private:
         std::sort(inPlaceConsumers.begin(), inPlaceConsumers.end());
         inPlaceConsumers.erase(std::unique(inPlaceConsumers.begin(), inPlaceConsumers.end()), inPlaceConsumers.end());
 
-        // for (const auto &coord : allCoords){
-        for (int tileidx=0; tileidx<tileCnt; ++tileidx) {
+         for (const auto &coord : allCoords){
+        //for (int tileidx=0; tileidx<tileCnt; ++tileidx) {
             std::vector<int> inputIdxs = inPlaceConsumers;
 
             for (const std::string& inputRef : opNode->inputs) {
