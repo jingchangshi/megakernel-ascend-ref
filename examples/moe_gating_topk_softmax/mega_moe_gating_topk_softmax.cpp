@@ -12,7 +12,7 @@
 #include "megakernel.h"
 #include "data_pack.h"
 #include "build_tile_graph.h"
-#include "tiling/tiling.h"
+#include "tiling/moe_gating_top_k_softmax_tiling.h"
 
 using std::cout;
 using std::endl;

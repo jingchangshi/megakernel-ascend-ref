@@ -551,6 +551,7 @@ extern "C" int testFunc(void *_args){
         long tfc = g_lctx.tileFinishedCnt.load();
         rmb();
         long tlc = g_lctx.tileLaunchedCnt.load();
+//        p_debug("tlc %d tfc %d", tlc, tfc);
         if(tlc == tfc)return true;
         return false;
     };

@@ -22,7 +22,7 @@
 #include "prof_utils.h"
 #include "fp16_t.h"
 #include "bfloat16.h"
-#include "../rms_norm/tiling/tiling_data.h"
+#include "rms_norm_tiling_data.h"
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 namespace Mega {

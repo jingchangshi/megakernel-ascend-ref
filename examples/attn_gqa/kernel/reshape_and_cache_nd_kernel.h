@@ -89,15 +89,15 @@ public:
         AllocateTask();
         AscendC::DataCopyParams copyParams = {1, static_cast<uint16_t>(numBlocksK_), 0, 0};
         for (uint32_t i = 0; i < perCoreTaskNum_; i++) {
-            uint32_t start = (i + startTaskId_) * tokenSizeK_;
-            uint32_t startK = (i + startTaskId_) * stride_[0] + offsetK_;
-            uint32_t startV = (i + startTaskId_) * stride_[0] + offsetV_;
+//            uint32_t start = (i + startTaskId_) * tokenSizeK_;
+            uint32_t startK = (i + startTaskId_) * strideK_ + offsetK_;
+            uint32_t startV = (i + startTaskId_) * strideV_ + offsetV_;
             int64_t slotValue = (int64_t)(slotInputGt_.GetValue(i + startTaskId_));
             if (slotValue < 0) continue;
             uint64_t cacheStart = static_cast<uint64_t>(slotValue) * static_cast<uint64_t>(tokenSizeK_);
             
-            CopyKvCache(keyInputGt_, tokenLocal_, keyOutputGt_, start, cacheStart, copyParams, copyParams);
-            CopyKvCache(valueInputGt_, tokenLocal_, valueOutputGt_, start, cacheStart, copyParams, copyParams);
+            CopyKvCache(keyInputGt_, tokenLocal_, keyOutputGt_, startK, cacheStart, copyParams, copyParams);
+            CopyKvCache(valueInputGt_, tokenLocal_, valueOutputGt_, startV, cacheStart, copyParams, copyParams);
         }
     }
 

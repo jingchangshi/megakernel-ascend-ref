@@ -8,7 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include "kernel_operator.h"
-#include "../tiling/tiling_data.h"
+#include "../tiling/rms_norm_tiling_data.h"
 #include "rms_norm_split_d.h"
 #include "rms_norm.h"
 

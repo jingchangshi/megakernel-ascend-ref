@@ -22,7 +22,7 @@
 #include "prof_utils.h"
 #include "fp16_t.h"
 #include "bfloat16.h"
-#include "../rms_norm/tiling/tiling_data.h"
+#include "add_rms_norm_tiling.h"
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 namespace Mega {
@@ -94,6 +94,7 @@ Result OpRunnerAddRmsNorm::Build(OpGraphTileConverter &Converter)
     auto inputX2Node =
         std::make_shared<InputNode>(InputX2_device, std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
     //InputGamma
+
     auto inputGammaNode = std::make_shared<InputNode>(InputGamma_device, std::vector<int>{int(gammaShape.info[0])});
 
     auto AddRmsNormNode = std::make_shared<OpNode>(

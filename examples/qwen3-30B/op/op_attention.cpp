@@ -19,10 +19,10 @@
 #include "megakernel.h"
 #include "data_pack.h"
 
-#include "../attn_gqa/tiling/rope_tiling_data.h"
-#include "../attn_gqa/tiling/rope_tiling.h"
-#include "../attn_gqa/tiling/reshape_and_cache_tiling_data.h"
-#include "../attn_gqa/tiling/reshape_and_cache_tiling.h"
+#include "rope_tiling_data.h"
+#include "rope_tiling.h"
+#include "reshape_and_cache_tiling_data.h"
+#include "reshape_and_cache_tiling.h"
 #include "fai_tiling.h"
 
 #include "helper_funcs.hpp"

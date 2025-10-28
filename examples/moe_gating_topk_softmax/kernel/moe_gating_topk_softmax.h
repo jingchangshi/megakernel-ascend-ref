@@ -16,7 +16,7 @@
 
 #include "kernel_tiling/kernel_tiling.h"
 #include "kernel_operator.h"
-#include "../tiling/tiling_def.h"
+#include "../tiling/moe_gating_top_k_softmax_tiling_def.h"
 namespace MoeGatingTopKSoftmax {
 using namespace AscendC;
 
