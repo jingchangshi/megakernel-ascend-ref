@@ -195,13 +195,13 @@ struct ModelArgs{
     Converter.addInputNode(inputHiddenStateNode);
     Converter.addInputNode(inputResidualNode);
 
-    Mega::OpRunnerAddRmsNorm addRmsNormOp(Input, ops_args);
-    addRmsNormOp.Build(Converter);
+    Mega::OpRunnerAddRmsNorm addRmsNormPrepareATTNOp(Input, ops_args);
+    addRmsNormPrepareATTNOp.Build(Converter);
 //    Ops_Runner_AddRmsNorm(Converter, Input, OutputPrepareAttn, ops_args);
 
     // qkv_proj
     OpsInputAddr InputQkvProjMatmul;
-    InputQkvProjMatmul.push_back(addRmsNormOp.GetOutput()[0]);
+    InputQkvProjMatmul.push_back(addRmsNormPrepareATTNOp.GetOutput()[0]);
     OpMatmulArgs qkvProjMatmulArgs(ops_args.num_token, (ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim, ops_args.hidden_size);
     Mega::OpRunnerMatmul qkvProjMatmulOp(InputQkvProjMatmul, qkvProjMatmulArgs);
     qkvProjMatmulOp.Build(Converter);
@@ -235,7 +235,7 @@ struct ModelArgs{
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, ops_args, ops_args.num_token, ops_args.hidden_size, ops_args.num_head * ops_args.head_dim);
 
     InputPrepareMLP.push_back(matmulOp.GetOutput()[0]);
-    InputPrepareMLP.push_back(addRmsNormOp.GetOutput()[1]);
+    InputPrepareMLP.push_back(addRmsNormPrepareATTNOp.GetOutput()[1]);
 
     Mega::OpRunnerAddRmsNorm addRmsNormPrepareMLPOp(InputPrepareMLP, ops_args);
     addRmsNormPrepareMLPOp.Build(Converter);
@@ -284,8 +284,8 @@ struct ModelArgs{
     // add_rms_norm check
     size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
-    CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size, addRmsNormOp.GetOutput()[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size, addRmsNormOp.GetOutput()[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size, addRmsNormPrepareATTNOp.GetOutput()[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size, addRmsNormPrepareATTNOp.GetOutput()[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     std::cout<<std::endl<<"------------ OutputY_host output "<<std::endl;
     for(int i=0; i<100; ++i){
         std::cout<<"idx#"<<i<<": "<<(float)OutputY_host[i]<<std::endl;
@@ -402,8 +402,8 @@ struct ModelArgs{
     // add_rms_norm check
     add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size), OutputX1_host(ops_args.num_token * ops_args.hidden_size);
-    CHECK_ACL(aclrtMemcpy(OutputY1_host.data(), add_rms_norm_size, splitRmsNormKOp.GetOutput()[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX1_host.data(), add_rms_norm_size, splitRmsNormKOp.GetOutput()[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY1_host.data(), add_rms_norm_size, addRmsNormPrepareMLPOp.GetOutput()[0], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX1_host.data(), add_rms_norm_size, addRmsNormPrepareMLPOp.GetOutput()[1], add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     std::cout<<std::endl<<"------------ OutputY1_host output "<<std::endl;
     for(int i=0; i<100; ++i){
         std::cout<<"idx#"<<i<<": "<<(float)OutputY1_host[i]<<std::endl;
