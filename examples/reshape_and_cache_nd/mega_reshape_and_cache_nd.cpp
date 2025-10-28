@@ -138,8 +138,7 @@ int main(int argc, char* argv[])
     auto reshapeCacheNode = std::make_shared<OpNode>(std::vector<void*>{keyCacheOut, valueCacheOut}, /*OpType::ReshapeCache,*/
                       std::vector<void*>{key, value, keyCache, valueCache, slotMapping},
                       outputShapes, 
-                      std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(numHeads) / tileNum, int(headSizeK)), 
-                      TileInfo(int(numBlocks) * int(blockSize) * int(numHeads) / tileNum, int(headSizeV))},
+                      std::min(int(numBlocks) * int(blockSize) * int(numHeads), int(tileNum)),
                       "reshape_and_cache_nd", "reshape_cache.o",
                       &reshape_cache_args, sizeof(reshape_cache_args), 1);
     

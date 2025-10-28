@@ -131,8 +131,7 @@ int main(int argc, char* argv[])
     auto ropeCacheNode = std::make_shared<OpNode>(std::vector<void*>{queryOut, keyOut}, /*OpType::RopeCache,*/
                       std::vector<void*>{position, query, key, cosSinCache},
                       outputShapes, 
-                      std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numQHeads) * int(headSize)), 
-                      TileInfo(int(numTokens) / tileNum, int(numKHeads) * int(headSize))},
+                      std::min(int(numTokens), int(tileNum)),
                       "rope_with_sin_cos_cache", "norm_rope.o",
                       &rope_cache_args, sizeof(rope_cache_args), 1);
 

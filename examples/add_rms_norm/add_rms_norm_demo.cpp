@@ -104,6 +104,10 @@ bool Rms_Norm_Check(uint64_t numRow, uint64_t numCol, T *X1_in, T *X2_in, T *Gam
     }
     return puts("check success"),1;
 }
+int Ceil(int a, int b){
+    if(b == 0)return 0;
+    return (a + b - 1) / b;
+}
 int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path to libcb.so]
 {
     if (argc != 3) {
@@ -232,9 +236,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                     std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
                                                   {int(xShape.info[0]), int(xShape.info[1])},
                                                   {int(xShape.info[0])}},
-                    std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                                          TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                                          TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
+                    Ceil(add_rms_norm_args->numRow, add_rms_norm_args->blockFactor),
                     "add_rms_norm","add_rms_norm_op.o",
                     add_rms_norm_args, sizeof(*add_rms_norm_args), 1);
     
@@ -251,7 +253,6 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
     std::vector<OpHandle> op = AddRmsNormConverter.generateOpHandles();
     auto ctx = AddRmsNormConverter.buildDepCbCtx();
     void* cbData = ctx.serialize();
-
 
     CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));

@@ -166,7 +166,7 @@ int main(int argc, char* argv[])
     auto swigluNode = std::make_shared<OpNode>(std::vector<void*>{tilingData.outData},
                       std::vector<void*>{tilingData.outData},
                       std::vector<std::vector<int>>{{int(M), int(N/2)}},
-                      std::vector<TileInfo>{TileInfo{int(tilingData.rowLenPerTile), int(tilingData.colLenPerTile)}},
+                      int(M / tilingData.rowLenPerTile) * int(N / 2 / tilingData.colLenPerTile),
                       fn, target_obj.c_str(),
                       &tilingData, sizeof(tilingData), 1);
 

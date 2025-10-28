@@ -174,7 +174,7 @@ int main(int argc, char* argv[])
                       std::vector<void*>{tilingData.outData},
                       std::vector<void*>{tilingData.inData, ExpertNum},
                       std::vector<std::vector<int>>{std::vector<int>{128}},
-                      std::vector<TileInfo>{TileInfo{int(tilingData.usedCoreNumBefore)}},
+                      int(tilingData.usedCoreNumBefore),
                       "moe_compute_expert_tokens","moe_compute_expert_tokens.o",
                       &tilingData, sizeof(tilingData), 1);
 
