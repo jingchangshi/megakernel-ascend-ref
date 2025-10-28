@@ -42,8 +42,8 @@ size_t g_tilingKey = 1;
 //size_t Topk=2;
 
 using namespace TileOps;
-    bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost,
-                  void *xDevice_, void *rowIdxDevice_, void *expertIdxDevice_, ModelArgs &OpArgs)
+bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdxDevice_,
+                  void *expertIdxDevice_, ModelArgs &OpArgs)
 {
     /*
     手动设置Input args, Output args
@@ -59,7 +59,7 @@ using namespace TileOps;
     size_t Hidden_size = OpArgs.hidden_size;
     size_t Topk = OpArgs.topk;
     size_t active_rows = OpArgs.active_rows;
-    std::vector<MoeInitRoutingTensorShape>Input;
+    std::vector<MoeInitRoutingTensorShape> Input;
     MoeInitRoutingTensorShape input_x, input_rowIdx, input_expertIdx;
     input_x.DimInfo.push_back(Num_rows), input_x.DimInfo.push_back(Hidden_size);
     input_rowIdx.DimInfo.push_back(Num_rows), input_rowIdx.DimInfo.push_back(Topk);
@@ -68,25 +68,26 @@ using namespace TileOps;
     Input.push_back(input_rowIdx);
     Input.push_back(input_expertIdx);
 
-    std::vector<MoeInitRoutingTensorShape>Output;
+    std::vector<MoeInitRoutingTensorShape> Output;
     MoeInitRoutingTensorShape expanded_activations, expanded_src_to_dst_row, new_expert_for_source_row;
-    expanded_activations.DimInfo.push_back(std::min(Num_rows,active_rows)*Topk), expanded_activations.DimInfo.push_back(Hidden_size);
-    expanded_src_to_dst_row.DimInfo.push_back(Num_rows*Topk);
-    new_expert_for_source_row.DimInfo.push_back(Num_rows*Topk);
+    expanded_activations.DimInfo.push_back(std::min(Num_rows, active_rows) * Topk),
+        expanded_activations.DimInfo.push_back(Hidden_size);
+    expanded_src_to_dst_row.DimInfo.push_back(Num_rows * Topk);
+    new_expert_for_source_row.DimInfo.push_back(Num_rows * Topk);
     Output.push_back(expanded_activations);
     Output.push_back(expanded_src_to_dst_row);
     Output.push_back(new_expert_for_source_row);
 
     MoeInitRoutingTilingBase tiling_;
-    if(tiling_.DoTiling((MoeInitRoutingTilingData *)tilingHost.data(),OpName,active_rows,Input,Output) == TilingStatus::TILING_FAILED)puts("tiling failed");
+    if (tiling_.DoTiling((MoeInitRoutingTilingData *)tilingHost.data(), OpName, active_rows, Input, Output) ==
+        TilingStatus::TILING_FAILED)
+        puts("tiling failed");
     auto tiling = (MoeInitRoutingTilingData *)tilingHost.data();
-
-
 
     // tiling获取
     size_t tiling_FileSize = sizeof(MoeInitRoutingTilingData);
     void *tilingDevice;
-    char * path_ = get_current_dir_name();
+    char *path_ = get_current_dir_name();
     string path(path_);
 
     // golden生成
@@ -97,11 +98,11 @@ using namespace TileOps;
     //                             + " " + std::to_string(tiling->cols) + " "+ std::to_string(active_rows) + " float16";
     // system(genDataCmd.data());
 
-    size_t num_rows = tiling->n;    // 8
-    size_t k = tiling->k;   // 2
-    size_t cols = tiling->cols;  //5120
-    uint32_t blockDim = tiling->coreNum;    // 1
-    size_t out_row = num_rows > active_rows ? active_rows : num_rows;   // 8
+    size_t num_rows = tiling->n;                                       // 8
+    size_t k = tiling->k;                                              // 2
+    size_t cols = tiling->cols;                                        //5120
+    uint32_t blockDim = tiling->coreNum;                               // 1
+    size_t out_row = num_rows > active_rows ? active_rows : num_rows;  // 8
 
     size_t x_FileSize = num_rows * cols * sizeof(bfloat16);
     size_t rowIdx_FileSize = num_rows * k * sizeof(int32_t);
@@ -118,7 +119,7 @@ using namespace TileOps;
     // void *xDevice;
     // CHECK_ACL(aclrtMalloc(&xDevice, x_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     // CHECK_ACL(aclrtMemcpy(xDevice, x_FileSize, xHost.data(), x_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)xDevice_);    // 0
+    args.push_back((void *)xDevice_);  // 0
     tiling->x = xDevice_;
 
     // for(int i=0; i<16; ++i){
@@ -139,7 +140,7 @@ using namespace TileOps;
     // void *rowIdxDevice;
     // CHECK_ACL(aclrtMalloc(&rowIdxDevice, rowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     // CHECK_ACL(aclrtMemcpy(rowIdxDevice, rowIdx_FileSize, rowIdxHost.data(), rowIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)rowIdxDevice_);   // 1
+    args.push_back((void *)rowIdxDevice_);  // 1
     tiling->rowIdx = rowIdxDevice_;
 
     // auto rowIdxPtr = (const int32_t *)rowIdxHost.data();
@@ -157,7 +158,7 @@ using namespace TileOps;
     // CHECK_ACL(aclrtMemcpy(expertIdxHost, expertIdx_FileSize, expertIdxHostData.data(), expertIdx_FileSize, ACL_MEMCPY_HOST_TO_HOST));
     // CHECK_ACL(aclrtMalloc(&expertIdxDevice, expertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     // CHECK_ACL(aclrtMemcpy(expertIdxDevice, expertIdx_FileSize, expertIdxHost, expertIdx_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)expertIdxDevice_);    // 2
+    args.push_back((void *)expertIdxDevice_);  // 2
     tiling->expertIdx = expertIdxDevice_;
 
     // printf("==== expertIdxDevice %p\n", expertIdxDevice);
@@ -170,42 +171,43 @@ using namespace TileOps;
     // output: expandedX
     void *expandedXDevice;
     CHECK_ACL(aclrtMalloc(&expandedXDevice, expandedX_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    args.push_back((void *)expandedXDevice);    // 3
+    args.push_back((void *)expandedXDevice);  // 3
     tiling->expandedX = expandedXDevice;
 
     // output: expandedRowIdx
     void *expandedRowIdxDevice;
     CHECK_ACL(aclrtMalloc(&expandedRowIdxDevice, expandedRowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    args.push_back((void *)expandedRowIdxDevice);   // 4
+    args.push_back((void *)expandedRowIdxDevice);  // 4
     tiling->expandedRowIdx = expandedRowIdxDevice;
 
     // output: expandedExpertIdx
     void *expandedExpertIdxDevice;
     CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    args.push_back((void *)expandedExpertIdxDevice); // 5
+    args.push_back((void *)expandedExpertIdxDevice);  // 5
     tiling->expandedExpertIdx = expandedExpertIdxDevice;
     // printf("=== expandedExpertIdxDevice %p\n", expandedExpertIdxDevice);
 
     // workspace
     void *workspaceDevice;
     CHECK_ACL(aclrtMalloc(&workspaceDevice, workspace_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    args.push_back((void *)workspaceDevice);    // 6
+    args.push_back((void *)workspaceDevice);  // 6
     tiling->workspace = workspaceDevice;
 
     // tiling
     CHECK_ACL(aclrtMalloc((void **)&tilingDevice, tiling_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(tilingDevice, tiling_FileSize, tilingHost.data(), tiling_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)tilingDevice);   // 7
+    CHECK_ACL(
+        aclrtMemcpy(tilingDevice, tiling_FileSize, tilingHost.data(), tiling_FileSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    args.push_back((void *)tilingDevice);  // 7
 
     // tilingKey
     g_tilingKey = tiling->tilingkey;
     args.push_back((void *)g_tilingKey);  // 8
 
     void *assistDevice;
-    size_t assistSize =  assist.size()* sizeof(int32_t);
+    size_t assistSize = assist.size() * sizeof(int32_t);
     CHECK_ACL(aclrtMalloc(&assistDevice, assistSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(assistDevice, assistSize, assist.data(), assistSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    args.push_back((void *)assistDevice);   // 1
+    args.push_back((void *)assistDevice);  // 1
     tiling->assist = assistDevice;
 
     return true;

@@ -10,15 +10,13 @@
 #include "fp16_t.h"
 using fp16_t = op::fp16_t;
 
-#define CHECK_ACL(x)                                                                        \
-    do {                                                                                    \
-        aclError __ret = x;                                                                 \
-        if (__ret != ACL_ERROR_NONE) {                                                      \
-          fprintf(stderr,"%s:%d aclError: %d\n", __FILE__, __LINE__, __ret); \
-        }                                                                                   \
+#define CHECK_ACL(x)                                                            \
+    do {                                                                        \
+        aclError __ret = x;                                                     \
+        if (__ret != ACL_ERROR_NONE) {                                          \
+            fprintf(stderr, "%s:%d aclError: %d\n", __FILE__, __LINE__, __ret); \
+        }                                                                       \
     } while (0);
-
-
 
 // template<class ElementResult, class ElementCompare>
 // bool CompareData(const std::vector<ElementResult>& result, const std::vector<ElementCompare>& expect,
@@ -74,7 +72,8 @@ using fp16_t = op::fp16_t;
 // }
 
 template <typename T>
-inline void allocateTensor(std::vector<T> &host_tensor, void* &dev_tensor, size_t size){
+inline void allocateTensor(std::vector<T> &host_tensor, void *&dev_tensor, size_t size)
+{
     host_tensor.resize(size);
     // fill_random(host_tensor, low, high);
     CHECK_ACL(aclrtMalloc(&dev_tensor, size * sizeof(T), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -82,15 +81,17 @@ inline void allocateTensor(std::vector<T> &host_tensor, void* &dev_tensor, size_
 }
 
 template <typename T>
-inline void copyTensorH2D(std::vector<T> &host_tensor, void* &dev_tensor){
-    CHECK_ACL(aclrtMemcpy(dev_tensor, host_tensor.size() * sizeof(T), 
-        host_tensor.data(), host_tensor.size() * sizeof(T), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+inline void copyTensorH2D(std::vector<T> &host_tensor, void *&dev_tensor)
+{
+    CHECK_ACL(aclrtMemcpy(dev_tensor, host_tensor.size() * sizeof(T), host_tensor.data(),
+                          host_tensor.size() * sizeof(T), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 }
 
 template <typename T>
-inline void copyTensorD2H(std::vector<T> &host_tensor, void* &dev_tensor, size_t size){
-    CHECK_ACL(aclrtMemcpy(host_tensor.data(), size * sizeof(T), 
-        dev_tensor, size * sizeof(T), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+inline void copyTensorD2H(std::vector<T> &host_tensor, void *&dev_tensor, size_t size)
+{
+    CHECK_ACL(aclrtMemcpy(host_tensor.data(), size * sizeof(T), dev_tensor, size * sizeof(T),
+                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 }
 
-#endif //MEGAKERNEL_OP_ATTENTION_HELPER_FUNCS_H
+#endif  //MEGAKERNEL_OP_ATTENTION_HELPER_FUNCS_H

@@ -11,7 +11,7 @@ struct OpMatmulArgs {
     int32_t m;
     int32_t n;
     int32_t k;
-    OpMatmulArgs(int32_t m_, int32_t n_, int32_t k_) : m(m_),n(n_), k(k_){}
+    OpMatmulArgs(int32_t m_, int32_t n_, int32_t k_) : m(m_), n(n_), k(k_) {}
 };
 class OpRunnerMatmul : public OpRunner {
 public:

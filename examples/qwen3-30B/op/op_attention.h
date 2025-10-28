@@ -9,10 +9,7 @@
 namespace Mega {
 class OpRunnerAttention : public OpRunner {
 public:
-    OpRunnerAttention(OpsInputAddr &OpInput_, ModelArgs &opArgs)
-        : OpRunner(OpInput_), OpArgs(opArgs)
-    {
-    }
+    OpRunnerAttention(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
 
     Result Build(OpGraphTileConverter &Converter) override;
 

@@ -48,16 +48,27 @@ Result OpRunnerMatmul::Build(OpGraphTileConverter &Converter)
 
     CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    struct MatmulArgs{
-        void* hidden_states_;
-        void* weight_;
-        void* output_;
+    struct MatmulArgs {
+        void *hidden_states_;
+        void *weight_;
+        void *output_;
         uint64_t M_, N_, K_;
         uint64_t projTM_, projTN_;
 
-        MatmulArgs(void* hidden_states, void* weight, void* output, uint64_t M, uint64_t N, uint64_t K, uint64_t projTM, uint64_t projTN):hidden_states_(hidden_states), weight_(weight), output_(output), M_(M), N_(N), K_(K), projTM_(projTM), projTN_(projTN) {}
+        MatmulArgs(void *hidden_states, void *weight, void *output, uint64_t M, uint64_t N, uint64_t K, uint64_t projTM,
+                   uint64_t projTN)
+            : hidden_states_(hidden_states),
+              weight_(weight),
+              output_(output),
+              M_(M),
+              N_(N),
+              K_(K),
+              projTM_(projTM),
+              projTN_(projTN)
+        {
+        }
     };
-    MatmulArgs *matmul_args = (MatmulArgs*)malloc(sizeof(MatmulArgs));
+    MatmulArgs *matmul_args = (MatmulArgs *)malloc(sizeof(MatmulArgs));
     /*
     目前：
     input_mat ---- [24,4096]
@@ -69,15 +80,12 @@ Result OpRunnerMatmul::Build(OpGraphTileConverter &Converter)
     // auto inputMatNode = std::make_shared<InputNode>(input_mat,
     //                   std::vector<int>{int(num_token), int(num_attn_head * attn_head_dim)});
 
-    auto inputWeightNode = std::make_shared<InputNode>(weight_mat,
-                                                       std::vector<int>{int(k), int(n)});
+    auto inputWeightNode = std::make_shared<InputNode>(weight_mat, std::vector<int>{int(k), int(n)});
 
-    auto MatmulNode = std::make_shared<OpNode>(std::vector<void*>{matmul_output},
-                                               std::vector<void*>{input_mat, weight_mat},
-                                               std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-                                               std::vector<TileInfo>{TileInfo{1, 256}},
-                                               "tile_up_proj", "tile_up_proj_op.o",
-                                               matmul_args, sizeof(*matmul_args), 0);
+    auto MatmulNode = std::make_shared<OpNode>(
+        std::vector<void *>{matmul_output}, std::vector<void *>{input_mat, weight_mat},
+        std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}}, std::vector<TileInfo>{TileInfo{1, 256}},
+        "tile_up_proj", "tile_up_proj_op.o", matmul_args, sizeof(*matmul_args), 0);
 
     // Converter.addInputNode(inputMatNode);
     Converter.addInputNode(inputWeightNode);

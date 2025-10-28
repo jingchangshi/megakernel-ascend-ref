@@ -298,34 +298,8 @@ install(FILES ${MOE_GATING_TOPK_SOFTMAX_KERNEL_OBJ}
 )
 
 # add_rms_norm op
-
-set(ADD_RMS_NORM_SRC ${MK_SOURCE_DIR}/examples/qwen3-30B/add_rms_norm/kernel/add_rms_norm.cpp)
-set(ADD_RMS_NORM_FLAGS
-    -c 
-    -O2
-    -g 
-    -x cce 
-    -std=c++17
-    --cce-aicore-only
-    --cce-aicore-arch=dav-c220-vec
-)
-
-set(ADD_RMS_NORM_INCLUDE_DIR
-    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
-    -I${ASCEND_TOOLKIT_HOME}/acllib/include
-    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
-    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-)
-
-set(ADD_RMS_NORM_OBJ ${MOE_TEST_BUILD_DIR}/add_rms_norm_op.o)
-add_custom_target(build_add_rms_norm_op ALL
-    COMMAND ${CCEC} ${ADD_RMS_NORM_FLAGS} ${ADD_RMS_NORM_INCLUDE_DIR} -o ${ADD_RMS_NORM_OBJ} ${ADD_RMS_NORM_SRC}
-    WORKING_DIRECTORY ${MOE_TEST_BUILD_DIR}
-)
-
-install(FILES ${ADD_RMS_NORM_OBJ}
-    DESTINATION ${MK_OUTPUT_DIR}/examples/qwen3-30B
-)
+include(../add_rms_norm/kernel/CMakeLists.txt)
+build_add_rms_norm(add_rms_norm_op examples/qwen3-30B)
 
 set(NORMROPE_KERNEL_SRC 
         ${MK_SOURCE_DIR}/examples/qwen3-30B/attn_gqa/kernel/tiled_rope.cpp)
