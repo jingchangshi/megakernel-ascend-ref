@@ -26,6 +26,7 @@ def compare_data(golden_file, output_file, d_type):
         "int64": np.int64,
         "int32": np.int32,
         "float32": np.float32,
+        "float16": np.float16,
     }
     dtype = d_type_dict.get(d_type)
 

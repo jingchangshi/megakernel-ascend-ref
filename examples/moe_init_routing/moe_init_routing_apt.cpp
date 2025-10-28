@@ -106,6 +106,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
 
     if(tilingKey == 1 || tilingKey == 3) tileId--;
     else {
+        tileId -= tilingData.vbsComputeParamsOp.needCoreNum;
         /*
             Todo 计算sort阶段的总tile数，并让tileId减去总tile数，得到当前的局部tileId
         */

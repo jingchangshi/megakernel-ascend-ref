@@ -16,7 +16,7 @@ using fp16_t = op::fp16_t;
         }                                                                                   \
     } while (0);
 
-bool ReadFile(const string &filePath, void *buffer, size_t bufferSize)
+inline bool ReadFile(const string &filePath, void *buffer, size_t bufferSize)
 {
     if (buffer == nullptr) {
         printf("Read file %s failed. Buffer is nullptr.\n", filePath.c_str());
@@ -46,20 +46,20 @@ bool ReadFile(const string &filePath, void *buffer, size_t bufferSize)
     return true;
 }
 
-void AllocMem(uint8_t **host, uint8_t **device, size_t size)
+inline void AllocMem(uint8_t **host, uint8_t **device, size_t size)
 {
     ACL_CHECK(aclrtMallocHost(reinterpret_cast<void **>(host), size));
     ACL_CHECK(aclrtMalloc(reinterpret_cast<void **>(device), size, ACL_MEM_MALLOC_HUGE_FIRST));
 }
 
-void FreeMem(uint8_t *host, uint8_t *device)
+inline void FreeMem(uint8_t *host, uint8_t *device)
 {
     ACL_CHECK(aclrtFreeHost(host));
     ACL_CHECK(aclrtFree(device));
 }
 
 template<class ElementResult, class ElementCompare>
-std::vector<uint64_t> CompareData(const std::vector<ElementResult>& result, const std::vector<ElementCompare>& expect,
+inline std::vector<uint64_t> CompareData(const std::vector<ElementResult>& result, const std::vector<ElementCompare>& expect,
                                   uint32_t computeNum)
 {
     const uint32_t computeNumThreshold = 2048;

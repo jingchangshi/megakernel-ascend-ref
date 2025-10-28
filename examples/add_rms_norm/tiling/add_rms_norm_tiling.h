@@ -19,11 +19,11 @@
 #include <climits>
 #include <cstdio>
 #include <vector>
-
+#include "../../rms_norm/tiling/rms_norm_tiling_data.h"
 namespace AsdOps {
     
-using Status = uint32_t;
-constexpr uint32_t UB_SIZE = 192 * 1024;
+//using Status = uint32_t;
+//constexpr uint32_t UB_SIZE = 192 * 1024;
 
 struct AddRmsNormForwardTilingData {
     void* InputX1;
@@ -42,52 +42,55 @@ struct AddRmsNormForwardTilingData {
     uint32_t tilingkey;
 };
 
-struct TilingTensor{
-    uint64_t DimCnt;
-    std::vector<uint32_t>info;
-    uint32_t* GetShape()
-    {
-        return info.data();
-    }
-    uint64_t size()
-    {
-        return DimCnt;
-    }
-    uint64_t GetNumel()
-    {
-        uint64_t res=1;
-        for(int i = 0; i < DimCnt; ++i){
-            res *= info[i];
-            if(res > UINT_MAX)return -1;
-        }
-        return res;
-    }
-    TilingTensor(){};
-    TilingTensor(uint64_t DimCnt_, std::vector<uint32_t>info_) : DimCnt(DimCnt_), info(info_){}
-};
+//struct TilingTensor{
+//    uint64_t DimCnt;
+//    std::vector<uint32_t>info;
+//    uint32_t* GetShape()
+//    {
+//        return info.data();
+//    }
+//    uint64_t size()
+//    {
+//        return DimCnt;
+//    }
+//    uint64_t GetNumel()
+//    {
+//        uint64_t res=1;
+//        for(int i = 0; i < DimCnt; ++i){
+//            res *= info[i];
+//            if(res > UINT_MAX)return -1;
+//        }
+//        return res;
+//    }
+//    TilingTensor(){};
+//    TilingTensor(uint64_t DimCnt_, std::vector<uint32_t>info_) : DimCnt(DimCnt_), info(info_){}
+//};
 
-template <typename T>
-static T CeilDiv(T x, T y)
-{
-    return y == 0 ? x : (x + y - 1) / y;
-}
+//template <typename T>
+//static T CeilDiv(T x, T y)
+//{
+//    return y == 0 ? x : (x + y - 1) / y;
+//}
+//
+//constexpr uint32_t DTYPE_KEY_FP16 = 1;
+//constexpr uint32_t DTYPE_KEY_FP32 = 2;
+//constexpr uint32_t DTYPE_KEY_BF16 = 3;
+//constexpr uint32_t DTYPE_KEY_WEIGHT = 10;
+//constexpr uint32_t UB_FACTOR_B16 = 12288;
+//constexpr uint32_t UB_FACTOR_B32 = 10240;
+//constexpr uint32_t UB_FACTOR_B16_split = 12096;
+//constexpr uint32_t UB_FACTOR_B32_split = 9696;
+//constexpr uint32_t GAMMA_INDEX = 1;
+//constexpr uint32_t WRONG_STATUS = 1;
+//constexpr uint32_t OK_STATUS = 0;
+//constexpr uint32_t TENSOR_DTYPE_FLOAT = 1;
+//constexpr uint32_t TENSOR_DTYPE_BF16 = 2;
 
-constexpr uint32_t DTYPE_KEY_FP16 = 1;
-constexpr uint32_t DTYPE_KEY_FP32 = 2;
-constexpr uint32_t DTYPE_KEY_BF16 = 3;
-constexpr uint32_t DTYPE_KEY_WEIGHT = 10;
-constexpr uint32_t UB_FACTOR_B16 = 12288;
-constexpr uint32_t UB_FACTOR_B32 = 10240;
-constexpr uint32_t UB_FACTOR_B16_split = 12096;
-constexpr uint32_t UB_FACTOR_B32_split = 9696;
-constexpr uint32_t GAMMA_INDEX = 1;
-constexpr uint32_t WRONG_STATUS = 1;
-constexpr uint32_t OK_STATUS = 0;
-constexpr uint32_t TENSOR_DTYPE_FLOAT = 1;
-constexpr uint32_t TENSOR_DTYPE_BF16 = 2;
 
+#define UB_FACTOR_B16_split 12096
+#define UB_FACTOR_B32_split 9696
 
-Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, void* OutputX, void* OutputY, void* OutputRstd,
+inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, void* OutputX, void* OutputY, void* OutputRstd,
                         TilingTensor xTensor,TilingTensor gammaTensor,
                         const float epsilon, AddRmsNormForwardTilingData *tiling_, uint32_t dtype)
 {

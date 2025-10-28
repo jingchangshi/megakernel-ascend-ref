@@ -25,6 +25,10 @@ extern "C" __attribute__((noinline)) __aicore__ void reshape_and_cache_nd_impl(
     tilingData.headSizeV = ptr2->headSizeV;
     tilingData.typeByte = ptr2->typeByte;
     tilingData.tilingKey = ptr2->tilingKey;
+    tilingData.offsetV = ptr2->offsetV;
+    tilingData.offsetK = ptr2->offsetK;
+    tilingData.strideV = ptr2->strideV;
+    tilingData.strideK = ptr2->strideK;
     
     TPipe pipe;
     if (tilingData.tilingKey == 100000000) {

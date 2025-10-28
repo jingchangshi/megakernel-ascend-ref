@@ -16,80 +16,11 @@
  #include <string>
  #include <vector>
  #include <cmath>
+#include "fai_tiling.h"
  
  using namespace std;
  namespace FAInferTiling {
- const int32_t NUM0 = 0;
- const int32_t NUM1 = 1;
- const int32_t NUM2 = 2;
- const int32_t NUM3 = 3;
- const int32_t NUM4 = 4;
- const int32_t NUM5 = 5;
- const int32_t NUM6 = 6;
- const int32_t NUM7 = 7;
- const int32_t NUM8 = 8;
- const int32_t NUM9 = 9;
- const int32_t NUM10 = 10;
- const int32_t NUM11 = 11;
- const int32_t NUM12 = 12;
- const int32_t NUM13 = 13;
- const int32_t NUM14 = 14;
- const int32_t NUM15 = 15;
- const int32_t NUM16 = 16;
- const int32_t NUM17 = 17;
- const int32_t NUM18 = 18;
- const int32_t NUM19 = 19;
- const int32_t NUM20 = 20;
- const int32_t NUM21 = 21;
- const int32_t NUM32 = 32;
- const int32_t NUM64 = 64;
- const int32_t NUM128 = 128;
- const int32_t NUM256 = 256;
- const int32_t NUM512 = 512;
- const int32_t WORKSPACE_BLOCK_SIZE_DB = 131072;
- 
- enum class MaskType { NO_MASK = 0, MASK_SPEC = 1 };
- 
- struct FAInfo {
-     int32_t numSeqlenTilesTotal = 0;
-     int32_t numTokens = 0;
-     int32_t numHeads = 0;
-     int32_t numHeadsTotal = 0;
-     int32_t embeddingSize = 0;
-     int32_t numBlocks = 0;
-     int32_t blockSize = 0;
-     int32_t kvHeads = 0;
-     int32_t kvHeadsTotal = 0;
-     int32_t batch = 0;
-     int64_t *qSeqlenList{nullptr};
-     int64_t *kvSeqlenList{nullptr};
-     int64_t *qSeqlen{nullptr};
-     MaskType maskType = MaskType::MASK_SPEC;
- };
- 
- struct FATilingData {
-     uint32_t numHeads = 0;
-     uint32_t embeddingSize = 0;
-     uint32_t numBlocks = 0;
-     uint32_t blockSize = 0;
-     uint32_t maxKvSeqlen = 0;
-     uint32_t kvHeads = 0;
-     uint32_t batch = 0;
-     uint32_t maxNumBlocksPerBatch = 0;
-     uint32_t firstBatchTaskNum = 0;
-     uint32_t totalTaskNum = 0;
-     uint32_t maskType = 0;
-     uint64_t mm1OutSize = 0;
-     uint64_t smOnlineOutSize = 0;
-     uint64_t mm2OutSize = 0;
-     uint64_t UpdateSize = 0;
-     uint64_t workSpaceSize = 0;
-     float scaleValue = 0.0;
-     uint32_t numHeadsTotal = 0; 
-     uint32_t kvHeadsTotal = 0;
-     uint32_t numSeqlenTilesTotal = 0;
- };
- 
+
  void FillBasicTilingData(const FAInfo &faInfo, FATilingData &faTilingData, int64_t maxKvSeqlen)
  {
      uint32_t maxNumBlocksPerBatch = (maxKvSeqlen + faInfo.blockSize - 1) / faInfo.blockSize;

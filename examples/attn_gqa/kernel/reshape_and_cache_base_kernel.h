@@ -39,6 +39,11 @@ public:
         headSizeV_ = tilingData->headSizeV;
         coreNums_ = coreNum;
         blockId_ = coreIdx;
+        offsetK_ = tilingData->offsetK;
+        offsetV_ = tilingData->offsetV;
+//    uint32_t *stride_{nullptr};
+        strideK_ = tilingData->strideK;
+        strideV_ = tilingData->strideV;
     }
 
     template <typename T>
@@ -108,7 +113,7 @@ public:
         AscendC::DataCopyParams copyParams = {1, static_cast<uint16_t>(maxUbUsed / BLOCK_SIZE), 0, 0};
         uint64_t start = static_cast<uint64_t>(tokenSize) * (index + startTaskId_);
         if (NCT) {
-            start = static_cast<uint64_t>(stride_[0]) * (index + startTaskId_);
+//            start = static_cast<uint64_t>(stride_[0]) * (index + startTaskId_); // TODO stride_
         }
         for (uint32_t j = 0; j < loop; j++) {
             auto bindLocal = queBind.AllocTensor<T1>();
@@ -155,7 +160,9 @@ protected:
     uint32_t startTaskId_ = 0;
     uint32_t offsetK_ = 0;
     uint32_t offsetV_ = 0;
-    uint32_t *stride_{nullptr};
+//    uint32_t *stride_{nullptr};
+    uint32_t strideK_ = 0;
+    uint32_t strideV_ = 0;
 
     uint64_t tokenSize_ = 0;
     uint32_t numBlocks_ = 0;

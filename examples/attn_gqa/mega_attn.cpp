@@ -23,7 +23,7 @@
 #include "./tiling/reshape_and_cache_tiling.h"
 #include "../fai/fai_tiling.cpp"
 
-#include "helper_funcs.hpp"
+#include "op/helper_funcs.hpp"
 #include "fp16_t.h"
 #include "bfloat16.h"
 using fp16_t = op::fp16_t;
@@ -69,7 +69,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     
     // prepare input data
     uint64_t dataType = 1; // fp16
-    uint32_t tileNum = 8;
+    uint32_t tileNum = 20;
     int32_t batch = 1;
     int32_t qSeqlen = 24;
     int32_t kvSeqlen = 512;
@@ -80,7 +80,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     int32_t maskType = 1;
     int32_t maxKvSeqlen = kvSeqlen;
     int32_t numBlocks = 128;
-    int32_t numTokens = 24;
+    int32_t numTokens = 2;
 
     int32_t headSize = embeddingSize;
     int32_t rotaryDim = 32;
@@ -376,7 +376,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
 
 uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs)
 {
-    int num_token = 24;
+    int num_token = 2;
     int hidden_size = 2048;
     int num_attn_head = 32;
     int attn_head_dim = 128;
@@ -424,9 +424,9 @@ uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
 
     auto MatmulNode = std::make_shared<OpNode>(std::vector<void*>{matmul_output},
                       std::vector<void*>{input_mat, weight_mat},
-                      std::vector<std::vector<int>>{std::vector<int>{int(num_token), int(hidden_size)}},
-                      (int(num_token) / 12) * (int(hidden_size) / 256),
-                      "tile_up_proj", "tiled_matmul_op.o",
+                      std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
+                      int(m / 1) * int(n / 256),
+                      "tile_up_proj", "tile_up_proj_op.o",
                       matmul_args, sizeof(*matmul_args), 0);
 
     // Converter.addInputNode(inputMatNode);
