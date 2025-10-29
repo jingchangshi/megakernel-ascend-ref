@@ -6,6 +6,7 @@
 #define MK_TRACER_H
 #include <stdint.h>
 #include <time.h>
+#include <unistd.h>
 #include "logger.h"
 
 #ifdef __cplusplus
