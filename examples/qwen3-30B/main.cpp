@@ -20,14 +20,12 @@
 #include "moe_gating_top_k_softmax_tiling.h"
 #include "moe_gating_top_k_softmax_tiling_def.h"
 #include "rms_norm_tiling_data.h"
-//#include "attn_gqa/mega_attn.h"
 #include "op_attention.h"
 #include "helper_funcs.hpp"
 #include "op_matmul.h"
 #include "op_expert.h"
 #include "op_add_rms_norm.h"
 #include "op_split_rms_norm.h"
-#include "log.h"
 
 
 #include "prof_utils.h"
@@ -47,13 +45,13 @@ using fp16_t = op::fp16_t;
 #endif
 #define NUM_ARGS 8
 
-#define CHECK_ACL(x)                                                                        \
-    do {                                                                                    \
-        aclError __ret = x;                                                                 \
-        if (__ret != ACL_ERROR_NONE) {                                                      \
-          fprintf(stderr,"%s:%d aclError: %d\n", __FILE__, __LINE__, __ret); \
-        }                                                                                   \
-    } while (0);
+//#define CHECK_ACL(x)                                                                        \
+//    do {                                                                                    \
+//        aclError __ret = x;                                                                 \
+//        if (__ret != ACL_ERROR_NONE) {                                                      \
+//          fprintf(stderr,"%s:%d aclError: %d\n", __FILE__, __LINE__, __ret); \
+//        }                                                                                   \
+//    } while (0);
 using namespace TileOps;
 using namespace std;
 
@@ -255,28 +253,28 @@ struct ModelArgs{
 
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
     Converter.printResults();
-    uint64_t time = 0;
+//    uint64_t time = 0;
     for (uint32_t i = 0; i < 3 ; i++) {
         CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
-                                  cbData, ctx.getSerializedSize(), 0, time));
+                                  cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
     std::cout << "warmup done " << std::endl;
 
-    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
+//    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
     for (uint32_t i = 0; i < 100; i++) {
 //        uint64_t start = GetTimeNs();
-        TRACE_BEGIN(aclrtLaunchMega);
+//        TRACE_BEGIN(aclrtLaunchMega);
         CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
-                                  cbData, ctx.getSerializedSize(), 0, time));
+                                  cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
-        uint64_t end = GetTimeNs() - time;
-        TRACE_END_PRINT(aclrtLaunchMega);
-        TRACE_RECORD_TICK(aclrtLaunchMega_sync, end);
-        std::cout<<"aclrtLaunchMega TIME "<< end <<std::endl;
+//        uint64_t end = GetTimeNs() - time;
+//        TRACE_END_PRINT(aclrtLaunchMega);
+//        TRACE_RECORD_TICK(aclrtLaunchMega_sync, end);
+//        std::cout<<"aclrtLaunchMega TIME "<< end <<std::endl;
     }
     // std::cout<<"mega done"<<std::endl;
-    TRACE_RECORD_PRINT(aclrtLaunchMega_sync);
+//    TRACE_RECORD_PRINT(aclrtLaunchMega_sync);
     std::cout<<"mega sync done"<<std::endl;
 
 

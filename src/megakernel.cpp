@@ -14,7 +14,6 @@
 #include <vector>
 #include <sstream>
 #include <chrono>
-#include "log.h"
 
 #define CHECK_RT(x)                                                                        \
     do {                                                                                   \
@@ -380,130 +379,56 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
 int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
-                    aclrtStream aicpuStream, const std::string &cb, void *cbData, 
-                    size_t cbDataSize, uint32_t flags, uint64_t &timeS){
-    TRACE_BEGIN(aclrtLaunchMega_);
-    int ret;
-    TRACE_BEGIN(aclrtLaunchMega_lk);
-    std::lock_guard<std::mutex> lk(g_mutex);
-    TRACE_END(aclrtLaunchMega_lk);
-    int32_t devId;
-    TRACE_BEGIN(aclrtGetDevice);
-    if((ret = aclrtGetDevice(&devId))){
-        printf("mega get devID wrong\n");
-        return ret;
-    }
-    TRACE_END(aclrtGetDevice);
-
-    //init device
-    TRACE_BEGIN(mega_init_device);
-    if((ret = mega_init_device(devId))){
-        printf("mega init device wrong\n");
-        return ret;
-    }
-    TRACE_END(mega_init_device);
-    DevEnv &env = g_devEnv[devId];
-
-    //init ctx
-    TRACE_BEGIN(mega_init_ctx);
-    if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream))){
-        printf("mega init ctx wrong\n");
-        return ret;
-    }
-    TRACE_END(mega_init_ctx);
-    TRACE_PRINT(mega_init_ctx);
-    TRACE_END(aclrtLaunchMega_);
-    TRACE_PRINT(aclrtLaunchMega_);
-    timeS = GetTimeNs();
-    TRACE_BEGIN(mega_launch_aicore);
-    //launch aicore
-    if((ret = mega_launch_aicore(env, blockDim))){
-        printf("mega launch aicore error\n");
-        return ret;
-    }
-    TRACE_END(mega_launch_aicore);
-
-    //launch aicpu
-    TRACE_BEGIN(mega_launch_aicpu);
-    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
-        printf("mega launch aicore error\n");
-        return ret;
-    }
-    TRACE_END(mega_launch_aicpu);
-//    TRACE_PRINT(aclrtLaunchMega_lk);
-//    TRACE_PRINT(aclrtGetDevice);
-//    TRACE_PRINT(mega_init_device);
-//    TRACE_PRINT(mega_init_ctx);
-//    TRACE_PRINT(mega_launch_aicore);
-//    TRACE_PRINT(mega_launch_aicpu);
-
-#if 0
-    {
-        ret = aclrtSynchronizeStream(g_devEnv[devId].aicStream);
-        AicLocal tmp[60];
-        aclrtMemcpy(&tmp, sizeof(tmp), g_devEnv[devId].aicLocal, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
-        for(auto &x : tmp){
-            printf("%d %x  last %llu\n",x.globalBlockID,  x.dfxSts, x._lastInfo);
-        }
-        p_err_assert(ret == 0, "%d", ret);
-    }
-#endif
-    return ret;
-}
-
-
-int aclrtLaunchMega(OpHandle oh[], size_t opLen,
-                    uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
                     size_t cbDataSize, uint32_t flags){
 
-    TRACE_BEGIN(aclrtLaunchMega_);
+//    TRACE_BEGIN(aclrtLaunchMega_);
     int ret;
-    TRACE_BEGIN(aclrtLaunchMega_lk);
+//    TRACE_BEGIN(aclrtLaunchMega_lk);
     std::lock_guard<std::mutex> lk(g_mutex);
-    TRACE_END(aclrtLaunchMega_lk);
+//    TRACE_END(aclrtLaunchMega_lk);
     int32_t devId;
-    TRACE_BEGIN(aclrtGetDevice);
+//    TRACE_BEGIN(aclrtGetDevice);
     if((ret = aclrtGetDevice(&devId))){
         printf("mega get devID wrong\n");
         return ret;
     }
-    TRACE_END(aclrtGetDevice);
+//    TRACE_END(aclrtGetDevice);
 
     //init device
-    TRACE_BEGIN(mega_init_device);
+//    TRACE_BEGIN(mega_init_device);
     if((ret = mega_init_device(devId))){
         printf("mega init device wrong\n");
         return ret;
     }
-    TRACE_END(mega_init_device);
+//    TRACE_END(mega_init_device);
     DevEnv &env = g_devEnv[devId];
 
     //init ctx
-    TRACE_BEGIN(mega_init_ctx);
+//    TRACE_BEGIN(mega_init_ctx);
     if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
     }
-    TRACE_END(mega_init_ctx);
-    TRACE_END(aclrtLaunchMega_);
-    TRACE_BEGIN(mega_launch_aicore);
+//    TRACE_END(mega_init_ctx);
+//    TRACE_END(aclrtLaunchMega_);
+//    TRACE_BEGIN(mega_launch_aicore);
     //launch aicore
     if((ret = mega_launch_aicore(env, blockDim))){
         printf("mega launch aicore error\n");
         return ret;
     }
-    TRACE_END(mega_launch_aicore);
+//    TRACE_END(mega_launch_aicore);
 
     //launch aicpu
-    TRACE_BEGIN(mega_launch_aicpu);
+//    TRACE_BEGIN(mega_launch_aicpu);
     if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
         printf("mega launch aicore error\n");
         return ret;
     }
-    TRACE_END(mega_launch_aicpu);
+//    TRACE_END(mega_launch_aicpu);
 
-    TRACE_PRINT(aclrtLaunchMega_);
+//    TRACE_PRINT(aclrtLaunchMega_);
 //    TRACE_PRINT(aclrtLaunchMega_lk);
 //    TRACE_PRINT(aclrtGetDevice);
 //    TRACE_PRINT(mega_init_device);
