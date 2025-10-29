@@ -49,6 +49,30 @@ inline [aicore] void PipeSync() {
 #endif
 }*/
 
+inline [aicore]  void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, uint16_t tileId, int64_t t1)
+{
+    if (m && m->taskCount < AICORE_MAX_EVENT_NUMS) {
+        m->tasks[m->taskCount].opId = opId;
+        m->tasks[m->taskCount].tileId = tileId;
+        m->tasks[m->taskCount].execStart = t1;
+        m->tasks[m->taskCount].execEnd = get_sys_cnt();
+        m->taskCount++;
+    }
+}
+
+inline [aicore]  void FlushMetricStatistic(__gm__ struct Metrics *metrics)
+{
+    __gm__ volatile Metrics* m = (__gm__ volatile Metrics*)(metrics);
+    if (m == nullptr) {
+        return;
+    }
+    for (uint32_t i = 0; i < m->taskCount; i++) {
+        dcci(&m->tasks[i], SINGLE_CACHE_LINE, CACHELINE_OUT);
+    }
+    m->isMetricStop = 1;
+    dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
+}
+
 extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     auto ctx = (__gm__ AicCtx *) ctxData;
 
@@ -58,6 +82,9 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     blockIdx = get_block_idx();
 #endif
     auto lctx = &(ctx->local)[blockIdx];
+#ifdef ENABLE_PROFILE
+    auto metrics = &(ctx->profSts)[blockIdx];
+#endif
     //setup blockid and coreid
     lctx->coreID = get_coreid();
     lctx->blockID = get_block_idx();
@@ -111,6 +138,9 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         if(ele.opId == QUIT_OPCODE)
             break;
 
+#ifdef ENABLE_PROFILE
+        uint64_t t1 = get_sys_cnt();
+#endif
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
         // 暂时这样，其实是tile的i坐标
         uint16_t i = ele.tileId;
@@ -129,11 +159,17 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
             func(args_ptr, i, j);
         } else {
             func(args_ptr, i, j);
-        }
+        }        
+#ifdef ENABLE_PROFILE
+        AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
+#endif
         set_cond(++lastCond);
     }
     //lctx->_lastInfo = lastDMB;
     lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
     dcci(&lctx->_lastInfo, SINGLE_CACHE_LINE, CACHELINE_OUT);
+#ifdef ENABLE_PROFILE
+    FlushMetricStatistic(metrics);
+#endif
     SetStatus(lctx, STAGE_QUIT);
 }

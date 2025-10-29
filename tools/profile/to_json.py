@@ -4,10 +4,8 @@
 
 import argparse
 import json
-import csv
 import os
 from datetime import datetime
-from typing import Dict, List, Any, Union
 from pathlib import Path
 
 
@@ -18,6 +16,7 @@ class ToJSONConverter:
         self._json_filename = os.path.join(data_dir, f"mk_profile_{now}.json")
         self._heads = ["ph", "cat", "name", "pid", "tid", "ts", "dur"]
         self._ns_to_us = 1000
+        self._aicore_time_factor = 50   # aicore 50MHz
 
     def convert_to_json(self) -> str:
         """
@@ -42,10 +41,34 @@ class ToJSONConverter:
                     if len(split_line) != len(self._heads):
                         continue
                     kvs = dict(zip(self._heads, split_line))
-                    kvs["ts"] = int(kvs["ts"]) / self._ns_to_us
-                    kvs["dur"] = int(kvs["dur"]) / self._ns_to_us
+                    if "aicore" in str(filename.absolute()):
+                        kvs["ts"] = int(kvs["ts"]) / self._aicore_time_factor
+                        kvs["dur"] = int(kvs["dur"]) / self._aicore_time_factor
+                    else:
+                        kvs["ts"] = int(kvs["ts"]) / self._ns_to_us
+                        kvs["dur"] = int(kvs["dur"]) / self._ns_to_us
                     # print(kvs)
                     data.append(kvs)
+        
+        # 添加标签
+        data.append({
+            "name": "process_name",
+            "pid": 1234,
+            "tid": 0,
+            "ph": "M",
+            "args": {
+                "name": "AICPU"
+            }
+        })
+        data.append({
+            "name": "process_name",
+            "pid": 5678,
+            "tid": 0,
+            "ph": "M",
+            "args": {
+                "name": "AICore"
+            }
+        })
 
         with open(self._json_filename, 'w', encoding='utf-8') as json_file:
             json.dump(data, json_file, ensure_ascii=False, indent=2)
