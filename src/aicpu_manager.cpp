@@ -19,6 +19,7 @@
 #include "utils.h"
 #include "tracer.h"
 #include "logger.h"
+#include "aicpu_prof.h"
 
 #include <thread>
 #include <chrono>
@@ -457,10 +458,9 @@ int start_afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileI
 extern "C" int testFunc(void *_args){
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
     p_info("testFunc start");
-    INIT_TRACE
-    //TRACE_BEGIN(startup)
-    TRACE_BEGIN(Prepare)
     auto args = (AicpuCtxArgs *)_args;
+    INIT_PROFILE(args->aicpuDim)
+    PROFILE_BEGIN(Prepare)
     auto ctx = (AicCtx *)args->ctx;
     uint32_t flags = args->flags;
     TileCallback cb;
@@ -540,7 +540,7 @@ extern "C" int testFunc(void *_args){
         }
     }
     pthread_barrier_wait(&g_barrier);
-    TRACE_END(Prepare)
+    PROFILE_END(Prepare, curTid)
     p_info("barrier done");
 
     auto checkFinish = [&]{
@@ -558,7 +558,7 @@ extern "C" int testFunc(void *_args){
     //TRACE_END(startup)
     auto &ci = g_lctx.tInfo[tid];
     // 调度主逻辑
-    TRACE_BEGIN(FirstCB)
+    PROFILE_BEGIN(FirstCB)
     if(!tid){
         p_info("cb %llx", (unsigned long long)cb);
         // cb(cbData, -1, 0, 1);
@@ -571,24 +571,25 @@ extern "C" int testFunc(void *_args){
     }
 
     pthread_barrier_wait(&g_barrier);
-    TRACE_END(FirstCB)
-//    TRACE_PRINT(startup)
-//    TRACE_PRINT(FirstCB)
+    PROFILE_END(FirstCB, curTid)
 
     TRACE_RECORD_BEGIN(checkComplete);
     TRACE_RECORD_BEGIN(doLaunch);
     TRACE_BEGIN(WorkLoop)
+    PROFILE_BEGIN(Work)
     int cid = 0;
     int vid = 0;
     for(;checkFinish() == false;) {
         // polling completeQueue
         // auto start1 = GET_CURRENT_TIME;
+        PROFILE_BEGIN(checkCompleteLoop)
         for(int bid = ci.startBID; bid < ci.endBID; ++bid){
             checkComplete(bid, cb, cbData);
             for(int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
                 checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData);
             }
         }
+        PROFILE_END(checkCompleteLoop, curTid)
         // auto end1 = GET_CURRENT_TIME;
         // TRACE_RECORD_TICK(checkComplete, end1 - start1);
         // polling taskQueue
@@ -602,6 +603,7 @@ extern "C" int testFunc(void *_args){
                     if (likely(ele.taskMode != MEGA_KERNEL_TASK_MODE)) {
                         auto& opCtx = ctx->opCtx[ele.opId];
 //                    int cid = getCIDToLaunch(tid, opCtx.type);
+                        PROFILE_BEGIN(DoLaunch)
                         if (opCtx.type == OP_TYPE_VEC) {
                             vid = (vid + 1) % 40;
                             p_assert(0 == doLaunch(vid + 20, ele));
@@ -616,6 +618,7 @@ extern "C" int testFunc(void *_args){
                                 p_assert(0 == doLaunch(vecId, ele));
                             }
                         }
+                        PROFILE_END(DoLaunch, curTid)
                     } else {
                         p_info("kernel launch real task..........");
                         // 每个线程都拿到任务之后才启动对应数量的任务
@@ -645,8 +648,9 @@ extern "C" int testFunc(void *_args){
         // auto end2 = GET_CURRENT_TIME;
         // TRACE_RECORD_TICK(doLaunch, end2-start2);
     }
-    TRACE_END(WorkLoop)
-    TRACE_BEGIN(QuitLoop)
+    PROFILE_END(Work, curTid)
+
+    PROFILE_BEGIN(QuitLoop)
     TaskEle quitEle; quitEle.opId = QUIT_OPCODE;
     for(int bid = ci.startBID; bid < ci.endBID; ++bid){
         doLaunch(bid, quitEle);
@@ -654,7 +658,7 @@ extern "C" int testFunc(void *_args){
             doLaunch(totalDim + bid * g_lctx.vdc + sbid, quitEle);
         }
     }
-    TRACE_END(QuitLoop)
+    PROFILE_END(QuitLoop, curTid)
 
     //quit all aicore
     TRACE_BEGIN(UnInit)
@@ -662,12 +666,13 @@ extern "C" int testFunc(void *_args){
     TRACE_END(UnInit)
 
     // TRACE_PRINT(Prepare)
-//    TRACE_PRINT(WorkLoop)   // 1504.8
-//    TRACE_RECORD_PRINT(checkComplete)   // 1122.12
-//    TRACE_RECORD_PRINT(doLaunch)    // 335.833
+    // TRACE_PRINT(WorkLoop)   // 1504.8
+    // TRACE_RECORD_PRINT(checkComplete)   // 1122.12
+    // TRACE_RECORD_PRINT(doLaunch)    // 335.833
     // TRACE_PRINT(QuitLoop)
     // TRACE_PRINT(FirstCB)
     // TRACE_PRINT(UnInit)
+    PROFILE_DUMP(curTid)
     return 0;
 }
 
