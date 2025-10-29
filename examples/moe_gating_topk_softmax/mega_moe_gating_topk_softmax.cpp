@@ -12,7 +12,7 @@
 #include "megakernel.h"
 #include "data_pack.h"
 #include "build_tile_graph.h"
-#include "tiling/tiling.h"
+#include "tiling/moe_gating_top_k_softmax_tiling.h"
 
 using std::cout;
 using std::endl;
@@ -191,7 +191,7 @@ int main(int argc, char* argv[])
     auto moeTopkNode = std::make_shared<OpNode>(std::vector<void*>{params.out0,params.out1,params.out2}, /*OpType::MATMUL,*/
                       std::vector<void*>{params.in0, k},
                       outputShapes,
-                      std::vector<TileInfo>{TileInfo{int(tilingData.blockFormer), sizeK},TileInfo{int(tilingData.blockFormer), sizeK},TileInfo{int(tilingData.blockFormer), sizeK}},
+                      int(ROW / tilingData.blockFormer),
                       "moe_gating_topk_softmax","moe_gating_topk_softmax.o",
                       &params, sizeof(params), 1);
  
@@ -213,7 +213,7 @@ int main(int argc, char* argv[])
 
     // warm up
     for(int i = 0; i < warm_up; i++) {
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         std::cout<<"mega done"<<std::endl;
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "mega sync done" << std::endl;
@@ -223,7 +223,7 @@ int main(int argc, char* argv[])
     std::vector<double> time_list;
     for(int i = 0; i < test_num; i++){
         CHECK_ACL(aclrtRecordEvent(evStart, stm));
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtRecordEvent(evStop, stm));
         CHECK_ACL(aclrtSynchronizeEvent(evStop));
         float ms = 0.0f;

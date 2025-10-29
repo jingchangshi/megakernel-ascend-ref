@@ -12,6 +12,7 @@
 
 #include <iostream>
 #include <vector>
+#include "bfloat16.h"
 
 namespace TileOps {
 // constexpr int64_t NUM_TWO = 2;
@@ -113,7 +114,7 @@ struct MoeInitRoutingTilingData {
 };
 #pragma pack()
 
-#define DTYPE_X float
+#define DTYPE_X bfloat16_t
 
 const std::vector<uint32_t> assist = {
     0,  0, 0, 0, 0, 0, 0, 0, 1,  0, 0, 0, 0, 0, 0, 0, 2,  0, 0, 0, 0, 0, 0, 0, 3,  0, 0, 0, 0, 0, 0, 0,

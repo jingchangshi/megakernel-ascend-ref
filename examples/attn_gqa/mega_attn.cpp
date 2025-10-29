@@ -11,6 +11,7 @@
 #include <numeric>
 #include <fstream>
 #include <cstdint>
+#include <cmath>
 
 #include "megakernel.h"
 #include "build_tile_graph.h"
@@ -22,7 +23,7 @@
 #include "./tiling/reshape_and_cache_tiling.h"
 #include "../fai/fai_tiling.cpp"
 
-#include "helper_funcs.hpp"
+#include "op/helper_funcs.hpp"
 #include "fp16_t.h"
 #include "bfloat16.h"
 using fp16_t = op::fp16_t;
@@ -68,7 +69,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     
     // prepare input data
     uint64_t dataType = 1; // fp16
-    uint32_t tileNum = 8;
+    uint32_t tileNum = 20;
     int32_t batch = 1;
     int32_t qSeqlen = 24;
     int32_t kvSeqlen = 512;
@@ -79,7 +80,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     int32_t maskType = 1;
     int32_t maxKvSeqlen = kvSeqlen;
     int32_t numBlocks = 128;
-    int32_t numTokens = 24;
+    int32_t numTokens = 2;
 
     int32_t headSize = embeddingSize;
     int32_t rotaryDim = 32;
@@ -308,8 +309,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     auto ropeCacheNode = std::make_shared<OpNode>(std::vector<void*>{queryOut, keyOut}, /*OpType::RopeCache,*/
                       std::vector<void*>{position, query, key, cosSinCache},
                       outputShapes1, 
-                      std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)), 
-                      TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},
+                      std::min(numTokens, int(tileNum)),
                       "rope_with_sin_cos_cache", "norm_rope.o",
                       rope_cache_args, sizeof(*rope_cache_args), 1);
 
@@ -334,8 +334,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     auto reshapeCacheNode = std::make_shared<OpNode>(std::vector<void*>{keyCacheOut, valueCacheOut}, /*OpType::ReshapeCache,*/
                       std::vector<void*>{keyOut, value, keyCache, valueCache, slotMapping},
                       outputShapes2, 
-                      std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)), 
-                      TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads))},
+                      std::min(int(numBlocks) * int(blockSize) * int(headSize) , int(tileNum)),
                       "reshape_and_cache_nd", "reshape_cache.o",
                       reshape_cache_args, sizeof(*reshape_cache_args), 1);
 
@@ -352,7 +351,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
     auto faiNode = std::make_shared<OpNode>(std::vector<void*>{oDevice}, // output
                    std::vector<void*>{queryOut, keyCacheOut, valueCacheOut}, // input
                    std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}}, // output shape
-                   std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})}, // tile info
+                   int(numHeads)/int(numHeadsInTile),                   // tile cnt
                    "tiled_fai", "tiled_fai_op.o",
                    args, sizeof(fai_args), 2);
 
@@ -377,7 +376,7 @@ uint32_t Ops_Runner_attn(OpGraphTileConverter &Converter, OpsInputAddr &OpInput,
 
 uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInput, OpsOutputAddr &OpOutput, ModelArgs &OpArgs)
 {
-    int num_token = 24;
+    int num_token = 2;
     int hidden_size = 2048;
     int num_attn_head = 32;
     int attn_head_dim = 128;
@@ -425,9 +424,9 @@ uint32_t Ops_Runner_Matmul(OpGraphTileConverter &Converter, OpsInputAddr &OpInpu
 
     auto MatmulNode = std::make_shared<OpNode>(std::vector<void*>{matmul_output},
                       std::vector<void*>{input_mat, weight_mat},
-                      std::vector<std::vector<int>>{std::vector<int>{int(num_token), int(hidden_size)}},
-                      std::vector<TileInfo>{TileInfo{12, 256}}, 
-                      "tile_up_proj", "tiled_matmul_op.o",
+                      std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
+                      int(m / 1) * int(n / 256),
+                      "tile_up_proj", "tile_up_proj_op.o",
                       matmul_args, sizeof(*matmul_args), 0);
 
     // Converter.addInputNode(inputMatNode);
@@ -474,7 +473,7 @@ int main(int argc, char* argv[]){
 
     Converter.process();
 
-    Converter.printResults();
+    // Converter.printResults();
 
     std::vector<OpHandle> op = Converter.generateOpHandles();
     auto ctx = Converter.buildDepCbCtx();

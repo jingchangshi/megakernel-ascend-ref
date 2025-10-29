@@ -13,7 +13,7 @@
 #include "build_tile_graph.h"
 #include "data_pack.h"
 
-#include "./fai_tiling.cpp"
+#include "fai_tiling.h"
 
 #include "common_type.hpp"
 

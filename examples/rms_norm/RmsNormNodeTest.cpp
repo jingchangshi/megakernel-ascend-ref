@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <cmath>
 #include "megakernel.h"
-#include "tiling/tiling_data.h"
+#include "tiling/rms_norm_tiling_data.h"
 #include "build_tile_graph.h"
 
 #define XDIM 3
@@ -194,8 +194,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
                     std::vector<void*>{InputX_device, InputGamma_device},
                     std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])},
                                                   {int(xShape.info[0])}},
-                    std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args.blockFactor), int(yShape.info[1])}),
-                                          TileInfo({int(rms_norm_args.blockFactor)})},
+                    int(yShape.info[0] / rms_norm_args.blockFactor),
                     "rms_norm_forward","rms_norm_op.o",
                     &rms_norm_args, sizeof(rms_norm_args), 1);
     
@@ -208,7 +207,7 @@ int main(int argc, char* argv[]) // ./a.out [path to kernel object file ] [path 
 
     RmsNormConverter.process();
 
-    RmsNormConverter.printResults();
+    // RmsNormConverter.printResults();
 
     std::vector<OpHandle> op = RmsNormConverter.generateOpHandles();
     auto ctx = RmsNormConverter.buildDepCbCtx();

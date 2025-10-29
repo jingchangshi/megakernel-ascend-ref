@@ -1,0 +1,336 @@
+//
+// Created by x00464572 on 2025/10/23.
+//
+#include "op_attention.h"
+#include <experiment/runtime/runtime/kernel.h>
+#include <experiment/runtime/runtime/rt_ffts.h>
+#include <unistd.h>
+#include <vector>
+#include <acl/acl.h>
+#include <iostream>
+#include <cstring>
+#include <string>
+#include <cstdlib>
+#include <algorithm>
+#include <numeric>
+#include <fstream>
+#include <cstdint>
+
+#include "megakernel.h"
+#include "data_pack.h"
+
+#include "rope_tiling_data.h"
+#include "rope_tiling.h"
+#include "reshape_and_cache_tiling_data.h"
+#include "reshape_and_cache_tiling.h"
+#include "fai_tiling.h"
+
+#include "helper_funcs.hpp"
+#include "prof_utils.h"
+#include "fp16_t.h"
+#include "bfloat16.h"
+using fp16_t = op::fp16_t;
+#include "../fai/common_type.hpp"
+#include "../fai/helper_func.hpp"
+namespace Mega {
+Result OpRunnerAttention::Build(OpGraphTileConverter &Converter)
+{
+    // prepare input data
+    uint64_t dataType = 1;  // fp16
+    uint32_t tileNum = 8;
+    int32_t batch = 1;
+    int32_t qSeqlen = OpArgs.num_token;
+    int32_t kvSeqlen = OpArgs.num_token;
+    int32_t numHeads = OpArgs.num_head;
+    int32_t kvHeads = OpArgs.kvHeads;
+    int32_t embeddingSize = OpArgs.head_dim;
+    int32_t blockSize = 128;
+    int32_t maskType = 1;
+    int32_t maxKvSeqlen = kvSeqlen;
+    int32_t numBlocks = 128;
+    int32_t numTokens = OpArgs.num_token;
+
+    int32_t headSize = embeddingSize;
+    int32_t rotaryDim = 32;
+    int32_t qStride = numHeads * headSize;
+    int32_t kStride = kvHeads * headSize;
+    bool isNeoxStyle = true;
+
+    uint64_t seqArraySize = batch * sizeof(int64_t);
+    uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
+    uint64_t kvSize =
+        (uint64_t)numBlocks * (uint64_t)blockSize * (uint64_t)kvHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
+    uint64_t maskSize = 1024 * 1024 * sizeof(fp16_t);
+    uint64_t blockTableSize = static_cast<uint64_t>(numBlocks * sizeof(int32_t));
+    uint32_t tilingSize = sizeof(FAInferTiling::FATilingData);
+
+    // rope input & output
+    std::vector<int64_t> host_position(numTokens);
+    std::vector<fp16_t> host_query(numTokens * numHeads * headSize);
+    std::vector<fp16_t> host_key(numTokens * kvHeads * headSize);
+    std::vector<fp16_t> host_cos_sin_cache(numTokens * rotaryDim);
+    void *position, *query, *key, *cosSinCache, *queryOut, *keyOut;
+    allocateTensor(host_position, position, numTokens);
+    allocateTensor(host_query, query, numTokens * numHeads * headSize);
+    allocateTensor(host_key, key, numTokens * kvHeads * headSize);
+    allocateTensor(host_cos_sin_cache, cosSinCache, numTokens * rotaryDim);
+    std::string dataPath = OpArgs.DataPath;
+    readFile(dataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
+    copyTensorH2D(host_position, position);
+    // readFile(dataPath + "/query.bin", host_query.data(), host_query.size() * sizeof(fp16_t));
+    // for(int i=0; i<host_query.size(); ++i){
+    //     fp16_t *ptr = host_query.data();
+    //     bfloat16 tmp = (bfloat16)host_query[i];
+    //     ((bfloat16*)ptr)[i] = tmp;
+    // }
+    // copyTensorH2D(host_query, query);
+    query = OpInput[0];
+    // readFile(dataPath + "/key.bin", host_key.data(), host_key.size() * sizeof(fp16_t));
+    // for(int i=0; i<host_key.size(); ++i){
+    //     fp16_t *ptr = host_key.data();
+    //     bfloat16 tmp = (bfloat16)host_key[i];
+    //     ((bfloat16*)ptr)[i] = tmp;
+    // }
+    // copyTensorH2D(host_key, key);
+    key = OpInput[1];
+    readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(), host_cos_sin_cache.size() * sizeof(fp16_t));
+    for (int i = 0; i < host_cos_sin_cache.size(); ++i) {
+        fp16_t *ptr = host_cos_sin_cache.data();
+        bfloat16 tmp = (bfloat16)host_cos_sin_cache[i];
+        ((bfloat16 *)ptr)[i] = tmp;
+    }
+    copyTensorH2D(host_cos_sin_cache, cosSinCache);
+
+    std::vector<bfloat16> host_query_out(numTokens * numHeads * headSize);
+    std::vector<bfloat16> host_key_out(numTokens * kvHeads * headSize);
+    allocateTensor(host_query_out, queryOut, numTokens * numHeads * headSize);
+    allocateTensor(host_key_out, keyOut, numTokens * kvHeads * headSize);
+    fill_random<bfloat16>(host_query_out, 0.0f, 0.0f);
+    copyTensorH2D(host_query_out, queryOut);
+    fill_random<bfloat16>(host_key_out, 0.0f, 0.0f);
+    copyTensorH2D(host_key_out, keyOut);
+
+    // reshape cache input & output
+    std::vector<fp16_t> host_value(numTokens * kvHeads * headSize);
+    std::vector<fp16_t> host_key_cache(numBlocks * blockSize * kvHeads * headSize);
+    std::vector<fp16_t> host_value_cache(numBlocks * blockSize * kvHeads * headSize);
+    std::vector<int32_t> host_slot_mapping(numTokens);
+    void *value, *keyCache, *valueCache, *slotMapping, *keyCacheOut, *valueCacheOut;
+    allocateTensor(host_value, value, numTokens * kvHeads * headSize);
+    allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
+    allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
+    allocateTensor(host_slot_mapping, slotMapping, numTokens);
+    // readFile(dataPath + "/value.bin", host_value.data(), host_value.size() * sizeof(fp16_t));
+    // for(int i=0; i<host_value.size(); ++i){
+    //     fp16_t *ptr = host_value.data();
+    //     bfloat16 tmp = (bfloat16)host_value[i];
+    //     ((bfloat16*)ptr)[i] = tmp;
+    // }
+    // copyTensorH2D(host_value, value);
+    value = OpInput[2];
+    readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
+    for (int i = 0; i < host_key_cache.size(); ++i) {
+        fp16_t *ptr = host_key_cache.data();
+        bfloat16 tmp = (bfloat16)host_key_cache[i];
+        ((bfloat16 *)ptr)[i] = tmp;
+    }
+    copyTensorH2D(host_key_cache, keyCache);
+    readFile(dataPath + "/value_cache.bin", host_value_cache.data(), host_value_cache.size() * sizeof(fp16_t));
+    for (int i = 0; i < host_value_cache.size(); ++i) {
+        fp16_t *ptr = host_value_cache.data();
+        bfloat16 tmp = (bfloat16)host_value_cache[i];
+        ((bfloat16 *)ptr)[i] = tmp;
+    }
+    copyTensorH2D(host_value_cache, valueCache);
+    readFile(dataPath + "/slot_mapping.bin", host_slot_mapping.data(), host_slot_mapping.size() * sizeof(int32_t));
+    copyTensorH2D(host_slot_mapping, slotMapping);
+
+    std::vector<bfloat16> host_key_cache_out(numBlocks * blockSize * kvHeads * headSize);
+    std::vector<bfloat16> host_value_cache_out(numBlocks * blockSize * kvHeads * headSize);
+    allocateTensor(host_key_cache_out, keyCacheOut, numBlocks * blockSize * kvHeads * headSize);
+    allocateTensor(host_value_cache_out, valueCacheOut, numBlocks * blockSize * kvHeads * headSize);
+    fill_random<bfloat16>(host_key_cache_out, 0.0f, 0.0f);
+    copyTensorH2D(host_key_cache_out, keyCacheOut);
+    fill_random<bfloat16>(host_value_cache_out, 0.0f, 0.0f);
+    copyTensorH2D(host_value_cache_out, valueCacheOut);
+
+    // fai input & output
+    std::vector<int64_t> host_q_seq = {(int64_t)numTokens};  // batch为1的场景 24
+    std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
+    std::vector<fp16_t> host_mask(1024 * 1024);
+    std::vector<int32_t> host_block_table(numBlocks);  // 128
+    void *qSeqDevice, *kvSeqDevice;
+    void *maskDevice, *blockTableDevice;
+    allocateTensor(host_q_seq, qSeqDevice, batch);
+    allocateTensor(host_kv_seq, kvSeqDevice, batch);
+    allocateTensor(host_mask, maskDevice, 1024 * 1024);
+    allocateTensor(host_block_table, blockTableDevice, numBlocks);
+    ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
+                          ACL_MEMCPY_HOST_TO_DEVICE));
+    ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
+                          ACL_MEMCPY_HOST_TO_DEVICE));
+    readFile(dataPath + "/mask.bin", host_mask.data(), host_mask.size() * sizeof(fp16_t));
+    for (int i = 0; i < host_mask.size(); ++i) {
+        fp16_t *ptr = host_mask.data();
+        bfloat16 tmp = (bfloat16)host_mask[i];
+        ((bfloat16 *)ptr)[i] = tmp;
+    }
+    copyTensorH2D(host_mask, maskDevice);
+    readFile(dataPath + "/block_table.bin", host_block_table.data(), host_block_table.size() * sizeof(int32_t));
+    copyTensorH2D(host_block_table, blockTableDevice);
+
+    // prepare rope args
+    RopeWithSinCosCacheTilingData rope_cache_args_;
+    std::vector<uint64_t> cosSinCacheShape{(uint64_t)numTokens, (uint64_t)rotaryDim};
+    std::vector<uint64_t> queryOutShape{(uint64_t)numTokens, (uint64_t)numHeads * (uint64_t)headSize};
+    TilingRopeWithSinCosCache(position, query, key, cosSinCache, queryOut, keyOut, numHeads, kvHeads, headSize, qStride,
+                              kStride, isNeoxStyle, {}, queryOutShape, cosSinCacheShape, dataType, tileNum,
+                              rope_cache_args_);
+
+    auto rope_cache_args = (RopeWithSinCosCacheTilingData *)malloc(sizeof(RopeWithSinCosCacheTilingData));
+    *rope_cache_args = rope_cache_args_;
+
+    // prepare reshape args
+    ReshapeAndCacheTilingData reshape_cache_args_;
+    std::vector<uint64_t> kShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
+    std::vector<uint64_t> vShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
+    ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCacheOut, valueCacheOut, kShape,
+                            vShape, dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headSize,
+                            headSize * kvHeads, (numHeads + kvHeads * 2) * headSize);
+
+    auto reshape_cache_args = (ReshapeAndCacheTilingData *)malloc(sizeof(ReshapeAndCacheTilingData));
+    *reshape_cache_args = reshape_cache_args_;
+
+    // prepare attn args
+    uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+    uint64_t smOnlineOutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
+    uint64_t mm2OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+    uint64_t UpdateSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+    uint64_t workSpaceSize = mm1OutSize + smOnlineOutSize + mm2OutSize + UpdateSize;
+
+    uint8_t *sDevice;
+    ACL_CHECK(aclrtMalloc((void **)(&sDevice), mm1OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    uint8_t *pDevice;
+    ACL_CHECK(aclrtMalloc((void **)(&pDevice), smOnlineOutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    uint8_t *oTempDevice;
+    ACL_CHECK(aclrtMalloc((void **)(&oTempDevice), mm2OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    uint8_t *oUpdateDevice;
+    ACL_CHECK(aclrtMalloc((void **)(&oUpdateDevice), UpdateSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    uint8_t *oDevice{nullptr};
+    ACL_CHECK(aclrtMalloc((void **)(&oDevice), qoSize * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    uint8_t *tilingDevice;
+    ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), tilingSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    // get tiling
+    void *tilingHost = nullptr;
+    ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
+
+    uint32_t numHeadsInTile = 4;
+    uint32_t group = numHeads / kvHeads;
+    uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
+    uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
+    uint32_t numSeqlenInTile = 128;
+    uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
+    FAInferTiling::FAInfo faInfo;
+    faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
+    faInfo.numTokens = numTokens;
+    faInfo.numHeads = numHeadsInTile;
+    faInfo.numHeadsTotal = numHeads;
+    faInfo.embeddingSize = embeddingSize;
+    faInfo.numBlocks = numBlocks;
+    faInfo.blockSize = blockSize;
+    faInfo.kvHeads = kvHeadsInTile;
+    faInfo.kvHeadsTotal = kvHeads;
+    faInfo.batch = batch;
+    faInfo.maskType = static_cast<FAInferTiling::MaskType>(maskType);
+    faInfo.qSeqlenList = reinterpret_cast<int64_t *>(host_q_seq.data());
+    faInfo.kvSeqlenList = reinterpret_cast<int64_t *>(host_kv_seq.data());
+
+    FAInferTiling::FATilingData faTilingData;
+
+    FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData);
+
+    tilingHost = reinterpret_cast<void *>(&faTilingData);
+
+    ACL_CHECK(aclrtMemcpy(tilingDevice, tilingSize, tilingHost, tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
+
+    // 组建tileGraph
+    auto inputPNode = std::make_shared<InputNode>(position, std::vector<int>{int(numTokens)});
+
+    auto inputQRNode = std::make_shared<InputNode>(query, std::vector<int>{int(numTokens), int(numHeads * headSize)});
+
+    auto inputKRNode = std::make_shared<InputNode>(key, std::vector<int>{int(numTokens), int(kvHeads * headSize)});
+
+    auto inputCosNode = std::make_shared<InputNode>(cosSinCache, std::vector<int>{int(numTokens), int(rotaryDim)});
+
+    std::vector<std::vector<int>> outputShapes1 = {{int(numTokens), int(numHeads) * int(headSize)},
+                                                   {int(numTokens), int(kvHeads) * int(headSize)}};
+
+    auto ropeCacheNode = std::make_shared<OpNode>(
+        std::vector<void *>{queryOut, keyOut}, /*OpType::RopeCache,*/
+        std::vector<void *>{position, query, key, cosSinCache}, outputShapes1,
+        std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)),
+                              TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},
+        "rope_with_sin_cos_cache", "norm_rope.o", rope_cache_args, sizeof(*rope_cache_args), 1);
+
+    auto inputVRNode =
+        std::make_shared<InputNode>(value, std::vector<int>{int(numTokens), int(headSize), int(kvHeads)});
+
+    auto inputKCacheNode = std::make_shared<InputNode>(
+        keyCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
+
+    auto inputVCacheNode = std::make_shared<InputNode>(
+        valueCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
+
+    auto inputSlotNode = std::make_shared<InputNode>(slotMapping, std::vector<int>{int(numTokens)});
+
+    std::vector<std::vector<int>> outputShapes2 = {{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)},
+                                                   {int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)}};
+
+    auto reshapeCacheNode = std::make_shared<OpNode>(
+        std::vector<void *>{keyCacheOut, valueCacheOut}, /*OpType::ReshapeCache,*/
+        std::vector<void *>{keyOut, value, keyCache, valueCache, slotMapping}, outputShapes2,
+        std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),
+                              TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads))},
+        "reshape_and_cache_nd", "reshape_cache.o", reshape_cache_args, sizeof(*reshape_cache_args), 1);
+
+    fai_args args_{queryOut,       keyCacheOut,      valueCacheOut, oDevice,
+                   maskDevice,     blockTableDevice, qSeqDevice,    kvSeqDevice,
+                   sDevice,        pDevice,          oTempDevice,   oUpdateDevice,
+                   tilingDevice,   numHeadsInTile,   kvHeadsInTile, (uint32_t)embeddingSize,
+                   numSeqlenInTile};
+
+    auto args = (fai_args *)malloc(sizeof(fai_args));
+    *args = args_;
+
+    auto faiNode = std::make_shared<OpNode>(
+        std::vector<void *>{oDevice},                                                                // output
+        std::vector<void *>{queryOut, keyCacheOut, valueCacheOut},                                   // input
+        std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}},          // output shape
+        std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})},  // tile info
+        "tiled_fai", "tiled_fai_op.o", args, sizeof(fai_args), 2);
+
+    Converter.addInputNode(inputPNode);
+    // Converter.addInputNode(inputQRNode);
+    // Converter.addInputNode(inputKRNode);
+    Converter.addInputNode(inputCosNode);
+    Converter.addOp(ropeCacheNode);
+
+    // Converter.addInputNode(inputVRNode);
+    Converter.addInputNode(inputKCacheNode);
+    Converter.addInputNode(inputVCacheNode);
+    Converter.addInputNode(inputSlotNode);
+    Converter.addOp(reshapeCacheNode);
+
+    Converter.addOp(faiNode);
+
+    OpOutput.push_back(oDevice);
+    OpOutput.push_back(queryOut);
+    OpOutput.push_back(keyCacheOut);
+    OpOutput.push_back(valueCacheOut);
+
+    return 0;
+}
+}

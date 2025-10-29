@@ -364,7 +364,7 @@ int main(int argc, char* argv[])
                       std::vector<std::vector<int>>{{int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},
                                                     {int(routing_args->n * routing_args->k)},
                                                     {int(routing_args->n * routing_args->k)}},
-                      std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
+                      0,
                       "moe_init_routing","moe_init_routing.o",
                       tilingInfo.data(), tilingInfo.size(), 1);
     

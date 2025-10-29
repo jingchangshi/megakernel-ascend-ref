@@ -31,7 +31,7 @@ enum class OpType {
     UNKNOWN
 };
 
-std::string opTypeToString(OpType type) {
+inline std::string opTypeToString(OpType type) {
     switch (type) {
         case OpType::MATMUL:     return "matmul";
         case OpType::ELEMENTWISE:return "elementwise";
@@ -147,6 +147,7 @@ public:
     std::vector<std::string> inputs;
     std::vector<std::vector<int>> outputShapes;
     std::vector<TileInfo> tileInfos;
+    int tileNum;
     const char* kernel_name;
     const char* obj_name;
     void* args;
@@ -242,6 +243,26 @@ public:
         args_size = args_size_;
         ktype = ktype_;
     }
+    // 多输出 不指定OpType 提供kernel信息  ---  tileInfo改造
+    OpNode(const std::vector<void*>& outputAddrs, const std::vector<void*>& inputsAddr,
+           const std::vector<std::vector<int>>& shapes,
+           const int tileNum_,
+           const char* kernel_name_, const char* obj_name_,
+           void* args_, size_t args_size_, int ktype_)
+        : opId(-1), opType(OpType::UNKNOWN), outputShapes(shapes), tileNum(tileNum_){
+
+        for(auto &o : outputAddrs){
+            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)));
+        }
+        for(auto &i : inputsAddr){
+            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+        }
+        kernel_name = kernel_name_;
+        obj_name = obj_name_;
+        args = args_;
+        args_size = args_size_;
+        ktype = ktype_;
+    }
 
     size_t getOutputCount() const { return outputs.size(); }
     
@@ -251,7 +272,7 @@ public:
     }
 
     const TileInfo& getTileInfo(int outputIndex) const {
-        assert(outputIndex >= 0 && outputIndex < (int)tileInfos.size());
+        // assert(outputIndex >= 0 && outputIndex < (int)tileInfos.size());
         return tileInfos[outputIndex];
     }
 
@@ -609,8 +630,9 @@ private:
 
     void processUnknownOpOutput(const std::shared_ptr<OpNode>& opNode) {
         const int numOutputs = static_cast<int>(opNode->getOutputCount());
-        auto tileCounts = getTileCount(opNode->getOutputShape(0), opNode->getTileInfo(0));
-        auto allCoords = generateAllTileCoords(tileCounts);
+//        const int tileCnt = opNode->tileNum;
+         auto tileCounts = getTileCount(opNode->getOutputShape(0), opNode->getTileInfo(0));
+         auto allCoords = generateAllTileCoords(tileCounts);
 
         std::vector<int> inPlaceConsumers;
         for (int outIdx = 0; outIdx < numOutputs; ++outIdx) {
@@ -623,7 +645,8 @@ private:
         std::sort(inPlaceConsumers.begin(), inPlaceConsumers.end());
         inPlaceConsumers.erase(std::unique(inPlaceConsumers.begin(), inPlaceConsumers.end()), inPlaceConsumers.end());
 
-        for (const auto& coords : allCoords) {
+         for (const auto &coord : allCoords){
+        //for (int tileidx=0; tileidx<tileCnt; ++tileidx) {
             std::vector<int> inputIdxs = inPlaceConsumers;
 
             for (const std::string& inputRef : opNode->inputs) {

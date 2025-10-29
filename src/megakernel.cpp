@@ -224,6 +224,7 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
 {
     void *buf = NULL;
     long size = 0;
+    std::cout << "open op: " << handle.obj_name << std::endl;
     FILE *fp = fopen(handle.obj_name, "r");
     fseek(fp, 0, SEEK_END);
     buf = malloc(size = ftell(fp));

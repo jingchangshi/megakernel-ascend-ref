@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <cmath>
 #include "megakernel.h"
-#include "tiling/tiling_data.h"
+#include "tiling/rms_norm_tiling_data.h"
 
 #define XDIM 3
 #define GAMMADIM 2

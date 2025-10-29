@@ -595,6 +595,7 @@ extern "C" int testFunc(void *_args){
     TRACE_RECORD_BEGIN(checkComplete);
     TRACE_RECORD_BEGIN(doLaunch);
     TRACE_BEGIN(WorkLoop)
+    PROFILE_BEGIN(Work)
     for(;checkFinish() == false;) {
         // polling completeQueue
         // auto start1 = GET_CURRENT_TIME;
