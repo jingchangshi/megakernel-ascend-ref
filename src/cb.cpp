@@ -64,11 +64,11 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
-            // cbCtx.scoreboard[toTileId]--;
-            int old = atomic_sub_raw(&cbCtx.scoreboard[toTileId], 1);
+             cbCtx.scoreboard[toTileId]--;
+            //int old = atomic_sub_raw(&cbCtx.scoreboard[toTileId], 1);
             // p_debug("update %p from %d to %d", &cbCtx.scoreboard[toTileId], old, old - 1);
-            // if(cbCtx.scoreboard[toTileId] == 0){
-            if(old == 1){
+             if(cbCtx.scoreboard[toTileId] == 0){
+//            if(old == 1){
                 int opId = cbCtx.findOpId(toTileId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
