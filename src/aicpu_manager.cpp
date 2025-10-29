@@ -198,6 +198,53 @@ uint64_t getReg32(uint32_t globalBlockID, uint32_t reg){
     return *d;
 }
 
+int DumpTaskProf(AicCtx *ctx, int cid, FILE *fp)
+{
+#ifdef ENABLE_PROFILE
+    volatile struct Metrics* metric = &(ctx->profSts)[cid];
+    if (metric == nullptr) {
+        p_debug("aicore %d Null metric.\n", cid);
+        return 0;
+    }
+
+    uint64_t cycles_start = rdtsc();
+    while(metric->isMetricStop != 1) {
+        if(rdtsc() - cycles_start > PROF_DUMP_TIMEOUT_CYCLES) {
+            p_debug("wait metrics done timeout !!!\n");
+            return -1;
+        }
+    };
+
+    std::string cat = "aic_op";
+    if (cid > g_lctx.blockDim) cat = "aiv_op";
+    for (int i = 0; i < metric->taskCount; ++i) {
+        volatile TaskStat *stat = &(metric->tasks[i]);
+        std::string name = std::to_string(stat->opId) + "_" + std::to_string(stat->tileId);
+        fprintf(fp, "%c %s %s %d %d %llu %llu\n", \
+                'X', cat.c_str(), name.c_str(), 5678, cid, stat->execStart, stat->execEnd - stat->execStart);
+    }
+#endif
+    return 0;
+}
+
+int DumpAicoreProf(AicCtx *ctx, int tid)
+{
+    char filename[256];
+    sprintf(filename, "/tmp/raw_profile_aicore_%d.data", tid);
+    FILE *fp = fopen(filename, "w");
+    if (fp == nullptr) return -1;
+
+    auto &ci = g_lctx.tInfo[tid];
+    for (int cid = ci.startBID; cid < ci.endBID; ++cid) {
+        DumpTaskProf(ctx, cid, fp);
+        for(int vid = 0; vid < g_lctx.vdc; ++vid) {
+            DumpTaskProf(ctx, g_lctx.blockDim + cid * g_lctx.vdc + vid, fp);
+        }
+    }
+    fclose(fp);
+    return 0;
+}
+
 void handShakeAic(AicCtx *ctx, int totalDim){
     const int vdc = g_lctx.vdc;
     const int totalHSCnt = totalDim + totalDim * vdc;
@@ -662,6 +709,9 @@ extern "C" int testFunc(void *_args){
     // TRACE_PRINT(FirstCB)
     // TRACE_PRINT(UnInit)
     PROFILE_DUMP(curTid)
+#ifdef ENABLE_PROFILE
+    DumpAicoreProf(ctx, curTid);
+#endif
     return 0;
 }
 

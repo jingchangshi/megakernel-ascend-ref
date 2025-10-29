@@ -20,12 +20,31 @@ enum AicDfxSts{
 
 #define QUIT_OPCODE ((uint16_t)(-1))
 #define TASK_RING_SIZE 128
+
+#define AICORE_MAX_EVENT_NUMS 10000         // 每核最多纪录10000个profile数据
+#define PROF_DUMP_TIMEOUT_CYCLES (10 * 50 * 1000 * 1000)
 // union TaskEle {
 //     struct { ;
 //         uint16_t opId, tileId, tileCnt;
 //     };
 //     uint64_t val;
 // };
+
+
+
+struct TaskStat {
+    int16_t opId;
+    int16_t tileId;
+    int32_t reserved;
+    int64_t execStart;
+    int64_t execEnd;
+};
+
+struct Metrics {
+  int64_t taskCount;
+  int64_t isMetricStop;
+  TaskStat tasks[AICORE_MAX_EVENT_NUMS];
+};
 
 struct TaskEle {
     uint16_t opId;
@@ -62,6 +81,9 @@ struct OpCtx{
 
 struct AicCtx{
     __gm__ struct AicLocal* local;
+  #ifdef ENABLE_PROFILE
+    __gm__ struct Metrics* profSts;
+  #endif
     size_t cbHash;
     uint16_t opLen;
     uint16_t blockDim;

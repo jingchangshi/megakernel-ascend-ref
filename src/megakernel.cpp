@@ -45,6 +45,9 @@ struct DevEnv{
     DevPtr aicCtx = NULL;
     DevPtr aicLocal = NULL;
     DevPtr cbData = NULL;
+#ifdef ENABLE_PROFILE
+    DevPtr aicProfSts = NULL;
+#endif
 
     int64_t aicDim, aivDim;
     uint32_t devId;
@@ -93,6 +96,9 @@ int mega_init_device(uint32_t devId){
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
 //    printf("Device %d aic %d aiv %d\n", devId, env.aicDim, env.aivDim);
     p_assert(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
+#ifdef ENABLE_PROFILE
+    p_assert(0 == aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
+#endif
     p_assert(0 == aclrtMalloc(&env.cbData, MEGA_MAX_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
 
     p_assert(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
@@ -281,6 +287,9 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     memset(ctx, 0, offsetof(AicCtx, opCtx));
     ctx->opLen = opLen;
     ctx->local = (AicLocal *)env.aicLocal;
+#ifdef ENABLE_PROFILE
+    ctx->profSts = (Metrics *)env.aicProfSts;
+#endif
     ctx->cbHash = std::hash<std::string>()(cb);
     ctx->blockDim = blockDim;
     ctx->aicCnt = env.aicDim;
@@ -311,6 +320,10 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
     size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
     p_assert(0 == aclrtMemsetAsync(env.aicLocal, clearSize, 0, clearSize, env.aicStream));
+#ifdef ENABLE_PROFILE
+    clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
+    p_assert(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
+#endif
     p_assert(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
                                    ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     p_assert(0 == aclrtRecordEvent(env.ev, env.aicStream));
