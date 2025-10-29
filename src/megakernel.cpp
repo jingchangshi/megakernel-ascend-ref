@@ -39,6 +39,11 @@ char g_aicCopyBuf[MEGA_MAX_AIC_CTX_SIZE];
 struct DevEnv{
     aclrtStream aicStream = NULL;
     std::unordered_set<std::string> cbMap;
+    struct OpInfo{
+        void* addr;
+        int64_t mix_aiv_offset;
+    };
+    std::unordered_map<std::string, OpInfo> opMap;
 
     aclrtEvent ev;
 
@@ -302,7 +307,16 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         const OpHandle &x = oh[i];
         OpCtx &y = ctx->opCtx[i];
 //        uint64_t tS= GetTimeNs();
-        p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
+        // p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
+        auto it = env.opMap.find(x.kernel_name);
+        if(it != env.opMap.end()){
+            y.addr = env.opMap[x.kernel_name].addr;
+            y.mix_aiv_offset = env.opMap[x.kernel_name].mix_aiv_offset;
+        }
+        else {
+            p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
+            env.opMap.insert({x.kernel_name, {y.addr, y.mix_aiv_offset}});
+        }
         y.args_offset = args_start - g_aicCopyBuf;
         y.type = OP_TYPE_CUBE + x.type;
 //        uint64_t tE= GetTimeNs() - tS;
@@ -396,6 +410,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
     TRACE_END(mega_init_ctx);
+    TRACE_PRINT(mega_init_ctx);
     TRACE_END(aclrtLaunchMega_);
     TRACE_PRINT(aclrtLaunchMega_);
     timeS = GetTimeNs();
