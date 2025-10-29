@@ -1,7 +1,10 @@
 set(MOE_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(qwen3-30B_cb SHARED ${MOE_CB_SRC})
-
+target_compile_options(qwen3-30B_cb PRIVATE
+        -O2
+        -DENABLE_PROFILE
+)
 install(TARGETS qwen3-30B_cb
     LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/qwen3-30B
 )

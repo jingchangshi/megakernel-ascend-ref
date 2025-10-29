@@ -36,6 +36,10 @@ FILE *g_logfp = NULL;
 
 #include "ring.h"
 
+void *g_profile_base = nullptr;
+int g_cur_event_id[MAX_CPU_DIM] = {0};
+int g_cpu_dim = 0;
+
 class Cleaner{
     static std::mutex lk;
     static std::vector<std::pair<volatile uint32_t*, uint32_t>> reg32Set;
@@ -386,7 +390,9 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     if(cond == ci.finishedIdx)
         return ;
     // TRACE_BEGIN(getTask);
-    for(int i = ci.finishedIdx; i < cond; ++i){
+    int maxLaunchNum = std::min(cond, ci.finishedIdx + 2);
+    for(int i = ci.finishedIdx; i < maxLaunchNum; ++i){
+    //for(int i = ci.finishedIdx; i < cond; ++i){
         int idx = i % TASK_RING_SIZE;
         uint64_t cl = ALIGN_DOWN((uint64_t)&ci.al->ring[idx], 64);
         if(cl != lastcl){
@@ -400,9 +406,12 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     }
     // p_info("cid %d finIdx %llu -> cond %llu", cid, ci.finishedIdx, cond);
     // TRACE_BEGIN(getTask);
-    g_lctx.tileFinishedCnt += cond - ci.finishedIdx;
-    ci.runningTaskCnt -= cond - ci.finishedIdx;
-    ci.finishedIdx = cond;
+//    g_lctx.tileFinishedCnt += cond - ci.finishedIdx;
+//    ci.runningTaskCnt -= cond - ci.finishedIdx;
+//    ci.finishedIdx = cond;
+    g_lctx.tileFinishedCnt += maxLaunchNum - ci.finishedIdx;
+    ci.runningTaskCnt -= maxLaunchNum - ci.finishedIdx;
+    ci.finishedIdx = maxLaunchNum;
     // TRACE_END(getTask);
     // TRACE_PRINT(getReg);
     // TRACE_PRINT(getTask);
@@ -416,6 +425,7 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     // p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
     // TRACE_BEGIN(tileLaunch);
     // TRACE_BEGIN(pushVec);
+    PROFILE_BEGIN(tileLaunch)
     static size_t offset = MEGA_KERNEL_TASK_SIZE * curTid;
     size_t index = offset + ((g_index[curTid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
     g_tasks[index].opId = opCode;
@@ -438,6 +448,7 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     // TRACE_PRINT(SetEle);
     // TRACE_PRINT(pushVec);    // 200 ns
     // TRACE_PRINT(enqueueRing);  // 150 ns
+    PROFILE_END(tileLaunch, 0)
     return 0;
 }
 
@@ -643,6 +654,8 @@ extern "C" int testFunc(void *_args){
     TRACE_RECORD_BEGIN(doLaunch);
     TRACE_BEGIN(WorkLoop)
     PROFILE_BEGIN(Work)
+    int cidTmp = 0;
+    int vidTmp = 0;
     for(;checkFinish() == false;) {
         // polling completeQueue
         // auto start1 = GET_CURRENT_TIME;
@@ -660,7 +673,7 @@ extern "C" int testFunc(void *_args){
         // auto start2 = GET_CURRENT_TIME;
         if (ci.startBID < ci.endBID) {
             size_t idx;
-            for (uint32_t i = 0; i < 3; i++) {
+            for (uint32_t i = 0; i < 20; i++) {
                 if (0 == rte_ring_dequeue(g_taskQueue, (void**) &idx)) {
                     p_info("rte_ring_dequeue with idx: %d ", idx);
                     TaskEle ele = g_tasks[idx];
@@ -674,9 +687,17 @@ extern "C" int testFunc(void *_args){
                         //     currId = fetch_and_increment_mod(cid, g_lctx.blockDim);
                         //     p_assert(0 == doLaunch(currId, ele));
                         // }
-                        int cidTmp = getCIDToLaunch(tid, opCtx.type);
+                        // int cidTmp = getCIDToLaunch(tid, opCtx.type);
                         PROFILE_BEGIN(DoLaunch)
-                        p_assert(0 == doLaunch(cidTmp, ele));
+//                        p_assert(0 == doLaunch(cidTmp, ele));
+                        if (opCtx.type == OP_TYPE_VEC) {
+                            vidTmp = (vidTmp + 1) % 40;
+                            p_assert(0 == doLaunch(vidTmp + 20, ele));
+                        } else {
+                            cidTmp = (cidTmp + 1) % 20;
+                            p_assert(0 == doLaunch(cidTmp, ele));
+                        }
+
                         if (opCtx.type == OP_TYPE_MIX) {
                             int vecId = 0;
                             for (int i = 0; i < g_lctx.vdc; ++i) {
