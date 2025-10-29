@@ -6,6 +6,7 @@
 #include <vector>
 #include <algorithm>
 #include <functional>
+#include <atomic>
 #include "../include/data_pack.h"
 
 extern "C" {
@@ -33,6 +34,10 @@ if(g_logfp){             \
 }\
 }
 
+static inline int atomic_sub_raw(int *addr, int delta){
+    return __atomic_fetch_sub(addr, delta, __ATOMIC_ACQ_REL);
+}
+
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
     p_info("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
@@ -45,8 +50,6 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             int opId = cbCtx.findOpId(tileId);
             auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
             auto totalTiles = cbCtx.opRanges[opId].totalTiles;
-            // auto row = realTileId / cbCtx.opRanges[opId].tileCols();
-            // auto col = realTileId % cbCtx.opRanges[opId].tileCols();
             tileLaunch(opId, realTileId, totalTiles, nullptr);
         }
         return 0;
@@ -61,17 +64,14 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
-            if(cbCtx.scoreboard[toTileId] <= 0){
-                p_info("Error");
-            }
-            cbCtx.scoreboard[toTileId]--;
-            // p_info("tileOp [%d,%d,%d] update tile[%d] to %d", opCode, tileI, tileJ, toTileId, cbCtx.scoreboard[toTileId]);
-            if(cbCtx.scoreboard[toTileId] == 0){
+            // cbCtx.scoreboard[toTileId]--;
+            int old = atomic_sub_raw(&cbCtx.scoreboard[toTileId], 1);
+            // p_debug("update %p from %d to %d", &cbCtx.scoreboard[toTileId], old, old - 1);
+            // if(cbCtx.scoreboard[toTileId] == 0){
+            if(old == 1){
                 int opId = cbCtx.findOpId(toTileId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
-                // auto row = realTileId / cbCtx.opRanges[opId].tileCols;
-                // auto col = realTileId % cbCtx.opRanges[opId].tileCols;
                 // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
                 tileLaunch(opId, realTileId, totalTiles, nullptr);
             }

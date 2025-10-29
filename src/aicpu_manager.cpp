@@ -201,7 +201,6 @@ void handShakeAic(AicCtx *ctx, int totalDim){
     const int vdc = g_lctx.vdc;
     const int totalHSCnt = totalDim + totalDim * vdc;
     const int totalCnt = ctx->aivCnt + ctx->aicCnt;
-    g_lctx.coreInfo.resize(0);
     g_lctx.coreInfo.resize(totalHSCnt);
 
     auto al = ctx->local;
@@ -398,9 +397,28 @@ void reset_mq_global_info()  {
     g_tasks.clear();
 }
 
+std::atomic<int> cid(0), vid(0);
+int fetch_and_increment_mod(std::atomic<int>& val, int mod){
+    // int expected = val.load(std::memory_order_relaxed);
+    // int desired;
+    // do{
+    //     desired = (expected + 1) % mod;
+    //     // desired = (expected + 1) & (mod - 1);
+    // }while(!val.compare_exchange_weak(
+    //     expected, desired,
+    //     std::memory_order_relaxed,
+    //     std::memory_order_relaxed
+    // ));
+    // return expected;
+    int old_val = val.fetch_add(1, std::memory_order_relaxed);
+    return (old_val + 1) % mod;
+}
+
 void uninitialed()
 {
     if (g_inited) {
+        cid.store(0);
+        vid.store(0);
         g_lk.lock();
         g_inited = false;
         reset_mq_global_info();
@@ -577,8 +595,6 @@ extern "C" int testFunc(void *_args){
     TRACE_RECORD_BEGIN(checkComplete);
     TRACE_RECORD_BEGIN(doLaunch);
     TRACE_BEGIN(WorkLoop)
-    int cid = 0;
-    int vid = 0;
     for(;checkFinish() == false;) {
         // polling completeQueue
         // auto start1 = GET_CURRENT_TIME;
@@ -594,20 +610,22 @@ extern "C" int testFunc(void *_args){
         // auto start2 = GET_CURRENT_TIME;
         if (ci.startBID < ci.endBID) {
             size_t idx;
-            for (uint32_t i = 0; i < 20; i++) {
+            for (uint32_t i = 0; i < 3; i++) {
                 if (0 == rte_ring_dequeue(g_taskQueue, (void**) &idx)) {
                     p_info("rte_ring_dequeue with idx: %d ", idx);
                     TaskEle ele = g_tasks[idx];
                     if (likely(ele.taskMode != MEGA_KERNEL_TASK_MODE)) {
                         auto& opCtx = ctx->opCtx[ele.opId];
-//                    int cid = getCIDToLaunch(tid, opCtx.type);
-                        if (opCtx.type == OP_TYPE_VEC) {
-                            vid = (vid + 1) % 40;
-                            p_assert(0 == doLaunch(vid + 20, ele));
-                        } else {
-                            cid = (cid + 1) % 20;
-                            p_assert(0 == doLaunch(cid, ele));
-                        }
+                        // int currId;
+                        // if (opCtx.type == OP_TYPE_VEC) {
+                        //     currId = fetch_and_increment_mod(vid, g_lctx.blockDim * g_lctx.vdc);
+                        //     p_assert(0 == doLaunch(currId + g_lctx.blockDim, ele));
+                        // } else {
+                        //     currId = fetch_and_increment_mod(cid, g_lctx.blockDim);
+                        //     p_assert(0 == doLaunch(currId, ele));
+                        // }
+                        int cid = getCIDToLaunch(tid, opCtx.type);
+                        p_assert(0 == doLaunch(cid, ele));
                         if (opCtx.type == OP_TYPE_MIX) {
                             int vecId = 0;
                             for (int i = 0; i < g_lctx.vdc; ++i) {
