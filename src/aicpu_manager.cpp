@@ -40,10 +40,6 @@ int g_cpu_dim = 0;
 
 #include "ring.h"
 
-void *g_profile_base = nullptr;
-int g_cur_event_id[MAX_CPU_DIM] = {0};
-int g_cpu_dim = 0;
-
 class Cleaner{
     static std::mutex lk;
     static std::vector<std::pair<volatile uint32_t*, uint32_t>> reg32Set;

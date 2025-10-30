@@ -15,7 +15,9 @@ extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void* data){
     return 0;
 }
-
+__attribute__((weak)) int tileLaunchBatch(TaskEle *taskEle, uint32_t size){
+    return 0;
+}
 static inline int atomic_sub_raw(int *addr, int delta){
     return __atomic_fetch_sub(addr, delta, __ATOMIC_ACQ_REL);
 }
