@@ -57,25 +57,62 @@ set(LIBMEGA_FLAGS
     -std=c++17 
 )
 
+set(LIBMEGA_EXTRA_FLAGS "")
+if ($ENV{ENABLE_PROFILE} MATCHES "ON")
+    message(STATUS "ENABLE_PROFILE is ON")
+    set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DENABLE_PROFILE)
+endif()
+
 set(LIBMEGA_INCLUDE_DIR
-    -I${MK_INCLUDE_DIR}
-    -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
+    ${MK_INCLUDE_DIR}
+    ${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
+    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
 )
 
 set(LIBMEGA_LINK_DIR
-    -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
+    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
+)
+set(MK_INCLUDE_DIR "${CMAKE_SOURCE_DIR}/include" CACHE PATH "主头文件目录")
+# 设置输出目录
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${MK_OUTPUT_DIR}/lib)
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${MK_OUTPUT_DIR}/lib)
+
+# 定义共享库目标
+add_library(build_libmega SHARED
+        ${MK_SOURCE_DIR}/src/megakernel.cpp
 )
 
-set(LIBMEGA_SRC ${MK_SOURCE_DIR}/src/megakernel.cpp)
-set(LIBMEGA_PATH ${MEGA_KERNEL_BUILD_DIR}/libmega.so)
-add_custom_target(build_libmega ALL
-    COMMAND g++ ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBMEGA_INCLUDE_DIR} -o libmega_cpu.o -c ${LIBMEGA_SRC}
-    COMMAND ld -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime
-    COMMAND mkdir -p  ${MK_OUTPUT_DIR}/lib
-    COMMAND cp ${LIBMEGA_PATH} ${MK_OUTPUT_DIR}/lib
-    WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
+# 设置目标属性
+set_target_properties(build_libmega PROPERTIES
+        OUTPUT_NAME "mega"          # 输出文件名
+        CXX_STANDARD 17            # C++标准
+        POSITION_INDEPENDENT_CODE ON
+)
+
+# 包含目录配置
+target_include_directories(build_libmega PUBLIC
+        ${LIBMEGA_INCLUDE_DIR}
+        # 可添加其他公共头文件路径
+)
+
+# 链接配置
+target_link_directories(build_libmega PUBLIC
+        ${LIBMEGA_LINK_DIR}
+        "$ENV{ASCEND_TOOLKIT_HOME}/runtime/lib64"  # Ascend环境路径
+)
+
+# 依赖库链接
+target_link_libraries(build_libmega PUBLIC
+        ascendcl
+        runtime
+        ${MEGA_KERNEL_BUILD_DIR}/kernel_host.o
+)
+
+# 自动处理输出目录
+add_custom_command(TARGET build_libmega POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${MK_OUTPUT_DIR}/lib
+        COMMENT "Creating output directory"
 )
 
 add_dependencies(build_libmega build_kernel_host)
