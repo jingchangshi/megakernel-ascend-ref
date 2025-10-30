@@ -1,0 +1,100 @@
+//
+// Created by j50054405 on 2025/10/29.
+//
+#include "op_swiglu.h"
+#include <experiment/runtime/runtime/kernel.h>
+#include <experiment/runtime/runtime/rt_ffts.h>
+#include <unistd.h>
+#include <vector>
+#include <acl/acl.h>
+#include <iostream>
+#include <cstring>
+#include <string>
+#include <cstdlib>
+#include <algorithm>
+#include <numeric>
+#include <fstream>
+#include <cstdint>
+
+#include "megakernel.h"
+#include "data_pack.h"
+
+#include "moe_init_routing_tiling.h"
+#include "moe_compute_expert_tokens_tiling.h"
+#include "tiling/platform/platform_ascendc.h"
+#include "swiglu_forward_tiling.h"
+#include "moe_finalize_routing_v2_tiling.h"
+#include "moe_gating_top_k_softmax_tiling.h"
+#include "moe_gating_top_k_softmax_tiling_def.h"
+
+#include "helper_funcs.hpp"
+#include "prof_utils.h"
+#include "fp16_t.h"
+#include "bfloat16.h"
+using fp16_t = op::fp16_t;
+#include "common_type.hpp"
+#include "helper_func.hpp"
+namespace Mega {
+using namespace TileOps;
+Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
+{
+    size_t Num_rows = OpArgs.num_token;
+    size_t Topk = OpArgs.topk;
+    uint64_t expert_weight_dim = OpArgs.expert_weight_dim;
+    size_t active_rows = OpArgs.active_rows;
+    uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
+
+    // --------------------------- swiglu
+    void *upProject = OpInput[0];
+    void *swigluOut_device;
+    /*
+        M ----> real_row
+        N ----> expert_weight_dim
+        */
+
+    std::vector<bfloat16> swigluOut_host(real_row * expert_weight_dim / 2);
+    // fill matrix with random values
+    fill_random<bfloat16>(swigluOut_host, 0.0f, 0.0f);
+
+    // malloc gm and perform memcpy
+    CHECK_ACL(
+        aclrtMalloc(&swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, swigluOut_host.data(),
+                          real_row * expert_weight_dim * sizeof(uint16_t) / 2,
+                          aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    // prepare args for op and pass to opHandle
+
+    SwiGluForwardTilingData tilingData_swiglu_;
+    std::vector<int64_t> inShape_swiglu{(int64_t)real_row, (int64_t)expert_weight_dim};
+    const uint32_t dataType_swiglu = TENSOR_DTYPE_BF16;
+    SwiGluForwardTiling(inShape_swiglu, upProject, swigluOut_device, dataType_swiglu, tilingData_swiglu_, 20,
+                        -1);
+
+    SwiGluForwardTilingData *tilingData_swiglu = (SwiGluForwardTilingData *)malloc(sizeof(SwiGluForwardTilingData));
+    *tilingData_swiglu = tilingData_swiglu_;
+
+    std::cout << " in addr " << tilingData_swiglu->inData << "\n"
+              << " out addr " << tilingData_swiglu->outData << "\n"
+              << "tilingData_swiglu.rowLen " << tilingData_swiglu->rowLen << "\n"
+              << "tilingData_swiglu.colLen " << tilingData_swiglu->colLen << "\n"
+              << "tilingData_swiglu.rowLenPerTile " << tilingData_swiglu->rowLenPerTile << "\n"
+              << "tilingData_swiglu.colLenPerTile " << tilingData_swiglu->colLenPerTile << "\n"
+              << "tilingData_swiglu.tileNumPerLine " << tilingData_swiglu->tileNumPerLine << "\n"
+              << "tilingData_swiglu.basicRowLen " << tilingData_swiglu->basicRowLen << "\n"
+              << "tilingData_swiglu.basicColLen " << tilingData_swiglu->basicColLen << "\n"
+              << "tilingData_swiglu.dataType " << tilingData_swiglu->dataType << "\n"
+              << std::endl;
+
+    // -----------------------swiglu node
+    auto swigluNode = std::make_shared<OpNode>(
+        std::vector<void *>{tilingData_swiglu->outData}, std::vector<void *>{tilingData_swiglu->inData},
+        std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
+        std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
+        "swiglu_forward", "swiglu_forward.o", tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
+
+    Converter.addOp(swigluNode);
+
+    OpOutput.push_back(tilingData_swiglu->outData);
+    return 0;
+}
+}
