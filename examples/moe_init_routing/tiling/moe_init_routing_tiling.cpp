@@ -75,20 +75,25 @@ TilingStatus MoeInitRoutingTilingBase::DoTiling(MoeInitRoutingTilingData *Tiling
 
 TilingStatus MoeInitRoutingTilingBase::GetPlatformInfo() {
   const char *socVersion = "Ascend910B3";
-  auto ascendcPlatform = platform_ascendc::PlatformAscendCManager::GetInstance(socVersion);
-  if(ascendcPlatform == nullptr)return puts("fail to get platform info"),TilingStatus::TILING_FAILED;
+//  auto ascendcPlatform = platform_ascendc::PlatformAscendCManager::GetInstance(socVersion);
+//  if(ascendcPlatform == nullptr)return puts("fail to get platform info"),TilingStatus::TILING_FAILED;
 //   auto platformInfo = context_->GetPlatformInfo();
 //   OPS_CHECK(platformInfo == nullptr, OPS_REPORT_VECTOR_INNER_ERR(opName, "fail to get platform info"),
 //                   return ge::GRAPH_FAILED);
 //   auto ascendcPlatform = platform_ascendc::PlatformAscendC(platformInfo);
-  aivNum = ascendcPlatform->GetCoreNumAiv();
-  aicoreParams_.blockDim = aivNum;
-  uint64_t ubSizePlatForm;
-  uint64_t l1SizePlatForm;
-  uint64_t l0CSizePlatForm;
-  ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSizePlatForm);
-  ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::L1, l1SizePlatForm);
-  ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::L0_C, l0CSizePlatForm);
+//  aivNum = ascendcPlatform->GetCoreNumAiv();
+    aivNum =40;
+    aicoreParams_.blockDim = aivNum;
+//    std::cout<< "aivNum "<<  aivNum <<std::endl;
+  uint64_t ubSizePlatForm = 196352;
+  uint64_t l1SizePlatForm = 524032;
+  uint64_t l0CSizePlatForm = 131072;
+//  ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::UB, ubSizePlatForm);
+//  std::cout<< "ub "<<  ubSizePlatForm <<std::endl;
+//  ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::L1, l1SizePlatForm);
+//    std::cout<< "l1SizePlatForm "<<  l1SizePlatForm <<std::endl;
+//  ascendcPlatform->GetCoreMemSize(platform_ascendc::CoreMemType::L0_C, l0CSizePlatForm);
+//    std::cout<< "l0CSizePlatForm "<<  l0CSizePlatForm <<std::endl;
   aicoreParams_.ubSize = ubSizePlatForm;
   aicoreParams_.l1Size = l1SizePlatForm;
   aicoreParams_.l0cSize = l0CSizePlatForm;

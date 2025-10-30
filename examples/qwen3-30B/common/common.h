@@ -8,7 +8,7 @@
 namespace Mega {
 using OpsInputAddr = std::vector<void*>;
 using OpsOutputAddr = std::vector<void*>;
-using Result = uint32_t;
+using Result = unsigned int;
 }
 
 #endif //MEGAKERNEL_COMMON_H

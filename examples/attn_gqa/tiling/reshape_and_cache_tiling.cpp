@@ -59,7 +59,7 @@ uint32_t ReshapeAndCacheTilingND(void *keyIn, void *valueIn, void *keyCacheIn, v
     tilingData.headSizeK = headSizeK;
     switch (dataType) {
         case TENSOR_DTYPE_FLOAT16:
-            tilingData.typeByte = static_cast<uint32_t>(sizeof(half));
+            tilingData.typeByte = static_cast<uint32_t>(sizeof(fp16_t));
             break;
         case TENSOR_DTYPE_BF16:
             tilingData.typeByte = static_cast<uint32_t>(sizeof(fp16_t));

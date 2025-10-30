@@ -114,7 +114,12 @@ struct MoeInitRoutingTilingData {
 };
 #pragma pack()
 
+#ifndef __CCE_AICORE__
+#include "bfloat16.h"
+#define DTYPE_X op::bfloat16
+#else
 #define DTYPE_X bfloat16_t
+#endif
 
 const std::vector<uint32_t> assist = {
     0,  0, 0, 0, 0, 0, 0, 0, 1,  0, 0, 0, 0, 0, 0, 0, 2,  0, 0, 0, 0, 0, 0, 0, 3,  0, 0, 0, 0, 0, 0, 0,

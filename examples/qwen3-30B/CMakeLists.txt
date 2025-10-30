@@ -24,9 +24,9 @@ set(MOE_TEST_SRC
 set(MOE_TEST_FLAGS
     -O2
 #    -g
-    -x cce
+#    -x cce
     -std=c++17
-    --cce-aicore-arch=dav-c220-vec
+#    --cce-aicore-arch=dav-c220-vec
 )
 
 set(MOE_TEST_INCLUDE_DIR
@@ -64,7 +64,7 @@ set(MOE_TEST_EXE test_qwen3_30B)
 set(MOE_TEST_BUILD_DIR ${MK_BUILD_DIR}/examples/qwen3-30B)
 
 add_custom_target(build_test_qwen3-30B ALL
-    COMMAND ${CCEC} ${MOE_TEST_FLAGS} ${MOE_TEST_INCLUDE_DIR} ${MOE_TEST_LINK_DIR}
+    COMMAND g++ ${MOE_TEST_FLAGS} ${MOE_TEST_INCLUDE_DIR} ${MOE_TEST_LINK_DIR}
             ${MOE_TEST_LINK_LIBRARIES} -o ${MOE_TEST_EXE} ${MOE_TEST_SRC}
     WORKING_DIRECTORY ${MOE_TEST_BUILD_DIR}
 )
