@@ -35,7 +35,6 @@
 #include "op_group_matmul.h"
 #include "op_swiglu.h"
 #include "op_finalize_routing.h"
-#include "log.h"
 
 
 #include "prof_utils.h"
@@ -135,22 +134,6 @@ int main(int argc, char* argv[])
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
 
-    /*
-struct ModelArgs{
-    int num_token;
-    int active_rows;
-    int topk;
-    int hidden_size;
-    int num_expert;
-    int expert_weight_dim;
-    int head_dim;
-    int num_head;
-    int kvHeads;
-    int intermediate_size;
-    std::string DataPath;
-};
-    */
-
     ModelArgs ops_args = {
         .num_token = std::stoi(argv[3]),
         .active_rows = std::stoi(argv[3]),
@@ -168,8 +151,6 @@ struct ModelArgs{
     OpGraphTileConverter Converter;
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
     OpsInputAddr InputRmsNorm;
-//    OpsOutputAddr OutputRmsNormQ, OutputRmsNormK;
-//    OpsOutputAddr OutputPrepareMLP;
 
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
