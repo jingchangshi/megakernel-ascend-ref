@@ -26,6 +26,16 @@
 #include "op_expert.h"
 #include "op_add_rms_norm.h"
 #include "op_split_rms_norm.h"
+#include "op_rope.h"
+#include "op_reshape_cache.h"
+#include "op_fai.h"
+#include "op_topk_softmax.h"
+#include "op_init_routing.h"
+#include "op_compute_expert_tokens.h"
+#include "op_group_matmul.h"
+#include "op_swiglu.h"
+#include "op_finalize_routing.h"
+#include "log.h"
 
 
 #include "prof_utils.h"
@@ -215,17 +225,33 @@ struct ModelArgs{
     splitRmsNormKOp.Build(Converter);
     //Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormK, ops_args, 4096, 5120, 512);
 
-    InputAttn.push_back(splitRmsNormQOp.GetOutput()[0]);
-    InputAttn.push_back(splitRmsNormKOp.GetOutput()[0]);
-    InputAttn.push_back(qkvProjMatmulOp.GetOutput()[0]);
+    //attn
+    OpsInputAddr InputRope;
+    InputRope.push_back(splitRmsNormQOp.GetOutput()[0]);
+    InputRope.push_back(splitRmsNormKOp.GetOutput()[0]);
+    Mega::OpRunnerRope ropeOp(InputRope, ops_args);
+    ropeOp.Build(Converter);
 
-    Mega::OpRunnerAttention attentionOp(InputAttn, ops_args);
-    attentionOp.Build(Converter);
+    OpsInputAddr InputReshape;
+    InputReshape.push_back(ropeOp.GetOutput()[1]);
+    InputReshape.push_back(qkvProjMatmulOp.GetOutput()[0]);
+    Mega::OpRunnerReshapeCache reshapeOp(InputReshape, ops_args);
+    reshapeOp.Build(Converter);
+
+    OpsInputAddr InputFai;
+    InputFai.push_back(ropeOp.GetOutput()[0]);
+    InputFai.push_back(reshapeOp.GetOutput()[0]);
+    InputFai.push_back(reshapeOp.GetOutput()[1]);
+    Mega::OpRunnerFAI faiOp(InputFai, ops_args);
+    faiOp.Build(Converter);
+
+    // Mega::OpRunnerAttention attentionOp(InputAttn, ops_args);
+    // attentionOp.Build(Converter);
 //    Ops_Runner_attn(Converter, InputAttn, OutputAttn, ops_args);
 
-
+    //prepare_MLP
     OpsInputAddr InputMatmul;
-    InputMatmul.push_back(attentionOp.GetOutput()[0]);
+    InputMatmul.push_back(faiOp.GetOutput()[0]);
     OpMatmulArgs matmulArgs(ops_args.num_token, ops_args.hidden_size, ops_args.num_head * ops_args.head_dim);
     Mega::OpRunnerMatmul matmulOp(InputMatmul, matmulArgs);
     matmulOp.Build(Converter);
@@ -240,9 +266,62 @@ struct ModelArgs{
 
 
     //moe
-    InputMoe.push_back(addRmsNormPrepareMLPOp.GetOutput()[0]);
-    Mega::OpRunnerExpert expertOp(InputMoe, ops_args);
-    expertOp.Build(Converter);
+    OpsInputAddr InputGate;
+    InputGate.push_back(addRmsNormPrepareMLPOp.GetOutput()[0]);
+    OpMatmulArgs gateMatmulArgs(ops_args.num_token, ops_args.num_expert, ops_args.hidden_size);
+    Mega::OpRunnerMatmul gateMatmulOp(InputGate, gateMatmulArgs);
+    gateMatmulOp.Build(Converter);
+
+    OpsInputAddr InputTopk;
+    InputTopk.push_back(gateMatmulOp.GetOutput()[0]);
+    Mega::OpRunnerTopkSoftmax topkOp(InputTopk, ops_args);
+    topkOp.Build(Converter);
+
+    OpsInputAddr InputInitRouting;
+    InputInitRouting.push_back(addRmsNormPrepareMLPOp.GetOutput()[0]);
+    InputInitRouting.push_back(topkOp.GetOutput()[2]);
+    InputInitRouting.push_back(topkOp.GetOutput()[1]);
+    Mega::OpRunnerInitRouting initRoutingOp(InputInitRouting, ops_args);
+    initRoutingOp.Build(Converter);
+
+    OpsInputAddr InputComputeTokens;
+    InputComputeTokens.push_back(initRoutingOp.GetOutput()[2]);
+    Mega::OpRunnerComputeExpertTokens computeTokensOp(InputComputeTokens, ops_args);
+    computeTokensOp.Build(Converter);
+
+    OpsInputAddr InputGroupMatmul1;
+    InputGroupMatmul1.push_back(initRoutingOp.GetOutput()[0]);
+    InputGroupMatmul1.push_back(computeTokensOp.GetOutput()[0]);
+    OpGroupMatmulArgs groupMatmulArgs1(int(std::min(ops_args.num_token, ops_args.active_rows) * ops_args.topk),
+                                        ops_args.expert_weight_dim, ops_args.hidden_size, ops_args.num_expert);
+    Mega::OpRunnerGroupMatmul groupMatmulOp1(InputGroupMatmul1, groupMatmulArgs1);
+    groupMatmulOp1.Build(Converter);
+
+    OpsInputAddr InputSwiglu;
+    InputSwiglu.push_back(groupMatmulOp1.GetOutput()[0]);
+    Mega::OpRunnerSwiglu swigluOp(InputSwiglu, ops_args);
+    swigluOp.Build(Converter);
+
+    OpsInputAddr InputGroupMatmul2;
+    InputGroupMatmul2.push_back(swigluOp.GetOutput()[0]);
+    InputGroupMatmul2.push_back(computeTokensOp.GetOutput()[0]);
+    OpGroupMatmulArgs groupMatmulArgs2(int(std::min(ops_args.num_token, ops_args.active_rows) * ops_args.topk),
+                                        ops_args.hidden_size, ops_args.expert_weight_dim / 2, ops_args.num_expert);
+    Mega::OpRunnerGroupMatmul groupMatmulOp2(InputGroupMatmul2, groupMatmulArgs2);
+    groupMatmulOp2.Build(Converter);
+
+    OpsInputAddr InputFinalize;
+    InputFinalize.push_back(groupMatmulOp2.GetOutput()[0]);
+    InputFinalize.push_back(topkOp.GetOutput()[0]);
+    InputFinalize.push_back(initRoutingOp.GetOutput()[1]);
+    InputFinalize.push_back(topkOp.GetOutput()[1]);
+    Mega::OpRunnerFinalizeRouting finalizeOp(InputFinalize, ops_args);
+    finalizeOp.Build(Converter);
+
+
+    // InputMoe.push_back(addRmsNormPrepareMLPOp.GetOutput()[0]);
+    // Mega::OpRunnerExpert expertOp(InputMoe, ops_args);
+    // expertOp.Build(Converter);
 //    Ops_Runner_Expert(Converter, InputMoe, OutputMoe, ops_args);
 
     Converter.process();
@@ -335,7 +414,7 @@ struct ModelArgs{
     std::cout<<std::endl<<"------------ Attn_host output "<<std::endl;
     total_element = 2 * 32 * 128;
     std::vector<bfloat16> OutputAttn_host(total_element);
-    copyTensorD2H(OutputAttn_host, attentionOp.GetOutput()[0], total_element);
+    copyTensorD2H(OutputAttn_host, faiOp.GetOutput()[0], total_element);
 
     for(int i=0; i<ops_args.num_token; ++i){
         for(int j=0; j<100; ++j){
@@ -412,48 +491,65 @@ struct ModelArgs{
 
 
     // // gate out check
-    // CHECK_ACL(aclrtMemcpy(host_gate_out.data(), gate_out_size, gate_out, gate_out_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    // for(int i=0; i<Num_rows; ++i){
-    //     for(int j=0; j<inputExpertNum; ++j){
-    //         int Off = i*inputExpertNum + j;
-    //         std::cout<<"row#"<<i<<", expert#"<<j<<":  "<<host_gate_out[Off]<<std::endl;
-    //     }
-    // }
+    std::cout<<"\n-------------------- gate output\n"<<std::endl;
+    uint32_t gate_out_num = ops_args.num_token * ops_args.num_expert;
+    std::vector<bfloat16>host_gate_out(gate_out_num);
+    CHECK_ACL(aclrtMemcpy(host_gate_out.data(), gate_out_num * sizeof(bfloat16), gateMatmulOp.GetOutput()[0], gate_out_num * sizeof(bfloat16), 
+    aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    float gate_result = 0;
+    for(int i=0; i<ops_args.hidden_size; ++i){
+        gate_result+= 0.01f * (float)OutputY1_host[i];
+    }
+    std::cout<<"gate result = "<<gate_result<<std::endl;
+    for(int i=0; i<ops_args.num_token; ++i){
+        for(int j=0; j<ops_args.num_expert; ++j){
+            int Off = i*ops_args.num_expert + j;
+            std::cout<<"row#"<<i<<", expert#"<<j<<":  "<<host_gate_out[Off]<<std::endl;
+        }
+    }
     
     // moe_gating_topk_softmax check
+    std::cout<<"\n-------------------- Topk output\n"<<std::endl;
 
-    // std::vector<bfloat16> topk_weight_host(Num_rows * Topk);
-    // std::vector<int32_t> expertIdx_host(Num_rows * Topk), rowIdx_host(Num_rows * Topk);
+    int Num_rows = ops_args.num_token;
+    int Hidden_size = ops_args.hidden_size;
+    int Topk = ops_args.topk;
+
+    std::vector<bfloat16> topk_weight_host(Num_rows * Topk);
+    std::vector<int32_t> expertIdx_host(Num_rows * Topk), rowIdx_host(Num_rows * Topk);
+    int topk_weights_size_ = Num_rows * Topk * sizeof(bfloat16);
+    int expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+    int rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
     
-    // CHECK_ACL(aclrtMemcpy(topk_weight_host.data(), topk_weights_size_, params_topk.out0, topk_weights_size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    // CHECK_ACL(aclrtMemcpy(expertIdx_host.data(), expertIdx_Size_, params_topk.out1, expertIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    // CHECK_ACL(aclrtMemcpy(rowIdx_host.data(), rowIdx_Size_, params_topk.out2, rowIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(topk_weight_host.data(), topk_weights_size_, topkOp.GetOutput()[0], topk_weights_size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(expertIdx_host.data(), expertIdx_Size_, topkOp.GetOutput()[1], expertIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(rowIdx_host.data(), rowIdx_Size_, topkOp.GetOutput()[2], rowIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
-    // for(int i=0; i<Num_rows; ++i){
-    //     std::cout<<"topk_weight: [";
-    //     for(int j=0; j<Topk; ++j){
-    //         int Off = i*Topk + j;
-    //         std::cout<<(float)topk_weight_host[Off]<<',';
-    //     }
-    //     std::cout<<']'<<std::endl;
-    // }
-    // for(int i=0; i<Num_rows; ++i){
-    //     std::cout<<"expertIdx: [";
-    //     for(int j=0; j<Topk; ++j){
-    //         int Off = i*Topk + j;
-    //         std::cout<<expertIdx_host[Off]<<',';
-    //     }
-    //     std::cout<<']'<<std::endl;
-    // }
-    // for(int i=0; i<Num_rows; ++i){
-    //     std::cout<<"rowIdx: [";
-    //     for(int j=0; j<Topk; ++j){
-    //         int Off = i*Topk + j;
-    //         std::cout<<rowIdx_host[Off]<<',';
-    //     }
-    //     std::cout<<']'<<std::endl;
-    // }
-    // std::cout<<std::endl;
+    for(int i=0; i<Num_rows; ++i){
+        std::cout<<"topk_weight: [";
+        for(int j=0; j<Topk; ++j){
+            int Off = i*Topk + j;
+            std::cout<<(float)topk_weight_host[Off]<<',';
+        }
+        std::cout<<']'<<std::endl;
+    }
+    for(int i=0; i<Num_rows; ++i){
+        std::cout<<"expertIdx: [";
+        for(int j=0; j<Topk; ++j){
+            int Off = i*Topk + j;
+            std::cout<<expertIdx_host[Off]<<',';
+        }
+        std::cout<<']'<<std::endl;
+    }
+    for(int i=0; i<Num_rows; ++i){
+        std::cout<<"rowIdx: [";
+        for(int j=0; j<Topk; ++j){
+            int Off = i*Topk + j;
+            std::cout<<rowIdx_host[Off]<<',';
+        }
+        std::cout<<']'<<std::endl;
+    }
+    std::cout<<std::endl;
 
     // // copy result to host
     // auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();
@@ -508,19 +604,24 @@ struct ModelArgs{
     
     // //--------------------MoeComputeExpertToken check
 
-    // std::cout<<"----------moe_compute_expert_tokens check"<<std::endl;
-    // CHECK_ACL(aclrtMemcpy(hostC.data(), inputExpertNum * sizeof(uint32_t), data[1],
-    //                       inputExpertNum * sizeof(uint32_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    // for(int i=0; i<inputExpertNum; ++i){
-    //     std::cout<<"index " << i << " data " << hostC[i] << std::endl;
-    // }
+    std::cout<<"----------moe_compute_expert_tokens check"<<std::endl;
+    int inputExpertNum = ops_args.num_expert;
+    std::vector<uint32_t>hostC(inputExpertNum);
+    CHECK_ACL(aclrtMemcpy(hostC.data(), inputExpertNum * sizeof(uint32_t), computeTokensOp.GetOutput()[0],
+                          inputExpertNum * sizeof(uint32_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    for(int i=0; i<inputExpertNum; ++i){
+        std::cout<<"index " << i << " data " << hostC[i] << std::endl;
+    }
 
 
     // //--------------------group matmul1 check
-    // std::cout<<"----------group matmul1 check"<<std::endl;
-    // CHECK_ACL(aclrtMemcpy(upProject_host.data(), real_row * expert_weight_dim * sizeof(uint16_t), upProject_device,
-    //                       real_row * expert_weight_dim * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    // for(int i=0; i<100; ++i)std::cout<<i<<' '<<(float)upProject_host[i]<<std::endl;
+    std::cout<<"----------group matmul1 check"<<std::endl;
+    int real_row = std::min(ops_args.num_token, ops_args.active_rows) * ops_args.topk;
+    int expert_weight_dim = ops_args.expert_weight_dim;
+    std::vector<bfloat16> upProject_host(real_row * expert_weight_dim);
+    CHECK_ACL(aclrtMemcpy(upProject_host.data(), real_row * expert_weight_dim * sizeof(uint16_t), groupMatmulOp1.GetOutput()[0],
+                          real_row * expert_weight_dim * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    for(int i=0; i<100; ++i)std::cout<<i<<' '<<(float)upProject_host[i]<<std::endl;
 
     // float rtol = 1.0f/256.0f;
     // int reported = 0;
@@ -539,19 +640,21 @@ struct ModelArgs{
 
     // //---------------- swiglu check
     // // copy result to host
-    // CHECK_ACL(aclrtMemcpy(swigluOut_host.data(), real_row * expert_weight_dim * sizeof(uint16_t) / 2, swigluOut_device,
-    //                       real_row * expert_weight_dim * sizeof(uint16_t) / 2, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    // std::cout<<"----------swiglu output"<<std::endl;
-    // for(int i=0;i<100;++i)std::cout<<i<<' '<<(float)swigluOut_host[i]<<std::endl;
-    // // check result with a stride of 16
-    // swiglu_forward<bfloat16>(upProject_host, swigluOut_host, real_row, expert_weight_dim);
+    std::vector<bfloat16> swigluOut_host(real_row * expert_weight_dim / 2);
+    CHECK_ACL(aclrtMemcpy(swigluOut_host.data(), real_row * expert_weight_dim * sizeof(uint16_t) / 2, swigluOp.GetOutput()[0],
+                          real_row * expert_weight_dim * sizeof(uint16_t) / 2, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    std::cout<<"----------swiglu output"<<std::endl;
+    for(int i=0;i<100;++i)std::cout<<i<<' '<<(float)swigluOut_host[i]<<std::endl;
+    // check result with a stride of 16
+    swiglu_forward<bfloat16>(upProject_host, swigluOut_host, real_row, expert_weight_dim);
 
     // //-----------------group matmul2 check
 
-    // std::cout<<"----------group matmul2 check"<<std::endl;
-    // CHECK_ACL(aclrtMemcpy(downProject_host.data(), real_row * Hidden_size * sizeof(uint16_t), downProject_device,
-    //                       real_row * Hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    // for(int i=0; i<100; ++i)std::cout<<i<<' '<<(float)downProject_host[i]<<std::endl;
+    std::cout<<"----------group matmul2 check"<<std::endl;
+    std::vector<bfloat16> downProject_host(real_row * ops_args.hidden_size);
+    CHECK_ACL(aclrtMemcpy(downProject_host.data(), real_row * Hidden_size * sizeof(uint16_t), groupMatmulOp2.GetOutput()[0],
+                          real_row * Hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    for(int i=0; i<100; ++i)std::cout<<i<<' '<<(float)downProject_host[i]<<std::endl;
 
     // for(int i=0; i<real_row * Hidden_size; ++i){
     //     float got = downProject_host[i];
@@ -569,7 +672,7 @@ struct ModelArgs{
 
     std::cout<<"----------moe_finalize_routing_v2 check"<<std::endl;
     std::vector<bfloat16> Final_Output(ops_args.num_token * ops_args.hidden_size);
-    CHECK_ACL(aclrtMemcpy(Final_Output.data(), ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t), expertOp.GetOutput()[0],
+    CHECK_ACL(aclrtMemcpy(Final_Output.data(), ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t), finalizeOp.GetOutput()[0],
                           ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     for(int i=0; i<100; ++i)std::cout<<i<<' '<<(float)Final_Output[i]<<std::endl;
