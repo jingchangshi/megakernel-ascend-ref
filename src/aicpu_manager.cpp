@@ -28,6 +28,10 @@
 #include "aicpu_prof.h"
 
 FILE *g_logfp = NULL;
+uint64_t rdtsc_resolution_hz = 0;
+void *g_profile_base = nullptr;
+int g_cur_event_id[MAX_CPU_DIM] = {0};
+int g_cpu_dim = 0;
 
 #define rmb() asm volatile("dmb ishld" : : : "memory")
 #define wmb() asm volatile("dmb ishst" : : : "memory")

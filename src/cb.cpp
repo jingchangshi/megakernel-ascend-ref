@@ -8,35 +8,13 @@
 #include <functional>
 #include <atomic>
 #include "../include/utils.h"
-#include "../include/data_pack.h"
 #include "../include/aicpu_prof.h"
+#include "../include/data_pack.h"
 
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void* data){
     return 0;
 }
-__attribute__((weak)) int tileLaunchBatch(TaskEle *taskEle, uint32_t size){
-    return 0;
-}
-//__attribute__((weak)) FILE *g_logfp = NULL;
-//#define TM_STR_LEN 30
-//static inline void get_now_time_str(char ts[TM_STR_LEN]) {
-//    time_t now_time;
-//    time(&now_time);
-//    ctime_r(&now_time, ts);
-//    for(int i=0;i<TM_STR_LEN;i++)if(ts[i] == '\n')ts[i] = '\0';
-//}
-//#define p_info(fmt, ...)
-//#define p_debug(fmt, ...) \
-//{                        \
-//if(g_logfp){             \
-//  char ts[TM_STR_LEN];   \
-//  get_now_time_str(ts);  \
-//  fprintf(g_logfp, "PK info %s  " "%s:%d     " fmt "\n", \
-//  ts, __FILE__, __LINE__, ##__VA_ARGS__);            \
-//  fflush(g_logfp);\
-//}\
-//}
 
 static inline int atomic_sub_raw(int *addr, int delta){
     return __atomic_fetch_sub(addr, delta, __ATOMIC_ACQ_REL);
