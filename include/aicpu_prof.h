@@ -26,9 +26,9 @@ struct trace_event {
 };
 
 
-void *g_profile_base = nullptr;
-int g_cur_event_id[MAX_CPU_DIM] = {0};
-int g_cpu_dim = 0;
+extern void *g_profile_base;
+extern int g_cur_event_id[MAX_CPU_DIM];
+extern int g_cpu_dim;
 
 STATIC_INLINE int profile_init(int cpu_dim);
 STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur);

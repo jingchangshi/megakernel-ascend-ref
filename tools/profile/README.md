@@ -6,7 +6,7 @@
 - mega_profile.sh：将device侧的原始打点数据复制到host侧，并调用to_json.py生成json文件
 
 
-## 原理介绍 & 使用方法
+## 原理介绍
 打点流程如下图所示：
 - 配置mega_env.sh，开启profile编译选项ENABLE_PROFILE=ON
 - 修改需要打点测试的代码，
@@ -21,3 +21,9 @@
     - 将mk_profile_{timestamp}.json导入MindStudio即可查看打点数据的泳道图
 
 ![打点流程图](image.png)
+
+##  使用方法
+- 参考原理介绍，对需要分析的代码进行打点修改
+- 修改完成且运行成功之后执行脚本tools/profile/mega_profile.sh，如需要对aicore上执行的算子名进行解析，需要依次传入调用megakernel框架时的算子名（用逗号连接），如只有一个matmul算子时，可执行bash tools/profile/mega_profile.sh matmul命令，生成的泳道图中可标记算子名
+![matmul泳道图](matmul_profile.png)
+

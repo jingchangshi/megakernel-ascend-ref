@@ -52,7 +52,7 @@ STATIC_INLINE uint64_t rdtsc_elapsed_ns(uint64_t before, uint64_t after);
     })
 
 /* The frequency of the RDTSC timer resolution */
-static uint64_t rdtsc_resolution_hz;
+extern uint64_t rdtsc_resolution_hz;
 
 // may not work well in aicpu
 STATIC_INLINE uint64_t GetTimeNs()
