@@ -379,20 +379,27 @@ thread_local int curTid = 0;
 
 void checkComplete(int cid, TileCallback cb, void *cbCtx){
     // TRACE_BEGIN(getReg);
+#ifdef PROFILE_LEVEL_0
+    PROFILE_BEGIN(getReg)
+#endif
     auto &ci = g_lctx.coreInfo[cid];
     if (likely(ci.runningTaskCnt == 0)) {
         return;
     }
     uint64_t cond = getReg(ci.globalBlockID, SOC_AIC_SC_REG_COND_SPR_0_REG);
     uint64_t lastcl = 0;
+#ifdef PROFILE_LEVEL_0
+    PROFILE_END(getReg, 0)
+#endif
     // TRACE_END(getReg);
 
     if(cond == ci.finishedIdx)
         return ;
     // TRACE_BEGIN(getTask);
-    int maxLaunchNum = std::min(cond, ci.finishedIdx + 2);
-    for(int i = ci.finishedIdx; i < maxLaunchNum; ++i){
-    //for(int i = ci.finishedIdx; i < cond; ++i){
+#ifdef PROFILE_LEVEL_0
+    PROFILE_BEGIN(getTask)
+#endif
+    for(int i = ci.finishedIdx; i < cond; ++i){
         int idx = i % TASK_RING_SIZE;
         uint64_t cl = ALIGN_DOWN((uint64_t)&ci.al->ring[idx], 64);
         if(cl != lastcl){
@@ -401,17 +408,27 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
             lastcl = cl;
         }
         if(likely(g_lctx.opCtx[ci.al->ring[idx].opId].type != OP_TYPE_MIX || cid < g_lctx.blockDim)) {
+#ifdef PROFILE_LEVEL_0
+            PROFILE_BEGIN(callback)
+#endif
             cb(cbCtx, ci.al->ring[idx].opId, ci.al->ring[idx].tileId, ci.al->ring[idx].tileCnt);
+#ifdef PROFILE_LEVEL_0
+            PROFILE_END(callback, 0)
+#endif
         }
     }
     // p_info("cid %d finIdx %llu -> cond %llu", cid, ci.finishedIdx, cond);
     // TRACE_BEGIN(getTask);
-//    g_lctx.tileFinishedCnt += cond - ci.finishedIdx;
-//    ci.runningTaskCnt -= cond - ci.finishedIdx;
-//    ci.finishedIdx = cond;
-    g_lctx.tileFinishedCnt += maxLaunchNum - ci.finishedIdx;
-    ci.runningTaskCnt -= maxLaunchNum - ci.finishedIdx;
-    ci.finishedIdx = maxLaunchNum;
+#ifdef PROFILE_LEVEL_0
+    PROFILE_END(getTask, 0)
+    PROFILE_BEGIN(updatectx)
+#endif
+    g_lctx.tileFinishedCnt += cond - ci.finishedIdx;
+    ci.runningTaskCnt -= cond - ci.finishedIdx;
+    ci.finishedIdx = cond;
+#ifdef PROFILE_LEVEL_0
+    PROFILE_END(updatectx, 0)
+#endif
     // TRACE_END(getTask);
     // TRACE_PRINT(getReg);
     // TRACE_PRINT(getTask);
@@ -425,7 +442,9 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     // p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
     // TRACE_BEGIN(tileLaunch);
     // TRACE_BEGIN(pushVec);
+#ifdef PROFILE_LEVEL_0
     PROFILE_BEGIN(tileLaunch)
+#endif
     static size_t offset = MEGA_KERNEL_TASK_SIZE * curTid;
     size_t index = offset + ((g_index[curTid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
     g_tasks[index].opId = opCode;
@@ -437,7 +456,13 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     // p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
     // p_info("rte_ring_enqueue with index: %d ", index);
     // TRACE_BEGIN(enqueueRing);
-    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
+#ifdef PROFILE_LEVEL_0
+    PROFILE_BEGIN(rte_ring_enqueue)
+#endif
+    p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index));
+#ifdef PROFILE_LEVEL_0
+    PROFILE_END(rte_ring_enqueue, 0)
+#endif
     ++g_lctx.tileLaunchedCnt;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lctx.tileLaunchedCnt += g_lctx.vdc;
@@ -448,7 +473,55 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     // TRACE_PRINT(SetEle);
     // TRACE_PRINT(pushVec);    // 200 ns
     // TRACE_PRINT(enqueueRing);  // 150 ns
+#ifdef PROFILE_LEVEL_0
     PROFILE_END(tileLaunch, 0)
+#endif
+    return 0;
+}
+
+extern "C" int tileLaunchBatch(TaskEle *taskEle, uint32_t size) {
+    // p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
+    // TRACE_BEGIN(tileLaunch);
+    // TRACE_BEGIN(pushVec);
+#ifdef PROFILE_LEVEL_0
+    PROFILE_BEGIN(tileLaunchBatch)
+#endif
+    size_t indexBatch[256] = {0};
+    for (uint32_t i = 0; i < size; i++) {
+        static size_t offset = MEGA_KERNEL_TASK_SIZE * curTid;
+        indexBatch[i] = offset + ((g_index[curTid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
+        uint32_t index = indexBatch[i];
+        g_tasks[index].opId = taskEle[i].opId;
+        g_tasks[index].tileId = taskEle[i].tileId;
+        g_tasks[index].tileCnt = taskEle[i].tileCnt;
+        g_tasks[index].data = nullptr;
+        // TRACE_END(pushVec);
+
+        // p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)ele.val));
+        // p_info("rte_ring_enqueue with index: %d ", index);
+        // TRACE_BEGIN(enqueueRing);
+        ++g_lctx.tileLaunchedCnt;
+        if (g_lctx.opCtx[taskEle[i].opId].type == OP_TYPE_MIX) {
+            g_lctx.tileLaunchedCnt += g_lctx.vdc;
+        }
+    }
+#ifdef PROFILE_LEVEL_0
+    PROFILE_BEGIN(rte_ring_mp_enqueue_bulk_elem)
+#endif
+    uint32_t freeSpace;
+    p_assert(size == rte_ring_enqueue_burst_elem(g_taskQueue, (void* const*)(indexBatch), sizeof(size_t), size, &freeSpace));
+#ifdef PROFILE_LEVEL_0
+    PROFILE_END(rte_ring_mp_enqueue_bulk_elem, 0)
+#endif
+    // TRACE_END(enqueueRing);
+    // TRACE_END(tileLaunch);
+    // TRACE_PRINT(tileLaunch); // 350 ns
+    // TRACE_PRINT(SetEle);
+    // TRACE_PRINT(pushVec);    // 200 ns
+    // TRACE_PRINT(enqueueRing);  // 150 ns
+#ifdef PROFILE_LEVEL_0
+    PROFILE_END(tileLaunchBatch, 0)
+#endif
     return 0;
 }
 
@@ -647,26 +720,24 @@ extern "C" int testFunc(void *_args){
 
     pthread_barrier_wait(&g_barrier);
     PROFILE_END(FirstCB, curTid)
-//    TRACE_PRINT(startup)
-//    TRACE_PRINT(FirstCB)
-
-    TRACE_RECORD_BEGIN(checkComplete);
-    TRACE_RECORD_BEGIN(doLaunch);
-    TRACE_BEGIN(WorkLoop)
     PROFILE_BEGIN(Work)
     int cidTmp = 0;
     int vidTmp = 0;
     for(;checkFinish() == false;) {
         // polling completeQueue
         // auto start1 = GET_CURRENT_TIME;
+#ifdef PROFILE_LEVEL_0
         PROFILE_BEGIN(checkCompleteLoop)
+#endif
         for(int bid = ci.startBID; bid < ci.endBID; ++bid){
             checkComplete(bid, cb, cbData);
             for(int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
                 checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData);
             }
         }
+#ifdef PROFILE_LEVEL_0
         PROFILE_END(checkCompleteLoop, curTid)
+#endif
         // auto end1 = GET_CURRENT_TIME;
         // TRACE_RECORD_TICK(checkComplete, end1 - start1);
         // polling taskQueue
@@ -688,7 +759,9 @@ extern "C" int testFunc(void *_args){
                         //     p_assert(0 == doLaunch(currId, ele));
                         // }
                         // int cidTmp = getCIDToLaunch(tid, opCtx.type);
+#ifdef PROFILE_LEVEL_0
                         PROFILE_BEGIN(DoLaunch)
+#endif
 //                        p_assert(0 == doLaunch(cidTmp, ele));
                         if (opCtx.type == OP_TYPE_VEC) {
                             vidTmp = (vidTmp + 1) % 40;
@@ -705,7 +778,9 @@ extern "C" int testFunc(void *_args){
                                 p_assert(0 == doLaunch(vecId, ele));
                             }
                         }
+#ifdef PROFILE_LEVEL_0
                         PROFILE_END(DoLaunch, curTid)
+#endif
                     } else {
                         p_info("kernel launch real task..........");
                         // 每个线程都拿到任务之后才启动对应数量的任务
@@ -748,17 +823,7 @@ extern "C" int testFunc(void *_args){
     PROFILE_END(QuitLoop, curTid)
 
     //quit all aicore
-    TRACE_BEGIN(UnInit)
     uninitialed();
-    TRACE_END(UnInit)
-
-    // TRACE_PRINT(Prepare)
-//    TRACE_PRINT(WorkLoop)   // 1504.8
-//    TRACE_RECORD_PRINT(checkComplete)   // 1122.12
-//    TRACE_RECORD_PRINT(doLaunch)    // 335.833
-    // TRACE_PRINT(QuitLoop)
-    // TRACE_PRINT(FirstCB)
-    // TRACE_PRINT(UnInit)
     PROFILE_DUMP(curTid)
 #ifdef ENABLE_PROFILE
     DumpAicoreProf(ctx, curTid);

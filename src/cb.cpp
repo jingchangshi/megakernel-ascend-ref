@@ -15,7 +15,9 @@ extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void* data){
     return 0;
 }
-
+__attribute__((weak)) int tileLaunchBatch(TaskEle *taskEle, uint32_t size){
+    return 0;
+}
 //__attribute__((weak)) FILE *g_logfp = NULL;
 //#define TM_STR_LEN 30
 //static inline void get_now_time_str(char ts[TM_STR_LEN]) {
@@ -63,7 +65,8 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int tileIdGlobal = opRange.baseIndex + tileI;
         int col_start = cbCtx.row_ptr[tileIdGlobal];
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
-
+        TaskEle taskEle[256];
+        int index = 0;
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
              cbCtx.scoreboard[toTileId]--;
@@ -75,8 +78,15 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
                 // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
-                tileLaunch(opId, realTileId, totalTiles, nullptr);
+                taskEle[index].tileCnt = totalTiles;
+                taskEle[index].opId = opId;
+                taskEle[index].tileId = realTileId;
+                index++;
             }
+
+        }
+        if (index != 0) {
+            tileLaunchBatch(taskEle, index);
         }
         return 0;
     }

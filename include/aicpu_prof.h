@@ -77,7 +77,7 @@ STATIC_INLINE void profile_dump(int cpuid)
     }
     fclose(fp);
 }
-
+#define PROFILE_LEVEL_3
 #ifdef ENABLE_PROFILE
 #define INIT_PROFILE(cpudim) \
 p_assert(0 == profile_init(cpudim));

@@ -23,7 +23,7 @@ set(MOE_TEST_SRC
 )
 set(MOE_TEST_FLAGS
     -O2
-    -g
+#    -g
     -x cce
     -std=c++17
     --cce-aicore-arch=dav-c220-vec
