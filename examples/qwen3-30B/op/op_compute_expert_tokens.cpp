@@ -1,0 +1,81 @@
+//
+// Created by j50054405 on 2025/10/29.
+//
+#include "op_compute_expert_tokens.h"
+#include <experiment/runtime/runtime/kernel.h>
+#include <experiment/runtime/runtime/rt_ffts.h>
+#include <unistd.h>
+#include <vector>
+#include <acl/acl.h>
+#include <iostream>
+#include <cstring>
+#include <string>
+#include <cstdlib>
+#include <algorithm>
+#include <numeric>
+#include <fstream>
+#include <cstdint>
+
+#include "megakernel.h"
+#include "data_pack.h"
+
+#include "moe_init_routing_tiling.h"
+#include "moe_compute_expert_tokens_tiling.h"
+#include "tiling/platform/platform_ascendc.h"
+#include "swiglu_forward_tiling.h"
+#include "moe_finalize_routing_v2_tiling.h"
+#include "moe_gating_top_k_softmax_tiling.h"
+#include "moe_gating_top_k_softmax_tiling_def.h"
+
+#include "helper_funcs.hpp"
+#include "prof_utils.h"
+#include "fp16_t.h"
+#include "bfloat16.h"
+using fp16_t = op::fp16_t;
+#include "common_type.hpp"
+#include "helper_func.hpp"
+namespace Mega {
+using namespace TileOps;
+Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
+{
+    size_t Num_rows = OpArgs.num_token;
+    size_t Topk = OpArgs.topk;
+    int64_t M = Num_rows * Topk;
+    int inputExpertNum = OpArgs.num_expert;
+
+    // prepare input data ---- moe_compute_expert_tokens
+    void *data[2];
+
+    CHECK_ACL(aclrtMalloc(&data[0], inputExpertNum * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    // prepare args for op and pass to opHandle
+
+    MoeComputeExpertTokensTilingData tilingData_computeToken_;
+    std::vector<int64_t> inShape_computeToken{M};
+
+    Tiling4MoeComputeExpertTokens(inShape_computeToken, inputExpertNum, tilingData_computeToken_, 20);
+    tilingData_computeToken_.outData = data[0];
+    CHECK_ACL(aclrtMalloc(&data[1], tilingData_computeToken_.userWorkspaceSize * sizeof(uint32_t),
+                          ACL_MEM_MALLOC_HUGE_FIRST));
+    tilingData_computeToken_.ws = data[1];
+    tilingData_computeToken_.inData = OpInput[0];
+
+    MoeComputeExpertTokensTilingData *tilingData_computeToken =
+        (MoeComputeExpertTokensTilingData *)malloc(sizeof(MoeComputeExpertTokensTilingData));
+    *tilingData_computeToken = tilingData_computeToken_;
+
+    //----------------------- moe_compute_expert_tokens node
+
+    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(
+        std::vector<void *>{tilingData_computeToken->outData},
+        std::vector<void *>{tilingData_computeToken->inData},
+        std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
+        std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
+        "moe_compute_expert_tokens", "moe_compute_expert_tokens.o", tilingData_computeToken,
+        sizeof(*tilingData_computeToken), 1);
+
+    Converter.addOp(moeComputeExpertTokensNode);
+
+    OpOutput.push_back(tilingData_computeToken_.outData);
+    return 0;
+}
+}

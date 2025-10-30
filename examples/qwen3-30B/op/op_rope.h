@@ -1,0 +1,20 @@
+//
+// Created by j50054405 on 2025/10/29.
+//
+
+#ifndef MEGAKERNEL_OP_ROPE_H
+#define MEGAKERNEL_OP_ROPE_H
+#include "common.h"
+#include "op_runner.h"
+namespace Mega {
+class OpRunnerRope : public OpRunner {
+public:
+    OpRunnerRope(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
+
+    Result Build(OpGraphTileConverter &Converter) override;
+
+private:
+    ModelArgs OpArgs;
+};
+}
+#endif  //MEGAKERNEL_OP_ROPE_H
