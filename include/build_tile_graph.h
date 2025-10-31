@@ -41,38 +41,112 @@ inline std::string opTypeToString(OpType type) {
     }
 }
 
-// ===== Geometry =====
+/**
+ * @brief 表示一个Tile的范围
+ *
+ * 支持与同一个tensor，不同shape下的overlap
+ */
 struct TileRegion {
-    std::vector<std::pair<int, int>> ranges;
-    
-    TileRegion(int sr, int er, int sc, int ec) {
-        ranges = {{sr, er}, {sc, ec}};
+    std::vector<std::pair<int, int>> ranges; // [start, end) for each dimension
+    std::vector<int> dims;                   // dimension sizes
+
+    bool overlaps(const TileRegion& other) const
+    {
+        // 同一个tensor在不同的算子里可能呈现不同的shape，需要提前判断一下
+        size_t total_size1 = std::accumulate(dims.begin(), dims.end(),
+                                             1ULL, std::multiplies<size_t>());
+        size_t total_size2 = std::accumulate(dims.begin(), dims.end(),
+                                             1ULL, std::multiplies<size_t>());
+        if (total_size1 != total_size2) {
+            return false;
+        }
+
+        if (dims == other.dims) {
+            // 如果维度相同，直接比较tiles的每个维度是否相同
+            for (size_t i = 0; i < dims.size(); i++) {
+                if (ranges[i].second <= other.ranges[i].first ||
+                    ranges[i].first >= other.ranges[i].second) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        if (dims.size() == 1) {
+            return check1DOverlap(ranges[0].first, ranges[1].second, other);
+        }
+        if (other.dims() == 1) {
+            return check1DOverlap(other.ranges[0].first, other.ranges[0].second, *this);
+        }
+
+        auto intervals1 = toLinearIntervals();
+        auto intervals2 = other.toLinearIntervals();
+        return intervalsOverlap(intervals1, intervals2);
     }
-    
-    TileRegion(const std::vector<std::pair<int, int>>& ranges_) : ranges(ranges_) {}
-    TileRegion() : ranges({{0, 0}, {0, 0}}) {}
 
-    int startRow() const { return ranges.size() >= 2 ? ranges[ranges.size()-2].first : 0; }
-    int endRow() const { return ranges.size() >= 2 ? ranges[ranges.size()-2].second : 0; }
-    int startCol() const { return ranges.size() >= 1 ? ranges[ranges.size()-1].first : 0; }
-    int endCol() const { return ranges.size() >= 1 ? ranges[ranges.size()-1].second : 0; }
+private:
+    static bool check1DOverlap(int start, int end, const TileRegion& multi)
+    {
+        auto intervals = multi.toLinearIntervals();
 
-    bool overlaps(const TileRegion& other) const {
-        if (ranges.size() != other.ranges.size()) return false;
-        
-        for (size_t i = 0; i < ranges.size(); ++i) {
-            if (ranges[i].second <= other.ranges[i].first || 
-                ranges[i].first >= other.ranges[i].second) {
-                return false;
+        for (const auto& interval : intervals) {
+            if (static_cast<size_t>(start) < interval.second &&
+                interval.first < static_cast<size_t>(end)) {
+                return true;
             }
         }
-        return true;
+        return false;
     }
-    
-    bool isEmpty() const {
-        for (const auto& range : ranges) {
-            if (range.first >= range.second) return true;
+
+    std::vector<std::pair<size_t, size_t>> toLinearIntervals() const
+    {
+        std::vector<std::pair<size_t, size_t>> intervals;
+
+        std::vector<size_t> strides(dims.size());
+        strides.back() = 1;
+        for (size_t i = dims.size() - 2; i >= 0; --i) {
+            strides[i] = strides[i - 1] * dims[i + 1];
         }
+
+        generateIntervals(0, 0, strides, intervals);
+
+        return intervals;
+    }
+
+    void generateIntervals(size_t dim_idx, size_t base_offset,
+                            const std::vector<size_t>& strides,
+                            std::vector<std::pair<size_t, size_t>& intervals) const
+    {
+        if (dim_idx == dims.size() - 1) {
+            size_t start = base_offset + ranges[dim_idx].first * strides[dim_idx];
+            size_t end = base_offset + ranges[dim_idx].second * strides[dim_idx];
+            intervals.push_back({start, end});
+        } else {
+            for (int idx = ranges[dim_idx].first; idx < ranges[dim_idx].second; ++idx) {
+                size_t offset = base_offset + idx * strides[dim_idx];
+                generateIntervals(dim_idx + 1, offset, strides, intervals);
+            }
+        }
+    }
+
+    static bool intervalsOverlap(const std::vector<std::pair<size_t, size_t>>& intervals1,
+                                const std::vector<std::pair<size_t, size_t>>& intervals2)
+    {
+        size_t i = 0, j = 0;
+
+        while (i < intervals1.size() && j < intervals2.size()) {
+            if (intervals1[i].first < intervals2[j].second && 
+                intervals2[j].first < intervals1[i].second) {
+                return true;
+            }
+            
+            if (intervals1[i].second <= intervals2[j].second) {
+                i++;
+            } else {
+                j++;
+            }
+        }
+        
         return false;
     }
 };
@@ -101,8 +175,11 @@ struct CSRDependencyGraph {
     
     std::vector<int> getDependents(int tile_index) const {
         if (tile_index < 0 || tile_index >= num_tiles) return {};
+        int start = row_ptr[tile_index];
+        int end = row_ptr[tile_index + 1];
         std::vector<int> ret;
-        for (int i = row_ptr[tile_index]; i < row_ptr[tile_index + 1]; ++i)
+        ret.reserve(end - start);
+        for (int i = start; i < end; ++i)
             ret.push_back(col_indices[i]);
         return ret;
     }
