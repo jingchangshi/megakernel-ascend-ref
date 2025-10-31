@@ -384,6 +384,9 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
 #endif
     auto &ci = g_lctx.coreInfo[cid];
     if (likely(ci.runningTaskCnt == 0)) {
+#ifdef PROFILE_LEVEL_0
+        PROFILE_END(getReg, 0)
+#endif
         return;
     }
     uint64_t cond = getReg(ci.globalBlockID, SOC_AIC_SC_REG_COND_SPR_0_REG);
