@@ -113,9 +113,9 @@ void swiglu_forward(
 
 int main(int argc, char* argv[])
 {
-    if (argc != 8) {
+    if (argc != 11) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
-        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file> <active rows> <tilingKey> <case#>\n", argv[0]);
+        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file> num_tokens topk hidden_size expert_weight_dim data_path aicpuDim warmup_num test_num\n", argv[0]);
 
         return EXIT_FAILURE;
     }
@@ -147,6 +147,10 @@ int main(int argc, char* argv[])
         .intermediate_size = 1536,
         .DataPath = argv[7]
     };
+
+    int aicpuDim = std::stoi(argv[8]);
+    int warmupNum = std::stoi(argv[9]);
+    int testNum   = std::stoi(argv[10]);
 
     OpGraphTileConverter Converter;
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
@@ -314,18 +318,18 @@ int main(int argc, char* argv[])
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
     Converter.printResults();
 //    uint64_t time = 0;
-    for (uint32_t i = 0; i < 3 ; i++) {
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+    for (uint32_t i = 0; i < warmupNum ; i++) {
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
     std::cout << "warmup done " << std::endl;
 
 //    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
-    for (uint32_t i = 0; i < 100; i++) {
+    for (uint32_t i = 0; i < testNum; i++) {
 //        uint64_t start = GetTimeNs();
 //        TRACE_BEGIN(aclrtLaunchMega);
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
 //        uint64_t end = GetTimeNs() - time;
