@@ -35,6 +35,7 @@
 #include "op_group_matmul.h"
 #include "op_swiglu.h"
 #include "op_finalize_routing.h"
+#include "load_weight.h"
 
 
 #include "prof_utils.h"
@@ -186,8 +187,11 @@ int main(int argc, char* argv[])
 
     Converter.addInputNode(inputHiddenStateNode);
     Converter.addInputNode(inputResidualNode);
-
-    Mega::OpRunnerAddRmsNorm addRmsNormPrepareATTNOp(Input, ops_args);
+    std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
+    uint32_t  layer = 0;
+    std::string head = "model.layers." + std::to_string(layer) + ".";
+    std::string name =  head + "input_layernorm.weight";
+    Mega::OpRunnerAddRmsNorm<bfloat16> addRmsNormPrepareATTNOp(Input, weight[name], ops_args);
     addRmsNormPrepareATTNOp.Build(Converter);
 //    Ops_Runner_AddRmsNorm(Converter, Input, OutputPrepareAttn, ops_args);
 
@@ -245,7 +249,8 @@ int main(int argc, char* argv[])
     InputPrepareMLP.push_back(matmulOp.GetOutput()[0]);
     InputPrepareMLP.push_back(addRmsNormPrepareATTNOp.GetOutput()[1]);
 
-    Mega::OpRunnerAddRmsNorm addRmsNormPrepareMLPOp(InputPrepareMLP, ops_args);
+    name =  head + "post_attention_layernorm.weight";
+    Mega::OpRunnerAddRmsNorm<bfloat16> addRmsNormPrepareMLPOp(InputPrepareMLP, weight[name], ops_args);
     addRmsNormPrepareMLPOp.Build(Converter);
 //    Ops_Runner_AddRmsNorm(Converter, InputPrepareMLP, OutputPrepareMLP, ops_args);
 

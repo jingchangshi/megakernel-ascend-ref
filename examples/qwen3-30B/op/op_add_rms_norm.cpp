@@ -20,13 +20,11 @@
 #include "data_pack.h"
 #include "helper_funcs.hpp"
 #include "prof_utils.h"
-#include "fp16_t.h"
-#include "bfloat16.h"
 #include "add_rms_norm_tiling.h"
-using fp16_t = op::fp16_t;
-using bfloat16 = op::bfloat16;
+#include "data_type.h"
 namespace Mega {
-Result OpRunnerAddRmsNorm::Build(OpGraphTileConverter &Converter)
+    template <typename DataType>
+Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
 {
     AsdOps::TilingTensor xShape, x1Shape, x2Shape, gammaShape, yShape, rstdShape;
 
@@ -59,28 +57,28 @@ Result OpRunnerAddRmsNorm::Build(OpGraphTileConverter &Converter)
     void *InputX1_device = OpInput[0];
     void *InputX2_device = OpInput[1];
     // void *InputX2_device;
-    bfloat16 *InputGamma_device;
+//    bfloat16 *InputGamma_device;
     bfloat16 *OutputX_device;
     bfloat16 *OutputY_device;
     float *OutputRstd_device;
 
     // CHECK_ACL(aclrtMalloc((void **)&InputX1_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     // CHECK_ACL(aclrtMalloc((void **)&InputX2_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
+//    CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
     // CHECK_ACL(aclrtMemcpy(InputX1_device, InputXSize, InputX1_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
     // CHECK_ACL(aclrtMemcpy(InputX2_device, InputXSize, InputX2_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize,
-                          ACL_MEMCPY_HOST_TO_DEVICE));
+//    CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize,
+//                          ACL_MEMCPY_HOST_TO_DEVICE));
 
     const float epsilon = 1e-6;
 
     uint64_t TilingSize = sizeof(AsdOps::AddRmsNormForwardTilingData);
     AsdOps::AddRmsNormForwardTilingData *add_rms_norm_args = (AsdOps::AddRmsNormForwardTilingData *)malloc(TilingSize);
-    if (AsdOps::AddRmsNormTiling(InputX1_device, InputX2_device, InputGamma_device, OutputX_device, OutputY_device,
+    if (AsdOps::AddRmsNormTiling(InputX1_device, InputX2_device, weight_, OutputX_device, OutputY_device,
                                  OutputRstd_device, xShape, gammaShape, epsilon, add_rms_norm_args, 2))
         puts("Tiling fault!");
 
@@ -95,11 +93,11 @@ Result OpRunnerAddRmsNorm::Build(OpGraphTileConverter &Converter)
         std::make_shared<InputNode>(InputX2_device, std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
     //InputGamma
 
-    auto inputGammaNode = std::make_shared<InputNode>(InputGamma_device, std::vector<int>{int(gammaShape.info[0])});
+    auto inputGammaNode = std::make_shared<InputNode>(weight_, std::vector<int>{int(gammaShape.info[0])});
 
     auto AddRmsNormNode = std::make_shared<OpNode>(
         std::vector<void *>{OutputX_device, OutputY_device, OutputRstd_device},
-        std::vector<void *>{InputX1_device, InputX2_device, InputGamma_device},
+        std::vector<void *>{InputX1_device, InputX2_device, weight_},
         std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0])}},
@@ -118,4 +116,5 @@ Result OpRunnerAddRmsNorm::Build(OpGraphTileConverter &Converter)
     OpOutput.push_back(OutputX_device);
     return 0;
 }
+    template class OpRunnerAddRmsNorm<bfloat16>; // 实例化整个类
 }

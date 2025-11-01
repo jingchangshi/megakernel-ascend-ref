@@ -23,6 +23,7 @@ file(GLOB_RECURSE SOURCE_FILES
         "${MK_SOURCE_DIR}/examples/attn_gqa/tiling/*.cpp"
         "${MK_SOURCE_DIR}/examples/qwen3-30B/op/*.cpp"
         "${MK_SOURCE_DIR}/examples/fai/fai_tiling.cpp"
+        "${MK_SOURCE_DIR}/examples/qwen3-30B/common/*.cpp"
 )
 
 add_executable(${TARGET_NAME} ${SOURCE_FILES})

@@ -19,11 +19,5 @@ struct ModelArgs{
     int intermediate_size;
     std::string DataPath;
 };
-
-struct OpArgs {
-    OpsInputAddr inputAddr;
-    OpsOutputAddr outputAddr;
-    std::string name;
-};
 }
 #endif //MEGAKERNEL_MODEL_ARGS_H
