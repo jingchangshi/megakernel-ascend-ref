@@ -22,6 +22,7 @@
 #include "prof_utils.h"
 #include "add_rms_norm_tiling.h"
 #include "data_type.h"
+#include "logger.h"
 namespace Mega {
     template <typename DataType>
 Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
@@ -42,49 +43,55 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
     yShape = AsdOps::TilingTensor(2, {num_token, hidden_size});
     rstdShape = AsdOps::TilingTensor(1, {num_token});
 
-    uint64_t InputXSize = xShape.GetNumel() * sizeof(bfloat16);
-    uint64_t InputGammaSize = gammaShape.GetNumel() * sizeof(bfloat16);
+    uint64_t InputXSize = xShape.GetNumel() * sizeof(DataType);
+    uint64_t InputGammaSize = gammaShape.GetNumel() * sizeof(DataType);
     uint64_t RstdSize = rstdShape.GetNumel() * sizeof(float);
 
     std::vector<bfloat16> InputX1_host(num_token * hidden_size);
     std::vector<bfloat16> InputX2_host(num_token * hidden_size);
-    std::vector<bfloat16> InputGamma_host(hidden_size);
 
     fill_random<bfloat16>(InputX1_host, -2.0f, 2.0f);
     fill_random<bfloat16>(InputX2_host, -2.0f, 2.0f);
-    fill_random<bfloat16>(InputGamma_host, 1.0f, 1.0f);
 
     void *InputX1_device = OpInput[0];
     void *InputX2_device = OpInput[1];
     // void *InputX2_device;
-//    bfloat16 *InputGamma_device;
     bfloat16 *OutputX_device;
     bfloat16 *OutputY_device;
     float *OutputRstd_device;
 
-    // CHECK_ACL(aclrtMalloc((void **)&InputX1_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMalloc((void **)&InputX2_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-//    CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    // CHECK_ACL(aclrtMemcpy(InputX1_device, InputXSize, InputX1_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    // CHECK_ACL(aclrtMemcpy(InputX2_device, InputXSize, InputX2_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
-//    CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize,
-//                          ACL_MEMCPY_HOST_TO_DEVICE));
-
     const float epsilon = 1e-6;
 
     uint64_t TilingSize = sizeof(AsdOps::AddRmsNormForwardTilingData);
-    AsdOps::AddRmsNormForwardTilingData *add_rms_norm_args = (AsdOps::AddRmsNormForwardTilingData *)malloc(TilingSize);
+    auto *add_rms_norm_args = (AsdOps::AddRmsNormForwardTilingData *)malloc(TilingSize);
+    uint32_t dType = 0;
+    if (__is_same(DataType ,bfloat16)) {
+        p_debug("[tile info add_rms_norm] data type  bfloat16 \n");
+        dType = TENSOR_DTYPE_BF16;
+    } else if (__is_same(DataType , float)) {
+        dType = TENSOR_DTYPE_FLOAT;
+    } else {
+        p_debug("data type error");
+        return 1;
+    }
     if (AsdOps::AddRmsNormTiling(InputX1_device, InputX2_device, weight_, OutputX_device, OutputY_device,
-                                 OutputRstd_device, xShape, gammaShape, epsilon, add_rms_norm_args, 2))
-        puts("Tiling fault!");
-
-    printf("%d\n%d\n%d\n%d\n%d\n%.4f\n%.4f\n%d\n", add_rms_norm_args->numRow, add_rms_norm_args->numCol,
-           add_rms_norm_args->blockFactor, add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor,
-           add_rms_norm_args->epsilon, add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
+                                 OutputRstd_device, xShape, gammaShape, epsilon, add_rms_norm_args, 2)) {
+        p_debug("Tiling fault!");
+    }
+    p_debug("[tile info add_rms_norm] numRow %d\n"
+            "[tile info add_rms_norm] numCol %d\n"
+            "[tile info add_rms_norm] blockFactor %d\n"
+            "[tile info add_rms_norm] rowFactor %d\n"
+            "[tile info add_rms_norm] ubFactor %d\n"
+            "[tile info add_rms_norm] epsilon %.4f\n"
+            "[tile info add_rms_norm] avgFactor %.4f\n"
+            "[tile info add_rms_norm] tilingkey %d\n", add_rms_norm_args->numRow, add_rms_norm_args->numCol,
+            add_rms_norm_args->blockFactor, add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor,
+            add_rms_norm_args->epsilon, add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
 
     auto inputX1Node =
         std::make_shared<InputNode>(InputX1_device, std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});

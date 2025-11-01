@@ -14,6 +14,7 @@ public:
     OpRunner(OpsInputAddr &OpInput_) : OpInput(OpInput_)
     {}
     virtual Result Build(OpGraphTileConverter &Converter) = 0;
+//    virtual Result GenerateOutput() = 0;
     inline OpsOutputAddr &GetOutput()
     {
         return OpOutput;
