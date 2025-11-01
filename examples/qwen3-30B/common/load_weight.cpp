@@ -34,14 +34,14 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         name =  head + "mlp.gate.weight";
         weight[name] = nullptr;
 
+        name =  head + "post_attention_layernorm.weight";
         bfloat16 *post_attention_layernorm;
         CHECK_ACL(aclrtMalloc((void **)&post_attention_layernorm, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
-        CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize,
+        CHECK_ACL(aclrtMemcpy(post_attention_layernorm, InputGammaSize, InputGamma_host.data(), InputGammaSize,
                               ACL_MEMCPY_HOST_TO_DEVICE));
-        weight[name] = InputGamma_device;
+        weight[name] = post_attention_layernorm;
 
-        name =  head + "post_attention_layernorm.weight";
-        weight[name] = nullptr;
+
         name =  head + "self_attn.k_norm.weight";
         weight[name] = nullptr;
         name =  head + "self_attn.k_proj.weight";
