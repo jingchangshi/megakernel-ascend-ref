@@ -66,6 +66,40 @@ public:
     }
 }g_cleaner;
 
+int profile_init(int cpu_dim)
+{
+    p_assert(0 == rdtsc_init());
+    
+    // 分配内存
+    g_profile_base = malloc(PROFILE_SPACE * cpu_dim);
+    p_assert(g_profile_base != nullptr);
+
+    // 初始化内存
+    memset(g_profile_base, 0, PROFILE_SPACE * cpu_dim);
+
+    g_cpu_dim = cpu_dim;
+    return 0;
+}
+
+void profile_dump(int cpuid)
+{
+    p_assert(cpuid < g_cpu_dim);
+    char filename[256];
+    sprintf(filename, "/tmp/raw_profile_%d.data", cpuid);
+
+    FILE *fp = fopen(filename, "w");
+    if (fp == nullptr) return;
+
+    struct trace_event *te = (struct trace_event *)((char *)g_profile_base + PROFILE_SPACE * cpuid);
+    for (int i = 0; i < g_cur_event_id[cpuid]; ++i) {
+        // p_debug("========= trace_event %c %s %s %d %d %llu %llu", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
+        fprintf(fp, "%c %s %s %d %d %llu %llu\n", \
+                te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
+        te++;
+    }
+    fclose(fp);
+}
+
 
 std::mutex Cleaner::lk;
 std::vector<std::pair<volatile uint32_t*, uint32_t>> Cleaner::reg32Set;
