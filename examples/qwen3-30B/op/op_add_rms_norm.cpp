@@ -27,7 +27,7 @@ namespace Mega {
     template <typename DataType>
 Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
 {
-    AsdOps::TilingTensor xShape, x1Shape, x2Shape, gammaShape, yShape, rstdShape;
+    Mega::TilingTensor xShape, x1Shape, x2Shape, gammaShape, yShape, rstdShape;
 
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
     //输入向量x的类型DTYPE 0：half 1：float 2：bfloat16_t
@@ -36,12 +36,12 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
     uint32_t num_token = OpArgs.num_token;
     uint32_t hidden_size = OpArgs.hidden_size;
 
-    xShape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    x1Shape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    x2Shape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    gammaShape = AsdOps::TilingTensor(1, {hidden_size});
-    yShape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    rstdShape = AsdOps::TilingTensor(1, {num_token});
+    xShape = Mega::TilingTensor(2, {num_token, hidden_size});
+    x1Shape = Mega::TilingTensor(2, {num_token, hidden_size});
+    x2Shape = Mega::TilingTensor(2, {num_token, hidden_size});
+    gammaShape = Mega::TilingTensor(1, {hidden_size});
+    yShape = Mega::TilingTensor(2, {num_token, hidden_size});
+    rstdShape = Mega::TilingTensor(1, {num_token});
 
     uint64_t InputXSize = xShape.GetNumel() * sizeof(DataType);
     uint64_t InputGammaSize = gammaShape.GetNumel() * sizeof(DataType);
@@ -53,8 +53,8 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
     fill_random<bfloat16>(InputX1_host, -2.0f, 2.0f);
     fill_random<bfloat16>(InputX2_host, -2.0f, 2.0f);
 
-    void *InputX1_device = OpInput[0];
-    void *InputX2_device = OpInput[1];
+    void *InputX1_device = OpInput_[0];
+    void *InputX2_device = OpInput_[1];
     // void *InputX2_device;
     bfloat16 *OutputX_device;
     bfloat16 *OutputY_device;
@@ -66,8 +66,8 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
 
     const float epsilon = 1e-6;
 
-    uint64_t TilingSize = sizeof(AsdOps::AddRmsNormForwardTilingData);
-    auto *add_rms_norm_args = (AsdOps::AddRmsNormForwardTilingData *)malloc(TilingSize);
+    uint64_t TilingSize = sizeof(Mega::AddRmsNormForwardTilingData);
+    auto *add_rms_norm_args = (Mega::AddRmsNormForwardTilingData *)malloc(TilingSize);
     uint32_t dType = 0;
     if (__is_same(DataType ,bfloat16)) {
         p_debug("[tile info add_rms_norm] data type  bfloat16 \n");
@@ -75,12 +75,13 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
     } else if (__is_same(DataType , float)) {
         dType = TENSOR_DTYPE_FLOAT;
     } else {
-        p_debug("data type error");
-        return 1;
+        p_err("data type error");
+        return MEGA_ERROR;
     }
-    if (AsdOps::AddRmsNormTiling(InputX1_device, InputX2_device, weight_, OutputX_device, OutputY_device,
-                                 OutputRstd_device, xShape, gammaShape, epsilon, add_rms_norm_args, 2)) {
-        p_debug("Tiling fault!");
+    if (Mega::AddRmsNormTiling(InputX1_device, InputX2_device, weight_, OutputX_device, OutputY_device,
+                               OutputRstd_device, xShape, gammaShape, epsilon, add_rms_norm_args, dType)) {
+        p_err("Tiling fault!");
+        return MEGA_ERROR;
     }
     p_debug("[tile info add_rms_norm] numRow %d\n"
             "[tile info add_rms_norm] numCol %d\n"
@@ -119,9 +120,9 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(AddRmsNormNode);
 
-    OpOutput.push_back(OutputY_device);
-    OpOutput.push_back(OutputX_device);
-    return 0;
+    OpOutput_.push_back(OutputY_device);
+    OpOutput_.push_back(OutputX_device);
+    return MEGA_OK;
 }
     template class OpRunnerAddRmsNorm<bfloat16>; // 实例化整个类
 }

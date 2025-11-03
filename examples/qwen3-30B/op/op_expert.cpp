@@ -239,7 +239,7 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter)
     // 分配显存，并搬移数据
     void *gate_weight, *gate_out;
     // void *hidden_states;
-    void *hidden_states = OpInput[0];
+    void *hidden_states = OpInput_[0];
 
     fill_random<bfloat16>(host_hidden_states, 0.001f, 0.001f);
 
@@ -652,7 +652,7 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(moeFinalizeRoutingNode);
 
-    OpOutput.push_back(tilingData_finalize->out);
+    OpOutput_.push_back(tilingData_finalize->out);
     return 0;
 }
 }

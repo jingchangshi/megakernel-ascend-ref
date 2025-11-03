@@ -59,7 +59,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter)
     std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
     std::vector<fp16_t> host_mask(1024 * 1024);
     std::vector<int32_t> host_block_table(numBlocks);  // 128
-    void *queryOut = OpInput[0], *keyCacheOut = OpInput[1], *valueCacheOut = OpInput[2];
+    void *queryOut = OpInput_[0], *keyCacheOut = OpInput_[1], *valueCacheOut = OpInput_[2];
     void *qSeqDevice, *kvSeqDevice;
     void *maskDevice, *blockTableDevice;
     allocateTensor(host_q_seq, qSeqDevice, batch);
@@ -153,7 +153,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(faiNode);
 
-    OpOutput.push_back(oDevice);
+    OpOutput_.push_back(oDevice);
 
     return 0;
 }

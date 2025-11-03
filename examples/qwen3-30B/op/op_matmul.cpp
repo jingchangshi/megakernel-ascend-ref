@@ -34,7 +34,7 @@ Result OpRunnerMatmul::Build(OpGraphTileConverter &Converter)
     int input_mat_size = m * k * sizeof(bfloat16);
     int weight_size = k * n * sizeof(bfloat16);
     int output_size = m * n * sizeof(bfloat16);
-    void *input_mat = OpInput[0];
+    void *input_mat = OpInput_[0];
     void *weight_mat, *matmul_output;
     // std::vector<bfloat16> input_mat_host(num_token * num_attn_head * attn_head_dim);
     // fill_random<bfloat16>(input_mat_host, 0.1f, 0.1f);
@@ -91,7 +91,7 @@ Result OpRunnerMatmul::Build(OpGraphTileConverter &Converter)
     Converter.addInputNode(inputWeightNode);
     Converter.addOp(MatmulNode);
 
-    OpOutput.push_back(matmul_output);
+    OpOutput_.push_back(matmul_output);
     return 0;
 }
 }

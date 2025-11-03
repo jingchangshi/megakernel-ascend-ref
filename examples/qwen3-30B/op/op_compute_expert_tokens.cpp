@@ -57,7 +57,7 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
     CHECK_ACL(aclrtMalloc(&data[1], tilingData_computeToken_.userWorkspaceSize * sizeof(uint32_t),
                           ACL_MEM_MALLOC_HUGE_FIRST));
     tilingData_computeToken_.ws = data[1];
-    tilingData_computeToken_.inData = OpInput[0];
+    tilingData_computeToken_.inData = OpInput_[0];
 
     MoeComputeExpertTokensTilingData *tilingData_computeToken =
         (MoeComputeExpertTokensTilingData *)malloc(sizeof(MoeComputeExpertTokensTilingData));
@@ -75,7 +75,7 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(moeComputeExpertTokensNode);
 
-    OpOutput.push_back(tilingData_computeToken_.outData);
+    OpOutput_.push_back(tilingData_computeToken_.outData);
     return 0;
 }
 }

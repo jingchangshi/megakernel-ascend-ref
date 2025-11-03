@@ -45,7 +45,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
     uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
 
     // --------------------------- swiglu
-    void *upProject = OpInput[0];
+    void *upProject = OpInput_[0];
     void *swigluOut_device;
     /*
         M ----> real_row
@@ -94,7 +94,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(swigluNode);
 
-    OpOutput.push_back(tilingData_swiglu->outData);
+    OpOutput_.push_back(tilingData_swiglu->outData);
     return 0;
 }
 }

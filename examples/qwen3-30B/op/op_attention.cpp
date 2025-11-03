@@ -84,7 +84,7 @@ Result OpRunnerAttention::Build(OpGraphTileConverter &Converter)
     //     ((bfloat16*)ptr)[i] = tmp;
     // }
     // copyTensorH2D(host_query, query);
-    query = OpInput[0];
+    query = OpInput_[0];
     // readFile(dataPath + "/key.bin", host_key.data(), host_key.size() * sizeof(fp16_t));
     // for(int i=0; i<host_key.size(); ++i){
     //     fp16_t *ptr = host_key.data();
@@ -92,7 +92,7 @@ Result OpRunnerAttention::Build(OpGraphTileConverter &Converter)
     //     ((bfloat16*)ptr)[i] = tmp;
     // }
     // copyTensorH2D(host_key, key);
-    key = OpInput[1];
+    key = OpInput_[1];
     readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(), host_cos_sin_cache.size() * sizeof(fp16_t));
     for (int i = 0; i < host_cos_sin_cache.size(); ++i) {
         fp16_t *ptr = host_cos_sin_cache.data();
@@ -127,7 +127,7 @@ Result OpRunnerAttention::Build(OpGraphTileConverter &Converter)
     //     ((bfloat16*)ptr)[i] = tmp;
     // }
     // copyTensorH2D(host_value, value);
-    value = OpInput[2];
+    value = OpInput_[2];
     readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
     for (int i = 0; i < host_key_cache.size(); ++i) {
         fp16_t *ptr = host_key_cache.data();
@@ -326,10 +326,10 @@ Result OpRunnerAttention::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(faiNode);
 
-    OpOutput.push_back(oDevice);
-    OpOutput.push_back(queryOut);
-    OpOutput.push_back(keyCacheOut);
-    OpOutput.push_back(valueCacheOut);
+    OpOutput_.push_back(oDevice);
+    OpOutput_.push_back(queryOut);
+    OpOutput_.push_back(keyCacheOut);
+    OpOutput_.push_back(valueCacheOut);
 
     return 0;
 }

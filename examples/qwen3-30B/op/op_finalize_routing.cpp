@@ -47,10 +47,10 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
 
     //-----------------------moe_finalize_routing prepare data
 
-    void *downProject = OpInput[0];
-    void *topk_weight_ = OpInput[1];
-    void *expandedRowIdx = OpInput[2];
-    void *expertIdx = OpInput[3];
+    void *downProject = OpInput_[0];
+    void *topk_weight_ = OpInput_[1];
+    void *expandedRowIdx = OpInput_[2];
+    void *expertIdx = OpInput_[3];
 
     uint64_t hidden_state_size = Topk * Num_rows * Hidden_size * sizeof(uint16_t);
     uint64_t topk_weights_size = Topk * Num_rows * sizeof(uint16_t);
@@ -113,7 +113,7 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(moeFinalizeRoutingNode);
 
-    OpOutput.push_back(tilingData_finalize->out);
+    OpOutput_.push_back(tilingData_finalize->out);
     return 0;
 }
 }

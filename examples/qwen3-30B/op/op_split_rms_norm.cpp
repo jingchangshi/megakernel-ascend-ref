@@ -31,13 +31,13 @@ Result OpRunnerSplitRmsNorm::Build(OpGraphTileConverter &Converter)
     uint32_t num_token = OpArgs.num_token;
     uint32_t hidden_size = stride_;
 
-    AsdOps::TilingTensor xShape, gammaShape, yShape, rstdShape;
+    Mega::TilingTensor xShape, gammaShape, yShape, rstdShape;
 
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
-    xShape = AsdOps::TilingTensor(2, {num_token, strideQKV});
-    gammaShape = AsdOps::TilingTensor(1, {hidden_size});
-    yShape = AsdOps::TilingTensor(2, {num_token, stride_});
-    rstdShape = AsdOps::TilingTensor(1, {num_token});
+    xShape = Mega::TilingTensor(2, {num_token, strideQKV});
+    gammaShape = Mega::TilingTensor(1, {hidden_size});
+    yShape = Mega::TilingTensor(2, {num_token, stride_});
+    rstdShape = Mega::TilingTensor(1, {num_token});
 
     const float epsilon = 1e-6;
 
@@ -58,7 +58,7 @@ Result OpRunnerSplitRmsNorm::Build(OpGraphTileConverter &Converter)
 
     // for(int i=0; i<100; ++i)std::cout<<"idx#"<<i<<": "<<(float)InputGamma_host[i]<<std::endl;
 
-    void *InputX_device = OpInput[0];
+    void *InputX_device = OpInput_[0];
     void *InputGamma_device;
     void *OutputY_device;
     void *OutputRstd_device;
@@ -72,10 +72,11 @@ Result OpRunnerSplitRmsNorm::Build(OpGraphTileConverter &Converter)
     CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize,
                           ACL_MEMCPY_HOST_TO_DEVICE));
 
-    auto rms_norm_args = (AsdOps::RmsNormForwardTilingData *)malloc(sizeof(AsdOps::RmsNormForwardTilingData));
-    if (AsdOps::RmsNormTiling((void *)((bfloat16 *)InputX_device + Offset), InputGamma_device, OutputY_device,
-                              OutputRstd_device, xShape, gammaShape, epsilon, rms_norm_args, 2, xShape.info[1]))
+    auto rms_norm_args = (Mega::RmsNormForwardTilingData *)malloc(sizeof(Mega::RmsNormForwardTilingData));
+    if (Mega::RmsNormTiling((void *)((bfloat16 *)InputX_device + Offset), InputGamma_device, OutputY_device,
+                            OutputRstd_device, xShape, gammaShape, epsilon, rms_norm_args, 2, xShape.info[1])) {
         puts("Tiling fault!");
+    }
 
     printf("%d\n%d\n%d\n%d\n%d\n%d\n%.4f\n%.4f\n%d\n", rms_norm_args->numRow, rms_norm_args->numCol,
            rms_norm_args->stride, rms_norm_args->blockFactor, rms_norm_args->rowFactor, rms_norm_args->ubFactor,
@@ -99,7 +100,7 @@ Result OpRunnerSplitRmsNorm::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(RmsNormNode);
 
-    OpOutput.push_back(OutputY_device);
+    OpOutput_.push_back(OutputY_device);
     return 0;
 }
 }

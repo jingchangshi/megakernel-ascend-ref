@@ -57,7 +57,7 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter)
     std::vector<fp16_t> host_query(numTokens * numHeads * headSize);
     std::vector<fp16_t> host_key(numTokens * kvHeads * headSize);
     std::vector<fp16_t> host_cos_sin_cache(numTokens * rotaryDim);
-    void *query = OpInput[0], *key = OpInput[1];
+    void *query = OpInput_[0], *key = OpInput_[1];
     void *position, *cosSinCache, *queryOut, *keyOut;
     allocateTensor(host_position, position, numTokens);
     allocateTensor(host_cos_sin_cache, cosSinCache, numTokens * rotaryDim);
@@ -110,8 +110,8 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter)
     Converter.addInputNode(inputCosNode);
     Converter.addOp(ropeCacheNode);
 
-    OpOutput.push_back(queryOut);
-    OpOutput.push_back(keyOut);
+    OpOutput_.push_back(queryOut);
+    OpOutput_.push_back(keyOut);
 
     return 0;
 }

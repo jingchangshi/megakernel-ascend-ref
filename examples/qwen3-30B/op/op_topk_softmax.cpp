@@ -44,7 +44,7 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
 
     // prepare data ---- moe_gating_topk_softmax
 
-    void *gate_out = OpInput[0];
+    void *gate_out = OpInput_[0];
     void *topk_weight_, *expertIdx_, *rowIdx_;
 
     uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(uint16_t);
@@ -76,9 +76,9 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(moeTopkNode);
 
-    OpOutput.push_back(params_topk->out0);
-    OpOutput.push_back(params_topk->out1);
-    OpOutput.push_back(params_topk->out2);
+    OpOutput_.push_back(params_topk->out0);
+    OpOutput_.push_back(params_topk->out1);
+    OpOutput_.push_back(params_topk->out2);
     return 0;
 }
 }

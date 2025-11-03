@@ -38,7 +38,7 @@ namespace Mega {
 using namespace TileOps;
 Result OpRunnerGroupMatmul::Build(OpGraphTileConverter &Converter)
 {
-    void *expandedX = OpInput[0], *grouplist = OpInput[1];
+    void *expandedX = OpInput_[0], *grouplist = OpInput_[1];
     void *expertWeight1_device, *upProject_device;
     std::vector<bfloat16> expertWeight1_host(k * n * mask),
         upProject_host(m * n);
@@ -108,7 +108,7 @@ Result OpRunnerGroupMatmul::Build(OpGraphTileConverter &Converter)
     Converter.addInputNode(inputExpertWeight1Node);
     Converter.addOp(groupedMatmul1Node);
 
-    OpOutput.push_back(group_matmul_args->C);
+    OpOutput_.push_back(group_matmul_args->C);
     return 0;
 }
 }
