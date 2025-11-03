@@ -256,6 +256,7 @@ int main(int argc, char *argv[])
     std::cout << "mega sync done" << std::endl;
 
     // add_rms_norm check
+    if(addRmsNormPrepareATTNOp.Check())puts("Prepare Attn check failed!!");
     size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
     CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size,
@@ -383,6 +384,7 @@ int main(int argc, char *argv[])
     }
 
     // add_rms_norm check
+    if(addRmsNormPrepareMLPOp.Check())puts("Prepare MLP check failed!!");
     add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size),
         OutputX1_host(ops_args.num_token * ops_args.hidden_size);

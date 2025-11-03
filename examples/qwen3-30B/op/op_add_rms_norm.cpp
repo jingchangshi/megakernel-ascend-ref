@@ -86,6 +86,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
         std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0])}},
+        // int(xShape.info[0] / add_rms_norm_args->blockFactor),
         std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
                               TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
                               TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
@@ -111,6 +112,68 @@ Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
     OpOutput_.push_back(OutputX_device);
     OpOutput_.push_back(OutputRstd_device);
     return MEGA_OK;
+}
+Result OpRunnerAddRmsNorm::Check(){
+    std::vector<bfloat16>InputX1(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<bfloat16>InputX2(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<bfloat16>InputGamma(OpArgs.hidden_size);
+    std::vector<bfloat16>OutputX(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<bfloat16>OutputY(OpArgs.num_token * OpArgs.hidden_size);
+    int sizeX = OpArgs.num_token * OpArgs.hidden_size * sizeof(bfloat16);
+    int sizeGamma = OpArgs.hidden_size * sizeof(bfloat16);
+    CHECK_ACL(aclrtMemcpy(InputX1.data(), sizeX, OpInput[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(InputX2.data(), sizeX, OpInput[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    fill_random<bfloat16>(InputGamma, 1.0f, 1.0f);
+    // CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput[2], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX.data(), sizeX, OpOutput[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeX, OpOutput[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    const float eps = 1.0f / 256;
+    const float epsilon = 1e-6;
+    auto Eql = [=](const float a, const float b){
+        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+    };
+    for(int i=0; i<OpArgs.num_token; ++i){
+        for(int j=0; j<OpArgs.hidden_size; ++j){
+            uint64_t Off=i * OpArgs.hidden_size + j;
+            if(!Eql((float)InputX1[Off] + (float)InputX2[Off], OutputX[Off])){
+                printf("\nrow = %d , col = %d\nAdd calc wrong! OutputX = %.6f, Real_out should be %.6f, diff = %.6f\n",
+                i,
+                j,
+                (float)OutputX[Off],
+                (float)InputX1[Off] + (float)InputX2[Off],
+                fabs((float)OutputX[Off] - (float)InputX1[Off] - (float)InputX2[Off]));
+                return 1;
+            }
+            // printf("X_out = %.6f , diff = %.6f\n",X_out[Off],(T)((float)X_out[Off]-(float)X1_in[Off]-(float)X2_in[Off]));
+        }
+        // puts("");
+    }
+    for(int i=0; i<OpArgs.num_token; ++i){
+        float sum=0;
+        for(int j=0; j<OpArgs.hidden_size; ++j){
+            uint64_t Off=i * OpArgs.hidden_size + j;
+            float cur_x=(float)InputX1[Off] + (float)InputX2[Off];
+            sum+=cur_x*cur_x;
+            // printf("%.6f ",X_in[Off]);
+        }
+        // printf("\nsum=%.6f\n",sum);
+        sum = sum / OpArgs.hidden_size + epsilon;
+        sum = 1.0 / sqrt(sum);
+        for(int j=0; j<OpArgs.hidden_size; ++j){
+            uint64_t Off=i * OpArgs.hidden_size + j;
+            float cur_x=(float)InputX1[Off] + (float)InputX2[Off];
+            float cur_y=cur_x * sum * (float)InputGamma[j];
+            if(!Eql(cur_y, OutputY[Off])){
+                printf("\nrow = %d , Y_out calc wrong! Y_out = %.6f, Real_Y should be %.6f , diff = %.6f\n",
+                        i,
+                        (float)OutputY[Off],
+                        cur_y,
+                        fabs(cur_y - (float)OutputY[Off]));
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 template class OpRunnerAddRmsNorm<bfloat16>;  // 实例化整个类
 }

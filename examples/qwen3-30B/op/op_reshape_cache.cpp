@@ -111,6 +111,7 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     auto reshapeCacheNode = std::make_shared<OpNode>(
         std::vector<void *>{keyCacheOut, valueCacheOut}, /*OpType::ReshapeCache,*/
         std::vector<void *>{keyOut, value, keyCache, valueCache, slotMapping}, outputShapes2,
+        // tileNum,
         std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),
                               TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads))},
         "reshape_and_cache_nd", "reshape_cache.o", reshape_cache_args, sizeof(*reshape_cache_args), 1);
