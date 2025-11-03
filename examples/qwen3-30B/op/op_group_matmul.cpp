@@ -111,4 +111,9 @@ Result OpRunnerGroupMatmul::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(group_matmul_args->C);
     return 0;
 }
+
+    Result OpRunnerGroupMatmul::GenerateOutput()
+    {
+        return 0;
+    }
 }

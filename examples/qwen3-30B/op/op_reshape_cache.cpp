@@ -125,4 +125,9 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
 
     return 0;
 }
+
+    Result OpRunnerReshapeCache::GenerateOutput()
+    {
+        return 0;
+    }
 }

@@ -103,4 +103,9 @@ Result OpRunnerSplitRmsNorm::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(OutputY_device);
     return 0;
 }
+
+    Result OpRunnerSplitRmsNorm::GenerateOutput()
+    {
+        return 0;
+    }
 }

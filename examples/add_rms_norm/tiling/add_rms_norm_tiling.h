@@ -135,8 +135,9 @@ inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, v
     if(splitD){
         if (dataType == TENSOR_DTYPE_FLOAT) {
             ubFactor = UB_FACTOR_B32_split;
+        } else {
+            ubFactor = UB_FACTOR_B16_split;
         }
-        else ubFactor = UB_FACTOR_B16_split;
     }
     
     tiling_->numRow = numRow;

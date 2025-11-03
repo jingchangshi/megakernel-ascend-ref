@@ -151,4 +151,9 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(routing_args->expandedExpertIdx);
     return 0;
 }
+
+    Result OpRunnerInitRouting::GenerateOutput()
+    {
+        return 0;
+    }
 }

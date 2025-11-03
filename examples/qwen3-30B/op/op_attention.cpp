@@ -333,4 +333,9 @@ Result OpRunnerAttention::Build(OpGraphTileConverter &Converter)
 
     return 0;
 }
+
+    Result OpRunnerAttention::GenerateOutput()
+    {
+        return 0;
+    }
 }

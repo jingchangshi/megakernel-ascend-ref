@@ -19,6 +19,8 @@ public:
     {
         return OpOutput_;
     }
+
+    virtual Result GenerateOutput() = 0;
 protected:
     OpsInputAddr OpInput_;
     OpsOutputAddr OpOutput_;

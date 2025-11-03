@@ -21,6 +21,8 @@ public:
 
     Result Build(OpGraphTileConverter &Converter) override;
 
+    Result GenerateOutput() override;
+
 private:
     ModelArgs OpArgs;
     uint32_t Offset;

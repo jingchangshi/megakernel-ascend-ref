@@ -655,4 +655,9 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(tilingData_finalize->out);
     return 0;
 }
+
+    Result OpRunnerExpert::GenerateOutput()
+    {
+        return 0;
+    }
 }

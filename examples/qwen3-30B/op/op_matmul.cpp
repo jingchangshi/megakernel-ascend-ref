@@ -94,4 +94,9 @@ Result OpRunnerMatmul::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(matmul_output);
     return 0;
 }
+
+    Result OpRunnerMatmul::GenerateOutput()
+    {
+        return 0;
+    }
 }

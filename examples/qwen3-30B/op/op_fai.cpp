@@ -158,3 +158,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter)
     return 0;
 }
 }
+
+Mega::Result Mega::OpRunnerFAI::GenerateOutput()
+{
+    return 0;
+}

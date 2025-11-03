@@ -115,4 +115,9 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter)
 
     return 0;
 }
+
+    Result OpRunnerRope::GenerateOutput()
+    {
+        return 0;
+    }
 }

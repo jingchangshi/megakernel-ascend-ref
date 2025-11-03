@@ -5,6 +5,7 @@
 #ifndef MK_LOGGER_H
 #define MK_LOGGER_H
 
+#include <time.h>
 extern FILE *g_logfp;
 
 #define TM_STR_LEN 30

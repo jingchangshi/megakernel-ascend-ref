@@ -78,4 +78,9 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(tilingData_computeToken_.outData);
     return 0;
 }
+
+    Result OpRunnerComputeExpertTokens::GenerateOutput()
+    {
+        return 0;
+    }
 }

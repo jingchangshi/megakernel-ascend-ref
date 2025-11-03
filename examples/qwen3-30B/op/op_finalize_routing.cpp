@@ -116,4 +116,9 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(tilingData_finalize->out);
     return 0;
 }
+
+    Result OpRunnerFinalizeRouting::GenerateOutput()
+    {
+        return 0;
+    }
 }

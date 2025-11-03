@@ -97,4 +97,9 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(tilingData_swiglu->outData);
     return 0;
 }
+
+    Result OpRunnerSwiglu::GenerateOutput()
+    {
+        return 0;
+    }
 }

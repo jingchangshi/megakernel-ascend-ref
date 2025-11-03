@@ -26,6 +26,8 @@ public:
     }
     Result Build(OpGraphTileConverter &Converter) override;
 
+    Result GenerateOutput() override;
+
 private:
     int32_t m;
     int32_t n;

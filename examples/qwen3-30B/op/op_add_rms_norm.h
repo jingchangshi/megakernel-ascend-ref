@@ -7,17 +7,27 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
-    template <typename DataType>
+template <typename DataType>
 class OpRunnerAddRmsNorm : public OpRunner {
 public:
-    OpRunnerAddRmsNorm(OpsInputAddr &OpInput_, DataType *weight, ModelArgs &opArgs) :
-    OpRunner(OpInput_), weight_(weight), OpArgs(opArgs) {}
+    OpRunnerAddRmsNorm(OpsInputAddr &OpInput_, DataType *weight, ModelArgs &opArgs)
+        : OpRunner(OpInput_),
+          weight_(weight),
+          OpArgs(opArgs)
+    {
+        OpInput_.push_back(weight);
+    }
 
     Result Build(OpGraphTileConverter &Converter) override;
 
+    Result GenerateOutput() override;
 private:
     ModelArgs OpArgs;
     DataType *weight_;
+
+    uint64_t InputXSize_;
+    uint64_t InputGammaSize_;
+    uint64_t RstdSize_;
 };
 }
 #endif  //MEGAKERNEL_OP_ADD_RMS_NORM_H

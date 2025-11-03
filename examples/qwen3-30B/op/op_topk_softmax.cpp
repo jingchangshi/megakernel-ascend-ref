@@ -81,4 +81,9 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
     OpOutput_.push_back(params_topk->out2);
     return 0;
 }
+
+    Result OpRunnerTopkSoftmax::GenerateOutput()
+    {
+        return 0;
+    }
 }
