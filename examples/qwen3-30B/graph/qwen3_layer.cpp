@@ -37,7 +37,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     //Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormK, OpArgs, 4096, 5120, 512);
 
     //attn
-    OpsInputAddr InputRope{splitRmsNormQOp->GetOutput()[0], splitRmsNormKOp->GetOutput()[0]};
+    OpsInputAddr InputRope{splitRmsNormQOp->GetOutput()[0], splitRmsNormKOp->GetOutput()[0], OpInput_[2], OpInput_[3]};
     auto ropeOp = std::make_shared<OpRunnerRope>(InputRope, OpArgs);
     ropeOp->Build(Converter);
     OpRunners_.emplace("ropeOp", ropeOp);

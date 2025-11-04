@@ -108,7 +108,7 @@ void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
     }
 }
 
-void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual)
+void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, void **position_id, void **cosSinCache)
 {
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
@@ -125,6 +125,22 @@ void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual)
     CHECK_ACL(aclrtMemcpy(*HiddenState, HiddenStateSize, InputHiddenState_host.data(), HiddenStateSize,
                           ACL_MEMCPY_HOST_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy(*Residual, ResidualSize, InputResidual_host.data(), ResidualSize, ACL_MEMCPY_HOST_TO_DEVICE));
+
+    std::vector<int64_t> host_position(ops_args.num_token);
+    int32_t rotaryDim = 32;
+    std::vector<fp16_t> host_cos_sin_cache(ops_args.num_token * rotaryDim);
+    allocateTensor(host_position, *position_id, ops_args.num_token);
+    allocateTensor(host_cos_sin_cache, *cosSinCache, ops_args.num_token * rotaryDim);
+    readFile(ops_args.DataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
+    copyTensorH2D(host_position, *position_id);
+    readFile(ops_args.DataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
+             host_cos_sin_cache.size() * sizeof(fp16_t));
+    for (int i = 0; i < host_cos_sin_cache.size(); ++i) {
+        fp16_t *ptr = host_cos_sin_cache.data();
+        bfloat16 tmp = (bfloat16)host_cos_sin_cache[i];
+        ((bfloat16 *)ptr)[i] = tmp;
+    }
+    copyTensorH2D(host_cos_sin_cache, *cosSinCache);
 }
 
 int main(int argc, char *argv[])
@@ -153,17 +169,20 @@ int main(int argc, char *argv[])
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
 
-    ModelArgs ops_args = {.num_token = std::stoi(argv[3]),
-                          .active_rows = std::stoi(argv[3]),
-                          .topk = std::stoi(argv[4]),
-                          .hidden_size = std::stoi(argv[5]),
-                          .num_expert = 128,
-                          .expert_weight_dim = std::stoi(argv[6]),
-                          .head_dim = 128,
-                          .num_head = 32,
-                          .kvHeads = 4,
-                          .intermediate_size = 1536,
-                          .DataPath = argv[7]};
+    ModelArgs ops_args = {
+        .num_token = std::stoi(argv[3]),
+        .active_rows = std::stoi(argv[3]),
+        .topk = std::stoi(argv[4]),
+        .hidden_size = std::stoi(argv[5]),
+        .num_expert = 128,
+        .expert_weight_dim = std::stoi(argv[6]),
+        .head_dim = 128,
+        .num_head = 32,
+        .kvHeads = 4,
+        .intermediate_size = 1536,
+        .rotaryDim = 32,
+        .DataPath = argv[7],
+    };
 
     int aicpuDim = std::stoi(argv[8]);
     int warmupNum = std::stoi(argv[9]);
@@ -173,8 +192,8 @@ int main(int argc, char *argv[])
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
     OpsInputAddr InputRmsNorm;
 
-    void *HiddenState, *Residual;
-    GenerateInput(ops_args, &HiddenState, &Residual);
+    void *HiddenState, *Residual, *positionId, *cosSinCache;
+    GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
 
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
     uint32_t layerId = 0;
@@ -183,6 +202,8 @@ int main(int argc, char *argv[])
     OpsInputAddr Input;
     Input.push_back(HiddenState);
     Input.push_back(Residual);
+    Input.push_back(positionId);
+    Input.push_back(cosSinCache);
 
     auto inputHiddenStateNode =
         std::make_shared<InputNode>(HiddenState, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
@@ -190,8 +211,16 @@ int main(int argc, char *argv[])
     auto inputResidualNode =
         std::make_shared<InputNode>(Residual, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
 
+    // 组建tileGraph
+    auto inputPositionIdNode = std::make_shared<InputNode>(positionId, std::vector<int>{int(ops_args.num_token)});
+
+    auto inputCosSinCacheNode =
+        std::make_shared<InputNode>(cosSinCache, std::vector<int>{int(ops_args.num_token), int(ops_args.rotaryDim)});
+
     Converter.addInputNode(inputHiddenStateNode);
     Converter.addInputNode(inputResidualNode);
+    Converter.addInputNode(inputPositionIdNode);
+    Converter.addInputNode(inputCosSinCacheNode);
     Qwen3Layer<bfloat16> layer(Input, layerId, weight, ops_args);
     layer.Build(Converter);
     Converter.process();

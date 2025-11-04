@@ -17,7 +17,9 @@ struct ModelArgs{
     int num_head;
     int kvHeads;
     int intermediate_size;
+    int rotaryDim;
     std::string DataPath;
+
 };
 }
 #endif //MEGAKERNEL_MODEL_ARGS_H

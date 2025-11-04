@@ -45,20 +45,12 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
     // prepare data ---- moe_gating_topk_softmax
 
     void *gate_out = OpInput_[0];
-    void *topk_weight_, *expertIdx_, *rowIdx_;
-
-    uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(uint16_t);
-    size_t rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
-    size_t expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
-
-    CHECK_ACL(aclrtMalloc(&topk_weight_, topk_weights_size_, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc(&rowIdx_, rowIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc(&expertIdx_, expertIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
+    GenerateOutput();
 
     MoeGatingTopKSoftmaxPerfTilingData tilingData_topk = DoOpTiling(Num_rows, inputExpertNum, Topk, 98304, 20);
     MoeGatingTopKSoftmaxPerfParamsHost *params_topk =
         (MoeGatingTopKSoftmaxPerfParamsHost *)malloc(sizeof(MoeGatingTopKSoftmaxPerfParamsHost));
-    *params_topk = {gate_out, topk_weight_, expertIdx_, rowIdx_, tilingData_topk};
+    *params_topk = {gate_out, OpOutput_[0], OpOutput_[1], OpOutput_[2], tilingData_topk};
 
     //----------------------- moe_gating_topk_softmax
 
@@ -66,8 +58,7 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
         {int(Num_rows), int(Topk)}, {int(Num_rows), int(Topk)}, {int(Num_rows), int(Topk)}};
 
     auto moeTopkNode = std::make_shared<OpNode>(
-        std::vector<void *>{params_topk->out0, params_topk->out1, params_topk->out2}, /*OpType::MATMUL,*/
-        std::vector<void *>{params_topk->in0}, outputShapes_topk,
+        OpOutput_, OpInput_, outputShapes_topk,
         std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
                               TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
                               TileInfo{int(tilingData_topk.blockFormer), int(Topk)}},
@@ -76,14 +67,26 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
 
     Converter.addOp(moeTopkNode);
 
-    OpOutput_.push_back(params_topk->out0);
-    OpOutput_.push_back(params_topk->out1);
-    OpOutput_.push_back(params_topk->out2);
     return 0;
 }
 
     Result OpRunnerTopkSoftmax::GenerateOutput()
     {
-        return 0;
+        size_t Num_rows = OpArgs.num_token;
+        size_t Topk = OpArgs.topk;
+        int inputExpertNum = OpArgs.num_expert;
+        void *topk_weight_, *expertIdx_, *rowIdx_;
+
+        uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(uint16_t);
+        size_t rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+        size_t expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+
+        CHECK_ACL(aclrtMalloc(&topk_weight_, topk_weights_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMalloc(&rowIdx_, rowIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMalloc(&expertIdx_, expertIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
+        OpOutput_.push_back(topk_weight_);
+        OpOutput_.push_back(expertIdx_);
+        OpOutput_.push_back(rowIdx_);
+        return MEGA_OK;
     }
 }
