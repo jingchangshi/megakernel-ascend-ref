@@ -10,8 +10,8 @@ namespace Mega {
 template <typename DataType>
 class OpRunnerAddRmsNorm : public OpRunner {
 public:
-    OpRunnerAddRmsNorm(OpsInputAddr &OpInput_, DataType *weight, ModelArgs &opArgs)
-        : OpRunner(OpInput_),
+    OpRunnerAddRmsNorm(OpsInputAddr &OpInput, DataType *weight, ModelArgs &opArgs)
+        : OpRunner(OpInput),
           weight_(weight),
           OpArgs(opArgs)
     {

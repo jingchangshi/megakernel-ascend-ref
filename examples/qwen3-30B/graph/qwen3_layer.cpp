@@ -25,11 +25,13 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     OpRunners_.emplace("qkvProjMatmulOp", qkvProjMatmulOp);
 
     OpsInputAddr InputRmsNorm{qkvProjMatmulOp->GetOutput()[0]};
-    auto splitRmsNormQOp = std::make_shared<OpRunnerSplitRmsNorm>(InputRmsNorm, OpArgs, 0, 5120, 4096);
+    weightName = weightHead + "self_attn.q_norm.weight";
+    auto splitRmsNormQOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(InputRmsNorm, weight_[weightName],OpArgs, 0, 5120, 4096);
     splitRmsNormQOp->Build(Converter);
     OpRunners_.emplace("splitRmsNormQOp", splitRmsNormQOp);
 
-    auto splitRmsNormKOp = std::make_shared<OpRunnerSplitRmsNorm>(InputRmsNorm, OpArgs, 4096, 5120, 512);
+    weightName = weightHead + "self_attn.k_norm.weight";
+    auto splitRmsNormKOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(InputRmsNorm, weight_[weightName], OpArgs, 4096, 5120, 512);
     splitRmsNormKOp->Build(Converter);
     OpRunners_.emplace("splitRmsNormKOp", splitRmsNormKOp);
     //Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormK, OpArgs, 4096, 5120, 512);

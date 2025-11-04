@@ -37,8 +37,8 @@ struct MatmulArgs {
 template <typename DataType>
 class OpRunnerMatmul : public OpRunner {
 public:
-    OpRunnerMatmul(OpsInputAddr &OpInput_, DataType *weight, OpMatmulArgs &opArgs)
-        : OpRunner(OpInput_),
+    OpRunnerMatmul(OpsInputAddr &OpInput, DataType *weight, OpMatmulArgs &opArgs)
+        : OpRunner(OpInput),
           weight_(weight),
           m(opArgs.m),
           n(opArgs.n),

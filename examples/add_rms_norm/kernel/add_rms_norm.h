@@ -23,7 +23,7 @@ class KernelAddRmsNorm {
 public:
     __aicore__ inline KernelAddRmsNorm(){}
     __aicore__ inline void Init(
-        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AsdOps::AddRmsNormForwardTilingData *tiling,
+        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const Mega::AddRmsNormForwardTilingData *tiling,
         uint16_t current_work_idx, uint16_t total_work_num)
     {
         // ASSERT(GetBlockNum() != 0 && "Block dim can not be zero!");

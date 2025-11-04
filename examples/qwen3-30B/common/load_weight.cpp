@@ -20,20 +20,20 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
 
         // void *InputX2_device;
 
-        std::vector<DataType> InputGamma_host(modelArgs.hidden_size);
-        fill_random<DataType>(InputGamma_host, 1.0f, 1.0f);
+        std::vector<DataType> input_layernorm_host(modelArgs.hidden_size);
+        fill_random<DataType>(input_layernorm_host, 1.0f, 1.0f);
 
-        DataType *InputGamma_device;
+        DataType *input_layernorm_device;
         uint64_t InputGammaSize = modelArgs.hidden_size * sizeof(DataType);
-        CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
-        CHECK_ACL(aclrtMemcpy((void *)InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize,
+        CHECK_ACL(aclrtMalloc((void **)&input_layernorm_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy((void *)input_layernorm_device, InputGammaSize, input_layernorm_host.data(), InputGammaSize,
                               ACL_MEMCPY_HOST_TO_DEVICE));
-        weight[name] = InputGamma_device;
+        weight[name] = input_layernorm_device;
 
         name = head + "post_attention_layernorm.weight";
         DataType *post_attention_layernorm;
         CHECK_ACL(aclrtMalloc((void **)&post_attention_layernorm, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
-        CHECK_ACL(aclrtMemcpy((void *)post_attention_layernorm, InputGammaSize, InputGamma_host.data(), InputGammaSize,
+        CHECK_ACL(aclrtMemcpy((void *)post_attention_layernorm, InputGammaSize, input_layernorm_host.data(), InputGammaSize,
                               ACL_MEMCPY_HOST_TO_DEVICE));
         weight[name] = post_attention_layernorm;
 
@@ -75,10 +75,27 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
                               ACL_MEMCPY_HOST_TO_DEVICE));
         weight[name] = gate_weight_mat;
 
-        name = head + "self_attn.k_norm.weight";
-        weight[name] = nullptr;
+
         name = head + "self_attn.q_norm.weight";
-        weight[name] = nullptr;
+        InputGammaSize = 4096 * sizeof(DataType);
+        std::vector<DataType> q_norm_host(4096);
+        fill_random<DataType>(q_norm_host, -5.0f, 5.0f);
+
+        DataType *q_norm_device;
+        CHECK_ACL(aclrtMalloc((void **)&q_norm_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy((void *)q_norm_device, InputGammaSize, q_norm_host.data(), InputGammaSize,
+                              ACL_MEMCPY_HOST_TO_DEVICE));
+        weight[name] = q_norm_device;
+
+        name = head + "self_attn.k_norm.weight";
+        InputGammaSize = 512 * sizeof(DataType);
+        std::vector<DataType> k_norm_host(512);
+        fill_random<DataType>(k_norm_host, -5.0f, 5.0f);
+        DataType *k_norm_device;
+        CHECK_ACL(aclrtMalloc((void **)&k_norm_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy((void *)k_norm_device, InputGammaSize, k_norm_host.data(), InputGammaSize,
+                              ACL_MEMCPY_HOST_TO_DEVICE));
+        weight[name] = k_norm_device;
 
         name = head + "mlp.experts.w13_weight";
         weight[name] = nullptr;
