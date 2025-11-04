@@ -19,8 +19,10 @@ __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void* 
 __attribute__((weak)) int tileLaunchBatch(TaskEle *taskEle, uint32_t size){
     return 0;
 }
-static inline int atomic_sub_raw(int *addr, int delta){
-    return __atomic_fetch_sub(addr, delta, __ATOMIC_ACQ_REL);
+
+static inline bool atomic_dec(int *addr){
+    int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_ACQ_REL);
+    return new_val == 0;
 }
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
@@ -49,11 +51,9 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int index = 0;
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
-             cbCtx.scoreboard[toTileId]--;
-            //int old = atomic_sub_raw(&cbCtx.scoreboard[toTileId], 1);
-            // p_debug("update %p from %d to %d", &cbCtx.scoreboard[toTileId], old, old - 1);
-             if(cbCtx.scoreboard[toTileId] == 0){
-//            if(old == 1){
+            //  cbCtx.scoreboard[toTileId]--;
+            //  if(cbCtx.scoreboard[toTileId] == 0){
+            if(atomic_dec(cbCtx.scoreboard + toTileId)){
                 int opId = cbCtx.findOpId(toTileId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
@@ -62,6 +62,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 taskEle[index].opId = opId;
                 taskEle[index].tileId = realTileId;
                 index++;
+                // tileLaunch(opId, realTileId, totalTiles, nullptr);
             }
 
         }
