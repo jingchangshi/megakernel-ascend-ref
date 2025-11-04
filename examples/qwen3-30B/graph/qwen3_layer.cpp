@@ -19,7 +19,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     OpsInputAddr InputQkvProjMatmul{addRmsNormPrepareATTNOp->GetOutput()[0]};
     OpMatmulArgs qkvProjMatmulArgs(OpArgs.num_token, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
                                    OpArgs.hidden_size);
-    auto qkvProjMatmulOp = std::make_shared<OpRunnerMatmul>(InputQkvProjMatmul, qkvProjMatmulArgs);
+    weightName = weightHead + "self_attn.qkv_proj.weight";
+    auto qkvProjMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(InputQkvProjMatmul, weight_[weightName], qkvProjMatmulArgs);
     qkvProjMatmulOp->Build(Converter);
     OpRunners_.emplace("qkvProjMatmulOp", qkvProjMatmulOp);
 
@@ -55,8 +56,9 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
 
     //prepare_MLP
     OpsInputAddr InputMatmul{faiOp->GetOutput()[0]};
+    weightName = weightHead + "self_attn.o_proj.weight";
     OpMatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
-    auto matmulOp = std::make_shared<OpRunnerMatmul>(InputMatmul, matmulArgs);
+    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(InputMatmul, weight_[weightName], matmulArgs);
     matmulOp->Build(Converter);
     OpRunners_.emplace("matmulOp", matmulOp);
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
@@ -72,7 +74,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     //moe
     OpsInputAddr InputGate{addRmsNormPrepareMLPOp->GetOutput()[0]};
     OpMatmulArgs gateMatmulArgs(OpArgs.num_token, OpArgs.num_expert, OpArgs.hidden_size);
-    auto gateMatmulOp = std::make_shared<OpRunnerMatmul>(InputGate, gateMatmulArgs);
+    weightName = weightHead + "mlp.gate.weight";
+    auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(InputGate, weight_[weightName], gateMatmulArgs);
     gateMatmulOp->Build(Converter);
     OpRunners_.emplace("gateMatmulOp", gateMatmulOp);
 
