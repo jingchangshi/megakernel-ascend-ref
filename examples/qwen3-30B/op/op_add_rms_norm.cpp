@@ -113,20 +113,21 @@ Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
     OpOutput_.push_back(OutputRstd_device);
     return MEGA_OK;
 }
-Result OpRunnerAddRmsNorm::Check(){
-    std::vector<bfloat16>InputX1(OpArgs.num_token * OpArgs.hidden_size);
-    std::vector<bfloat16>InputX2(OpArgs.num_token * OpArgs.hidden_size);
-    std::vector<bfloat16>InputGamma(OpArgs.hidden_size);
-    std::vector<bfloat16>OutputX(OpArgs.num_token * OpArgs.hidden_size);
-    std::vector<bfloat16>OutputY(OpArgs.num_token * OpArgs.hidden_size);
-    int sizeX = OpArgs.num_token * OpArgs.hidden_size * sizeof(bfloat16);
-    int sizeGamma = OpArgs.hidden_size * sizeof(bfloat16);
-    CHECK_ACL(aclrtMemcpy(InputX1.data(), sizeX, OpInput[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(InputX2.data(), sizeX, OpInput[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    fill_random<bfloat16>(InputGamma, 1.0f, 1.0f);
+template <typename DataType>
+Result OpRunnerAddRmsNorm <DataType>::Check(){
+    std::vector<DataType>InputX1(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<DataType>InputX2(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<DataType>InputGamma(OpArgs.hidden_size);
+    std::vector<DataType>OutputX(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<DataType>OutputY(OpArgs.num_token * OpArgs.hidden_size);
+    int sizeX = OpArgs.num_token * OpArgs.hidden_size * sizeof(DataType);
+    int sizeGamma = OpArgs.hidden_size * sizeof(DataType);
+    CHECK_ACL(aclrtMemcpy(InputX1.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(InputX2.data(), sizeX, OpInput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    fill_random<DataType>(InputGamma, 1.0f, 1.0f);
     // CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput[2], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX.data(), sizeX, OpOutput[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeX, OpOutput[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX.data(), sizeX, OpOutput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeX, OpOutput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
     const float eps = 1.0f / 256;
     const float epsilon = 1e-6;
     auto Eql = [=](const float a, const float b){

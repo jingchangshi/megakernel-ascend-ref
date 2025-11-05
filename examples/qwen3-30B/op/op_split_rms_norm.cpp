@@ -92,5 +92,47 @@ Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
     OpOutput_.push_back(OutputRstd_device);
     return 0;
 }
+
+template <typename DataType>
+Result OpRunnerSplitRmsNorm<DataType>::Check(){
+    std::vector<DataType>InputX(OpArgs.num_token * strideQKV);
+    std::vector<DataType>InputGamma(stride_);
+    std::vector<DataType>OutputY(OpArgs.num_token * stride_);
+    int sizeX = OpArgs.num_token * strideQKV * sizeof(DataType);
+    int sizeY = OpArgs.num_token * stride_ * sizeof(DataType);
+    CHECK_ACL(aclrtMemcpy(InputX.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    fill_random<DataType>(InputGamma, 1.0f, 1.0f);
+    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeY, OpOutput_[0], sizeY, ACL_MEMCPY_DEVICE_TO_HOST));    
+    const float eps = 1.0f / 256;
+    const float epsilon = 1e-6;
+    auto Eql = [=](const float a, const float b){
+        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+    };
+    for(int i=0; i<OpArgs.num_token; ++i){
+        float sum=0;
+        for(int j=0; j<stride_; ++j){
+            uint64_t Off=i * strideQKV + j + Offset;
+            sum+=(float)InputX[Off] * (float)InputX[Off];
+            // printf("%.6f ",X_in[Off]);
+        }
+        // printf("\nsum=%.6f\n",sum);
+        sum = sum / stride_ + epsilon;
+        sum = 1.0f / sqrt(sum);
+        for(int j=0; j<stride_; ++j){
+            uint64_t Off=i * strideQKV + j + Offset;
+            float cur = (float)InputX[Off] * sum * (float)InputGamma[j];
+            if(!Eql(cur, OutputY[i * stride_ + j])){
+                printf("row = %d , col = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n",
+                        i,
+                        j,
+                        OutputY[i * stride_ + j],
+                        cur,
+                        fabs(cur - (float)OutputY[i * stride_ + j]));
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
 template class OpRunnerSplitRmsNorm<bfloat16>;  // 实例化整个类
 }

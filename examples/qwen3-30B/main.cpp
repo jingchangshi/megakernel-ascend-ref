@@ -256,7 +256,8 @@ int main(int argc, char *argv[])
     std::cout << "mega sync done" << std::endl;
 
     // add_rms_norm check
-    if(addRmsNormPrepareATTNOp.Check())puts("Prepare Attn check failed!!");
+    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareATTNOp = static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layer.GetOpOutputs()["addRmsNormPrepareATTNOp"]);
+    if(addRmsNormPrepareATTNOp->Check())puts("Prepare Attn check failed!!");
     else puts("Prepare Attn check successful!");
     size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
@@ -300,6 +301,9 @@ int main(int argc, char *argv[])
     }
 
     std::cout << std::endl << "------------ RmsNormQ_host output " << std::endl;
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormQOp = static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layer.GetOpOutputs()["splitRmsNormQOp"]);
+    if(splitRmsNormQOp->Check())puts("split rms norm Q check failed!");
+    else puts("split rms norm Q check successful!");
     std::vector<bfloat16> OutputQ_host(2 * 4096);
     CHECK_ACL(aclrtMemcpy(OutputQ_host.data(), 2 * 4096 * sizeof(bfloat16),
                           layer.GetOpOutputs()["splitRmsNormQOp"]->GetOutput()[0], 2 * 4096 * sizeof(bfloat16),
@@ -310,6 +314,9 @@ int main(int argc, char *argv[])
     }
 
     std::cout << std::endl << "------------ RmsNormK_host output " << std::endl;
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormKOp = static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layer.GetOpOutputs()["splitRmsNormKOp"]);
+    if(splitRmsNormKOp->Check())puts("split rms norm K check failed!");
+    else puts("split rms norm K check successful!");
     std::vector<bfloat16> OutputK_host(2 * 512);
     CHECK_ACL(aclrtMemcpy(OutputK_host.data(), 2 * 512 * sizeof(bfloat16),
                           layer.GetOpOutputs()["splitRmsNormKOp"]->GetOutput()[0], 2 * 512 * sizeof(bfloat16),
@@ -385,7 +392,8 @@ int main(int argc, char *argv[])
     }
 
     // add_rms_norm check
-    if(addRmsNormPrepareMLPOp.Check())puts("Prepare MLP check failed!!");
+    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareMLPOp = static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layer.GetOpOutputs()["addRmsNormPrepareMLPOp"]);
+    if(addRmsNormPrepareMLPOp->Check())puts("Prepare MLP check failed!!");
     else puts("Prepare MLP check successful!");
     add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size),
@@ -520,7 +528,8 @@ int main(int argc, char *argv[])
     // //--------------------MoeComputeExpertToken check
 
     std::cout << "----------moe_compute_expert_tokens check" << std::endl;
-    if(computeTokensOp.Check())puts("compute tokens check failed!");
+    std::shared_ptr<OpRunnerComputeExpertTokens> computeTokensOp = static_pointer_cast<OpRunnerComputeExpertTokens>(layer.GetOpOutputs()["computeTokensOp"]);
+    if(computeTokensOp->Check())puts("compute tokens check failed!");
     else puts("compute tokens check successful!");
     int inputExpertNum = ops_args.num_expert;
     std::vector<uint32_t> hostC(inputExpertNum);
