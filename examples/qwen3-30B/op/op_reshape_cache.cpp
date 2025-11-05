@@ -50,48 +50,15 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     std::string dataPath = OpArgs.DataPath;
 
     // reshape cache input & output
-    std::vector<fp16_t> host_value(numTokens * kvHeads * headSize);
-    std::vector<fp16_t> host_key_cache(numBlocks * blockSize * kvHeads * headSize);
-    std::vector<fp16_t> host_value_cache(numBlocks * blockSize * kvHeads * headSize);
-    std::vector<int32_t> host_slot_mapping(numTokens);
     void *keyOut = OpInput_[0], *value = OpInput_[1];
-    void *keyCache, *valueCache, *slotMapping, *keyCacheOut, *valueCacheOut;
-    allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
-    allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
-    allocateTensor(host_slot_mapping, slotMapping, numTokens);
-
-    readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
-    for (int i = 0; i < host_key_cache.size(); ++i) {
-        fp16_t *ptr = host_key_cache.data();
-        bfloat16 tmp = (bfloat16)host_key_cache[i];
-        ((bfloat16 *)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_key_cache, keyCache);
-    readFile(dataPath + "/value_cache.bin", host_value_cache.data(), host_value_cache.size() * sizeof(fp16_t));
-    for (int i = 0; i < host_value_cache.size(); ++i) {
-        fp16_t *ptr = host_value_cache.data();
-        bfloat16 tmp = (bfloat16)host_value_cache[i];
-        ((bfloat16 *)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_value_cache, valueCache);
-    readFile(dataPath + "/slot_mapping.bin", host_slot_mapping.data(), host_slot_mapping.size() * sizeof(int32_t));
-    copyTensorH2D(host_slot_mapping, slotMapping);
-
-    std::vector<bfloat16> host_key_cache_out(numBlocks * blockSize * kvHeads * headSize);
-    std::vector<bfloat16> host_value_cache_out(numBlocks * blockSize * kvHeads * headSize);
-    allocateTensor(host_key_cache_out, keyCacheOut, numBlocks * blockSize * kvHeads * headSize);
-    allocateTensor(host_value_cache_out, valueCacheOut, numBlocks * blockSize * kvHeads * headSize);
-    fill_random<bfloat16>(host_key_cache_out, 0.0f, 0.0f);
-    copyTensorH2D(host_key_cache_out, keyCacheOut);
-    fill_random<bfloat16>(host_value_cache_out, 0.0f, 0.0f);
-    copyTensorH2D(host_value_cache_out, valueCacheOut);
+    void *keyCache = OpInput_[2], *valueCache = OpInput_[3], *slotMapping = OpInput_[4];
 
     // prepare reshape args
     ReshapeAndCacheTilingData reshape_cache_args_;
     std::vector<uint64_t> kShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
     std::vector<uint64_t> vShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
-    ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCacheOut, valueCacheOut, kShape,
-                            vShape, dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headSize,
+    ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCache, valueCache, kShape, vShape,
+                            dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headSize,
                             headSize * kvHeads, (numHeads + kvHeads * 2) * headSize);
 
     auto reshape_cache_args = (ReshapeAndCacheTilingData *)malloc(sizeof(ReshapeAndCacheTilingData));
@@ -107,10 +74,11 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
 
     std::vector<std::vector<int>> outputShapes2 = {{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)},
                                                    {int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)}};
-
+    OpOutput_.push_back(keyCache);
+    OpOutput_.push_back(valueCache);
     auto reshapeCacheNode = std::make_shared<OpNode>(
-        std::vector<void *>{keyCacheOut, valueCacheOut}, /*OpType::ReshapeCache,*/
-        std::vector<void *>{keyOut, value, keyCache, valueCache, slotMapping}, outputShapes2,
+        OpOutput_, /*OpType::ReshapeCache,*/
+        OpInput_, outputShapes2,
         // tileNum,
         std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),
                               TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads))},
@@ -121,14 +89,11 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     Converter.addInputNode(inputSlotNode);
     Converter.addOp(reshapeCacheNode);
 
-    OpOutput_.push_back(keyCacheOut);
-    OpOutput_.push_back(valueCacheOut);
-
     return 0;
 }
 
-    Result OpRunnerReshapeCache::GenerateOutput()
-    {
-        return 0;
-    }
+Result OpRunnerReshapeCache::GenerateOutput()
+{
+    return 0;
+}
 }

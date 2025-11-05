@@ -11,6 +11,7 @@
 namespace Mega {
 class OpRunner {
 public:
+    OpRunner() {}
     OpRunner(OpsInputAddr &OpInput_) : OpInput_(OpInput_)
     {}
     virtual Result Build(OpGraphTileConverter &Converter) = 0;
