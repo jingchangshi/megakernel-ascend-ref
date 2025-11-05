@@ -37,6 +37,7 @@
 #include "op_finalize_routing.h"
 #include "load_weight.h"
 #include "qwen3_layer.h"
+#include "logger.h"
 
 #include "prof_utils.h"
 #include "bfloat16.h"
@@ -143,8 +144,8 @@ void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, voi
     copyTensorH2D(host_cos_sin_cache, *cosSinCache);
 }
 
-void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vector<void *> *VCache, void **SlotMapping, void **FAMask,
-                     void **KVBlockTable)
+void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vector<void *> *VCache, void **SlotMapping,
+                     void **FAMask, void **KVBlockTable)
 {
     int32_t kvHeads = ops_args.kvHeads;
     int32_t embeddingSize = ops_args.head_dim;
@@ -161,7 +162,7 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
     for (uint32_t i = 0; i < ops_args.layerCount; i++) {
         std::vector<fp16_t> host_key_cache(numBlocks * blockSize * kvHeads * headSize);
         std::vector<fp16_t> host_value_cache(numBlocks * blockSize * kvHeads * headSize);
-        void* keyCache, * valueCache;
+        void *keyCache, *valueCache;
         allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
         allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
         (*KCache).push_back(keyCache);
@@ -257,7 +258,7 @@ int main(int argc, char *argv[])
     OpsInputAddr InputRmsNorm;
 
     void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable;
-    std::vector<void *>KCache, VCache;
+    std::vector<void *> KCache, VCache;
     GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
     GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable);
 
@@ -281,18 +282,17 @@ int main(int argc, char *argv[])
     Converter.addInputNode(inputResidualNode);
     Converter.addInputNode(inputPositionIdNode);
     Converter.addInputNode(inputCosSinCacheNode);
-    bfloat16* hiddenState = (bfloat16*) HiddenState;
-    bfloat16* residual = (bfloat16*)Residual;
+    bfloat16 *hiddenState = (bfloat16 *)HiddenState;
+    bfloat16 *residual = (bfloat16 *)Residual;
     std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr;
-    for (uint32_t i = 0 ; i < ops_args.layerCount; i++) {
-
+    for (uint32_t i = 0; i < ops_args.layerCount; i++) {
         auto layer = std::make_shared<Qwen3Layer<bfloat16>>(hiddenState, residual, positionId, cosSinCache, KCache[i],
-                                   VCache[i], KVSlotMapping, FAMask,
-                                   KVBlockTable, layerId, weight, ops_args);
+                                                            VCache[i], KVSlotMapping, FAMask, KVBlockTable, layerId,
+                                                            weight, ops_args);
         layersPtr.push_back(layer);
         layer->Build(Converter);
-        hiddenState = (bfloat16*)(layer->GetOutput()[0]);
-        residual = (bfloat16*)(layer->GetOutput()[1]);
+        hiddenState = (bfloat16 *)(layer->GetOutput()[0]);
+        residual = (bfloat16 *)(layer->GetOutput()[1]);
     }
     Converter.process();
 
@@ -327,9 +327,13 @@ int main(int argc, char *argv[])
     std::cout << "mega sync done" << std::endl;
 
     // add_rms_norm check
-    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareATTNOp = static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layer.GetOpOutputs()["addRmsNormPrepareATTNOp"]);
-    if(addRmsNormPrepareATTNOp->Check())puts("Prepare Attn check failed!!");
-    else puts("Prepare Attn check successful!");
+    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareATTNOp =
+        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
+    if (addRmsNormPrepareATTNOp->Check()) {
+        puts("Prepare Attn check failed!!");
+    }else {
+        puts("Prepare Attn check successful!");
+    }
     size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
     CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size,
@@ -372,9 +376,14 @@ int main(int argc, char *argv[])
     }
 
     std::cout << std::endl << "------------ RmsNormQ_host output " << std::endl;
-    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormQOp = static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layer.GetOpOutputs()["splitRmsNormQOp"]);
-    if(splitRmsNormQOp->Check())puts("split rms norm Q check failed!");
-    else puts("split rms norm Q check successful!");
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormQOp =
+        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["splitRmsNormQOp"]);
+    if (splitRmsNormQOp->Check()) {
+        puts("split rms norm Q check failed!");
+    }
+    else {
+        puts("split rms norm Q check successful!");
+    }
     std::vector<bfloat16> OutputQ_host(2 * 4096);
     CHECK_ACL(aclrtMemcpy(OutputQ_host.data(), 2 * 4096 * sizeof(bfloat16),
                           layersPtr[0]->GetOpOutputs()["splitRmsNormQOp"]->GetOutput()[0], 2 * 4096 * sizeof(bfloat16),
@@ -385,9 +394,13 @@ int main(int argc, char *argv[])
     }
 
     std::cout << std::endl << "------------ RmsNormK_host output " << std::endl;
-    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormKOp = static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layer.GetOpOutputs()["splitRmsNormKOp"]);
-    if(splitRmsNormKOp->Check())puts("split rms norm K check failed!");
-    else puts("split rms norm K check successful!");
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormKOp =
+        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["splitRmsNormKOp"]);
+    if (splitRmsNormKOp->Check()) {
+        puts("split rms norm K check failed!");
+    } else {
+        puts("split rms norm K check successful!");
+    }
     std::vector<bfloat16> OutputK_host(2 * 512);
     CHECK_ACL(aclrtMemcpy(OutputK_host.data(), 2 * 512 * sizeof(bfloat16),
                           layersPtr[0]->GetOpOutputs()["splitRmsNormKOp"]->GetOutput()[0], 2 * 512 * sizeof(bfloat16),
@@ -463,9 +476,13 @@ int main(int argc, char *argv[])
     }
 
     // add_rms_norm check
-    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareMLPOp = static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layer.GetOpOutputs()["addRmsNormPrepareMLPOp"]);
-    if(addRmsNormPrepareMLPOp->Check())puts("Prepare MLP check failed!!");
-    else puts("Prepare MLP check successful!");
+    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareMLPOp =
+        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["addRmsNormPrepareMLPOp"]);
+    if (addRmsNormPrepareMLPOp->Check()) {
+        puts("Prepare MLP check failed!!");
+    } else {
+        puts("Prepare MLP check successful!");
+    }
     add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size),
         OutputX1_host(ops_args.num_token * ops_args.hidden_size);
@@ -516,10 +533,12 @@ int main(int argc, char *argv[])
     int expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
     int rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
 
-    CHECK_ACL(aclrtMemcpy(topk_weight_host.data(), topk_weights_size_, layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[0],
-                          topk_weights_size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(expertIdx_host.data(), expertIdx_Size_, layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[1],
-                          expertIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(topk_weight_host.data(), topk_weights_size_,
+                          layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[0], topk_weights_size_,
+                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(expertIdx_host.data(), expertIdx_Size_,
+                          layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[1], expertIdx_Size_,
+                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(rowIdx_host.data(), rowIdx_Size_, layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[2],
                           rowIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
@@ -560,7 +579,6 @@ int main(int argc, char *argv[])
     //     std::cout<<(float)(*(xOut.data()+i))<<", ";
     // }
     // std::cout<<std::endl;
-    
 
     // size_t expandedRowIdxSize = ops_args.num_token * ops_args.topk * sizeof(int32_t);
     // std::vector<uint8_t> expandedRowIdxOut(expandedRowIdxSize);
@@ -599,14 +617,18 @@ int main(int argc, char *argv[])
     // //--------------------MoeComputeExpertToken check
 
     std::cout << "----------moe_compute_expert_tokens check" << std::endl;
-    std::shared_ptr<OpRunnerComputeExpertTokens> computeTokensOp = static_pointer_cast<OpRunnerComputeExpertTokens>(layer.GetOpOutputs()["computeTokensOp"]);
-    if(computeTokensOp->Check())puts("compute tokens check failed!");
-    else puts("compute tokens check successful!");
+    std::shared_ptr<OpRunnerComputeExpertTokens> computeTokensOp =
+        static_pointer_cast<OpRunnerComputeExpertTokens>(layersPtr[0]->GetOpOutputs()["computeTokensOp"]);
+    if (computeTokensOp->Check()) {
+        puts("compute tokens check failed!");
+    } else {
+        puts("compute tokens check successful!");
+    }
     int inputExpertNum = ops_args.num_expert;
     std::vector<uint32_t> hostC(inputExpertNum);
     CHECK_ACL(aclrtMemcpy(hostC.data(), inputExpertNum * sizeof(uint32_t),
-                          layersPtr[0]->GetOpOutputs()["computeTokensOp"]->GetOutput()[0], inputExpertNum * sizeof(uint32_t),
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+                          layersPtr[0]->GetOpOutputs()["computeTokensOp"]->GetOutput()[0],
+                          inputExpertNum * sizeof(uint32_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     for (int i = 0; i < inputExpertNum; ++i) {
         std::cout << "index " << i << " data " << hostC[i] << std::endl;
     }
