@@ -931,8 +931,6 @@ private:
                         InputIdxs.push_back(baseIdx + j);
                     }
                 }
-                std::sort(InputIdxs.begin(), InputIdxs.end());
-                InputIdxs.erase(std::unique(InputIdxs.begin(), InputIdxs.end()), InputIdxs.end());
                 if(i == 0){
                     allocateTile(opNode, {0,1,2}, InputIdxs);
                 }
@@ -951,7 +949,6 @@ private:
             // ----------------- 
             // 第1个tile（sort tile)的依赖建立
 
-            std::cout<<"!!!"<<std::endl;
             std::vector<int> inPlaceConsumers0;
             if (opNode->isOutputInPlace(2)) {
                 const std::string& name = opNode->getOutput(2);
@@ -969,8 +966,6 @@ private:
                     InputIdxs0.push_back(baseIdx + j);
                 }
             }
-            std::sort(InputIdxs0.begin(), InputIdxs0.end());
-            InputIdxs0.erase(std::unique(InputIdxs0.begin(), InputIdxs0.end()), InputIdxs0.end());
 
             allocateTile(opNode, 2, InputIdxs0);
 
@@ -985,8 +980,6 @@ private:
             std::vector<int> InputIdxs1 = inPlaceConsumers1;
             //当前op的tile0完整计算了第一阶段，第二阶段的所有tile直接依赖当前op的tile0
             InputIdxs1.push_back(getOpBaseTileIndex(opNode->opId));
-            std::sort(InputIdxs1.begin(), InputIdxs1.end());
-            InputIdxs1.erase(std::unique(InputIdxs1.begin(), InputIdxs1.end()), InputIdxs1.end());
             for(int i=0; i<*ptr4; ++i){
                 allocateTile(opNode, 1, InputIdxs1);
             }
@@ -1016,8 +1009,6 @@ private:
                 for(int j=1; j<=*ptr4; ++j){
                     InputIdxs2.push_back(baseIdx + j);
                 }
-                std::sort(InputIdxs2.begin(), InputIdxs2.end());
-                InputIdxs2.erase(std::unique(InputIdxs2.begin(), InputIdxs2.end()), InputIdxs2.end());
 
                 allocateTile(opNode, 0, InputIdxs2);
             }

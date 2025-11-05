@@ -107,6 +107,7 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
         std::vector<void *>{tilingData_finalize->expandedPermutedRows, tilingData_finalize->scales,
                             tilingData_finalize->expandedSrcToDstRow, tilingData_finalize->expertForSourceRow},
         std::vector<std::vector<int>>{std::vector<int>{int(Num_rows), int(Hidden_size)}},
+        // int(Num_rows / tilingData_finalize->normalCoreHandleNum) * int(Hidden_size / tilingData_finalize->normalH),
         std::vector<TileInfo>{TileInfo(tilingData_finalize->normalCoreHandleNum, tilingData_finalize->normalH)},
         "moe_finalize_routing_v2", "moe_finalize_routing_demo.o", tilingData_finalize, sizeof(*tilingData_finalize),
         1);  // (2, 1632)

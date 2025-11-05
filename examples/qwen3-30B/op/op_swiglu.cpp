@@ -89,6 +89,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
     auto swigluNode = std::make_shared<OpNode>(
         std::vector<void *>{tilingData_swiglu->outData}, std::vector<void *>{tilingData_swiglu->inData},
         std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
+        // int(real_row / tilingData_swiglu->rowLenPerTile) * int(expert_weight_dim / 2 / tilingData_swiglu->colLenPerTile),
         std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
         "swiglu_forward", "swiglu_forward.o", tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
 
