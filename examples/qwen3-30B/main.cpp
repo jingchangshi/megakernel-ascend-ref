@@ -149,8 +149,8 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
 {
     int32_t kvHeads = ops_args.kvHeads;
     int32_t embeddingSize = ops_args.head_dim;
-    int32_t blockSize = 128;
-    int32_t numBlocks = 128;
+    int32_t blockSize = ops_args.KVBlockSize;
+    int32_t numBlocks = ops_args.KVNumBlocks;
     int32_t numTokens = ops_args.num_token;
 
     int32_t headSize = embeddingSize;
@@ -247,6 +247,8 @@ int main(int argc, char *argv[])
         .rotaryDim = 32,
         .DataPath = argv[7],
         .layerCount = 3,
+        .KVBlockSize = 128,
+        .KVNumBlocks = 128,
     };
 
     int aicpuDim = std::stoi(argv[8]);
