@@ -57,8 +57,8 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     ReshapeAndCacheTilingData reshape_cache_args_;
     std::vector<uint64_t> kShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
     std::vector<uint64_t> vShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
-    ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCache, valueCache, kShape,
-                            vShape, dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headSize,
+    ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCache, valueCache, kShape, vShape,
+                            dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headSize,
                             headSize * kvHeads, (numHeads + kvHeads * 2) * headSize);
 
     auto reshape_cache_args = (ReshapeAndCacheTilingData *)malloc(sizeof(ReshapeAndCacheTilingData));
@@ -91,8 +91,8 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     return 0;
 }
 
-    Result OpRunnerReshapeCache::GenerateOutput()
-    {
-        return 0;
-    }
+Result OpRunnerReshapeCache::GenerateOutput()
+{
+    return 0;
+}
 }
