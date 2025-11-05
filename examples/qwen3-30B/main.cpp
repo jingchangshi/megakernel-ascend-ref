@@ -327,6 +327,9 @@ int main(int argc, char *argv[])
     std::cout << "mega sync done" << std::endl;
 
     // add_rms_norm check
+    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareATTNOp = static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layer.GetOpOutputs()["addRmsNormPrepareATTNOp"]);
+    if(addRmsNormPrepareATTNOp->Check())puts("Prepare Attn check failed!!");
+    else puts("Prepare Attn check successful!");
     size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
     CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size,
@@ -369,6 +372,9 @@ int main(int argc, char *argv[])
     }
 
     std::cout << std::endl << "------------ RmsNormQ_host output " << std::endl;
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormQOp = static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layer.GetOpOutputs()["splitRmsNormQOp"]);
+    if(splitRmsNormQOp->Check())puts("split rms norm Q check failed!");
+    else puts("split rms norm Q check successful!");
     std::vector<bfloat16> OutputQ_host(2 * 4096);
     CHECK_ACL(aclrtMemcpy(OutputQ_host.data(), 2 * 4096 * sizeof(bfloat16),
                           layersPtr[0]->GetOpOutputs()["splitRmsNormQOp"]->GetOutput()[0], 2 * 4096 * sizeof(bfloat16),
@@ -379,6 +385,9 @@ int main(int argc, char *argv[])
     }
 
     std::cout << std::endl << "------------ RmsNormK_host output " << std::endl;
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormKOp = static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layer.GetOpOutputs()["splitRmsNormKOp"]);
+    if(splitRmsNormKOp->Check())puts("split rms norm K check failed!");
+    else puts("split rms norm K check successful!");
     std::vector<bfloat16> OutputK_host(2 * 512);
     CHECK_ACL(aclrtMemcpy(OutputK_host.data(), 2 * 512 * sizeof(bfloat16),
                           layersPtr[0]->GetOpOutputs()["splitRmsNormKOp"]->GetOutput()[0], 2 * 512 * sizeof(bfloat16),
@@ -454,6 +463,9 @@ int main(int argc, char *argv[])
     }
 
     // add_rms_norm check
+    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareMLPOp = static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layer.GetOpOutputs()["addRmsNormPrepareMLPOp"]);
+    if(addRmsNormPrepareMLPOp->Check())puts("Prepare MLP check failed!!");
+    else puts("Prepare MLP check successful!");
     add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size),
         OutputX1_host(ops_args.num_token * ops_args.hidden_size);
@@ -539,25 +551,26 @@ int main(int argc, char *argv[])
 
     // // copy result to host
     // auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();
-    // size_t out_row = tilingPtr->n > active_rows ? active_rows : tilingPtr->n;
-    // size_t expandedXSize = out_row * tilingPtr->k * tilingPtr->cols * sizeof(bfloat16);
+    // size_t out_row = ops_args.num_token > ops_args.active_rows ? ops_args.active_rows : ops_args.num_token;
+    // size_t expandedXSize = out_row * ops_args.topk * ops_args.hidden_size * sizeof(bfloat16);
     // std::vector<uint8_t> xOut(expandedXSize);
-    // CHECK_ACL(aclrtMemcpy(xOut.data(), expandedXSize, moe_init_routing_args[3], expandedXSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    // CHECK_ACL(aclrtMemcpy(xOut.data(), expandedXSize, initRoutingOp.GetOutput()[0], expandedXSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     // for(int i=0; i<16; ++i){
     //     std::cout<<(float)(*(xOut.data()+i))<<", ";
     // }
     // std::cout<<std::endl;
+    
 
-    // size_t expandedRowIdxSize = tilingPtr->n * tilingPtr->k * sizeof(int32_t);
+    // size_t expandedRowIdxSize = ops_args.num_token * ops_args.topk * sizeof(int32_t);
     // std::vector<uint8_t> expandedRowIdxOut(expandedRowIdxSize);
-    // CHECK_ACL(aclrtMemcpy(expandedRowIdxOut.data(), expandedRowIdxSize, moe_init_routing_args[4], expandedRowIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    // CHECK_ACL(aclrtMemcpy(expandedRowIdxOut.data(), expandedRowIdxSize, initRoutingOp.GetOutput()[1], expandedRowIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
-    // size_t expandedExpertIdxSize = tilingPtr->n * tilingPtr->k * sizeof(int32_t);
+    // size_t expandedExpertIdxSize = ops_args.num_token * ops_args.topk * sizeof(int32_t);
     // void *expandedExpertIdxOut;
     // CHECK_ACL(aclrtMallocHost((void **)(&expandedExpertIdxOut), expandedExpertIdxSize));
     // // printf(" moe_init_routing_args[5] %p\n",  moe_init_routing_args[5]);
-    // CHECK_ACL(aclrtMemcpy(expandedExpertIdxOut, expandedExpertIdxSize, (void *)moe_init_routing_args[5], expandedExpertIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    // CHECK_ACL(aclrtMemcpy(expandedExpertIdxOut, expandedExpertIdxSize, initRoutingOp.GetOutput()[2], expandedExpertIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     // auto rowIdx = (const float *)expandedExpertIdxOut;
     // std::cout << "\033[32;1mexpandedExpertIdxOut float: \033[0m" << std::endl;
@@ -586,6 +599,9 @@ int main(int argc, char *argv[])
     // //--------------------MoeComputeExpertToken check
 
     std::cout << "----------moe_compute_expert_tokens check" << std::endl;
+    std::shared_ptr<OpRunnerComputeExpertTokens> computeTokensOp = static_pointer_cast<OpRunnerComputeExpertTokens>(layer.GetOpOutputs()["computeTokensOp"]);
+    if(computeTokensOp->Check())puts("compute tokens check failed!");
+    else puts("compute tokens check successful!");
     int inputExpertNum = ops_args.num_expert;
     std::vector<uint32_t> hostC(inputExpertNum);
     CHECK_ACL(aclrtMemcpy(hostC.data(), inputExpertNum * sizeof(uint32_t),

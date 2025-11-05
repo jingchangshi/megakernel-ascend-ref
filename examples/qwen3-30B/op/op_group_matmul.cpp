@@ -59,8 +59,10 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter)
         OpOutput_,
         std::vector<void *>{group_matmul_args->A, group_matmul_args->B, group_matmul_args->groupList},
         std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-        std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}}, "tiled_grouped_matmul", "tiled_grouped_matmul_op.o",
-        group_matmul_args, sizeof(GroupedMatmulArgs), 0);
+        // int(m / averageRowPerTile),
+        std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}}, "tiled_grouped_matmul",
+        "tiled_grouped_matmul_op.o", group_matmul_args, sizeof(GroupedMatmulArgs), 0);
+
 
     Converter.addInputNode(inputExpertWeight1Node);
     Converter.addOp(groupedMatmul1Node);

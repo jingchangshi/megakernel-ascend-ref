@@ -59,6 +59,7 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
 
     auto moeTopkNode = std::make_shared<OpNode>(
         OpOutput_, OpInput_, outputShapes_topk,
+        // int(Num_rows / tilingData_topk.blockFormer),
         std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
                               TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
                               TileInfo{int(tilingData_topk.blockFormer), int(Topk)}},

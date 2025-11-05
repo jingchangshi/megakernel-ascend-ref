@@ -70,6 +70,7 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
     auto RmsNormNode = std::make_shared<OpNode>(
         OpOutput_, OpInput_,
         std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])}, {int(rstdShape.info[0])}},
+        // int(yShape.info[0] / rms_norm_args->blockFactor),
         std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args->blockFactor), int(yShape.info[1])}),
                               TileInfo({int(rms_norm_args->blockFactor)})},
         "rms_norm_forward", "rms_norm_op.o", rms_norm_args, sizeof(*rms_norm_args), 1);
@@ -89,6 +90,63 @@ Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
     CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
     OpOutput_.push_back(OutputY_device);
     OpOutput_.push_back(OutputRstd_device);
+    return 0;
+}
+
+template <typename DataType>
+Result OpRunnerSplitRmsNorm<DataType>::Check(){
+    std::vector<DataType>InputX(OpArgs.num_token * strideQKV);
+    std::vector<DataType>InputGamma(stride_);
+    std::vector<DataType>OutputY(OpArgs.num_token * stride_);
+    std::vector<float>OutputRstd(OpArgs.num_token);
+    int sizeX = OpArgs.num_token * strideQKV * sizeof(DataType);
+    int sizeGamma = stride_ * sizeof(DataType);
+    int sizeY = OpArgs.num_token * stride_ * sizeof(DataType);
+    int sizeRstd = OpArgs.num_token * sizeof(float);
+    CHECK_ACL(aclrtMemcpy(InputX.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput_[1], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeY, OpOutput_[0], sizeY, ACL_MEMCPY_DEVICE_TO_HOST));  
+    CHECK_ACL(aclrtMemcpy(OutputRstd.data(), sizeRstd, OpOutput_[1], sizeRstd, ACL_MEMCPY_DEVICE_TO_HOST));    
+    const float eps = 1.0f / 256;
+    const float epsilon = 1e-6;
+    auto Eql = [=](const float a, const float b){
+        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+    };
+    for(int i=0; i<OpArgs.num_token; ++i){
+        float sum=0;
+        for(int j=0; j<stride_; ++j){
+            uint64_t Off=i * strideQKV + j + Offset;
+            sum+=(float)InputX[Off] * (float)InputX[Off];
+        }
+        sum = sum / stride_ + epsilon;
+        sum = 1.0f / sqrt(sum);
+        if(!Eql(sum, OutputRstd[i])){
+            p_debug("[rms_norm OutputRstd wrong!!]\n");
+            p_debug("row = %d , Rstd_out calc wrong! Rstd_out = %.6f, Real_Rstd = %.6f\n",
+                    i,
+                    (float)OutputRstd[i],
+                    sum);
+            return 1;
+        }
+        for(int j=0; j<stride_; ++j){
+            uint64_t Off=i * strideQKV + j + Offset;
+            float cur = (float)InputX[Off] * sum * (float)InputGamma[j];
+            if(!Eql(cur, (float)OutputY[i * stride_ + j])){
+                p_debug("[rms_norm OutputY wrong!!]\n");
+                p_debug("row = %d , col = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n"
+                        "InputX = %.6f , InputGamma = %.6f , Rstd = %.6f\n",
+                        i,
+                        j,
+                        (float)OutputY[i * stride_ + j],
+                        cur,
+                        fabs(cur - (float)OutputY[i * stride_ + j]),
+                        (float)InputX[Off],
+                        (float)InputGamma[Off],
+                        sum);
+                return 1;
+            }
+        }
+    }
     return 0;
 }
 template class OpRunnerSplitRmsNorm<bfloat16>;  // 实例化整个类

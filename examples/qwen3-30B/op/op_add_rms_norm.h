@@ -25,6 +25,8 @@ public:
 
     Result GenerateOutput() override;
 
+    Result Check();
+
 private:
     ModelArgs OpArgs;
     DataType *hiddenState_;
