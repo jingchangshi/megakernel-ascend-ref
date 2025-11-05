@@ -100,8 +100,8 @@ template <typename DataType>
 Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
 {
     // void *InputX2_device;
-    bfloat16 *OutputX_device;
-    bfloat16 *OutputY_device;
+    DataType *OutputX_device;
+    DataType *OutputY_device;
     float *OutputRstd_device;
 
     CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));

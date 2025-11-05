@@ -143,6 +143,48 @@ void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, voi
     copyTensorH2D(host_cos_sin_cache, *cosSinCache);
 }
 
+void GenerateKVCache(ModelArgs &ops_args, void **KCache, void **VCache, void **SlotMapping)
+{
+    int32_t kvHeads = ops_args.kvHeads;
+    int32_t embeddingSize = ops_args.head_dim;
+    int32_t blockSize = 128;
+    int32_t numBlocks = 128;
+    int32_t numTokens = ops_args.num_token;
+
+    int32_t headSize = embeddingSize;
+
+    std::string dataPath = ops_args.DataPath;
+
+    // reshape cache input & output
+    std::vector<fp16_t> host_key_cache(numBlocks * blockSize * kvHeads * headSize);
+    std::vector<fp16_t> host_value_cache(numBlocks * blockSize * kvHeads * headSize);
+    std::vector<int32_t> host_slot_mapping(numTokens);
+    void *keyCache, *valueCache, *slotMapping;
+    allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
+    allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
+    allocateTensor(host_slot_mapping, slotMapping, numTokens);
+
+    readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
+    for (int i = 0; i < host_key_cache.size(); ++i) {
+        fp16_t *ptr = host_key_cache.data();
+        bfloat16 tmp = (bfloat16)host_key_cache[i];
+        ((bfloat16 *)ptr)[i] = tmp;
+    }
+    copyTensorH2D(host_key_cache, keyCache);
+    readFile(dataPath + "/value_cache.bin", host_value_cache.data(), host_value_cache.size() * sizeof(fp16_t));
+    for (int i = 0; i < host_value_cache.size(); ++i) {
+        fp16_t *ptr = host_value_cache.data();
+        bfloat16 tmp = (bfloat16)host_value_cache[i];
+        ((bfloat16 *)ptr)[i] = tmp;
+    }
+    copyTensorH2D(host_value_cache, valueCache);
+    readFile(dataPath + "/slot_mapping.bin", host_slot_mapping.data(), host_slot_mapping.size() * sizeof(int32_t));
+    copyTensorH2D(host_slot_mapping, slotMapping);
+    *KCache = keyCache;
+    *VCache = valueCache;
+    *SlotMapping = slotMapping;
+}
+
 int main(int argc, char *argv[])
 {
     if (argc != 11) {
@@ -192,18 +234,22 @@ int main(int argc, char *argv[])
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
     OpsInputAddr InputRmsNorm;
 
-    void *HiddenState, *Residual, *positionId, *cosSinCache;
+    void *HiddenState, *Residual, *positionId, *cosSinCache, *KCache, *VCache, *KVSlotMapping;
     GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
+    GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping);
 
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
     uint32_t layerId = 0;
 
     // prepare_attn
-    OpsInputAddr Input;
-    Input.push_back(HiddenState);
-    Input.push_back(Residual);
-    Input.push_back(positionId);
-    Input.push_back(cosSinCache);
+//    OpsInputAddr Input;
+//    Input.push_back(HiddenState);
+//    Input.push_back(Residual);
+//    Input.push_back(positionId);
+//    Input.push_back(cosSinCache);
+//    Input.push_back(KCache);
+//    Input.push_back(VCache);
+//    Input.push_back(KVSlotMapping);
 
     auto inputHiddenStateNode =
         std::make_shared<InputNode>(HiddenState, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
@@ -221,7 +267,7 @@ int main(int argc, char *argv[])
     Converter.addInputNode(inputResidualNode);
     Converter.addInputNode(inputPositionIdNode);
     Converter.addInputNode(inputCosSinCacheNode);
-    Qwen3Layer<bfloat16> layer(Input, layerId, weight, ops_args);
+    Qwen3Layer<bfloat16> layer(HiddenState, Residual, positionId, cosSinCache, KCache, VCache, KVSlotMapping, layerId, weight, ops_args);
     layer.Build(Converter);
     Converter.process();
 

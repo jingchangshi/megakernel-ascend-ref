@@ -24,12 +24,26 @@ namespace Mega {
 template <typename DataType>
 class Qwen3Layer : public OpRunner {
 public:
-    Qwen3Layer(OpsInputAddr &OpInput_, uint32_t layerId, std::map<std::string, bfloat16 *> &weight, ModelArgs &opArgs)
-        : OpRunner(OpInput_),
-          layerId_(layerId),
+    Qwen3Layer(void *HiddenState, void *Residual, void *positionId, void *cosSinCache, void *KCache, void *VCache,  void *KVSlotMapping,
+               uint32_t layerId, std::map<std::string, bfloat16 *> &weight, ModelArgs &opArgs)
+               : HiddenState_(HiddenState),
+                 Residual_(Residual),
+                 positionId_(positionId),
+                 cosSinCache_(cosSinCache),
+                 KCache_(KCache),
+                 VCache_(VCache),
+                 KVSlotMapping_(KVSlotMapping),
+        layerId_(layerId),
           weight_(weight),
           OpArgs(opArgs)
     {
+        OpInput_.push_back(HiddenState);
+        OpInput_.push_back(Residual);
+        OpInput_.push_back(positionId);
+        OpInput_.push_back(cosSinCache);
+        OpInput_.push_back(KCache);
+        OpInput_.push_back(VCache);
+        OpInput_.push_back(KVSlotMapping);
     }
 
     Result Build(OpGraphTileConverter &Converter) override;
@@ -45,6 +59,13 @@ private:
     uint32_t layerId_;
     std::map<std::string, DataType *> weight_;
     std::map<std::string, std::shared_ptr<OpRunner>> OpRunners_;
+    void *HiddenState_;
+    void *Residual_;
+    void *positionId_;
+    void *cosSinCache_;
+    void *KCache_;
+    void *VCache_;
+    void *KVSlotMapping_;
 };
 }
 #endif  //MEGAKERNEL_QWEN3_LAYER_H
