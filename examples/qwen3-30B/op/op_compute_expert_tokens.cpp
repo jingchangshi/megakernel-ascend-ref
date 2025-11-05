@@ -57,7 +57,7 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
     CHECK_ACL(aclrtMalloc(&data[1], tilingData_computeToken_.userWorkspaceSize * sizeof(uint32_t),
                           ACL_MEM_MALLOC_HUGE_FIRST));
     tilingData_computeToken_.ws = data[1];
-    tilingData_computeToken_.inData = OpInput[0];
+    tilingData_computeToken_.inData = OpInput_[0];
 
     MoeComputeExpertTokensTilingData *tilingData_computeToken =
         (MoeComputeExpertTokensTilingData *)malloc(sizeof(MoeComputeExpertTokensTilingData));
@@ -69,13 +69,38 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
         std::vector<void *>{tilingData_computeToken->outData},
         std::vector<void *>{tilingData_computeToken->inData},
         std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
-        std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
+        int(tilingData_computeToken->usedCoreNumBefore),
+        // std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
         "moe_compute_expert_tokens", "moe_compute_expert_tokens.o", tilingData_computeToken,
         sizeof(*tilingData_computeToken), 1);
 
     Converter.addOp(moeComputeExpertTokensNode);
 
-    OpOutput.push_back(tilingData_computeToken_.outData);
+    OpOutput_.push_back(tilingData_computeToken_.outData);
+    return 0;
+}
+
+    Result OpRunnerComputeExpertTokens::GenerateOutput()
+    {
+        return 0;
+    }
+Result OpRunnerComputeExpertTokens::Check(){
+    size_t InputSize = OpArgs.num_token * OpArgs.topk * sizeof(uint32_t);
+    size_t OutputSize = OpArgs.num_expert * sizeof(uint32_t);
+    std::vector<uint32_t>expertIdx(OpArgs.num_token * OpArgs.topk * 2);
+    CHECK_ACL(aclrtMemcpy(expertIdx.data(), InputSize, OpInput_[0], InputSize, ACL_MEMCPY_DEVICE_TO_HOST));
+    std::vector<uint32_t>Output(OpArgs.num_expert);
+    CHECK_ACL(aclrtMemcpy(Output.data(), OutputSize, OpOutput_[0], OutputSize, ACL_MEMCPY_DEVICE_TO_HOST));
+    int cur = 0;
+    int last = 0;
+    for(int i=0; i<OpArgs.num_expert; ++i){
+        for(int j=last; j<Output[i]; ++j){
+            if(expertIdx[cur++] != i)return 1;
+        }
+        assert(cur <= OpArgs.num_token * OpArgs.topk);
+        last = Output[i];
+    }
+    assert(cur == OpArgs.num_token * OpArgs.topk);
     return 0;
 }
 }

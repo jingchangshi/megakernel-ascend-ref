@@ -115,9 +115,9 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter)
     // prepare data ---- moe_init_routing
     int active_rows = OpArgs.active_rows;
 
-    void *hidden_states = OpInput[0];
-    void *rowIdx_ = OpInput[1];
-    void *expertIdx_ = OpInput[2];
+    void *hidden_states = OpInput_[0];
+    void *rowIdx_ = OpInput_[1];
+    void *expertIdx_ = OpInput_[2];
 
     std::vector<uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
     prepare_data(tilingInfo, hidden_states, rowIdx_, expertIdx_, OpArgs);
@@ -140,15 +140,22 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter)
             {int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},
             {int(routing_args->n * routing_args->k)},
             {int(routing_args->n * routing_args->k)}},
-        std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})}, "moe_init_routing", "moe_init_routing.o",
+        0,
+        // std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
+        "moe_init_routing", "moe_init_routing.o",
         routing_args, tilingInfo.size(), 1);
     InitRoutingNode->opType = OpType::MoeInitRouting;
 
     Converter.addOp(InitRoutingNode);
 
-    OpOutput.push_back(routing_args->expandedX);
-    OpOutput.push_back(routing_args->expandedRowIdx);
-    OpOutput.push_back(routing_args->expandedExpertIdx);
+    OpOutput_.push_back(routing_args->expandedX);
+    OpOutput_.push_back(routing_args->expandedRowIdx);
+    OpOutput_.push_back(routing_args->expandedExpertIdx);
     return 0;
 }
+
+    Result OpRunnerInitRouting::GenerateOutput()
+    {
+        return 0;
+    }
 }

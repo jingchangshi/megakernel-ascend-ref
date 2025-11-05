@@ -13,7 +13,7 @@
 #include "rms_norm.h"
 
 using namespace AscendC;
-using namespace AsdOps;
+using namespace Mega;
 
 inline __aicore__ void InitTilingData(const __gm__ uint8_t *p_tilingdata,
                                       RmsNormForwardTilingData *tilingdata)

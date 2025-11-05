@@ -20,102 +20,161 @@
 #include "data_pack.h"
 #include "helper_funcs.hpp"
 #include "prof_utils.h"
-#include "fp16_t.h"
-#include "bfloat16.h"
 #include "add_rms_norm_tiling.h"
-using fp16_t = op::fp16_t;
-using bfloat16 = op::bfloat16;
+#include "data_type.h"
+#include "logger.h"
 namespace Mega {
-Result OpRunnerAddRmsNorm::Build(OpGraphTileConverter &Converter)
+template <typename DataType>
+Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
 {
-    AsdOps::TilingTensor xShape, x1Shape, x2Shape, gammaShape, yShape, rstdShape;
+    Mega::TilingTensor xShape, x1Shape, x2Shape, gammaShape, yShape, rstdShape;
 
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
     //输入向量x的类型DTYPE 0：half 1：float 2：bfloat16_t
     //rstd是均方根的倒数，固定设置为float类型
-
+    void *InputX1_device = OpInput_[0];
+    void *InputX2_device = OpInput_[1];
+    const float epsilon = 1e-6;
     uint32_t num_token = OpArgs.num_token;
     uint32_t hidden_size = OpArgs.hidden_size;
 
-    xShape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    x1Shape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    x2Shape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    gammaShape = AsdOps::TilingTensor(1, {hidden_size});
-    yShape = AsdOps::TilingTensor(2, {num_token, hidden_size});
-    rstdShape = AsdOps::TilingTensor(1, {num_token});
+    xShape = Mega::TilingTensor(2, {num_token, hidden_size});
+    x1Shape = Mega::TilingTensor(2, {num_token, hidden_size});
+    x2Shape = Mega::TilingTensor(2, {num_token, hidden_size});
+    gammaShape = Mega::TilingTensor(1, {hidden_size});
+    yShape = Mega::TilingTensor(2, {num_token, hidden_size});
+    rstdShape = Mega::TilingTensor(1, {num_token});
+    InputXSize_ = xShape.GetNumel() * sizeof(DataType);
+    InputGammaSize_ = gammaShape.GetNumel() * sizeof(DataType);
+    RstdSize_ = rstdShape.GetNumel() * sizeof(float);
+    uint64_t TilingSize = sizeof(Mega::AddRmsNormForwardTilingData);
+    auto *add_rms_norm_args = (Mega::AddRmsNormForwardTilingData *)malloc(TilingSize);
+    uint32_t dType = 0;
+    if (__is_same(DataType, bfloat16)) {
+        p_debug("[tile info add_rms_norm] data type  bfloat16 \n");
+        dType = TENSOR_DTYPE_BF16;
+    } else if (__is_same(DataType, float)) {
+        dType = TENSOR_DTYPE_FLOAT;
+    } else {
+        p_err("data type error");
+        return MEGA_ERROR;
+    }
+    if (GenerateOutput() == MEGA_ERROR) {
+        p_err("add_rms_norm GenerateOutput ERROR!");
+        return MEGA_ERROR;
+    }
+    if (Mega::AddRmsNormTiling(InputX1_device, InputX2_device, weight_, OpOutput_[1], OpOutput_[0], OpOutput_[2],
+                               xShape, gammaShape, epsilon, add_rms_norm_args, dType)) {
+        p_err("Tiling fault!");
+        return MEGA_ERROR;
+    }
+    p_debug("[tile info add_rms_norm] numRow %d\n"
+            "[tile info add_rms_norm] numCol %d\n"
+            "[tile info add_rms_norm] blockFactor %d\n"
+            "[tile info add_rms_norm] rowFactor %d\n"
+            "[tile info add_rms_norm] ubFactor %d\n"
+            "[tile info add_rms_norm] epsilon %.4f\n"
+            "[tile info add_rms_norm] avgFactor %.4f\n"
+            "[tile info add_rms_norm] tilingkey %d\n",
+            add_rms_norm_args->numRow, add_rms_norm_args->numCol, add_rms_norm_args->blockFactor,
+            add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor, add_rms_norm_args->epsilon,
+            add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
+    auto inputGammaNode = std::make_shared<InputNode>(weight_, std::vector<int>{int(gammaShape.info[0])});
 
-    uint64_t InputXSize = xShape.GetNumel() * sizeof(bfloat16);
-    uint64_t InputGammaSize = gammaShape.GetNumel() * sizeof(bfloat16);
-    uint64_t RstdSize = rstdShape.GetNumel() * sizeof(float);
+    auto AddRmsNormNode = std::make_shared<OpNode>(
+        OpOutput_, OpInput_,
+        std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
+                                      {int(xShape.info[0]), int(xShape.info[1])},
+                                      {int(xShape.info[0])}},
+        int((xShape.info[0] + add_rms_norm_args->blockFactor - 1) / add_rms_norm_args->blockFactor),
+        // std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
+                            //   TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
+                            //   TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
+        "add_rms_norm", "add_rms_norm_op.o", add_rms_norm_args, sizeof(*add_rms_norm_args), 1);
 
-    std::vector<bfloat16> InputX1_host(num_token * hidden_size);
-    std::vector<bfloat16> InputX2_host(num_token * hidden_size);
-    std::vector<bfloat16> InputGamma_host(hidden_size);
+    Converter.addInputNode(inputGammaNode);
+    Converter.addOp(AddRmsNormNode);
+    return MEGA_OK;
+}
 
-    fill_random<bfloat16>(InputX1_host, -2.0f, 2.0f);
-    fill_random<bfloat16>(InputX2_host, -2.0f, 2.0f);
-    fill_random<bfloat16>(InputGamma_host, 1.0f, 1.0f);
-
-    void *InputX1_device = OpInput[0];
-    void *InputX2_device = OpInput[1];
+template <typename DataType>
+Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
+{
     // void *InputX2_device;
-    bfloat16 *InputGamma_device;
     bfloat16 *OutputX_device;
     bfloat16 *OutputY_device;
     float *OutputRstd_device;
 
-    // CHECK_ACL(aclrtMalloc((void **)&InputX1_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    // CHECK_ACL(aclrtMalloc((void **)&InputX2_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&InputGamma_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputXSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize, ACL_MEM_MALLOC_HUGE_FIRST));
-
-    // CHECK_ACL(aclrtMemcpy(InputX1_device, InputXSize, InputX1_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    // CHECK_ACL(aclrtMemcpy(InputX2_device, InputXSize, InputX2_host.data(), InputXSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(InputGamma_device, InputGammaSize, InputGamma_host.data(), InputGammaSize,
-                          ACL_MEMCPY_HOST_TO_DEVICE));
-
+    CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+    OpOutput_.push_back(OutputY_device);
+    OpOutput_.push_back(OutputX_device);
+    OpOutput_.push_back(OutputRstd_device);
+    return MEGA_OK;
+}
+template <typename DataType>
+Result OpRunnerAddRmsNorm <DataType>::Check(){
+    std::vector<DataType>InputX1(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<DataType>InputX2(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<DataType>InputGamma(OpArgs.hidden_size);
+    std::vector<DataType>OutputX(OpArgs.num_token * OpArgs.hidden_size);
+    std::vector<DataType>OutputY(OpArgs.num_token * OpArgs.hidden_size);
+    int sizeX = OpArgs.num_token * OpArgs.hidden_size * sizeof(DataType);
+    int sizeGamma = OpArgs.hidden_size * sizeof(DataType);
+    CHECK_ACL(aclrtMemcpy(InputX1.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(InputX2.data(), sizeX, OpInput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    fill_random<DataType>(InputGamma, 1.0f, 1.0f);
+    // CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput[2], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputX.data(), sizeX, OpOutput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeX, OpOutput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    const float eps = 1.0f / 256;
     const float epsilon = 1e-6;
-
-    uint64_t TilingSize = sizeof(AsdOps::AddRmsNormForwardTilingData);
-    AsdOps::AddRmsNormForwardTilingData *add_rms_norm_args = (AsdOps::AddRmsNormForwardTilingData *)malloc(TilingSize);
-    if (AsdOps::AddRmsNormTiling(InputX1_device, InputX2_device, InputGamma_device, OutputX_device, OutputY_device,
-                                 OutputRstd_device, xShape, gammaShape, epsilon, add_rms_norm_args, 2))
-        puts("Tiling fault!");
-
-    printf("%d\n%d\n%d\n%d\n%d\n%.4f\n%.4f\n%d\n", add_rms_norm_args->numRow, add_rms_norm_args->numCol,
-           add_rms_norm_args->blockFactor, add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor,
-           add_rms_norm_args->epsilon, add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
-
-    auto inputX1Node =
-        std::make_shared<InputNode>(InputX1_device, std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
-
-    auto inputX2Node =
-        std::make_shared<InputNode>(InputX2_device, std::vector<int>{int(xShape.info[0]), int(xShape.info[1])});
-    //InputGamma
-
-    auto inputGammaNode = std::make_shared<InputNode>(InputGamma_device, std::vector<int>{int(gammaShape.info[0])});
-
-    auto AddRmsNormNode = std::make_shared<OpNode>(
-        std::vector<void *>{OutputX_device, OutputY_device, OutputRstd_device},
-        std::vector<void *>{InputX1_device, InputX2_device, InputGamma_device},
-        std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
-                                      {int(xShape.info[0]), int(xShape.info[1])},
-                                      {int(xShape.info[0])}},
-        std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                              TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                              TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
-        "add_rms_norm", "add_rms_norm_op.o", add_rms_norm_args, sizeof(*add_rms_norm_args), 1);
-
-    // Converter.addInputNode(inputX1Node);
-    // Converter.addInputNode(inputX2Node);
-    Converter.addInputNode(inputGammaNode);
-
-    Converter.addOp(AddRmsNormNode);
-
-    OpOutput.push_back(OutputY_device);
-    OpOutput.push_back(OutputX_device);
+    auto Eql = [=](const float a, const float b){
+        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+    };
+    for(int i=0; i<OpArgs.num_token; ++i){
+        for(int j=0; j<OpArgs.hidden_size; ++j){
+            uint64_t Off=i * OpArgs.hidden_size + j;
+            if(!Eql((float)InputX1[Off] + (float)InputX2[Off], OutputX[Off])){
+                printf("\nrow = %d , col = %d\nAdd calc wrong! OutputX = %.6f, Real_out should be %.6f, diff = %.6f\n",
+                i,
+                j,
+                (float)OutputX[Off],
+                (float)InputX1[Off] + (float)InputX2[Off],
+                fabs((float)OutputX[Off] - (float)InputX1[Off] - (float)InputX2[Off]));
+                return 1;
+            }
+            // printf("X_out = %.6f , diff = %.6f\n",X_out[Off],(T)((float)X_out[Off]-(float)X1_in[Off]-(float)X2_in[Off]));
+        }
+        // puts("");
+    }
+    for(int i=0; i<OpArgs.num_token; ++i){
+        float sum=0;
+        for(int j=0; j<OpArgs.hidden_size; ++j){
+            uint64_t Off=i * OpArgs.hidden_size + j;
+            float cur_x=(float)InputX1[Off] + (float)InputX2[Off];
+            sum+=cur_x*cur_x;
+            // printf("%.6f ",X_in[Off]);
+        }
+        // printf("\nsum=%.6f\n",sum);
+        sum = sum / OpArgs.hidden_size + epsilon;
+        sum = 1.0 / sqrt(sum);
+        for(int j=0; j<OpArgs.hidden_size; ++j){
+            uint64_t Off=i * OpArgs.hidden_size + j;
+            float cur_x=(float)InputX1[Off] + (float)InputX2[Off];
+            float cur_y=cur_x * sum * (float)InputGamma[j];
+            if(!Eql(cur_y, OutputY[Off])){
+                printf("\nrow = %d , Y_out calc wrong! Y_out = %.6f, Real_Y should be %.6f , diff = %.6f\n",
+                        i,
+                        (float)OutputY[Off],
+                        cur_y,
+                        fabs(cur_y - (float)OutputY[Off]));
+                return 1;
+            }
+        }
+    }
     return 0;
 }
+template class OpRunnerAddRmsNorm<bfloat16>;  // 实例化整个类
 }

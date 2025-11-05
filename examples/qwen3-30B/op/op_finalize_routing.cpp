@@ -47,10 +47,10 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
 
     //-----------------------moe_finalize_routing prepare data
 
-    void *downProject = OpInput[0];
-    void *topk_weight_ = OpInput[1];
-    void *expandedRowIdx = OpInput[2];
-    void *expertIdx = OpInput[3];
+    void *downProject = OpInput_[0];
+    void *topk_weight_ = OpInput_[1];
+    void *expandedRowIdx = OpInput_[2];
+    void *expertIdx = OpInput_[3];
 
     uint64_t hidden_state_size = Topk * Num_rows * Hidden_size * sizeof(uint16_t);
     uint64_t topk_weights_size = Topk * Num_rows * sizeof(uint16_t);
@@ -107,13 +107,20 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
         std::vector<void *>{tilingData_finalize->expandedPermutedRows, tilingData_finalize->scales,
                             tilingData_finalize->expandedSrcToDstRow, tilingData_finalize->expertForSourceRow},
         std::vector<std::vector<int>>{std::vector<int>{int(Num_rows), int(Hidden_size)}},
-        std::vector<TileInfo>{TileInfo(tilingData_finalize->normalCoreHandleNum, tilingData_finalize->normalH)},
+        int((Num_rows + tilingData_finalize->normalCoreHandleNum - 1) / tilingData_finalize->normalCoreHandleNum) *
+        int((Hidden_size + tilingData_finalize->normalH - 1) / tilingData_finalize->normalH),
+        // std::vector<TileInfo>{TileInfo(tilingData_finalize->normalCoreHandleNum, tilingData_finalize->normalH)},
         "moe_finalize_routing_v2", "moe_finalize_routing_demo.o", tilingData_finalize, sizeof(*tilingData_finalize),
         1);  // (2, 1632)
 
     Converter.addOp(moeFinalizeRoutingNode);
 
-    OpOutput.push_back(tilingData_finalize->out);
+    OpOutput_.push_back(tilingData_finalize->out);
     return 0;
 }
+
+    Result OpRunnerFinalizeRouting::GenerateOutput()
+    {
+        return 0;
+    }
 }

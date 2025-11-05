@@ -10,6 +10,7 @@
 #include "../include/utils.h"
 #include "../include/aicpu_prof.h"
 #include "../include/data_pack.h"
+// #include "../include/aicpu_prof.h"
 
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void* data){
@@ -28,7 +29,6 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
     p_info("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
     cbCtx.deserializeInPlace(ctx);
-
     if(opCode == -1) {
         // 第一次launch，调用所有的ready tile
         for(int i = 0; i < cbCtx.readyTilesSize; i++){
@@ -67,7 +67,9 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 
         }
         if (index != 0) {
+            PROFILE_BEGIN(cbFunc);
             tileLaunchBatch(taskEle, index);
+            PROFILE_END(cbFunc, 0);
         }
         return 0;
     }
@@ -75,5 +77,6 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         p_info("Error");
         return 0;
     }
+    
 }
 }

@@ -13,6 +13,10 @@ public:
 
     Result Build(OpGraphTileConverter &Converter) override;
 
+    Result GenerateOutput() override;
+
+    Result Check();
+
 private:
     ModelArgs OpArgs;
 };

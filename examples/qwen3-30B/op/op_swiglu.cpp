@@ -45,7 +45,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
     uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
 
     // --------------------------- swiglu
-    void *upProject = OpInput[0];
+    void *upProject = OpInput_[0];
     void *swigluOut_device;
     /*
         M ----> real_row
@@ -87,14 +87,21 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
 
     // -----------------------swiglu node
     auto swigluNode = std::make_shared<OpNode>(
-        std::vector<void *>{tilingData_swiglu->outData}, std::vector<void *>{tilingData_swiglu->inData},
+        std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
+        std::vector<void *>{tilingData_swiglu->inData},
         std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
-        std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
+        int((real_row + tilingData_swiglu->rowLenPerTile - 1) / tilingData_swiglu->rowLenPerTile) * int((expert_weight_dim / 2 + tilingData_swiglu->colLenPerTile - 1) / tilingData_swiglu->colLenPerTile),
+        // std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
         "swiglu_forward", "swiglu_forward.o", tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
 
     Converter.addOp(swigluNode);
 
-    OpOutput.push_back(tilingData_swiglu->outData);
+    OpOutput_.push_back(tilingData_swiglu->outData);
     return 0;
 }
+
+    Result OpRunnerSwiglu::GenerateOutput()
+    {
+        return 0;
+    }
 }

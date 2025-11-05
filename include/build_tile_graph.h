@@ -360,6 +360,28 @@ public:
         ktype = ktype_;
     }
 
+    // 多输出 指定OpType 提供kernel信息  ---  tileInfo改造
+    OpNode(const std::vector<void*>& outputAddrs, OpType type,
+           const std::vector<void*>& inputsAddr,
+           const std::vector<std::vector<int>>& shapes,
+           const int tileNum_,
+           const char* kernel_name_, const char* obj_name_,
+           void* args_, size_t args_size_, int ktype_)
+        : opId(-1), opType(type), outputShapes(shapes), tileNum(tileNum_){
+
+        for(auto &o : outputAddrs){
+            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)));
+        }
+        for(auto &i : inputsAddr){
+            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+        }
+        kernel_name = kernel_name_;
+        obj_name = obj_name_;
+        args = args_;
+        args_size = args_size_;
+        ktype = ktype_;
+    }
+
     size_t getOutputCount() const { return outputs.size(); }
     
     const std::vector<int>& getOutputShape(int outputIndex) const {
@@ -1558,13 +1580,14 @@ public:
                     if (i > 0) std::cout << ", ";
                     std::cout << shape[i];
                 }
-                std::cout << "], tile_size: [";
+                std::cout << "] " << std::endl; /*, tile_size: [";
                 const auto& tileInfo = op->getTileInfo(outputIdx);
                 for (size_t i = 0; i < tileInfo.tileSizes.size(); ++i) {
                     if (i > 0) std::cout << ", ";
                     std::cout << tileInfo.tileSizes[i];
                 }
                 std::cout << "]";
+                */
                 if (op->isOutputInPlace(outputIdx)) {
                     std::cout << " (in-place)";
                 }

@@ -23,6 +23,8 @@ file(GLOB_RECURSE SOURCE_FILES
         "${MK_SOURCE_DIR}/examples/attn_gqa/tiling/*.cpp"
         "${MK_SOURCE_DIR}/examples/qwen3-30B/op/*.cpp"
         "${MK_SOURCE_DIR}/examples/fai/fai_tiling.cpp"
+        "${MK_SOURCE_DIR}/examples/qwen3-30B/common/*.cpp"
+        "${MK_SOURCE_DIR}/examples/qwen3-30B/graph/*.cpp"
 )
 
 add_executable(${TARGET_NAME} ${SOURCE_FILES})
@@ -42,6 +44,7 @@ target_include_directories(${TARGET_NAME} PRIVATE
         "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn"
         "${MK_SOURCE_DIR}/examples/qwen3-30B/common"
         "${MK_SOURCE_DIR}/examples/qwen3-30B/op"
+        "${MK_SOURCE_DIR}/examples/qwen3-30B/graph"
         "${MK_SOURCE_DIR}/examples/fai"
         "${MK_SOURCE_DIR}/examples/add_rms_norm/tiling"
         "${MK_SOURCE_DIR}/examples/rms_norm/tiling"

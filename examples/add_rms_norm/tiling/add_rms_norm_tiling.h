@@ -20,7 +20,7 @@
 #include <cstdio>
 #include <vector>
 #include "../../rms_norm/tiling/rms_norm_tiling_data.h"
-namespace AsdOps {
+namespace Mega {
     
 //using Status = uint32_t;
 //constexpr uint32_t UB_SIZE = 192 * 1024;
@@ -135,8 +135,9 @@ inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, v
     if(splitD){
         if (dataType == TENSOR_DTYPE_FLOAT) {
             ubFactor = UB_FACTOR_B32_split;
+        } else {
+            ubFactor = UB_FACTOR_B16_split;
         }
-        else ubFactor = UB_FACTOR_B16_split;
     }
     
     tiling_->numRow = numRow;

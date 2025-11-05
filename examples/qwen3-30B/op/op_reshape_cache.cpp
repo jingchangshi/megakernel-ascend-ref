@@ -54,7 +54,7 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     std::vector<fp16_t> host_key_cache(numBlocks * blockSize * kvHeads * headSize);
     std::vector<fp16_t> host_value_cache(numBlocks * blockSize * kvHeads * headSize);
     std::vector<int32_t> host_slot_mapping(numTokens);
-    void *keyOut = OpInput[0], *value = OpInput[1];
+    void *keyOut = OpInput_[0], *value = OpInput_[1];
     void *keyCache, *valueCache, *slotMapping, *keyCacheOut, *valueCacheOut;
     allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
     allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
@@ -111,8 +111,9 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     auto reshapeCacheNode = std::make_shared<OpNode>(
         std::vector<void *>{keyCacheOut, valueCacheOut}, /*OpType::ReshapeCache,*/
         std::vector<void *>{keyOut, value, keyCache, valueCache, slotMapping}, outputShapes2,
-        std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),
-                              TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads))},
+        tileNum,
+        // std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),
+                            //   TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads))},
         "reshape_and_cache_nd", "reshape_cache.o", reshape_cache_args, sizeof(*reshape_cache_args), 1);
 
     Converter.addInputNode(inputKCacheNode);
@@ -120,9 +121,14 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     Converter.addInputNode(inputSlotNode);
     Converter.addOp(reshapeCacheNode);
 
-    OpOutput.push_back(keyCacheOut);
-    OpOutput.push_back(valueCacheOut);
+    OpOutput_.push_back(keyCacheOut);
+    OpOutput_.push_back(valueCacheOut);
 
     return 0;
 }
+
+    Result OpRunnerReshapeCache::GenerateOutput()
+    {
+        return 0;
+    }
 }
