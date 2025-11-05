@@ -19,6 +19,7 @@ struct ModelArgs{
     int intermediate_size;
     int rotaryDim;
     std::string DataPath;
+    int layerCount;
 
 };
 }

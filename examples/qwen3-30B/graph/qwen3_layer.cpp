@@ -71,8 +71,9 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
 
     weightName = weightHead + "post_attention_layernorm.weight";
-    auto addRmsNormPrepareMLPOp =
-        std::make_shared<OpRunnerAddRmsNorm<bfloat16>>((DataType *)matmulOp->GetOutput()[0], (DataType *)addRmsNormPrepareATTNOp->GetOutput()[1], weight_[weightName], OpArgs);
+    auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<bfloat16>>(
+        (DataType *)matmulOp->GetOutput()[0], (DataType *)addRmsNormPrepareATTNOp->GetOutput()[1], weight_[weightName],
+        OpArgs);
     addRmsNormPrepareMLPOp->Build(Converter);
     OpRunners_.emplace("addRmsNormPrepareMLPOp", addRmsNormPrepareMLPOp);
     //    Ops_Runner_AddRmsNorm(Converter, InputPrepareMLP, OutputPrepareMLP, OpArgs);
@@ -130,6 +131,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     finalizeOp->Build(Converter);
     OpRunners_.emplace("finalizeOp", finalizeOp);
     OpOutput_ = finalizeOp->GetOutput();
+    OpOutput_.push_back(addRmsNormPrepareMLPOp->GetOutput()[1]);
     return MEGA_OK;
 }
 template <typename DataType>
