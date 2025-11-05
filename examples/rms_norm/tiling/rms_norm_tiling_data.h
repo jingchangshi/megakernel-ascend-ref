@@ -12,7 +12,7 @@
 #include "rms_norm_tiling_data.h"
 #include <vector>
 
-namespace AsdOps {
+namespace Mega {
 #define UB_SIZE (192 * 1024)
 
 struct RmsNormForwardTilingData {

@@ -20,7 +20,7 @@
 #include "../tiling/add_rms_norm_tiling.h"
 
 using namespace AscendC;
-using namespace AsdOps;
+using namespace Mega;
 
 inline __aicore__ void InitTilingData(const __gm__ uint8_t *p_tilingdata,
                                       AddRmsNormForwardTilingData *tilingdata)
@@ -54,7 +54,7 @@ extern "C" __attribute__((noinline)) __aicore__ void add_rms_norm_impl(GM_ADDR a
     GM_ADDR rstd = (GM_ADDR)(args_ptr[4]);
     GM_ADDR x = (GM_ADDR)(args_ptr[5]);
 
-    AsdOps::AddRmsNormForwardTilingData tilingData;
+    Mega::AddRmsNormForwardTilingData tilingData;
     __gm__ AddRmsNormForwardTilingData *ptr2 = (__gm__ AddRmsNormForwardTilingData*)args;
     tilingData.numRow = ptr2->numRow;
     tilingData.numCol = ptr2->numCol;
