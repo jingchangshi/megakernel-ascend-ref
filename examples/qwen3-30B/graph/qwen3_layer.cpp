@@ -98,9 +98,10 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     OpRunners_.emplace("computeTokensOp", computeTokensOp);
 
     OpsInputAddr InputGroupMatmul1{initRoutingOp->GetOutput()[0], computeTokensOp->GetOutput()[0]};
+    weightName = weightHead + "mlp.experts.w13_weight";
     OpGroupMatmulArgs groupMatmulArgs1(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
                                        OpArgs.expert_weight_dim, OpArgs.hidden_size, OpArgs.num_expert);
-    auto groupMatmulOp1 = std::make_shared<OpRunnerGroupMatmul>(InputGroupMatmul1, groupMatmulArgs1);
+    auto groupMatmulOp1 = std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul1, weight_[weightName], groupMatmulArgs1);
     groupMatmulOp1->Build(Converter);
     OpRunners_.emplace("groupMatmulOp1", groupMatmulOp1);
 
@@ -110,9 +111,10 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     OpRunners_.emplace("swigluOp", swigluOp);
 
     OpsInputAddr InputGroupMatmul2{swigluOp->GetOutput()[0], computeTokensOp->GetOutput()[0]};
+    weightName = weightHead + "mlp.experts.w2_weight";
     OpGroupMatmulArgs groupMatmulArgs2(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
                                        OpArgs.hidden_size, OpArgs.expert_weight_dim / 2, OpArgs.num_expert);
-    auto groupMatmulOp2 = std::make_shared<OpRunnerGroupMatmul>(InputGroupMatmul2, groupMatmulArgs2);
+    auto groupMatmulOp2 = std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul2, weight_[weightName], groupMatmulArgs2);
     groupMatmulOp2->Build(Converter);
     OpRunners_.emplace("groupMatmulOp2", groupMatmulOp2);
 

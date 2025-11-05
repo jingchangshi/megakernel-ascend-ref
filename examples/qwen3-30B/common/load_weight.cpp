@@ -14,7 +14,7 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
 {
     std::map<std::string, DataType *> weight;
 
-    for (uint32_t layer = 0; layer < 48; layer++) {
+    for (uint32_t layer = 0; layer < 1; layer++) {
         std::string head = "model.layers." + std::to_string(layer) + ".";
         std::string name = head + "input_layernorm.weight";
 
@@ -97,11 +97,39 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
                               ACL_MEMCPY_HOST_TO_DEVICE));
         weight[name] = k_norm_device;
 
+        uint64_t w13_weight_size = modelArgs.expert_weight_dim * modelArgs.hidden_size * modelArgs.num_expert;
         name = head + "mlp.experts.w13_weight";
-        weight[name] = nullptr;
+        DataType *w13_weight_device;
+        std::vector<DataType> w13_weight_host(w13_weight_size);
+        // fill matrix with random values
+        fill_random<DataType>(w13_weight_host, 0.01f, 0.01f);
+
+        // malloc gm and perform memcpy
+
+        CHECK_ACL(aclrtMalloc((void **)&w13_weight_device, w13_weight_size * sizeof(DataType),
+                              ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy((void *)w13_weight_device, w13_weight_size * sizeof(DataType),
+                              w13_weight_host.data(),
+                              w13_weight_size * sizeof(DataType),
+                              aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        weight[name] = w13_weight_device;
 
         name = head + "mlp.experts.w2_weight";
-        weight[name] = nullptr;
+        DataType *w2_weight_device;
+        uint64_t w2_weight_size = modelArgs.hidden_size * modelArgs.expert_weight_dim / 2 * modelArgs.num_expert;
+        std::vector<DataType> w2_weight_host(w2_weight_size);
+        // fill matrix with random values
+        fill_random<DataType>(w2_weight_host, 0.01f, 0.01f);
+
+        // malloc gm and perform memcpy
+
+        CHECK_ACL(aclrtMalloc((void **)&w2_weight_device, w2_weight_size * sizeof(DataType),
+                              ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy((void *)w2_weight_device, w2_weight_size * sizeof(DataType),
+                              w2_weight_host.data(),
+                              w2_weight_size * sizeof(DataType),
+                              aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        weight[name] = w2_weight_device;
     }
     return weight;
 }
