@@ -47,7 +47,8 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     te->dur = dur;
 }
 
-#define PROFILE_LEVEL_0
+#define PROFILE_LEVEL_3
+//#define ENABLE_PROFILE_AICORE
 #ifdef ENABLE_PROFILE
 #define INIT_PROFILE(cpudim) \
 p_assert(0 == profile_init(cpudim));

@@ -84,13 +84,21 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
 template <typename DataType>
 Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
 {
-    DataType *OutputY_device;
-    float *OutputRstd_device;
-    CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputYSize_, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
-    OpOutput_.push_back(OutputY_device);
-    OpOutput_.push_back(OutputRstd_device);
-    return 0;
+    auto iter = workSpace_->find(name_);
+    if (iter == workSpace_->end()) {
+        std::cout << "OpRunnerSplitRmsNorm GenerateOutput" << std::endl;
+        DataType *OutputY_device;
+        float *OutputRstd_device;
+        CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputYSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        OpOutput_.push_back(OutputY_device);
+        OpOutput_.push_back(OutputRstd_device);
+        workSpace_->insert({name_, OpOutput_});
+    } else {
+        std::cout << "OpRunnerSplitRmsNorm GetOutput" << std::endl;
+        OpOutput_ = iter->second;
+    }
+    return MEGA_OK;
 }
 
 template <typename DataType>

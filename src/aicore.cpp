@@ -138,7 +138,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         if(ele.opId == QUIT_OPCODE)
             break;
 
-#ifdef ENABLE_PROFILE
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         uint64_t t1 = get_sys_cnt();
 #endif
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
@@ -159,8 +159,8 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
             func(args_ptr, i, j);
         } else {
             func(args_ptr, i, j);
-        }        
-#ifdef ENABLE_PROFILE
+        }
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
 #endif
         set_cond(++lastCond);
