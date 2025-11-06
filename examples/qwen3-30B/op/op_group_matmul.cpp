@@ -56,11 +56,12 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter)
     // );
 
     auto groupedMatmul1Node = std::make_shared<OpNode>(
-        OpOutput_,
+        OpOutput_, OpType::GROUPEDMATMUL,
         std::vector<void *>{group_matmul_args->A, group_matmul_args->B, group_matmul_args->groupList},
         std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-        // int(m / averageRowPerTile),
-        std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}}, "tiled_grouped_matmul",
+        int(m / averageRowPerTile),
+        // std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}}, 
+        "tiled_grouped_matmul",
         "tiled_grouped_matmul_op.o", group_matmul_args, sizeof(GroupedMatmulArgs), 0);
 
 

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cassert>
 #include <queue>
+#include <numeric>
 #include <cctype>
 
 #include "data_pack.h"
@@ -28,6 +29,7 @@ enum class OpType {
     ELEMENTWISE,
     SWIGLU,
     MoeInitRouting,
+    GROUPEDMATMUL,
     UNKNOWN
 };
 
@@ -41,38 +43,130 @@ inline std::string opTypeToString(OpType type) {
     }
 }
 
-// ===== Geometry =====
+/**
+ * @brief 表示一个Tile的范围
+ *
+ * 支持与同一个tensor，不同shape下的overlap
+ */
 struct TileRegion {
-    std::vector<std::pair<int, int>> ranges;
-    
-    TileRegion(int sr, int er, int sc, int ec) {
-        ranges = {{sr, er}, {sc, ec}};
+    std::vector<std::pair<int, int>> ranges; // [start, end) for each dimension
+    std::vector<int> dims;                   // dimension sizes
+
+    TileRegion(std::vector<int> &dims_){
+        ranges.resize(dims_.size());
+        for(int i = 0; i < dims_.size(); i++){
+            ranges[i] = {0, dims_[i]};
+        }
+        dims = dims_;
     }
-    
-    TileRegion(const std::vector<std::pair<int, int>>& ranges_) : ranges(ranges_) {}
-    TileRegion() : ranges({{0, 0}, {0, 0}}) {}
 
-    int startRow() const { return ranges.size() >= 2 ? ranges[ranges.size()-2].first : 0; }
-    int endRow() const { return ranges.size() >= 2 ? ranges[ranges.size()-2].second : 0; }
-    int startCol() const { return ranges.size() >= 1 ? ranges[ranges.size()-1].first : 0; }
-    int endCol() const { return ranges.size() >= 1 ? ranges[ranges.size()-1].second : 0; }
+    TileRegion(int mStart, int mEnd, int nStart, int nEnd, int M, int N){
+        ranges.resize(2);
+        dims.resize(2);
+        ranges[0].first = mStart;
+        ranges[0].second = mEnd;
+        ranges[1].first = nStart;
+        ranges[1].second = nEnd;
+        dims[0] = M; dims[1] = N;
+    }
 
-    bool overlaps(const TileRegion& other) const {
-        if (ranges.size() != other.ranges.size()) return false;
-        
-        for (size_t i = 0; i < ranges.size(); ++i) {
-            if (ranges[i].second <= other.ranges[i].first || 
-                ranges[i].first >= other.ranges[i].second) {
-                return false;
+    bool overlaps(const TileRegion& other) const
+    {
+        // 同一个tensor在不同的算子里可能呈现不同的shape，需要提前判断一下
+        size_t total_size1 = std::accumulate(dims.begin(), dims.end(),
+                                             1ULL, std::multiplies<size_t>());
+        size_t total_size2 = std::accumulate(other.dims.begin(), other.dims.end(),
+                                             1ULL, std::multiplies<size_t>());
+        if (total_size1 != total_size2) {
+            return false;
+        }
+
+        if (dims == other.dims) {
+            // 如果维度相同，直接比较tiles的每个维度是否相同
+            for (size_t i = 0; i < dims.size(); i++) {
+                if (ranges[i].second <= other.ranges[i].first ||
+                    other.ranges[i].second <= ranges[i].first) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        if (dims.size() == 1) {
+            return check1DOverlap(ranges[0].first, ranges[1].second, other);
+        }
+        if (other.dims.size() == 1) {
+            return check1DOverlap(other.ranges[0].first, other.ranges[0].second, *this);
+        }
+
+        auto intervals1 = toLinearIntervals();
+        auto intervals2 = other.toLinearIntervals();
+        return intervalsOverlap(intervals1, intervals2);
+    }
+
+private:
+    static bool check1DOverlap(int start, int end, const TileRegion& multi)
+    {
+        auto intervals = multi.toLinearIntervals();
+
+        for (const auto& interval : intervals) {
+            if (static_cast<size_t>(start) < interval.second &&
+                interval.first < static_cast<size_t>(end)) {
+                return true;
             }
         }
-        return true;
+        return false;
     }
-    
-    bool isEmpty() const {
-        for (const auto& range : ranges) {
-            if (range.first >= range.second) return true;
+
+    std::vector<std::pair<size_t, size_t>> toLinearIntervals() const
+    {
+        std::vector<std::pair<size_t, size_t>> intervals;
+
+        std::vector<size_t> strides(dims.size());
+        strides.back() = 1;
+        for (int i = dims.size() - 2; i >= 0; --i) {
+            strides[i] = strides[i + 1] * dims[i + 1];
         }
+
+        generateIntervals(0, 0, strides, intervals);
+
+        return intervals;
+    }
+
+    void generateIntervals(size_t dim_idx, size_t base_offset,
+                            const std::vector<size_t>& strides,
+                            std::vector<std::pair<size_t, size_t>>& intervals) const
+    {
+        if (dim_idx == dims.size() - 1) {
+            size_t start = base_offset + ranges[dim_idx].first * strides[dim_idx];
+            size_t end = base_offset + ranges[dim_idx].second * strides[dim_idx];
+            intervals.push_back({start, end});
+        } else {
+            for (int idx = ranges[dim_idx].first; idx < ranges[dim_idx].second; ++idx) {
+                size_t offset = base_offset + idx * strides[dim_idx];
+                generateIntervals(dim_idx + 1, offset, strides, intervals);
+            }
+        }
+    }
+
+    static bool intervalsOverlap(const std::vector<std::pair<size_t, size_t>>& intervals1,
+                                const std::vector<std::pair<size_t, size_t>>& intervals2)
+    {
+        size_t i = 0, j = 0;
+
+        while (i < intervals1.size() && j < intervals2.size()) {
+            if (intervals1[i].first < intervals2[j].second && 
+                intervals2[j].first < intervals1[i].second) {
+                return true;
+            }
+            
+            if (intervals1[i].second <= intervals2[j].second) {
+                i++;
+            } else {
+                j++;
+            }
+        }
+        
         return false;
     }
 };
@@ -101,8 +195,11 @@ struct CSRDependencyGraph {
     
     std::vector<int> getDependents(int tile_index) const {
         if (tile_index < 0 || tile_index >= num_tiles) return {};
+        int start = row_ptr[tile_index];
+        int end = row_ptr[tile_index + 1];
         std::vector<int> ret;
-        for (int i = row_ptr[tile_index]; i < row_ptr[tile_index + 1]; ++i)
+        ret.reserve(end - start);
+        for (int i = start; i < end; ++i)
             ret.push_back(col_indices[i]);
         return ret;
     }
@@ -264,6 +361,28 @@ public:
         ktype = ktype_;
     }
 
+    // 多输出 指定OpType 提供kernel信息  ---  tileInfo改造
+    OpNode(const std::vector<void*>& outputAddrs, OpType type,
+           const std::vector<void*>& inputsAddr,
+           const std::vector<std::vector<int>>& shapes,
+           const int tileNum_,
+           const char* kernel_name_, const char* obj_name_,
+           void* args_, size_t args_size_, int ktype_)
+        : opId(-1), opType(type), outputShapes(shapes), tileNum(tileNum_){
+
+        for(auto &o : outputAddrs){
+            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)));
+        }
+        for(auto &i : inputsAddr){
+            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+        }
+        kernel_name = kernel_name_;
+        obj_name = obj_name_;
+        args = args_;
+        args_size = args_size_;
+        ktype = ktype_;
+    }
+
     size_t getOutputCount() const { return outputs.size(); }
     
     const std::vector<int>& getOutputShape(int outputIndex) const {
@@ -313,8 +432,9 @@ public:
 // ===== TileOp - 支持多输出 =====
 class TileOp {
 public:
-    int originalOpId;
+    int originalOpId; // OpNode(output1, output2)
     std::vector<int> outputIndices;                // 支持多个输出索引
+    std::vector<TileRegion> tileRegions;
     std::vector<std::string> originalOutputNames;  // 支持多个输出名称
     OpType opType;
     std::vector<int> inputTileIndices;
@@ -331,6 +451,20 @@ public:
         originalOutputNames(originalOutputNames_), opType(type),
         inputTileIndices(std::move(inputTileIndices_)),
         scoreboardIndex(scoreboardIndex_) {
+        assert(outputIndices.size() == originalOutputNames.size());
+    }
+
+    TileOp(int originalOpId_,
+           const std::vector<int>& outputIndices_,
+           const std::vector<std::string>& originalOutputNames_,
+           OpType type,
+           std::vector<int> inputTileIndices_,
+           int scoreboardIndex_,
+           std::vector<TileRegion> tileRegions_)
+      : originalOpId(originalOpId_), outputIndices(outputIndices_),
+        originalOutputNames(originalOutputNames_), opType(type),
+        inputTileIndices(std::move(inputTileIndices_)),
+        scoreboardIndex(scoreboardIndex_), tileRegions(tileRegions_) {
         assert(outputIndices.size() == originalOutputNames.size());
     }
 
@@ -377,54 +511,54 @@ private:
     int totalTiles_ = 0;
 
     // ===== Helper Functions =====
-    std::vector<int> getTileCount(const std::vector<int>& shape, const TileInfo& tileInfo) const {
-        if (shape.empty()) return {1};
+    // std::vector<int> getTileCount(const std::vector<int>& shape, const TileInfo& tileInfo) const {
+    //     if (shape.empty()) return {1};
         
-        size_t dims = shape.size();
-        std::vector<int> effectiveTileSizes = tileInfo.tileSizes;
+    //     size_t dims = shape.size();
+    //     std::vector<int> effectiveTileSizes = tileInfo.tileSizes;
         
-        while (effectiveTileSizes.size() < dims) {
-            effectiveTileSizes.insert(effectiveTileSizes.begin(), 1);
-        }
-        if (effectiveTileSizes.size() > dims) {
-            effectiveTileSizes = std::vector<int>(
-                effectiveTileSizes.end() - dims, effectiveTileSizes.end());
-        }
+    //     while (effectiveTileSizes.size() < dims) {
+    //         effectiveTileSizes.insert(effectiveTileSizes.begin(), 1);
+    //     }
+    //     if (effectiveTileSizes.size() > dims) {
+    //         effectiveTileSizes = std::vector<int>(
+    //             effectiveTileSizes.end() - dims, effectiveTileSizes.end());
+    //     }
         
-        std::vector<int> tileCounts;
-        for (size_t i = 0; i < dims; ++i) {
-            int tileCount = (shape[i] + effectiveTileSizes[i] - 1) / effectiveTileSizes[i];
-            tileCounts.push_back(tileCount);
-        }
+    //     std::vector<int> tileCounts;
+    //     for (size_t i = 0; i < dims; ++i) {
+    //         int tileCount = (shape[i] + effectiveTileSizes[i] - 1) / effectiveTileSizes[i];
+    //         tileCounts.push_back(tileCount);
+    //     }
         
-        return tileCounts;
-    }
+    //     return tileCounts;
+    // }
 
-    TileRegion calculateTileRegion(const std::vector<int>& shape, const TileInfo& tileInfo,
-                                   const std::vector<int>& tileCoords) {
-        if (shape.empty()) return TileRegion();
+    // TileRegion calculateTileRegion(const std::vector<int>& shape, const TileInfo& tileInfo,
+    //                                const std::vector<int>& tileCoords) {
+    //     if (shape.empty()) return TileRegion();
         
-        size_t dims = shape.size();
-        std::vector<int> effectiveTileSizes = tileInfo.tileSizes;
+    //     size_t dims = shape.size();
+    //     std::vector<int> effectiveTileSizes = tileInfo.tileSizes;
         
-        while (effectiveTileSizes.size() < dims) {
-            effectiveTileSizes.insert(effectiveTileSizes.begin(), 1);
-        }
-        if (effectiveTileSizes.size() > dims) {
-            effectiveTileSizes = std::vector<int>(
-                effectiveTileSizes.end() - dims, effectiveTileSizes.end());
-        }
+    //     while (effectiveTileSizes.size() < dims) {
+    //         effectiveTileSizes.insert(effectiveTileSizes.begin(), 1);
+    //     }
+    //     if (effectiveTileSizes.size() > dims) {
+    //         effectiveTileSizes = std::vector<int>(
+    //             effectiveTileSizes.end() - dims, effectiveTileSizes.end());
+    //     }
         
-        std::vector<std::pair<int, int>> ranges;
-        for (size_t i = 0; i < dims; ++i) {
-            int coord = (i < tileCoords.size()) ? tileCoords[i] : 0;
-            int start = coord * effectiveTileSizes[i];
-            int end = std::min(start + effectiveTileSizes[i], shape[i]);
-            ranges.push_back({start, end});
-        }
+    //     std::vector<std::pair<int, int>> ranges;
+    //     for (size_t i = 0; i < dims; ++i) {
+    //         int coord = (i < tileCoords.size()) ? tileCoords[i] : 0;
+    //         int start = coord * effectiveTileSizes[i];
+    //         int end = std::min(start + effectiveTileSizes[i], shape[i]);
+    //         ranges.push_back({start, end});
+    //     }
         
-        return TileRegion(ranges);
-    }
+    //     return TileRegion(ranges);
+    // }
 
     std::tuple<bool, int, int> resolveInput(const std::string& ref) const {
         auto inputIt = inputNameToIndex_.find(ref);
@@ -488,33 +622,33 @@ private:
         }
     }
 
-    std::vector<std::vector<int>> generateAllTileCoords(const std::vector<int>& tileCounts) {
-        std::vector<std::vector<int>> allCoords;
+    // std::vector<std::vector<int>> generateAllTileCoords(const std::vector<int>& tileCounts) {
+    //     std::vector<std::vector<int>> allCoords;
         
-        if (tileCounts.empty()) {
-            allCoords.push_back({});
-            return allCoords;
-        }
+    //     if (tileCounts.empty()) {
+    //         allCoords.push_back({});
+    //         return allCoords;
+    //     }
         
-        int totalTiles = 1;
-        for (int count : tileCounts) {
-            totalTiles *= count;
-        }
+    //     int totalTiles = 1;
+    //     for (int count : tileCounts) {
+    //         totalTiles *= count;
+    //     }
         
-        for (int i = 0; i < totalTiles; ++i) {
-            std::vector<int> coords;
-            int temp = i;
+    //     for (int i = 0; i < totalTiles; ++i) {
+    //         std::vector<int> coords;
+    //         int temp = i;
             
-            for (int dim = tileCounts.size() - 1; dim >= 0; --dim) {
-                coords.insert(coords.begin(), temp % tileCounts[dim]);
-                temp /= tileCounts[dim];
-            }
+    //         for (int dim = tileCounts.size() - 1; dim >= 0; --dim) {
+    //             coords.insert(coords.begin(), temp % tileCounts[dim]);
+    //             temp /= tileCounts[dim];
+    //         }
             
-            allCoords.push_back(coords);
-        }
+    //         allCoords.push_back(coords);
+    //     }
         
-        return allCoords;
-    }
+    //     return allCoords;
+    // }
 
     // ===== 核心封装函数：创建Tile并分配索引 =====
     /**
@@ -524,33 +658,34 @@ private:
      * @param inputIdxs 输入依赖的tile索引列表
      * @return 分配的全局tile索引
      */
-    int allocateTile(const std::shared_ptr<OpNode>& opNode,
-                    int outputIdx,
-                    const std::vector<int>& inputIdxs) {
-        int globalIdx = totalTiles_++;
+    // int allocateTile(const std::shared_ptr<OpNode>& opNode,
+    //                 int outputIdx,
+    //                 const std::vector<int>& inputIdxs) {
+    //     int globalIdx = totalTiles_++;
         
-        indexToOpOutput_.push_back({opNode->opId, tileCountByOpId_[opNode->opId]});
-        tileCountByOpId_[opNode->opId]++;
+    //     indexToOpOutput_.push_back({opNode->opId, tileCountByOpId_[opNode->opId]});
+    //     tileCountByOpId_[opNode->opId]++;
 
-        std::vector<int> uniqInputIdx(inputIdxs.begin(), inputIdxs.end());
-        std::sort(uniqInputIdx.begin(), uniqInputIdx.end());
-        uniqInputIdx.erase(std::unique(uniqInputIdx.begin(), uniqInputIdx.end()), uniqInputIdx.end());
+    //     std::vector<int> uniqInputIdx(inputIdxs.begin(), inputIdxs.end());
+    //     std::sort(uniqInputIdx.begin(), uniqInputIdx.end());
+    //     uniqInputIdx.erase(std::unique(uniqInputIdx.begin(), uniqInputIdx.end()), uniqInputIdx.end());
         
-        auto tileOp = std::make_shared<TileOp>(
-            opNode->opId, outputIdx, opNode->getOutput(outputIdx),
-            opNode->opType, uniqInputIdx, globalIdx
-        );
-        tileOps_.push_back(tileOp);
+    //     auto tileOp = std::make_shared<TileOp>(
+    //         opNode->opId, outputIdx, opNode->getOutput(outputIdx),
+    //         opNode->opType, uniqInputIdx, globalIdx
+    //     );
+    //     tileOps_.push_back(tileOp);
         
-        return globalIdx;
-    }
+    //     return globalIdx;
+    // }
 
     /**
      * 为多输出tile分配全局索引并添加到tileOps_
      */
     int allocateTile(const std::shared_ptr<OpNode>& opNode,
                                const std::vector<int>& outputIndices,
-                               const std::vector<int>& inputIdxs) {
+                               const std::vector<int>& inputIdxs,
+                               const std::vector<TileRegion>& tileRegions) {
         int globalIdx = totalTiles_++;
         
         indexToOpOutput_.push_back({opNode->opId, tileCountByOpId_[opNode->opId]});
@@ -567,7 +702,8 @@ private:
         
         auto tileOp = std::make_shared<TileOp>(
             opNode->opId, outputIndices, outputNames,
-            opNode->opType, uniqInputIdx, globalIdx
+            opNode->opType, uniqInputIdx, globalIdx,
+            tileRegions
         );
         tileOps_.push_back(tileOp);
         
@@ -580,14 +716,17 @@ private:
             case OpType::MATMUL:
                 processMatmulOpOutput(opNode);
                 break;
-            case OpType::ELEMENTWISE:
-                processElementwiseOpOutput(opNode);
-                break;
+            // case OpType::ELEMENTWISE:
+            //     processElementwiseOpOutput(opNode);
+            //     break;
             case OpType::SWIGLU:
                 processSwiGLUElementwiseOpOutput(opNode);
                 break;
             case OpType::MoeInitRouting:
                 processMoeInitRoutingOpOutput(opNode);
+                break;
+            case OpType::GROUPEDMATMUL:
+                processGourpedMatmulOpOutput(opNode);
                 break;
             default:
                 processUnknownOpOutput(opNode);
@@ -630,9 +769,9 @@ private:
 
     void processUnknownOpOutput(const std::shared_ptr<OpNode>& opNode) {
         const int numOutputs = static_cast<int>(opNode->getOutputCount());
-//        const int tileCnt = opNode->tileNum;
-         auto tileCounts = getTileCount(opNode->getOutputShape(0), opNode->getTileInfo(0));
-         auto allCoords = generateAllTileCoords(tileCounts);
+        const int tileCnt = opNode->tileNum;
+        // auto tileCounts = getTileCount(opNode->getOutputShape(0), opNode->getTileInfo(0));
+        // auto allCoords = generateAllTileCoords(tileCounts);
 
         std::vector<int> inPlaceConsumers;
         for (int outIdx = 0; outIdx < numOutputs; ++outIdx) {
@@ -645,11 +784,17 @@ private:
         std::sort(inPlaceConsumers.begin(), inPlaceConsumers.end());
         inPlaceConsumers.erase(std::unique(inPlaceConsumers.begin(), inPlaceConsumers.end()), inPlaceConsumers.end());
 
-         for (const auto &coord : allCoords){
-        //for (int tileidx=0; tileidx<tileCnt; ++tileidx) {
+        // for (const auto &coord : allCoords){
+        for (int tileIdx = 0; tileIdx < tileCnt; ++tileIdx) {
             std::vector<int> inputIdxs = inPlaceConsumers;
 
-            for (const std::string& inputRef : opNode->inputs) {
+            std::vector<TileRegion> tileRegions;
+            tileRegions.reserve(opNode->outputs.size()); // 返回完整的outputs的tensor shape
+            for (int i = 0; i < opNode->outputs.size(); i++) {
+                tileRegions.push_back(TileRegion(opNode->outputShapes[i]));
+            }
+            
+            for (auto &inputRef: opNode->inputs) {
                 auto [isInput, inputId, inputOutputIdx] = resolveInput(inputRef);
                 if (isInput) continue;
 
@@ -664,199 +809,322 @@ private:
                 outputIndices[i] = i;
             }
 
-            allocateTile(opNode, outputIndices, inputIdxs);
+            allocateTile(opNode, outputIndices, inputIdxs, tileRegions);
+        }
+    }
+
+    void processGourpedMatmulOpOutput(const std::shared_ptr<OpNode>& opNode) {
+        auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]);
+        auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
+
+        auto tileCount = opNode->tileNum;
+
+        struct GroupedMatmulArgs{
+            void *A, *B, *C;
+            uint64_t M, N, K;
+            void* groupList;
+        };
+
+        GroupedMatmulArgs *tileInfo = (GroupedMatmulArgs*)opNode->args;
+        int m = tileInfo->M;
+        int n = tileInfo->N;
+        int k = tileInfo->K;
+
+        for (int tileIdx = 0; tileIdx < tileCount; tileIdx++){
+            std::vector<int> inputIdxs;
+            int mStart = tileIdx;
+            int mEnd   = tileIdx + 1;
+            int nStart = 0;
+            int nEnd   = n;
+
+            std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, m, n)};
+            auto requiredATileRegion = TileRegion(mStart, mEnd, 0, k, m, k);
+            if(!aIsInput){
+                int baseIdx = getOpBaseTileIndex(aId);
+                for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid) {
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[aOutputIdx];
+                    if(tileRegion.overlaps(requiredATileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        continue;
+                    }
+                }
+            }
+            auto requiredBTileRegion = TileRegion(0, k, tileIdx * n, (tileIdx + 1) * n, k, tileCount * n);
+            if(!bIsInput){
+                int baseIdx = getOpBaseTileIndex(bId);
+                for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid) {
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[bOutputIdx];
+                    if(tileRegion.overlaps(requiredBTileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        continue;
+                    }
+                }
+            }
+            allocateTile(opNode, {0}, inputIdxs, currTileRegion);
         }
     }
 
     void processMatmulOpOutput(const std::shared_ptr<OpNode>& opNode) {
-        assert(opNode->inputs.size() == 2 && "Matmul operation must have exactly 2 inputs");
-        assert(opNode->outputs.size() == 1 && "Matmul operation must have exactly 1 output");
         
         auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]);
         auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
-
-        std::vector<int> aShape, bShape;
-        TileInfo aTileInfo(1, 1), bTileInfo(1, 1);
-
-        if (aIsInput) {
-            aShape = inputNodes_[aId]->shape;
-        } else {
-            aShape = opGraphById_[aId]->getOutputShape(aOutputIdx);
-            aTileInfo = opGraphById_[aId]->getTileInfo(aOutputIdx);
-        }
-
-        if (bIsInput) {
-            bShape = inputNodes_[bId]->shape;
-        } else {
-            bShape = opGraphById_[bId]->getOutputShape(bOutputIdx);
-            bTileInfo = opGraphById_[bId]->getTileInfo(bOutputIdx);
-        }
         
-        auto tileCounts = getTileCount(opNode->getOutputShape(), opNode->getTileInfo());
-        auto allCoords = generateAllTileCoords(tileCounts);
-        
-        std::vector<int> inPlaceConsumers;
-        if (opNode->isOutputInPlace(0)) {
-            const std::string& inPlaceTensorName = opNode->getOutput(0);
-            inPlaceConsumers = findConsumerTiles(inPlaceTensorName, opNode->opId);
-        }
+        auto tileCount = opNode->tileNum;
 
-        for (const auto& coords : allCoords) {
-            TileRegion outputRegion = calculateTileRegion(
-                opNode->getOutputShape(), opNode->getTileInfo(), coords);
+        struct MatmulArgs{
+            void *A, *B, *C;
+            uint64_t M, N, K;
+            uint64_t TM, TN;
+        };
 
-            std::vector<int> inputIdxs;
-            if (!inPlaceConsumers.empty()) {
-                inputIdxs.insert(inputIdxs.end(), inPlaceConsumers.begin(), inPlaceConsumers.end());
-            }
+        MatmulArgs *tileInfo = (MatmulArgs *)opNode->args;
+        int m = tileInfo->M;
+        int n = tileInfo->N;
+        int k = tileInfo->K;
+        int tm = tileInfo->TM;
+        int tn = tileInfo->TN;
+        int tilePerRow = (m + tm - 1) / tm;
+        int tilePerCol = (n + tn - 1) / tn;
 
-            if (!aIsInput) {
+        for (int tileIdx = 0; tileIdx < tileCount; tileIdx++) {
+            std::vector<int> inputIdxs; // dependent tile index (globalIdx)
+            // compute tileRegion
+            int rowIdx = tileIdx / tilePerCol;
+            int colIdx = tileIdx % tilePerCol;
+            int mStart = rowIdx * tm;
+            int mEnd   = std::min((rowIdx + 1) * tm, m);
+            int nStart = colIdx * tn;
+            int nEnd   = std::min((colIdx + 1) * tn, n);
+            std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, m, n)};
+            // get requiredInputTileRegion
+            auto requiredATileRegion = TileRegion(mStart, mEnd, 0, k, m, k);
+            if(!aIsInput){
                 int baseIdx = getOpBaseTileIndex(aId);
-                
-                auto aTileCounts = getTileCount(aShape, aTileInfo);
-                auto aAllCoords = generateAllTileCoords(aTileCounts);
-                
-                for (size_t i = 0; i < aAllCoords.size(); ++i) {
-                    TileRegion aRegion = calculateTileRegion(aShape, aTileInfo, aAllCoords[i]);
-                    if (aRegion.ranges.size() >= 2 && outputRegion.ranges.size() >= 2) {
-                        size_t rowDim = aRegion.ranges.size() - 2;
-                        if (aRegion.ranges[rowDim].first < outputRegion.ranges[rowDim].second && 
-                            aRegion.ranges[rowDim].second > outputRegion.ranges[rowDim].first) {
-                            inputIdxs.push_back(baseIdx + i);
-                        }
+                for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid){
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[aOutputIdx];
+                    if(tileRegion.overlaps(requiredATileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        continue;
                     }
                 }
             }
-            
-            if (!bIsInput) {
+            auto requiredBTileRegion = TileRegion(0, k, nStart, nEnd, k, n);
+            if(!bIsInput){
                 int baseIdx = getOpBaseTileIndex(bId);
-                
-                auto bTileCounts = getTileCount(bShape, bTileInfo);
-                auto bAllCoords = generateAllTileCoords(bTileCounts);
-                
-                for (size_t i = 0; i < bAllCoords.size(); ++i) {
-                    TileRegion bRegion = calculateTileRegion(bShape, bTileInfo, bAllCoords[i]);
-                    if (bRegion.ranges.size() >= 1 && outputRegion.ranges.size() >= 1) {
-                        size_t colDim = bRegion.ranges.size() - 1;
-                        if (bRegion.ranges[colDim].first < outputRegion.ranges[colDim].second && 
-                            bRegion.ranges[colDim].second > outputRegion.ranges[colDim].first) {
-                            inputIdxs.push_back(baseIdx + i);
-                        }
+                for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid){
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[bOutputIdx];
+                    if(tileRegion.overlaps(requiredBTileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        continue;
                     }
                 }
             }
-
-            allocateTile(opNode, 0, inputIdxs);
+            allocateTile(opNode, {0}, inputIdxs, currTileRegion);
         }
-    }
 
-    void processElementwiseOpOutput(const std::shared_ptr<OpNode>& opNode) {
-        assert(opNode->outputs.size() == 1 && "Elementwise operation must have exactly 1 output");
+        // for (const auto& coords : allCoords) {
+        //     TileRegion outputRegion = calculateTileRegion(
+        //         opNode->getOutputShape(), opNode->getTileInfo(), coords);
 
-        auto tileCounts = getTileCount(opNode->getOutputShape(), opNode->getTileInfo());
-        auto allCoords = generateAllTileCoords(tileCounts);
-        
-        std::vector<int> inPlaceConsumers;
-        if (opNode->isOutputInPlace(0)) {
-            const std::string& inPlaceTensorName = opNode->getOutput(0);
-            inPlaceConsumers = findConsumerTiles(inPlaceTensorName, opNode->opId);
-        }
-        
-        for (const auto& coords : allCoords) {
-            TileRegion outputRegion = calculateTileRegion(
-                opNode->getOutputShape(), opNode->getTileInfo(), coords);
+        //     std::vector<int> inputIdxs;
+        //     if (!inPlaceConsumers.empty()) {
+        //         inputIdxs.insert(inputIdxs.end(), inPlaceConsumers.begin(), inPlaceConsumers.end());
+        //     }
 
-            std::vector<int> inputIdxs;
-            if (!inPlaceConsumers.empty()) {
-                inputIdxs.insert(inputIdxs.end(), inPlaceConsumers.begin(), inPlaceConsumers.end());
-            }
+        //     if (!aIsInput) {
+        //         int baseIdx = getOpBaseTileIndex(aId);
+                
+        //         auto aTileCounts = getTileCount(aShape, aTileInfo);
+        //         auto aAllCoords = generateAllTileCoords(aTileCounts);
+                
+        //         for (size_t i = 0; i < aAllCoords.size(); ++i) {
+        //             TileRegion aRegion = calculateTileRegion(aShape, aTileInfo, aAllCoords[i]);
+        //             if (aRegion.ranges.size() >= 2 && outputRegion.ranges.size() >= 2) {
+        //                 size_t rowDim = aRegion.ranges.size() - 2;
+        //                 if (aRegion.ranges[rowDim].first < outputRegion.ranges[rowDim].second && 
+        //                     aRegion.ranges[rowDim].second > outputRegion.ranges[rowDim].first) {
+        //                     inputIdxs.push_back(baseIdx + i);
+        //                 }
+        //             }
+        //         }
+        //     }
             
-            for (const std::string& inputRef : opNode->inputs) {
-                auto [isInput, inputId, inputOutputIdx] = resolveInput(inputRef);
-                if (isInput) continue;
-
-                int baseIdx = getOpBaseTileIndex(inputId);
+        //     if (!bIsInput) {
+        //         int baseIdx = getOpBaseTileIndex(bId);
                 
-                auto inputNode = opGraphById_[inputId];
-                auto inputTileCounts = getTileCount(
-                    inputNode->getOutputShape(inputOutputIdx),
-                    inputNode->getTileInfo(inputOutputIdx));
-                auto inputAllCoords = generateAllTileCoords(inputTileCounts);
+        //         auto bTileCounts = getTileCount(bShape, bTileInfo);
+        //         auto bAllCoords = generateAllTileCoords(bTileCounts);
                 
-                for (size_t i = 0; i < inputAllCoords.size(); ++i) {
-                    TileRegion inReg = calculateTileRegion(
-                        inputNode->getOutputShape(inputOutputIdx),
-                        inputNode->getTileInfo(inputOutputIdx),
-                        inputAllCoords[i]);
-                    if (inReg.overlaps(outputRegion)) {
-                        inputIdxs.push_back(baseIdx + i);
-                    }
-                }
-            }
+        //         for (size_t i = 0; i < bAllCoords.size(); ++i) {
+        //             TileRegion bRegion = calculateTileRegion(bShape, bTileInfo, bAllCoords[i]);
+        //             if (bRegion.ranges.size() >= 1 && outputRegion.ranges.size() >= 1) {
+        //                 size_t colDim = bRegion.ranges.size() - 1;
+        //                 if (bRegion.ranges[colDim].first < outputRegion.ranges[colDim].second && 
+        //                     bRegion.ranges[colDim].second > outputRegion.ranges[colDim].first) {
+        //                     inputIdxs.push_back(baseIdx + i);
+        //                 }
+        //             }
+        //         }
+        //     }
 
-            allocateTile(opNode, 0, inputIdxs);
-        }
+        //     allocateTile(opNode, 0, inputIdxs);
+        // }
     }
+
+    // TODO: !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    // TODO: !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+    // TODO: This function is not used currently
+    // TODO: will change the function later!
+    // void processElementwiseOpOutput(const std::shared_ptr<OpNode>& opNode) {
+    //     assert(opNode->outputs.size() == 1 && "Elementwise operation must have exactly 1 output");
+
+    //     auto tileCounts = getTileCount(opNode->getOutputShape(), opNode->getTileInfo());
+    //     auto allCoords = generateAllTileCoords(tileCounts);
+        
+    //     std::vector<int> inPlaceConsumers;
+    //     if (opNode->isOutputInPlace(0)) {
+    //         const std::string& inPlaceTensorName = opNode->getOutput(0);
+    //         inPlaceConsumers = findConsumerTiles(inPlaceTensorName, opNode->opId);
+    //     }
+        
+    //     for (const auto& coords : allCoords) {
+    //         TileRegion outputRegion = calculateTileRegion(
+    //             opNode->getOutputShape(), opNode->getTileInfo(), coords);
+
+    //         std::vector<int> inputIdxs;
+    //         if (!inPlaceConsumers.empty()) {
+    //             inputIdxs.insert(inputIdxs.end(), inPlaceConsumers.begin(), inPlaceConsumers.end());
+    //         }
+            
+    //         for (const std::string& inputRef : opNode->inputs) {
+    //             // 是否是weight，生产输入Tensor的Op，Op的第几个Output
+    //             auto [isInput, inputOpId, inputOpOutputIdx] = resolveInput(inputRef);
+    //             if (isInput) continue;
+
+    //             int baseIdx = getOpBaseTileIndex(inputOpId);
+                
+    //             auto inputNode = opGraphById_[inputOpId];
+    //             auto inputTileCounts = getTileCount(
+    //                 inputNode->getOutputShape(inputOutputIdx),
+    //                 inputNode->getTileInfo(inputOutputIdx));
+    //             auto inputAllCoords = generateAllTileCoords(inputTileCounts);
+                
+    //             for (size_t i = 0; i < inputAllCoords.size(); ++i) {
+    //                 TileRegion inReg = calculateTileRegion(
+    //                     inputNode->getOutputShape(inputOutputIdx),
+    //                     inputNode->getTileInfo(inputOutputIdx),
+    //                     inputAllCoords[i]);
+    //                 if (inReg.overlaps(outputRegion)) {
+    //                     inputIdxs.push_back(baseIdx + i);
+    //                 }
+    //             }
+    //         }
+
+    //         allocateTile(opNode, 0, inputIdxs);
+    //     }
+    // }
 
     void processSwiGLUElementwiseOpOutput(const std::shared_ptr<OpNode>& opNode) {
-        assert(opNode->outputs.size() == 1 && "SwiGLU operation must have exactly 1 output");
-        assert(opNode->inputs.size() == 1 && "Swiglu should only have exactly 1 input");
-
-        auto tileCounts = getTileCount(opNode->getOutputShape(), opNode->getTileInfo());
-        auto allCoords = generateAllTileCoords(tileCounts);
 
         auto [inputIsInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[0]);
-        
-        std::vector<int> inputShape;
-        TileInfo inputTileInfo(1, 1);
 
-        if (inputIsInput) {
-            inputShape = inputNodes_[inputId]->shape;
-        } else {
-            inputShape = opGraphById_[inputId]->getOutputShape(inputOutputIdx);
-            inputTileInfo = opGraphById_[inputId]->getTileInfo(inputOutputIdx);
-        }
+        auto tileCount = opNode->tileNum;
 
-        assert(inputShape[1] == 2 * opNode->getOutputShape()[1] &&
-            "Swiglu operation requires input shape to be twice the output shape");
-        
-        std::vector<int> inPlaceConsumers;
-        if (opNode->isOutputInPlace(0)) {
-            const std::string& inPlaceTensorName = opNode->getOutput(0);
-            inPlaceConsumers = findConsumerTiles(inPlaceTensorName, opNode->opId);
-        }
+        struct SwiGluForwardTilingData {
+            void *inData;
+            void *outData;
+            uint32_t rowLen; // 行数
+            uint32_t colLen; // 列数, 输入x的一半
+            uint32_t rowLenPerTile; // 每Tile处理行数
+            uint32_t colLenPerTile; // 每Tile处理列数
+            uint32_t tileNumPerLine; // 用于一行多Tile处理情况，处理每行的核数
+            uint16_t basicRowLen; // 每次计算的行数
+            uint16_t basicColLen; // 每次计算的列数，是32B对齐
+            uint16_t dataType;
+        };
 
-        for (const auto& coords : allCoords) {
-            TileRegion outputRegion = calculateTileRegion(
-                opNode->getOutputShape(), opNode->getTileInfo(), coords);
+        SwiGluForwardTilingData *tileInfo = (SwiGluForwardTilingData*)opNode->args;
 
+        uint32_t rowLen = tileInfo->rowLen;
+        uint32_t colLen = tileInfo->colLen;
+        uint32_t rowLenPerTile = tileInfo->rowLenPerTile;
+        uint32_t colLenPerTile = tileInfo->colLenPerTile;
+        uint32_t tilePerRow = (rowLen + rowLenPerTile - 1) / rowLenPerTile;
+        uint32_t tilePerCol = (colLen + colLenPerTile - 1) / colLenPerTile;
+
+        for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            if (!inPlaceConsumers.empty()) {
-                inputIdxs.insert(inputIdxs.end(), inPlaceConsumers.begin(), inPlaceConsumers.end());
-            }
-
-            if (!inputIsInput) {
-                int baseIdx = getOpBaseTileIndex(inputId);
-                
-                auto inputTileCounts = getTileCount(inputShape, inputTileInfo);
-                auto inputAllCoords = generateAllTileCoords(inputTileCounts);
-                
-                for (size_t i = 0; i < inputAllCoords.size(); ++i) {
-                    TileRegion inReg = calculateTileRegion(inputShape, inputTileInfo, inputAllCoords[i]);
-                    if (inReg.ranges.size() >= 1 && inReg.ranges.back().first >= opNode->getOutputShape()[1]) {
-                        TileRegion adjustedReg = inReg;
-                        adjustedReg.ranges.back().first -= opNode->getOutputShape()[1];
-                        adjustedReg.ranges.back().second -= opNode->getOutputShape()[1];
-                        
-                        if (adjustedReg.overlaps(outputRegion)){
-                            inputIdxs.push_back(baseIdx + i);
-                        }
+            int rowIdx = tileIdx / tilePerCol;
+            int colIdx = tileIdx % tilePerCol;
+            int mStart = rowIdx * rowLenPerTile;
+            int mEnd   = std::min((rowIdx + 1) * rowLenPerTile, rowLen);
+            int nStart = colIdx * colLenPerTile;
+            int nEnd   = std::min((colIdx + 1) * colLenPerTile, colLen);
+            std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, rowLen, colLen)};
+            std::vector<TileRegion> requiredTileRegions = {
+                TileRegion(mStart, mEnd, nStart, nEnd, rowLen, colLen * 2),
+                TileRegion(mStart, mEnd, nStart + colLen, nEnd + colLen, rowLen, colLen * 2)
+            };
+            int baseIdx = getOpBaseTileIndex(inputId);
+            for(auto tid = 0; tid < tileCountByOpId_[inputId]; tid++){
+                auto &tileOp = tileOps_[baseIdx + tid];
+                auto tileRegion = tileOp->tileRegions[inputOutputIdx];
+                for(auto &requiredTileRegion: requiredTileRegions){
+                    if(requiredTileRegion.overlaps(tileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        break;
                     }
                 }
             }
-
-            allocateTile(opNode, 0, inputIdxs);
+            allocateTile(opNode, {0}, inputIdxs, currTileRegion);
         }
+        
+
+
+        // assert(inputShape[1] == 2 * opNode->getOutputShape()[1] &&
+        //     "Swiglu operation requires input shape to be twice the output shape");
+        
+        // std::vector<int> inPlaceConsumers;
+        // if (opNode->isOutputInPlace(0)) {
+        //     const std::string& inPlaceTensorName = opNode->getOutput(0);
+        //     inPlaceConsumers = findConsumerTiles(inPlaceTensorName, opNode->opId);
+        // }
+
+        // for (const auto& coords : allCoords) {
+        //     TileRegion outputRegion = calculateTileRegion(
+        //         opNode->getOutputShape(), opNode->getTileInfo(), coords);
+
+        //     std::vector<int> inputIdxs;
+        //     if (!inPlaceConsumers.empty()) {
+        //         inputIdxs.insert(inputIdxs.end(), inPlaceConsumers.begin(), inPlaceConsumers.end());
+        //     }
+
+        //     if (!inputIsInput) {
+        //         int baseIdx = getOpBaseTileIndex(inputId);
+                
+        //         auto inputTileCounts = getTileCount(inputShape, inputTileInfo);
+        //         auto inputAllCoords = generateAllTileCoords(inputTileCounts);
+                
+        //         for (size_t i = 0; i < inputAllCoords.size(); ++i) {
+        //             TileRegion inReg = calculateTileRegion(inputShape, inputTileInfo, inputAllCoords[i]);
+        //             if (inReg.ranges.size() >= 1 && inReg.ranges.back().first >= opNode->getOutputShape()[1]) {
+        //                 TileRegion adjustedReg = inReg;
+        //                 adjustedReg.ranges.back().first -= opNode->getOutputShape()[1];
+        //                 adjustedReg.ranges.back().second -= opNode->getOutputShape()[1];
+                        
+        //                 if (adjustedReg.overlaps(outputRegion)){
+        //                     inputIdxs.push_back(baseIdx + i);
+        //                 }
+        //             }
+        //         }
+        //     }
+
+        //     allocateTile(opNode, 0, inputIdxs);
+        // }
     }
 
     void processMoeInitRoutingOpOutput(const std::shared_ptr<OpNode>& opNode){
@@ -922,6 +1190,11 @@ private:
             }
 
             for(int i=0; i<*ptr5; ++i){// gatherOut->needCoreNum个tile
+                std::vector<TileRegion> tileRegions;
+                tileRegions.reserve(opNode->outputs.size());
+                for (int j = 0; j < opNode->outputs.size(); j++) {
+                    tileRegions.push_back(TileRegion(opNode->outputShapes[j]));
+                }
                 std::vector<int> InputIdxs = inPlaceConsumers;
                 for(int idx=0; idx<opNode->inputs.size(); ++idx){
                     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
@@ -931,11 +1204,12 @@ private:
                         InputIdxs.push_back(baseIdx + j);
                     }
                 }
+
                 if(i == 0){
-                    allocateTile(opNode, {0,1,2}, InputIdxs);
+                    allocateTile(opNode, {0,1,2}, InputIdxs, tileRegions);
                 }
                 else {
-                    allocateTile(opNode, 0, InputIdxs);
+                    allocateTile(opNode, {0}, InputIdxs, tileRegions);
                 }
             }
         }
@@ -949,69 +1223,76 @@ private:
             // ----------------- 
             // 第1个tile（sort tile)的依赖建立
 
-            std::vector<int> inPlaceConsumers0;
-            if (opNode->isOutputInPlace(2)) {
-                const std::string& name = opNode->getOutput(2);
-                auto consumers = findConsumerTiles(name, opNode->opId);
-                inPlaceConsumers0.insert(inPlaceConsumers0.end(), consumers.begin(), consumers.end());
-            }
-            std::vector<int> InputIdxs0 = inPlaceConsumers0;
-            //依赖于第2/3个输入，idx从1开始
-            for(int idx=1; idx<opNode->inputs.size(); ++idx){
-                auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
-                if(isInput)continue;
+            // std::cout<<"!!!"<<std::endl;
+            // std::vector<int> inPlaceConsumers0;
+            // if (opNode->isOutputInPlace(2)) {
+            //     const std::string& name = opNode->getOutput(2);
+            //     auto consumers = findConsumerTiles(name, opNode->opId);
+            //     inPlaceConsumers0.insert(inPlaceConsumers0.end(), consumers.begin(), consumers.end());
+            // }
+            // std::vector<int> InputIdxs0 = inPlaceConsumers0;
+            // //依赖于第2/3个输入，idx从1开始
+            // for(int idx=1; idx<opNode->inputs.size(); ++idx){
+            //     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
+            //     if(isInput)continue;
 
-                int baseIdx = getOpBaseTileIndex(inputId);
-                for(int j=0; j<tileCountByOpId_[inputId]; ++j){
-                    InputIdxs0.push_back(baseIdx + j);
-                }
-            }
+            //     int baseIdx = getOpBaseTileIndex(inputId);
+            //     for(int j=0; j<tileCountByOpId_[inputId]; ++j){
+            //         InputIdxs0.push_back(baseIdx + j);
+            //     }
+            // }
+            // std::sort(InputIdxs0.begin(), InputIdxs0.end());
+            // InputIdxs0.erase(std::unique(InputIdxs0.begin(), InputIdxs0.end()), InputIdxs0.end());
 
-            allocateTile(opNode, 2, InputIdxs0);
+            // allocateTile(opNode, 2, InputIdxs0);
 
-            // ---------------
-            // 第二阶段srcTodst tile建立
-            std::vector<int> inPlaceConsumers1;
-            if (opNode->isOutputInPlace(1)) {
-                const std::string& name = opNode->getOutput(1);
-                auto consumers = findConsumerTiles(name, opNode->opId);
-                inPlaceConsumers1.insert(inPlaceConsumers1.end(), consumers.begin(), consumers.end());
-            }
-            std::vector<int> InputIdxs1 = inPlaceConsumers1;
-            //当前op的tile0完整计算了第一阶段，第二阶段的所有tile直接依赖当前op的tile0
-            InputIdxs1.push_back(getOpBaseTileIndex(opNode->opId));
-            for(int i=0; i<*ptr4; ++i){
-                allocateTile(opNode, 1, InputIdxs1);
-            }
+            // // ---------------
+            // // 第二阶段srcTodst tile建立
+            // std::vector<int> inPlaceConsumers1;
+            // if (opNode->isOutputInPlace(1)) {
+            //     const std::string& name = opNode->getOutput(1);
+            //     auto consumers = findConsumerTiles(name, opNode->opId);
+            //     inPlaceConsumers1.insert(inPlaceConsumers1.end(), consumers.begin(), consumers.end());
+            // }
+            // std::vector<int> InputIdxs1 = inPlaceConsumers1;
+            // //当前op的tile0完整计算了第一阶段，第二阶段的所有tile直接依赖当前op的tile0
+            // InputIdxs1.push_back(getOpBaseTileIndex(opNode->opId));
+            // std::sort(InputIdxs1.begin(), InputIdxs1.end());
+            // InputIdxs1.erase(std::unique(InputIdxs1.begin(), InputIdxs1.end()), InputIdxs1.end());
+            // for(int i=0; i<*ptr4; ++i){
+            //     allocateTile(opNode, 1, InputIdxs1);
+            // }
 
-            // -----------------
-            // 第三阶段gatherout tile建立
-            std::vector<int> inPlaceConsumers2;
-            if (opNode->isOutputInPlace(0)) {
-                const std::string& name = opNode->getOutput(0);
-                auto consumers = findConsumerTiles(name, opNode->opId);
-                inPlaceConsumers2.insert(inPlaceConsumers2.end(), consumers.begin(), consumers.end());
-            }
+            // // -----------------
+            // // 第三阶段gatherout tile建立
+            // std::vector<int> inPlaceConsumers2;
+            // if (opNode->isOutputInPlace(0)) {
+            //     const std::string& name = opNode->getOutput(0);
+            //     auto consumers = findConsumerTiles(name, opNode->opId);
+            //     inPlaceConsumers2.insert(inPlaceConsumers2.end(), consumers.begin(), consumers.end());
+            // }
             
-            for(int i=0; i<*ptr5; ++i){
-                std::vector<int> InputIdxs2 = inPlaceConsumers2;
-                auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[0]);
-                //加入输入1的依赖
-                if(!isInput){
-                    int baseIdx = getOpBaseTileIndex(inputId);
-                    for(int j=0; j<tileCountByOpId_[inputId]; ++j){
-                        InputIdxs2.push_back(baseIdx + j);
-                    }
-                }
+            // for(int i=0; i<*ptr5; ++i){
+            //     std::vector<int> InputIdxs2 = inPlaceConsumers2;
+            //     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[0]);
+            //     //加入输入1的依赖
+            //     if(!isInput){
+            //         int baseIdx = getOpBaseTileIndex(inputId);
+            //         for(int j=0; j<tileCountByOpId_[inputId]; ++j){
+            //             InputIdxs2.push_back(baseIdx + j);
+            //         }
+            //     }
 
-                //加入阶段2输出的依赖
-                int baseIdx = getOpBaseTileIndex(opNode->opId);
-                for(int j=1; j<=*ptr4; ++j){
-                    InputIdxs2.push_back(baseIdx + j);
-                }
+            //     //加入阶段2输出的依赖
+            //     int baseIdx = getOpBaseTileIndex(opNode->opId);
+            //     for(int j=1; j<=*ptr4; ++j){
+            //         InputIdxs2.push_back(baseIdx + j);
+            //     }
+            //     std::sort(InputIdxs2.begin(), InputIdxs2.end());
+            //     InputIdxs2.erase(std::unique(InputIdxs2.begin(), InputIdxs2.end()), InputIdxs2.end());
 
-                allocateTile(opNode, 0, InputIdxs2);
-            }
+            //     allocateTile(opNode, 0, InputIdxs2);
+            // }
         }
         else if(tilingkey == 2 || tilingkey == 4){
             // 1. sort  这一阶段会接受输入 expertIdx, rowIdx，并计算得到输出 expandedExpertIdx
@@ -1356,13 +1637,14 @@ public:
                     if (i > 0) std::cout << ", ";
                     std::cout << shape[i];
                 }
-                std::cout << "], tile_size: [";
+                std::cout << "] " << std::endl; /*, tile_size: [";
                 const auto& tileInfo = op->getTileInfo(outputIdx);
                 for (size_t i = 0; i < tileInfo.tileSizes.size(); ++i) {
                     if (i > 0) std::cout << ", ";
                     std::cout << tileInfo.tileSizes[i];
                 }
                 std::cout << "]";
+                */
                 if (op->isOutputInPlace(outputIdx)) {
                     std::cout << " (in-place)";
                 }

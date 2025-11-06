@@ -135,8 +135,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter)
         std::vector<void *>{oDevice},                                                                // output
         std::vector<void *>{queryOut, keyCacheOut, valueCacheOut},                                   // input
         std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}},          // output shape
-        // int(numHeads / numHeadsInTile),
-        std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})},  // tile info
+        int((numHeads + numHeadsInTile - 1) / numHeadsInTile),
+        // std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})},  // tile info
         "tiled_fai", "tiled_fai_op.o", args, sizeof(fai_args), 2);
 
     Converter.addOp(faiNode);

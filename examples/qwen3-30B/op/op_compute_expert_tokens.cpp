@@ -69,8 +69,8 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
         std::vector<void *>{tilingData_computeToken->outData},
         std::vector<void *>{tilingData_computeToken->inData},
         std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
-        // int(tilingData_computeToken->usedCoreNumBefore),
-        std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
+        int(tilingData_computeToken->usedCoreNumBefore),
+        // std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
         "moe_compute_expert_tokens", "moe_compute_expert_tokens.o", tilingData_computeToken,
         sizeof(*tilingData_computeToken), 1);
 

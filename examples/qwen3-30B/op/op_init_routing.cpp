@@ -140,8 +140,9 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter)
             {int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},
             {int(routing_args->n * routing_args->k)},
             {int(routing_args->n * routing_args->k)}},
-        // 0,
-        std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})}, "moe_init_routing", "moe_init_routing.o",
+        0,
+        // std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
+        "moe_init_routing", "moe_init_routing.o",
         routing_args, tilingInfo.size(), 1);
     InitRoutingNode->opType = OpType::MoeInitRouting;
 

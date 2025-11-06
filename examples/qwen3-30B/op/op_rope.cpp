@@ -74,9 +74,9 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter)
 
     auto ropeCacheNode = std::make_shared<OpNode>(
         OpOutput_, OpInput_, outputShapes1,
-        // tileNum,
-        std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)),
-                              TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},
+        tileNum,
+        // std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)),
+                            //   TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},
         "rope_with_sin_cos_cache", "norm_rope.o", rope_cache_args, sizeof(*rope_cache_args), 1);
 
 //    Converter.addInputNode(inputPNode);

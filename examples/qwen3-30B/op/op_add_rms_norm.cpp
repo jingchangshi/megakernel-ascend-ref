@@ -86,10 +86,10 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
         std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0])}},
-        // int(xShape.info[0] / add_rms_norm_args->blockFactor),
-        std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                              TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
-                              TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
+        int((xShape.info[0] + add_rms_norm_args->blockFactor - 1) / add_rms_norm_args->blockFactor),
+        // std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
+                            //   TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
+                            //   TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
         "add_rms_norm", "add_rms_norm_op.o", add_rms_norm_args, sizeof(*add_rms_norm_args), 1);
 
     Converter.addInputNode(inputGammaNode);

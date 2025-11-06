@@ -10,7 +10,7 @@
 #include "../include/utils.h"
 #include "../include/aicpu_prof.h"
 #include "../include/data_pack.h"
-// #include "../include/aicpu_prof.h"
+#include "../include/logger.h"
 
 extern "C" {
 __attribute__((weak)) int tileLaunch(int opCode, int tileId, int tileCnt, void* data){
@@ -36,6 +36,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             int opId = cbCtx.findOpId(tileId);
             auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
             auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+            p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, realTileId, totalTiles, opCode, tileI, tileCnt);
             tileLaunch(opId, realTileId, totalTiles, nullptr);
         }
         return 0;
@@ -47,10 +48,12 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int tileIdGlobal = opRange.baseIndex + tileI;
         int col_start = cbCtx.row_ptr[tileIdGlobal];
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
-        TaskEle taskEle[256];
-        int index = 0;
+        // TaskEle taskEle[256];
+        // int index = 0;
+        // p_debug("opId:%d tileI:%d tileCnt:%d update scoreboad of ", opCode, tileI, tileCnt);
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
+            // p_debug("   opId:%d realTileId:%d totalTiles:%d", opId, realTileId, totalTiles);
             //  cbCtx.scoreboard[toTileId]--;
             //  if(cbCtx.scoreboard[toTileId] == 0){
             if(atomic_dec(cbCtx.scoreboard + toTileId)){
@@ -58,19 +61,20 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
                 // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
-                taskEle[index].tileCnt = totalTiles;
-                taskEle[index].opId = opId;
-                taskEle[index].tileId = realTileId;
-                index++;
-                // tileLaunch(opId, realTileId, totalTiles, nullptr);
+                // taskEle[index].tileCnt = totalTiles;
+                // taskEle[index].opId = opId;
+                // taskEle[index].tileId = realTileId;
+                // index++;
+                // p_debug("   launch opId:%d realTileId:%d totalTiles", opId, realTileId, totalTiles);
+                tileLaunch(opId, realTileId, totalTiles, nullptr);
             }
 
         }
-        if (index != 0) {
-            PROFILE_BEGIN(cbFunc);
-            tileLaunchBatch(taskEle, index);
-            PROFILE_END(cbFunc, 0);
-        }
+        // if (index != 0) {
+        //     PROFILE_BEGIN(cbFunc);
+        //     tileLaunchBatch(taskEle, index);
+        //     PROFILE_END(cbFunc, 0);
+        // }
         return 0;
     }
     else {
