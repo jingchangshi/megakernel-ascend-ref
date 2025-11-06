@@ -33,6 +33,7 @@ add_executable(${TARGET_NAME} ${SOURCE_FILES})
 target_compile_options(${TARGET_NAME} PRIVATE
         -O2
         -std=c++17
+        -g
 )
 
 target_include_directories(${TARGET_NAME} PRIVATE

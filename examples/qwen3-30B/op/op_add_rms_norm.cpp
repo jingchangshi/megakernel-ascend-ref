@@ -101,8 +101,8 @@ template <typename DataType>
 Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
 {
     // void *InputX2_device;
-    bfloat16 *OutputX_device;
-    bfloat16 *OutputY_device;
+    DataType *OutputX_device;
+    DataType *OutputY_device;
     float *OutputRstd_device;
 
     CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -137,17 +137,19 @@ Result OpRunnerAddRmsNorm <DataType>::Check(){
         for(int j=0; j<OpArgs.hidden_size; ++j){
             uint64_t Off=i * OpArgs.hidden_size + j;
             if(!Eql((float)InputX1[Off] + (float)InputX2[Off], OutputX[Off])){
-                printf("\nrow = %d , col = %d\nAdd calc wrong! OutputX = %.6f, Real_out should be %.6f, diff = %.6f\n",
+                p_debug("[add_rms_norm OutputX wrong!!]\n");
+                p_debug("row = %d , col = %d\nAdd calc wrong! OutputX = %.6f, Real_out should be %.6f, diff = %.6f\n"
+                        "InputX1 = %.6f , InputX2 = %.6f\n",
                 i,
                 j,
                 (float)OutputX[Off],
                 (float)InputX1[Off] + (float)InputX2[Off],
-                fabs((float)OutputX[Off] - (float)InputX1[Off] - (float)InputX2[Off]));
+                fabs((float)OutputX[Off] - (float)InputX1[Off] - (float)InputX2[Off]),
+                (float)InputX1[Off],
+                (float)InputX2[Off]);
                 return 1;
             }
-            // printf("X_out = %.6f , diff = %.6f\n",X_out[Off],(T)((float)X_out[Off]-(float)X1_in[Off]-(float)X2_in[Off]));
         }
-        // puts("");
     }
     for(int i=0; i<OpArgs.num_token; ++i){
         float sum=0;
@@ -165,11 +167,16 @@ Result OpRunnerAddRmsNorm <DataType>::Check(){
             float cur_x=(float)InputX1[Off] + (float)InputX2[Off];
             float cur_y=cur_x * sum * (float)InputGamma[j];
             if(!Eql(cur_y, OutputY[Off])){
-                printf("\nrow = %d , Y_out calc wrong! Y_out = %.6f, Real_Y should be %.6f , diff = %.6f\n",
+                p_debug("[add_rms_norm OutputY wrong!!]\n");
+                p_debug("row = %d , Y_out calc wrong! Y_out = %.6f, Real_Y should be %.6f , diff = %.6f\n"
+                        "OutputX = %.6f , InputGamma = %.6f , Rstd = %.6f\n",
                         i,
                         (float)OutputY[Off],
                         cur_y,
-                        fabs(cur_y - (float)OutputY[Off]));
+                        fabs(cur_y - (float)OutputY[Off]),
+                        cur_x,
+                        (float)InputGamma[j],
+                        sum);
                 return 1;
             }
         }

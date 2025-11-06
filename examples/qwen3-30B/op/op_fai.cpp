@@ -57,28 +57,15 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter)
     // fai input & output
     std::vector<int64_t> host_q_seq = {(int64_t)numTokens};  // batch为1的场景 24
     std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
-    std::vector<fp16_t> host_mask(1024 * 1024);
-    std::vector<int32_t> host_block_table(numBlocks);  // 128
     void *queryOut = OpInput_[0], *keyCacheOut = OpInput_[1], *valueCacheOut = OpInput_[2];
+    void *maskDevice = OpInput_[3], *blockTableDevice = OpInput_[4];
     void *qSeqDevice, *kvSeqDevice;
-    void *maskDevice, *blockTableDevice;
     allocateTensor(host_q_seq, qSeqDevice, batch);
     allocateTensor(host_kv_seq, kvSeqDevice, batch);
-    allocateTensor(host_mask, maskDevice, 1024 * 1024);
-    allocateTensor(host_block_table, blockTableDevice, numBlocks);
     ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
                           ACL_MEMCPY_HOST_TO_DEVICE));
     ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
                           ACL_MEMCPY_HOST_TO_DEVICE));
-    readFile(dataPath + "/mask.bin", host_mask.data(), host_mask.size() * sizeof(fp16_t));
-    for (int i = 0; i < host_mask.size(); ++i) {
-        fp16_t *ptr = host_mask.data();
-        bfloat16 tmp = (bfloat16)host_mask[i];
-        ((bfloat16 *)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_mask, maskDevice);
-    readFile(dataPath + "/block_table.bin", host_block_table.data(), host_block_table.size() * sizeof(int32_t));
-    copyTensorH2D(host_block_table, blockTableDevice);
 
     // prepare attn args
     uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
