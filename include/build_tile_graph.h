@@ -29,6 +29,7 @@ enum class OpType {
     ELEMENTWISE,
     SWIGLU,
     MoeInitRouting,
+    GROUPEDMATMUL,
     UNKNOWN
 };
 
@@ -74,7 +75,7 @@ struct TileRegion {
         // 同一个tensor在不同的算子里可能呈现不同的shape，需要提前判断一下
         size_t total_size1 = std::accumulate(dims.begin(), dims.end(),
                                              1ULL, std::multiplies<size_t>());
-        size_t total_size2 = std::accumulate(dims.begin(), dims.end(),
+        size_t total_size2 = std::accumulate(other.dims.begin(), other.dims.end(),
                                              1ULL, std::multiplies<size_t>());
         if (total_size1 != total_size2) {
             return false;
@@ -84,7 +85,7 @@ struct TileRegion {
             // 如果维度相同，直接比较tiles的每个维度是否相同
             for (size_t i = 0; i < dims.size(); i++) {
                 if (ranges[i].second <= other.ranges[i].first ||
-                    ranges[i].first >= other.ranges[i].second) {
+                    other.ranges[i].second <= ranges[i].first) {
                     return false;
                 }
             }
@@ -123,8 +124,8 @@ private:
 
         std::vector<size_t> strides(dims.size());
         strides.back() = 1;
-        for (size_t i = dims.size() - 2; i >= 0; --i) {
-            strides[i] = strides[i - 1] * dims[i + 1];
+        for (int i = dims.size() - 2; i >= 0; --i) {
+            strides[i] = strides[i + 1] * dims[i + 1];
         }
 
         generateIntervals(0, 0, strides, intervals);
@@ -510,28 +511,28 @@ private:
     int totalTiles_ = 0;
 
     // ===== Helper Functions =====
-    std::vector<int> getTileCount(const std::vector<int>& shape, const TileInfo& tileInfo) const {
-        if (shape.empty()) return {1};
+    // std::vector<int> getTileCount(const std::vector<int>& shape, const TileInfo& tileInfo) const {
+    //     if (shape.empty()) return {1};
         
-        size_t dims = shape.size();
-        std::vector<int> effectiveTileSizes = tileInfo.tileSizes;
+    //     size_t dims = shape.size();
+    //     std::vector<int> effectiveTileSizes = tileInfo.tileSizes;
         
-        while (effectiveTileSizes.size() < dims) {
-            effectiveTileSizes.insert(effectiveTileSizes.begin(), 1);
-        }
-        if (effectiveTileSizes.size() > dims) {
-            effectiveTileSizes = std::vector<int>(
-                effectiveTileSizes.end() - dims, effectiveTileSizes.end());
-        }
+    //     while (effectiveTileSizes.size() < dims) {
+    //         effectiveTileSizes.insert(effectiveTileSizes.begin(), 1);
+    //     }
+    //     if (effectiveTileSizes.size() > dims) {
+    //         effectiveTileSizes = std::vector<int>(
+    //             effectiveTileSizes.end() - dims, effectiveTileSizes.end());
+    //     }
         
-        std::vector<int> tileCounts;
-        for (size_t i = 0; i < dims; ++i) {
-            int tileCount = (shape[i] + effectiveTileSizes[i] - 1) / effectiveTileSizes[i];
-            tileCounts.push_back(tileCount);
-        }
+    //     std::vector<int> tileCounts;
+    //     for (size_t i = 0; i < dims; ++i) {
+    //         int tileCount = (shape[i] + effectiveTileSizes[i] - 1) / effectiveTileSizes[i];
+    //         tileCounts.push_back(tileCount);
+    //     }
         
-        return tileCounts;
-    }
+    //     return tileCounts;
+    // }
 
     // TileRegion calculateTileRegion(const std::vector<int>& shape, const TileInfo& tileInfo,
     //                                const std::vector<int>& tileCoords) {
@@ -621,33 +622,33 @@ private:
         }
     }
 
-    std::vector<std::vector<int>> generateAllTileCoords(const std::vector<int>& tileCounts) {
-        std::vector<std::vector<int>> allCoords;
+    // std::vector<std::vector<int>> generateAllTileCoords(const std::vector<int>& tileCounts) {
+    //     std::vector<std::vector<int>> allCoords;
         
-        if (tileCounts.empty()) {
-            allCoords.push_back({});
-            return allCoords;
-        }
+    //     if (tileCounts.empty()) {
+    //         allCoords.push_back({});
+    //         return allCoords;
+    //     }
         
-        int totalTiles = 1;
-        for (int count : tileCounts) {
-            totalTiles *= count;
-        }
+    //     int totalTiles = 1;
+    //     for (int count : tileCounts) {
+    //         totalTiles *= count;
+    //     }
         
-        for (int i = 0; i < totalTiles; ++i) {
-            std::vector<int> coords;
-            int temp = i;
+    //     for (int i = 0; i < totalTiles; ++i) {
+    //         std::vector<int> coords;
+    //         int temp = i;
             
-            for (int dim = tileCounts.size() - 1; dim >= 0; --dim) {
-                coords.insert(coords.begin(), temp % tileCounts[dim]);
-                temp /= tileCounts[dim];
-            }
+    //         for (int dim = tileCounts.size() - 1; dim >= 0; --dim) {
+    //             coords.insert(coords.begin(), temp % tileCounts[dim]);
+    //             temp /= tileCounts[dim];
+    //         }
             
-            allCoords.push_back(coords);
-        }
+    //         allCoords.push_back(coords);
+    //     }
         
-        return allCoords;
-    }
+    //     return allCoords;
+    // }
 
     // ===== 核心封装函数：创建Tile并分配索引 =====
     /**
@@ -724,6 +725,9 @@ private:
             case OpType::MoeInitRouting:
                 processMoeInitRoutingOpOutput(opNode);
                 break;
+            case OpType::GROUPEDMATMUL:
+                processGourpedMatmulOpOutput(opNode);
+                break;
             default:
                 processUnknownOpOutput(opNode);
                 break;
@@ -781,7 +785,7 @@ private:
         inPlaceConsumers.erase(std::unique(inPlaceConsumers.begin(), inPlaceConsumers.end()), inPlaceConsumers.end());
 
         // for (const auto &coord : allCoords){
-        for (int tileidx = 0; tileidx < tileCnt; ++tileidx) {
+        for (int tileIdx = 0; tileIdx < tileCnt; ++tileIdx) {
             std::vector<int> inputIdxs = inPlaceConsumers;
 
             std::vector<TileRegion> tileRegions;
@@ -806,6 +810,59 @@ private:
             }
 
             allocateTile(opNode, outputIndices, inputIdxs, tileRegions);
+        }
+    }
+
+    void processGourpedMatmulOpOutput(const std::shared_ptr<OpNode>& opNode) {
+        auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]);
+        auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
+
+        auto tileCount = opNode->tileNum;
+
+        struct GroupedMatmulArgs{
+            void *A, *B, *C;
+            uint64_t M, N, K;
+            void* groupList;
+        };
+
+        GroupedMatmulArgs *tileInfo = (GroupedMatmulArgs*)opNode->args;
+        int m = tileInfo->M;
+        int n = tileInfo->N;
+        int k = tileInfo->K;
+
+        for (int tileIdx = 0; tileIdx < tileCount; tileIdx++){
+            std::vector<int> inputIdxs;
+            int mStart = tileIdx;
+            int mEnd   = tileIdx + 1;
+            int nStart = 0;
+            int nEnd   = n;
+
+            std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, m, n)};
+            auto requiredATileRegion = TileRegion(mStart, mEnd, 0, k, m, k);
+            if(!aIsInput){
+                int baseIdx = getOpBaseTileIndex(aId);
+                for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid) {
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[aOutputIdx];
+                    if(tileRegion.overlaps(requiredATileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        continue;
+                    }
+                }
+            }
+            auto requiredBTileRegion = TileRegion(0, k, tileIdx * n, (tileIdx + 1) * n, k, tileCount * n);
+            if(!bIsInput){
+                int baseIdx = getOpBaseTileIndex(bId);
+                for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid) {
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[bOutputIdx];
+                    if(tileRegion.overlaps(requiredBTileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        continue;
+                    }
+                }
+            }
+            allocateTile(opNode, {0}, inputIdxs, currTileRegion);
         }
     }
 
@@ -850,7 +907,7 @@ private:
                     auto &tileRegion = tileOp->tileRegions[aOutputIdx];
                     if(tileRegion.overlaps(requiredATileRegion)){
                         inputIdxs.push_back(tileOp->scoreboardIndex);
-                        break;
+                        continue;
                     }
                 }
             }
@@ -862,7 +919,7 @@ private:
                     auto &tileRegion = tileOp->tileRegions[bOutputIdx];
                     if(tileRegion.overlaps(requiredBTileRegion)){
                         inputIdxs.push_back(tileOp->scoreboardIndex);
-                        break;
+                        continue;
                     }
                 }
             }
