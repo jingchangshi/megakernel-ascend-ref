@@ -98,11 +98,15 @@ Result OpRunnerSplitRmsNorm<DataType>::Check(){
     std::vector<DataType>InputX(OpArgs.num_token * strideQKV);
     std::vector<DataType>InputGamma(stride_);
     std::vector<DataType>OutputY(OpArgs.num_token * stride_);
+    std::vector<float>OutputRstd(OpArgs.num_token);
     int sizeX = OpArgs.num_token * strideQKV * sizeof(DataType);
+    int sizeGamma = stride_ * sizeof(DataType);
     int sizeY = OpArgs.num_token * stride_ * sizeof(DataType);
+    int sizeRstd = OpArgs.num_token * sizeof(float);
     CHECK_ACL(aclrtMemcpy(InputX.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    fill_random<DataType>(InputGamma, 1.0f, 1.0f);
-    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeY, OpOutput_[0], sizeY, ACL_MEMCPY_DEVICE_TO_HOST));    
+    CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput_[1], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeY, OpOutput_[0], sizeY, ACL_MEMCPY_DEVICE_TO_HOST));  
+    CHECK_ACL(aclrtMemcpy(OutputRstd.data(), sizeRstd, OpOutput_[1], sizeRstd, ACL_MEMCPY_DEVICE_TO_HOST));    
     const float eps = 1.0f / 256;
     const float epsilon = 1e-6;
     auto Eql = [=](const float a, const float b){
@@ -113,21 +117,32 @@ Result OpRunnerSplitRmsNorm<DataType>::Check(){
         for(int j=0; j<stride_; ++j){
             uint64_t Off=i * strideQKV + j + Offset;
             sum+=(float)InputX[Off] * (float)InputX[Off];
-            // printf("%.6f ",X_in[Off]);
         }
-        // printf("\nsum=%.6f\n",sum);
         sum = sum / stride_ + epsilon;
         sum = 1.0f / sqrt(sum);
+        if(!Eql(sum, OutputRstd[i])){
+            p_debug("[rms_norm OutputRstd wrong!!]\n");
+            p_debug("row = %d , Rstd_out calc wrong! Rstd_out = %.6f, Real_Rstd = %.6f\n",
+                    i,
+                    (float)OutputRstd[i],
+                    sum);
+            return 1;
+        }
         for(int j=0; j<stride_; ++j){
             uint64_t Off=i * strideQKV + j + Offset;
             float cur = (float)InputX[Off] * sum * (float)InputGamma[j];
-            if(!Eql(cur, OutputY[i * stride_ + j])){
-                printf("row = %d , col = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n",
+            if(!Eql(cur, (float)OutputY[i * stride_ + j])){
+                p_debug("[rms_norm OutputY wrong!!]\n");
+                p_debug("row = %d , col = %d , Y_out calc wrong! Y_out = %.6f, Real_Y = %.6f , diff = %.6f\n"
+                        "InputX = %.6f , InputGamma = %.6f , Rstd = %.6f\n",
                         i,
                         j,
-                        OutputY[i * stride_ + j],
+                        (float)OutputY[i * stride_ + j],
                         cur,
-                        fabs(cur - (float)OutputY[i * stride_ + j]));
+                        fabs(cur - (float)OutputY[i * stride_ + j]),
+                        (float)InputX[Off],
+                        (float)InputGamma[Off],
+                        sum);
                 return 1;
             }
         }

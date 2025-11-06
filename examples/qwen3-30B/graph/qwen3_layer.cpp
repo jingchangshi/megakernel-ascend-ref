@@ -11,7 +11,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     std::string weightHead = "model.layers." + std::to_string(layerId_) + ".";
     std::string weightName = weightHead + "input_layernorm.weight";
     auto addRmsNormPrepareATTNOp =
-        std::make_shared<OpRunnerAddRmsNorm<DataType>>(OpInput_, weight_[weightName], OpArgs);
+        std::make_shared<OpRunnerAddRmsNorm<DataType>>(HiddenState_, Residual_, weight_[weightName], OpArgs);
     addRmsNormPrepareATTNOp->Build(Converter);
     OpRunners_.emplace("addRmsNormPrepareATTNOp", addRmsNormPrepareATTNOp);
 
@@ -20,34 +20,39 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     OpMatmulArgs qkvProjMatmulArgs(OpArgs.num_token, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
                                    OpArgs.hidden_size);
     weightName = weightHead + "self_attn.qkv_proj.weight";
-    auto qkvProjMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(InputQkvProjMatmul, weight_[weightName], qkvProjMatmulArgs);
+    auto qkvProjMatmulOp =
+        std::make_shared<OpRunnerMatmul<DataType>>(InputQkvProjMatmul, weight_[weightName], qkvProjMatmulArgs);
     qkvProjMatmulOp->Build(Converter);
     OpRunners_.emplace("qkvProjMatmulOp", qkvProjMatmulOp);
 
     OpsInputAddr InputRmsNorm{qkvProjMatmulOp->GetOutput()[0]};
     weightName = weightHead + "self_attn.q_norm.weight";
-    auto splitRmsNormQOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(InputRmsNorm, weight_[weightName],OpArgs, 0, 5120, 4096);
+    auto splitRmsNormQOp =
+        std::make_shared<OpRunnerSplitRmsNorm<DataType>>(InputRmsNorm, weight_[weightName], OpArgs, 0, 5120, 4096);
     splitRmsNormQOp->Build(Converter);
     OpRunners_.emplace("splitRmsNormQOp", splitRmsNormQOp);
 
     weightName = weightHead + "self_attn.k_norm.weight";
-    auto splitRmsNormKOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(InputRmsNorm, weight_[weightName], OpArgs, 4096, 5120, 512);
+    auto splitRmsNormKOp =
+        std::make_shared<OpRunnerSplitRmsNorm<DataType>>(InputRmsNorm, weight_[weightName], OpArgs, 4096, 5120, 512);
     splitRmsNormKOp->Build(Converter);
     OpRunners_.emplace("splitRmsNormKOp", splitRmsNormKOp);
     //Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormK, OpArgs, 4096, 5120, 512);
 
     //attn
-    OpsInputAddr InputRope{splitRmsNormQOp->GetOutput()[0], splitRmsNormKOp->GetOutput()[0], OpInput_[2], OpInput_[3]};
+    OpsInputAddr InputRope{splitRmsNormQOp->GetOutput()[0], splitRmsNormKOp->GetOutput()[0], positionId_, cosSinCache_};
     auto ropeOp = std::make_shared<OpRunnerRope>(InputRope, OpArgs);
     ropeOp->Build(Converter);
     OpRunners_.emplace("ropeOp", ropeOp);
 
-    OpsInputAddr InputReshape{ropeOp->GetOutput()[1], qkvProjMatmulOp->GetOutput()[0]};
+    OpsInputAddr InputReshape{ropeOp->GetOutput()[1], qkvProjMatmulOp->GetOutput()[0], KCache_, VCache_,
+                              KVSlotMapping_};
     auto reshapeOp = std::make_shared<OpRunnerReshapeCache>(InputReshape, OpArgs);
     reshapeOp->Build(Converter);
     OpRunners_.emplace("reshapeOp", reshapeOp);
 
-    OpsInputAddr InputFai{ropeOp->GetOutput()[0], reshapeOp->GetOutput()[0], reshapeOp->GetOutput()[1]};
+    OpsInputAddr InputFai{ropeOp->GetOutput()[0], reshapeOp->GetOutput()[0], reshapeOp->GetOutput()[1], FAMask_,
+                          KVBlockTable_};
     auto faiOp = std::make_shared<OpRunnerFAI>(InputFai, OpArgs);
     faiOp->Build(Converter);
     OpRunners_.emplace("faiOp", faiOp);
@@ -65,10 +70,10 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     OpRunners_.emplace("matmulOp", matmulOp);
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
 
-    OpsInputAddr InputPrepareMLP{matmulOp->GetOutput()[0], addRmsNormPrepareATTNOp->GetOutput()[1]};
     weightName = weightHead + "post_attention_layernorm.weight";
-    auto addRmsNormPrepareMLPOp =
-        std::make_shared<OpRunnerAddRmsNorm<bfloat16>>(InputPrepareMLP, weight_[weightName], OpArgs);
+    auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<bfloat16>>(
+        (DataType *)matmulOp->GetOutput()[0], (DataType *)addRmsNormPrepareATTNOp->GetOutput()[1], weight_[weightName],
+        OpArgs);
     addRmsNormPrepareMLPOp->Build(Converter);
     OpRunners_.emplace("addRmsNormPrepareMLPOp", addRmsNormPrepareMLPOp);
     //    Ops_Runner_AddRmsNorm(Converter, InputPrepareMLP, OutputPrepareMLP, OpArgs);
@@ -101,7 +106,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     weightName = weightHead + "mlp.experts.w13_weight";
     OpGroupMatmulArgs groupMatmulArgs1(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
                                        OpArgs.expert_weight_dim, OpArgs.hidden_size, OpArgs.num_expert);
-    auto groupMatmulOp1 = std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul1, weight_[weightName], groupMatmulArgs1);
+    auto groupMatmulOp1 =
+        std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul1, weight_[weightName], groupMatmulArgs1);
     groupMatmulOp1->Build(Converter);
     OpRunners_.emplace("groupMatmulOp1", groupMatmulOp1);
 
@@ -114,7 +120,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     weightName = weightHead + "mlp.experts.w2_weight";
     OpGroupMatmulArgs groupMatmulArgs2(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
                                        OpArgs.hidden_size, OpArgs.expert_weight_dim / 2, OpArgs.num_expert);
-    auto groupMatmulOp2 = std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul2, weight_[weightName], groupMatmulArgs2);
+    auto groupMatmulOp2 =
+        std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul2, weight_[weightName], groupMatmulArgs2);
     groupMatmulOp2->Build(Converter);
     OpRunners_.emplace("groupMatmulOp2", groupMatmulOp2);
 
@@ -124,6 +131,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     finalizeOp->Build(Converter);
     OpRunners_.emplace("finalizeOp", finalizeOp);
     OpOutput_ = finalizeOp->GetOutput();
+    OpOutput_.push_back(addRmsNormPrepareMLPOp->GetOutput()[1]);
     return MEGA_OK;
 }
 template <typename DataType>

@@ -14,7 +14,7 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
 {
     std::map<std::string, DataType *> weight;
 
-    for (uint32_t layer = 0; layer < 1; layer++) {
+    for (uint32_t layer = 0; layer < modelArgs.layerCount; layer++) {
         std::string head = "model.layers." + std::to_string(layer) + ".";
         std::string name = head + "input_layernorm.weight";
 
