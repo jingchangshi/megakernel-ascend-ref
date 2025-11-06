@@ -26,7 +26,7 @@ class Qwen3Layer : public OpRunner {
 public:
     Qwen3Layer(DataType *HiddenState, DataType *Residual, void *positionId, void *cosSinCache, void *KCache, void *VCache,
                void *KVSlotMapping, void *FAMask, void *KVBlockTable, uint32_t layerId,
-               std::map<std::string, bfloat16 *> &weight, ModelArgs &opArgs)
+               std::map<std::string, bfloat16 *> &weight, ModelArgs &opArgs, std::map<std::string, OpsInputAddr> *workSpace)
         : HiddenState_(HiddenState),
           Residual_(Residual),
           positionId_(positionId),
@@ -38,7 +38,8 @@ public:
           KVBlockTable_(KVBlockTable),
           layerId_(layerId),
           weight_(weight),
-          OpArgs(opArgs)
+          OpArgs(opArgs),
+          workSpace_(workSpace)
     {
         OpInput_.push_back(HiddenState);
         OpInput_.push_back(Residual);
@@ -73,6 +74,7 @@ private:
     void *KVSlotMapping_;
     void *FAMask_;
     void *KVBlockTable_;
+    std::map<std::string, OpsInputAddr> *workSpace_;
 };
 }
 #endif  //MEGAKERNEL_QWEN3_LAYER_H

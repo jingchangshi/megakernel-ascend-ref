@@ -20,6 +20,8 @@ struct ModelArgs{
     int rotaryDim;
     std::string DataPath;
     int layerCount;
+    int KVBlockSize;
+    int KVNumBlocks;
 
 };
 }
