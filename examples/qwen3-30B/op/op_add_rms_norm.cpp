@@ -15,6 +15,7 @@
 #include <numeric>
 #include <fstream>
 #include <cstdint>
+#include <mutex>
 
 #include "megakernel.h"
 #include "data_pack.h"
@@ -45,7 +46,6 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
     yShape = Mega::TilingTensor(2, {num_token, hidden_size});
     rstdShape = Mega::TilingTensor(1, {num_token});
     InputXSize_ = xShape.GetNumel() * sizeof(DataType);
-    InputGammaSize_ = gammaShape.GetNumel() * sizeof(DataType);
     RstdSize_ = rstdShape.GetNumel() * sizeof(float);
     uint64_t TilingSize = sizeof(Mega::AddRmsNormForwardTilingData);
     auto *add_rms_norm_args = (Mega::AddRmsNormForwardTilingData *)malloc(TilingSize);

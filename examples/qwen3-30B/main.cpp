@@ -37,6 +37,7 @@
 #include "op_finalize_routing.h"
 #include "load_weight.h"
 #include "qwen3_layer.h"
+#include "qwen3_30b.h"
 #include "logger.h"
 
 #include "prof_utils.h"
@@ -267,35 +268,38 @@ int main(int argc, char *argv[])
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
     uint32_t layerId = 0;
 
-    // prepare_attn
-    auto inputHiddenStateNode =
-        std::make_shared<InputNode>(HiddenState, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
-
-    auto inputResidualNode =
-        std::make_shared<InputNode>(Residual, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
-
-    // 组建tileGraph
-    auto inputPositionIdNode = std::make_shared<InputNode>(positionId, std::vector<int>{int(ops_args.num_token)});
-
-    auto inputCosSinCacheNode =
-        std::make_shared<InputNode>(cosSinCache, std::vector<int>{int(ops_args.num_token), int(ops_args.rotaryDim)});
-
-    Converter.addInputNode(inputHiddenStateNode);
-    Converter.addInputNode(inputResidualNode);
-    Converter.addInputNode(inputPositionIdNode);
-    Converter.addInputNode(inputCosSinCacheNode);
-    bfloat16 *hiddenState = (bfloat16 *)HiddenState;
-    bfloat16 *residual = (bfloat16 *)Residual;
-    std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr;
-    for (uint32_t i = 0; i < ops_args.layerCount; i++) {
-        auto layer = std::make_shared<Qwen3Layer<bfloat16>>(hiddenState, residual, positionId, cosSinCache, KCache[i],
-                                                            VCache[i], KVSlotMapping, FAMask, KVBlockTable, layerId,
-                                                            weight, ops_args);
-        layersPtr.push_back(layer);
-        layer->Build(Converter);
-        hiddenState = (bfloat16 *)(layer->GetOutput()[0]);
-        residual = (bfloat16 *)(layer->GetOutput()[1]);
-    }
+    //    // prepare_attn
+    //    auto inputHiddenStateNode =
+    //        std::make_shared<InputNode>(HiddenState, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
+    //
+    //    auto inputResidualNode =
+    //        std::make_shared<InputNode>(Residual, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
+    //
+    //    // 组建tileGraph
+    //    auto inputPositionIdNode = std::make_shared<InputNode>(positionId, std::vector<int>{int(ops_args.num_token)});
+    //
+    //    auto inputCosSinCacheNode =
+    //        std::make_shared<InputNode>(cosSinCache, std::vector<int>{int(ops_args.num_token), int(ops_args.rotaryDim)});
+    //
+    //    Converter.addInputNode(inputHiddenStateNode);
+    //    Converter.addInputNode(inputResidualNode);
+    //    Converter.addInputNode(inputPositionIdNode);
+    //    Converter.addInputNode(inputCosSinCacheNode);
+    //    bfloat16 *hiddenState = (bfloat16 *)HiddenState;
+    //    bfloat16 *residual = (bfloat16 *)Residual;
+    //    std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr;
+    //    for (uint32_t i = 0; i < ops_args.layerCount; i++) {
+    //        auto layer = std::make_shared<Qwen3Layer<bfloat16>>(hiddenState, residual, positionId, cosSinCache, KCache[i],
+    //                                                            VCache[i], KVSlotMapping, FAMask, KVBlockTable, i,
+    //                                                            weight, ops_args);
+    //        layersPtr.push_back(layer);
+    //        layer->Build(Converter);
+    //        hiddenState = (bfloat16 *)(layer->GetOutput()[0]);
+    //        residual = (bfloat16 *)(layer->GetOutput()[1]);
+    //    }
+    Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
+                                  &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
+    qwen3_30B.Build(Converter);
     Converter.process();
 
     std::vector<OpHandle> op = Converter.generateOpHandles();
@@ -330,20 +334,21 @@ int main(int argc, char *argv[])
 
     // add_rms_norm check
     std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareATTNOp =
-        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
+        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(
+            qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
     if (addRmsNormPrepareATTNOp->Check()) {
         puts("Prepare Attn check failed!!");
-    }else {
+    } else {
         puts("Prepare Attn check successful!");
     }
     size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(2 * 2048);
     CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size,
-                          layersPtr[0]->GetOpOutputs()["addRmsNormPrepareATTNOp"]->GetOutput()[0], add_rms_norm_size,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]->GetOutput()[0],
+                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size,
-                          layersPtr[0]->GetOpOutputs()["addRmsNormPrepareATTNOp"]->GetOutput()[1], add_rms_norm_size,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]->GetOutput()[1],
+                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     std::cout << std::endl << "------------ OutputY_host output " << std::endl;
     for (int i = 0; i < 100; ++i) {
         std::cout << "idx#" << i << ": " << (float)OutputY_host[i] << std::endl;
@@ -359,7 +364,8 @@ int main(int argc, char *argv[])
 
     int total_element = ops_args.num_token * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim);
     std::vector<bfloat16> OutputMatmul0_host(total_element);
-    copyTensorD2H(OutputMatmul0_host, layersPtr[0]->GetOpOutputs()["qkvProjMatmulOp"]->GetOutput()[0], total_element);
+    copyTensorD2H(OutputMatmul0_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["qkvProjMatmulOp"]->GetOutput()[0],
+                  total_element);
 
     for (int i = 0; i < ops_args.num_token; ++i) {
         for (int j = 0; j < 100; ++j) {
@@ -379,17 +385,16 @@ int main(int argc, char *argv[])
 
     std::cout << std::endl << "------------ RmsNormQ_host output " << std::endl;
     std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormQOp =
-        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["splitRmsNormQOp"]);
+        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormQOp"]);
     if (splitRmsNormQOp->Check()) {
         puts("split rms norm Q check failed!");
-    }
-    else {
+    } else {
         puts("split rms norm Q check successful!");
     }
     std::vector<bfloat16> OutputQ_host(2 * 4096);
     CHECK_ACL(aclrtMemcpy(OutputQ_host.data(), 2 * 4096 * sizeof(bfloat16),
-                          layersPtr[0]->GetOpOutputs()["splitRmsNormQOp"]->GetOutput()[0], 2 * 4096 * sizeof(bfloat16),
-                          ACL_MEMCPY_DEVICE_TO_HOST));
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormQOp"]->GetOutput()[0],
+                          2 * 4096 * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
 
     for (int i = 0; i < 100; ++i) {
         std::cout << "idx#" << i << ": " << (float)OutputQ_host[i] << std::endl;
@@ -397,7 +402,7 @@ int main(int argc, char *argv[])
 
     std::cout << std::endl << "------------ RmsNormK_host output " << std::endl;
     std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormKOp =
-        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["splitRmsNormKOp"]);
+        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormKOp"]);
     if (splitRmsNormKOp->Check()) {
         puts("split rms norm K check failed!");
     } else {
@@ -405,8 +410,8 @@ int main(int argc, char *argv[])
     }
     std::vector<bfloat16> OutputK_host(2 * 512);
     CHECK_ACL(aclrtMemcpy(OutputK_host.data(), 2 * 512 * sizeof(bfloat16),
-                          layersPtr[0]->GetOpOutputs()["splitRmsNormKOp"]->GetOutput()[0], 2 * 512 * sizeof(bfloat16),
-                          ACL_MEMCPY_DEVICE_TO_HOST));
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormKOp"]->GetOutput()[0],
+                          2 * 512 * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
 
     for (int i = 0; i < 100; ++i) {
         std::cout << "idx#" << i << ": " << (float)OutputK_host[i] << std::endl;
@@ -417,7 +422,7 @@ int main(int argc, char *argv[])
     std::cout << std::endl << "------------ Attn_host output " << std::endl;
     total_element = 2 * 32 * 128;
     std::vector<bfloat16> OutputAttn_host(total_element);
-    copyTensorD2H(OutputAttn_host, layersPtr[0]->GetOpOutputs()["faiOp"]->GetOutput()[0], total_element);
+    copyTensorD2H(OutputAttn_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetOutput()[0], total_element);
 
     for (int i = 0; i < ops_args.num_token; ++i) {
         for (int j = 0; j < 100; ++j) {
@@ -460,7 +465,7 @@ int main(int argc, char *argv[])
 
     total_element = ops_args.num_token * ops_args.hidden_size;
     std::vector<bfloat16> OutputMatmul_host(total_element);
-    copyTensorD2H(OutputMatmul_host, layersPtr[0]->GetOpOutputs()["matmulOp"]->GetOutput()[0], total_element);
+    copyTensorD2H(OutputMatmul_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["matmulOp"]->GetOutput()[0], total_element);
 
     for (int i = 0; i < ops_args.num_token; ++i) {
         float res = 0;
@@ -479,7 +484,8 @@ int main(int argc, char *argv[])
 
     // add_rms_norm check
     std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareMLPOp =
-        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(layersPtr[0]->GetOpOutputs()["addRmsNormPrepareMLPOp"]);
+        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(
+            qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareMLPOp"]);
     if (addRmsNormPrepareMLPOp->Check()) {
         puts("Prepare MLP check failed!!");
     } else {
@@ -489,11 +495,11 @@ int main(int argc, char *argv[])
     std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size),
         OutputX1_host(ops_args.num_token * ops_args.hidden_size);
     CHECK_ACL(aclrtMemcpy(OutputY1_host.data(), add_rms_norm_size,
-                          layersPtr[0]->GetOpOutputs()["addRmsNormPrepareMLPOp"]->GetOutput()[0], add_rms_norm_size,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareMLPOp"]->GetOutput()[0],
+                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(OutputX1_host.data(), add_rms_norm_size,
-                          layersPtr[0]->GetOpOutputs()["addRmsNormPrepareMLPOp"]->GetOutput()[1], add_rms_norm_size,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareMLPOp"]->GetOutput()[1],
+                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     std::cout << std::endl << "------------ OutputY1_host output " << std::endl;
     for (int i = 0; i < 100; ++i) {
         std::cout << "idx#" << i << ": " << (float)OutputY1_host[i] << std::endl;
@@ -508,8 +514,8 @@ int main(int argc, char *argv[])
     uint32_t gate_out_num = ops_args.num_token * ops_args.num_expert;
     std::vector<bfloat16> host_gate_out(gate_out_num);
     CHECK_ACL(aclrtMemcpy(host_gate_out.data(), gate_out_num * sizeof(bfloat16),
-                          layersPtr[0]->GetOpOutputs()["gateMatmulOp"]->GetOutput()[0], gate_out_num * sizeof(bfloat16),
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["gateMatmulOp"]->GetOutput()[0],
+                          gate_out_num * sizeof(bfloat16), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     float gate_result = 0;
     for (int i = 0; i < ops_args.hidden_size; ++i) {
         gate_result += 0.01f * (float)OutputY1_host[i];
@@ -536,13 +542,14 @@ int main(int argc, char *argv[])
     int rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
 
     CHECK_ACL(aclrtMemcpy(topk_weight_host.data(), topk_weights_size_,
-                          layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[0], topk_weights_size_,
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["topkOp"]->GetOutput()[0], topk_weights_size_,
                           aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(expertIdx_host.data(), expertIdx_Size_,
-                          layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[1], expertIdx_Size_,
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["topkOp"]->GetOutput()[1], expertIdx_Size_,
                           aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(rowIdx_host.data(), rowIdx_Size_, layersPtr[0]->GetOpOutputs()["topkOp"]->GetOutput()[2],
-                          rowIdx_Size_, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(rowIdx_host.data(), rowIdx_Size_,
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["topkOp"]->GetOutput()[2], rowIdx_Size_,
+                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     for (int i = 0; i < Num_rows; ++i) {
         std::cout << "topk_weight: [";
@@ -620,7 +627,7 @@ int main(int argc, char *argv[])
 
     std::cout << "----------moe_compute_expert_tokens check" << std::endl;
     std::shared_ptr<OpRunnerComputeExpertTokens> computeTokensOp =
-        static_pointer_cast<OpRunnerComputeExpertTokens>(layersPtr[0]->GetOpOutputs()["computeTokensOp"]);
+        static_pointer_cast<OpRunnerComputeExpertTokens>(qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]);
     if (computeTokensOp->Check()) {
         puts("compute tokens check failed!");
     } else {
@@ -629,7 +636,7 @@ int main(int argc, char *argv[])
     int inputExpertNum = ops_args.num_expert;
     std::vector<uint32_t> hostC(inputExpertNum);
     CHECK_ACL(aclrtMemcpy(hostC.data(), inputExpertNum * sizeof(uint32_t),
-                          layersPtr[0]->GetOpOutputs()["computeTokensOp"]->GetOutput()[0],
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0],
                           inputExpertNum * sizeof(uint32_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     for (int i = 0; i < inputExpertNum; ++i) {
         std::cout << "index " << i << " data " << hostC[i] << std::endl;
@@ -641,7 +648,7 @@ int main(int argc, char *argv[])
     int expert_weight_dim = ops_args.expert_weight_dim;
     std::vector<bfloat16> upProject_host(real_row * expert_weight_dim);
     CHECK_ACL(aclrtMemcpy(upProject_host.data(), real_row * expert_weight_dim * sizeof(uint16_t),
-                          layersPtr[0]->GetOpOutputs()["groupMatmulOp1"]->GetOutput()[0],
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["groupMatmulOp1"]->GetOutput()[0],
                           real_row * expert_weight_dim * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     for (int i = 0; i < 100; ++i)
         std::cout << i << ' ' << (float)upProject_host[i] << std::endl;
@@ -665,7 +672,7 @@ int main(int argc, char *argv[])
     // // copy result to host
     std::vector<bfloat16> swigluOut_host(real_row * expert_weight_dim / 2);
     CHECK_ACL(aclrtMemcpy(swigluOut_host.data(), real_row * expert_weight_dim * sizeof(uint16_t) / 2,
-                          layersPtr[0]->GetOpOutputs()["swigluOp"]->GetOutput()[0],
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["swigluOp"]->GetOutput()[0],
                           real_row * expert_weight_dim * sizeof(uint16_t) / 2,
                           aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     std::cout << "----------swiglu output" << std::endl;
@@ -679,7 +686,7 @@ int main(int argc, char *argv[])
     std::cout << "----------group matmul2 check" << std::endl;
     std::vector<bfloat16> downProject_host(real_row * ops_args.hidden_size);
     CHECK_ACL(aclrtMemcpy(downProject_host.data(), real_row * Hidden_size * sizeof(uint16_t),
-                          layersPtr[0]->GetOpOutputs()["groupMatmulOp2"]->GetOutput()[0],
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["groupMatmulOp2"]->GetOutput()[0],
                           real_row * Hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     for (int i = 0; i < 100; ++i)
         std::cout << i << ' ' << (float)downProject_host[i] << std::endl;
@@ -701,7 +708,7 @@ int main(int argc, char *argv[])
     std::cout << "----------moe_finalize_routing_v2 check" << std::endl;
     std::vector<bfloat16> Final_Output(ops_args.num_token * ops_args.hidden_size);
     CHECK_ACL(aclrtMemcpy(Final_Output.data(), ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t),
-                          layersPtr[0]->GetOpOutputs()["finalizeOp"]->GetOutput()[0],
+                          qwen3_30B.GetLayers(0)->GetOpOutputs()["finalizeOp"]->GetOutput()[0],
                           ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t),
                           aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
