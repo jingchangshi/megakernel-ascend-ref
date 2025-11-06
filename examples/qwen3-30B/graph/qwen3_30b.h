@@ -44,9 +44,9 @@ public:
         return OpRunners_;
     }
 
-    std::shared_ptr<Qwen3Layer<DataType>> &GetLayers(uint32_t id)
+    std::shared_ptr<Qwen3Layer<DataType>> GetLayers(uint32_t id)
     {
-        return layersPtr[id];
+        return layersPtr_[id];
     }
 
     Result GenerateOutput() override;
@@ -64,7 +64,8 @@ private:
     void *KVSlotMapping_;
     void *FAMask_;
     void *KVBlockTable_;
-    std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr;
+    std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr_;
+    std::map<uint32_t, std::map<std::string, OpsInputAddr>> workSpace_;
 };
 
 }

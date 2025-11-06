@@ -101,16 +101,24 @@ template <typename DataType>
 Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
 {
     // void *InputX2_device;
-    DataType *OutputX_device;
-    DataType *OutputY_device;
-    float *OutputRstd_device;
+    auto iter = workSpace_->find(name_);
+    if (iter == workSpace_->end()) {
+        std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
+        DataType* OutputX_device;
+        DataType* OutputY_device;
+        float* OutputRstd_device;
 
-    CHECK_ACL(aclrtMalloc((void **)&OutputX_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
-    OpOutput_.push_back(OutputY_device);
-    OpOutput_.push_back(OutputX_device);
-    OpOutput_.push_back(OutputRstd_device);
+        CHECK_ACL(aclrtMalloc((void**) &OutputX_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMalloc((void**) &OutputY_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMalloc((void**) &OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        OpOutput_.push_back(OutputY_device);
+        OpOutput_.push_back(OutputX_device);
+        OpOutput_.push_back(OutputRstd_device);
+        workSpace_->insert({name_, OpOutput_});
+    } else {
+        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
+        OpOutput_ = iter->second;
+    }
     return MEGA_OK;
 }
 template <typename DataType>

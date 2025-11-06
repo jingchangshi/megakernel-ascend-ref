@@ -4,16 +4,20 @@
 
 #ifndef MEGAKERNEL_OP_ADD_RMS_NORM_H
 #define MEGAKERNEL_OP_ADD_RMS_NORM_H
+#include <map>
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
 template <typename DataType>
 class OpRunnerAddRmsNorm : public OpRunner {
 public:
-    OpRunnerAddRmsNorm(DataType *hiddenState, DataType *residual, DataType *weight, ModelArgs &opArgs)
-        : hiddenState_(hiddenState),
+    OpRunnerAddRmsNorm(std::string name, DataType *hiddenState, DataType *residual, DataType *weight,
+                       std::map<std::string, OpsInputAddr> *workSpace, ModelArgs &opArgs)
+        : name_(name),
+          hiddenState_(hiddenState),
           residual_(residual),
           weight_(weight),
+          workSpace_(workSpace),
           OpArgs(opArgs)
     {
         OpInput_.push_back((void *)hiddenState);
@@ -28,6 +32,7 @@ public:
     Result Check();
 
 private:
+    std::string name_;
     ModelArgs OpArgs;
     DataType *hiddenState_;
     DataType *residual_;
@@ -36,6 +41,7 @@ private:
     uint64_t InputXSize_;
     uint64_t InputGammaSize_;
     uint64_t RstdSize_;
+    std::map<std::string, OpsInputAddr> *workSpace_;
 };
 }
 #endif  //MEGAKERNEL_OP_ADD_RMS_NORM_H

@@ -10,10 +10,11 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
 {
     std::string weightHead = "model.layers." + std::to_string(layerId_) + ".";
     std::string weightName = weightHead + "input_layernorm.weight";
+    std::string opName = "addRmsNormPrepareATTNOp";
     auto addRmsNormPrepareATTNOp =
-        std::make_shared<OpRunnerAddRmsNorm<DataType>>(HiddenState_, Residual_, weight_[weightName], OpArgs);
+        std::make_shared<OpRunnerAddRmsNorm<DataType>>(opName, HiddenState_, Residual_, weight_[weightName], workSpace_, OpArgs);
     addRmsNormPrepareATTNOp->Build(Converter);
-    OpRunners_.emplace("addRmsNormPrepareATTNOp", addRmsNormPrepareATTNOp);
+    OpRunners_.emplace(opName, addRmsNormPrepareATTNOp);
 
     // qkv_proj
     OpsInputAddr InputQkvProjMatmul{addRmsNormPrepareATTNOp->GetOutput()[0]};
@@ -71,11 +72,12 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
 
     weightName = weightHead + "post_attention_layernorm.weight";
-    auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<bfloat16>>(
+    opName = "addRmsNormPrepareMLPOp";
+    auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<bfloat16>>(opName,
         (DataType *)matmulOp->GetOutput()[0], (DataType *)addRmsNormPrepareATTNOp->GetOutput()[1], weight_[weightName],
-        OpArgs);
+        workSpace_, OpArgs);
     addRmsNormPrepareMLPOp->Build(Converter);
-    OpRunners_.emplace("addRmsNormPrepareMLPOp", addRmsNormPrepareMLPOp);
+    OpRunners_.emplace(opName, addRmsNormPrepareMLPOp);
     //    Ops_Runner_AddRmsNorm(Converter, InputPrepareMLP, OutputPrepareMLP, OpArgs);
 
     //moe
