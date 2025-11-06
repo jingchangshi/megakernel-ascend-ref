@@ -4,16 +4,20 @@
 
 #ifndef MEGAKERNEL_OP_SPLIT_RMS_NORM_H
 #define MEGAKERNEL_OP_SPLIT_RMS_NORM_H
+#include <map>
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
 template <typename DataType>
 class OpRunnerSplitRmsNorm : public OpRunner {
 public:
-    OpRunnerSplitRmsNorm(OpsInputAddr &OpInput, DataType *weight, ModelArgs &opArgs, uint32_t OffsetIn,
+    OpRunnerSplitRmsNorm(std::string name, OpsInputAddr &OpInput, DataType *weight, std::map<std::string, OpsInputAddr> *workSpace,
+                         ModelArgs &opArgs, uint32_t OffsetIn,
                          uint32_t strideQKVIn, uint32_t strideIn)
-        : OpRunner(OpInput),
+        : name_(name),
+          OpRunner(OpInput),
           weight_(weight),
+          workSpace_(workSpace),
           OpArgs(opArgs),
           Offset(OffsetIn),
           strideQKV(strideQKVIn),
@@ -29,6 +33,8 @@ public:
     Result Check();
 
 private:
+    std::string name_;
+    std::map<std::string, OpsInputAddr> *workSpace_;
     ModelArgs OpArgs;
     DataType *weight_;
     uint32_t Offset;

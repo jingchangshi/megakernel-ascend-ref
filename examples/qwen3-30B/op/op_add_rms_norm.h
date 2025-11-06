@@ -33,6 +33,7 @@ public:
 
 private:
     std::string name_;
+    std::map<std::string, OpsInputAddr> *workSpace_;
     ModelArgs OpArgs;
     DataType *hiddenState_;
     DataType *residual_;
@@ -41,7 +42,7 @@ private:
     uint64_t InputXSize_;
     uint64_t InputGammaSize_;
     uint64_t RstdSize_;
-    std::map<std::string, OpsInputAddr> *workSpace_;
+
 };
 }
 #endif  //MEGAKERNEL_OP_ADD_RMS_NORM_H
