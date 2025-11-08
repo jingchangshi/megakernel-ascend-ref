@@ -20,10 +20,12 @@
 #include "tracer.h"
 #include "logger.h"
 
+#include <sched.h>
+#include <pthread.h>
 #include <thread>
 #include <chrono>
 #include <sched.h>
- 
+
 #include "aicpu_manager.h"
 #include "aicpu_prof.h"
 
@@ -69,7 +71,7 @@ public:
 int profile_init(int cpu_dim)
 {
     p_assert(0 == rdtsc_init());
-    
+
     // 分配内存
     g_profile_base = malloc(PROFILE_SPACE * cpu_dim);
     p_assert(g_profile_base != nullptr);
@@ -169,7 +171,7 @@ struct AicpuLocal{
     std::vector<CoreInfo> coreInfo; //0-blockDim:cube ;blockDim-blockDim*3:vec
     std::vector<ThreadInfo> tInfo;
 
-    std::atomic<long> tileLaunchedCnt, tileFinishedCnt;
+    std::atomic<long> tileLaunchedCnt, tileFinishedCnt, tileLaunching;
 } g_lctx;
 /*
  * 通路A：AICPU-(mmio r/w)-CHI总线？-(register)-AICore
@@ -381,6 +383,7 @@ int getCIDToLaunch(int tid, uint32_t type){
     p_assert(0);
 }
 int doLaunch(int cid, const TaskEle &ele){
+    g_lctx.tileLaunching--;
     if(ele.opId != QUIT_OPCODE){
         p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
     }
@@ -427,7 +430,7 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
         int idx = i % TASK_RING_SIZE;
         uint64_t cl = ALIGN_DOWN((uint64_t)&ci.al->ring[idx], 64);
         if(cl != lastcl){
-            asm volatile("dc cvau, %[ptr]" : : [ptr] "r" (cl) : "memory"); // ivau 
+            asm volatile("dc cvau, %[ptr]" : : [ptr] "r" (cl) : "memory"); // ivau
             rmb();
             lastcl = cl;
         }
@@ -483,8 +486,10 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     PROFILE_END(rte_ring_enqueue, curTid)
 #endif
     ++g_lctx.tileLaunchedCnt;
+    ++g_lctx.tileLaunching;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lctx.tileLaunchedCnt += g_lctx.vdc;
+        g_lctx.tileLaunching += g_lctx.vdc;
     }
 #ifdef PROFILE_LEVEL_0
     PROFILE_END(tileLaunch, curTid)
@@ -565,12 +570,12 @@ extern "C" void *pullTask() {
     mq_data_queue.pop();
     return data;
 }
- 
+
 extern "C" void pushTask(void *data) {
     std::unique_lock<std::mutex> lock(queue_mtx);
     mq_data_queue.push(data);
 }
- 
+
 // 最后一个callback执行结束调用此函数, 通知aigent 算子所有算子都结束
 extern "C" void notifyTaskDone() {
     p_info("==========notifyTaskDone: begin=================");
@@ -582,7 +587,7 @@ extern "C" void notifyTaskDone() {
     p_info("==========notifyTaskDone cv2.notify all=================");
     cv2.notify_all();
 }
- 
+
 // attention ffn daemon service
 void afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileId, int tileCnt) {
     p_info("================== executing afd_service======================");
@@ -596,13 +601,20 @@ void afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileId, in
         cb(args->cbData, TILE_OP_TASK, 0, 1); // data, opCode, tileId, tileCnt
     }
 }
- 
+
 int start_afd_service(TileCallback cb, AicpuCtxArgs *args, int opCode, int tileId, int tileCnt) {
     p_info("==================start afd_service======================");
     int ret = 0;
     std::thread worker(afd_service, cb, args, opCode, tileId, tileCnt);
     worker.detach();
     return ret;
+}
+
+void bind_thread_to_core(int core_id) {
+    cpu_set_t cpuset;
+    CPU_ZERO(&cpuset);
+    CPU_SET(core_id, &cpuset);
+    pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset);
 }
 
 extern "C" int testFunc(void *_args){
@@ -641,6 +653,7 @@ extern "C" int testFunc(void *_args){
         }
         tid = initId++;
         curTid = tid;
+//        bind_thread_to_core(tid + 3);
         g_lk.unlock();
         if(!tid){
             // init local ctx
@@ -666,6 +679,7 @@ extern "C" int testFunc(void *_args){
 
             g_taskQueue = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0);
             g_lctx.tileLaunchedCnt = 0;
+            g_lctx.tileLaunching = 0;
             g_lctx.tileFinishedCnt = 0;
 
             // thread info init
@@ -730,6 +744,9 @@ extern "C" int testFunc(void *_args){
         PROFILE_BEGIN(checkCompleteLoop)
 #endif
         for(int bid = ci.startBID; bid < ci.endBID; ++bid){
+            if (g_lctx.tileLaunching != 0) {
+                break;
+            }
             checkComplete(bid, cb, cbData);
             for(int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
                 checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData);
@@ -863,14 +880,14 @@ extern "C" void aicpu_mq_agent(void *_args) {
     void *data = args->cbData;
     pushTask(data);
     p_info("=========launch aicpu_mq_agent with data: %p", data);
- 
+
     {
         std::unique_lock<std::mutex> lock(mtx1);
         cv1_ready = true;
     }
     p_info("============aicpu_mq_agent: cv1 notify afd_service==============");
     cv1.notify_all();
- 
+
     {
         std::unique_lock<std::mutex> lock(mtx2);
         p_info("=========aicpu_mq_agent cv2 waiting===================");
@@ -894,11 +911,11 @@ extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
             g_tasks.push_back(ele);
             size_t index = g_tasks.size() - 1;
             p_debug("rte_ring_enqueue with index: %d ", index);
-            p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index)); 
+            p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index));
             ++g_lctx.tileLaunchedCnt;
         }
     }
-    
+
     // if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
     //     g_lctx.tileLaunchedCnt += g_lctx.vdc;
     // }
