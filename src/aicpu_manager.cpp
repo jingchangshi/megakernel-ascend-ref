@@ -87,7 +87,7 @@ void profile_dump(int cpuid)
     char filename[256];
     sprintf(filename, "/tmp/raw_profile_%d.data", cpuid);
 
-    FILE *fp = fopen(filename, "w");
+    FILE *fp = fopen(filename, "a");
     if (fp == nullptr) return;
 
     struct trace_event *te = (struct trace_event *)((char *)g_profile_base + PROFILE_SPACE * cpuid);
@@ -269,7 +269,7 @@ int DumpAicoreProf(AicCtx *ctx, int tid)
 {
     char filename[256];
     sprintf(filename, "/tmp/raw_profile_aicore_%d.data", tid);
-    FILE *fp = fopen(filename, "w");
+    FILE *fp = fopen(filename, "a");
     if (fp == nullptr) return -1;
 
     auto &ci = g_lctx.tInfo[tid];

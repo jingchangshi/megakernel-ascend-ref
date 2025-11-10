@@ -15,10 +15,11 @@ sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/too
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'echo Huawei12#$ | su root  -c "insmod aic_pt_sig.ko"'
 
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/pk_log.log'
+sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/raw_profile*'
 
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 # 单核测试
-gdb --args ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so 1 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 3 3 100     #tilingkey = 0
+./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so 1 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 3 3 100     #tilingkey = 0
 # ./test_moe moe_init_routing.o libmoe_cb.so 8 0 case0 8 2 5120      #tilingkey = 0
 # ./test_moe moe_init_routing.o libmoe_init_cb.so 8 0 case0 4096 40 8    #tilingkey = 4
 # ./test_moe moe_init_routing.o libmoe_cb.so 1 0 case0 1 48 1024    #tilingkey = 0
