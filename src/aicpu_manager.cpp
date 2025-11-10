@@ -737,6 +737,8 @@ extern "C" int testFunc(void *_args){
     PROFILE_BEGIN(Work)
     int cidTmp = -1;
     int vidTmp = -1;
+    static std::atomic_int vid = 0;
+    static std::atomic_int cid = 0;
     for(;checkFinish() == false;) {
         // polling completeQueue
         // auto start1 = GET_CURRENT_TIME;
@@ -766,20 +768,19 @@ extern "C" int testFunc(void *_args){
 #ifdef PROFILE_LEVEL_0
                         PROFILE_BEGIN(DoLaunch)
 #endif
-                        // int currId;
-                        // if (opCtx.type == OP_TYPE_VEC) {
-                        //     currId = fetch_and_increment_mod(vid, g_lctx.blockDim * g_lctx.vdc);
-                        //     p_assert(0 == doLaunch(currId + g_lctx.blockDim, ele));
-                        // } else {
-                        //     currId = fetch_and_increment_mod(cid, g_lctx.blockDim);
-                        //     p_assert(0 == doLaunch(currId, ele));
-                        // }
+//                             int currId;
+//                             if (opCtx.type == OP_TYPE_VEC) {
+//                                 currId = (std::atomic_fetch_add(&vid, 1) % ((g_lctx.blockDim) * g_lctx.vdc)) + g_lctx.blockDim;
+//                                 p_assert(0 == doLaunch(currId, ele));
+//                             } else {
+//                                 currId = std::atomic_fetch_add(&cid, 1) % g_lctx.blockDim;
+//                                 p_assert(0 == doLaunch(currId, ele));
+//                             }
                         int currId;
-                        if(opCtx.type == OP_TYPE_VEC){
+                        if (opCtx.type == OP_TYPE_VEC) {
                             vidTmp = (vidTmp + 1) % ((ci.endBID - ci.startBID) * g_lctx.vdc);
                             currId = g_lctx.blockDim + ci.startBID * g_lctx.vdc + vidTmp;
-                        }
-                        else {
+                        } else {
                             cidTmp = (cidTmp + 1) % (ci.endBID - ci.startBID);
                             currId = ci.startBID + cidTmp;
                         }
