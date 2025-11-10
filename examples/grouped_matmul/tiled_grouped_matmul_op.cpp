@@ -58,6 +58,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_grouped_matmul_impl(
     unsigned int n = (unsigned int)(args_ptr[4]);
     unsigned int k = (unsigned int)(args_ptr[5]);
     __gm__ uint8_t *groupList = (__gm__ uint8_t*)(args_ptr[6]);
+    unsigned int tileN = (unsigned int)(args_ptr[7]);
 
     MatmulKernel gemm_op;
 
@@ -67,7 +68,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_grouped_matmul_impl(
     LayoutB layoutB{k, n};
     LayoutC layoutC{m, n};
 
-    MatmulKernel::Params params{problemShape, tCnt, tId, groupList, A, layoutA, B, layoutB, C, layoutC};
+    MatmulKernel::Params params{problemShape, tCnt, tId, tileN, groupList, A, layoutA, B, layoutB, C, layoutC};
 
     gemm_op(params);
 }

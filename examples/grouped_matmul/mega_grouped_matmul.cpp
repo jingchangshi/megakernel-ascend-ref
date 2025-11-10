@@ -29,7 +29,7 @@ using fp16_t = op::fp16_t;
 
 int main(int argc, char* argv[])
 {
-    if (argc != 7) {
+    if (argc != 8) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
         fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
 
@@ -55,7 +55,7 @@ int main(int argc, char* argv[])
     // prepare input data
     void *A, *B, *C, *groupList;
     uint64_t m = std::stoi(argv[3]), n = std::stoi(argv[4]), k = std::stoi(argv[5]);
-    uint64_t problemCnt = std::stoi(argv[6]);
+    uint64_t problemCnt = std::stoi(argv[6]), tn = std::stoi(argv[7]);
 
     std::vector<fp16_t> hostA(m * k), hostB(k * n * problemCnt), hostC(m * n);
     // fill matrix with random values
@@ -112,7 +112,7 @@ int main(int argc, char* argv[])
     auto groupedMatmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
                       std::vector<void*>{A, B, groupList},
                       std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-                      int(problemCnt),
+                      int(problemCnt * (n + tn - 1) / tn)),
                       fn, target_obj.c_str(),
                       &args, sizeof(GroupedMatmulArgs), 0);
 

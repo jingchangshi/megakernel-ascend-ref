@@ -824,19 +824,24 @@ private:
             void *A, *B, *C;
             uint64_t M, N, K;
             void* groupList;
+            uint64_t TN;
         };
 
         GroupedMatmulArgs *tileInfo = (GroupedMatmulArgs*)opNode->args;
         int m = tileInfo->M;
         int n = tileInfo->N;
         int k = tileInfo->K;
+        int tn = tileInfo->TN;
+        int nDimNum = (n + tn - 1) / tn;
 
         for (int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int mStart = tileIdx;
-            int mEnd   = tileIdx + 1;
-            int nStart = 0;
-            int nEnd   = n;
+            int groupIdx = tileIdx / nDimNum;
+            int nIdx     = tileIdx % nDimNum;
+            int mStart = groupIdx;
+            int mEnd   = groupIdx + 1;
+            int nStart = nIdx * tn;
+            int nEnd   = std::min(nStart + tn, n);
 
             std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, m, n)};
             auto requiredATileRegion = TileRegion(mStart, mEnd, 0, k, m, k);
@@ -851,7 +856,7 @@ private:
                     }
                 }
             }
-            auto requiredBTileRegion = TileRegion(0, k, tileIdx * n, (tileIdx + 1) * n, k, tileCount * n);
+            auto requiredBTileRegion = TileRegion(0, k, groupIdx * n + nStart, groupIdx * n + nEnd, k, tileCount * n);
             if(!bIsInput){
                 int baseIdx = getOpBaseTileIndex(bId);
                 for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid) {

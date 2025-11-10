@@ -42,7 +42,7 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter)
     void *expandedX = OpInput_[0], *grouplist = OpInput_[1];
     GenerateOutput();
     GroupedMatmulArgs *group_matmul_args = (GroupedMatmulArgs *)malloc(sizeof(GroupedMatmulArgs));
-    *group_matmul_args = GroupedMatmulArgs(expandedX, weight_, OpOutput_[0], m, n, k, grouplist);
+    *group_matmul_args = GroupedMatmulArgs(expandedX, weight_, OpOutput_[0], m, n, k, grouplist, 512);
     // GroupedMatmulArgs group_matmul_args1{routing_args->expandedX, expertWeight1_device,
     //                      upProject_device, real_row, expert_weight_dim, Hidden_size, tilingData_computeToken.outData};
 
@@ -59,7 +59,7 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter)
         OpOutput_, OpType::GROUPEDMATMUL,
         std::vector<void *>{group_matmul_args->A, group_matmul_args->B, group_matmul_args->groupList},
         std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-        int(m / averageRowPerTile),
+        int(m / averageRowPerTile * ((n + 512 - 1) / 512)),
         // std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}}, 
         "tiled_grouped_matmul",
         "tiled_grouped_matmul_op.o", group_matmul_args, sizeof(GroupedMatmulArgs), 0);
