@@ -436,7 +436,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     //launch aicpu
 //    TRACE_BEGIN(mega_launch_aicpu);
     if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
-        printf("mega launch aicore error\n");
+        printf("mega launch aicpu error\n");
         return ret;
     }
 //    TRACE_END(mega_launch_aicpu);
