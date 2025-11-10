@@ -619,7 +619,7 @@ void bind_thread_to_core(int core_id) {
 
 extern "C" int testFunc(void *_args){
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
-    p_info("testFunc start");
+    p_debug("testFunc start");
     auto args = (AicpuCtxArgs *)_args;
     INIT_PROFILE(args->aicpuDim)
     PROFILE_BEGIN(Prepare)
@@ -712,7 +712,7 @@ extern "C" int testFunc(void *_args){
     }
     pthread_barrier_wait(&g_barrier);
     PROFILE_END(Prepare, curTid)
-    p_info("barrier done");
+    p_debug("barrier done");
 
     auto checkFinish = [&]{
         if (flags == MEGA_KERNEL_LONG_RUN_MODE) { // long running mode
@@ -730,7 +730,7 @@ extern "C" int testFunc(void *_args){
     // 调度主逻辑
     PROFILE_BEGIN(FirstCB)
     if(!tid){
-        p_info("cb %llx", (unsigned long long)cb);
+        p_debug("cb %llx", (unsigned long long)cb);
         // cb(cbData, -1, 0, 1);
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             cb(args->cbData, -1, 0, 1);

@@ -114,8 +114,9 @@ int mega_init_device(uint32_t devId){
 int mega_launch_aicpu(
     const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags) {
     int ret = 0;
-
+    printf("mega launch aicpu 1\n");
     p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
+    printf("mega launch aicpu 2\n");
     //ret = aclrtResetEvent(env.ev, aicpuStream);
     //p_err_assert(0 == ret, "ret %d", ret);
     AicpuCtxArgs args;
@@ -131,7 +132,9 @@ int mega_launch_aicpu(
     rtArgs.argsSize = sizeof(args);
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
+    printf("mega launch aicpu 3\n");
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
+    printf("mega launch aicpu 4\n");
     if(ret){
         printf("%s aicpu launch error\n", __func__);
         return ret;
@@ -398,10 +401,12 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 //    TRACE_BEGIN(aclrtLaunchMega_);
     int ret;
 //    TRACE_BEGIN(aclrtLaunchMega_lk);
+    printf("in aclrtLaunchMegan");
     std::lock_guard<std::mutex> lk(g_mutex);
 //    TRACE_END(aclrtLaunchMega_lk);
     int32_t devId;
 //    TRACE_BEGIN(aclrtGetDevice);
+    printf("mega get devID\n");
     if((ret = aclrtGetDevice(&devId))){
         printf("mega get devID wrong\n");
         return ret;
@@ -410,6 +415,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 
     //init device
 //    TRACE_BEGIN(mega_init_device);
+    printf("mega init device\n");
     if((ret = mega_init_device(devId))){
         printf("mega init device wrong\n");
         return ret;
@@ -419,6 +425,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 
     //init ctx
 //    TRACE_BEGIN(mega_init_ctx);
+    printf("mega init ctx\n");
     if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
@@ -427,6 +434,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 //    TRACE_END(aclrtLaunchMega_);
 //    TRACE_BEGIN(mega_launch_aicore);
     //launch aicore
+    printf("mega launch aicore \n");
     if((ret = mega_launch_aicore(env, blockDim))){
         printf("mega launch aicore error\n");
         return ret;
@@ -435,6 +443,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 
     //launch aicpu
 //    TRACE_BEGIN(mega_launch_aicpu);
+    printf("mega launch aicpu \n");
     if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
         printf("mega launch aicpu error\n");
         return ret;
