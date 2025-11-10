@@ -67,7 +67,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
     SwiGluForwardTilingData tilingData_swiglu_;
     std::vector<int64_t> inShape_swiglu{(int64_t)real_row, (int64_t)expert_weight_dim};
     const uint32_t dataType_swiglu = TENSOR_DTYPE_BF16;
-    SwiGluForwardTiling(inShape_swiglu, upProject, swigluOut_device, dataType_swiglu, tilingData_swiglu_, 20,
+    SwiGluForwardTiling(inShape_swiglu, upProject, swigluOut_device, dataType_swiglu, tilingData_swiglu_, 8,
                         -1);
 
     SwiGluForwardTilingData *tilingData_swiglu = (SwiGluForwardTilingData *)malloc(sizeof(SwiGluForwardTilingData));

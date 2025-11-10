@@ -11,8 +11,8 @@
 extern "C"{
 #endif
 
-#define PROFILE_SPACE (10UL<<20)     // 每个AICPU申请10M空间存储profile数据
-#define MAX_EVENT_NUMS 10000         // 每核最多纪录10000个profile数据
+#define PROFILE_SPACE (100UL<<20)     // 每个AICPU申请10M空间存储profile数据
+#define MAX_EVENT_NUMS 100000         // 每核最多纪录10000个profile数据
 #define MAX_CPU_DIM 6                // 最多配置6个aicpu
 
 struct trace_event {
@@ -48,7 +48,7 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
 }
 
 #define PROFILE_LEVEL_3
-//#define ENABLE_PROFILE_AICORE
+//#define PROFILE_LEVEL_0
 #ifdef ENABLE_PROFILE
 #define INIT_PROFILE(cpudim) \
 p_assert(0 == profile_init(cpudim));

@@ -25,11 +25,11 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter)
     Converter.addInputNode(inputCosSinCacheNode);
     bfloat16 *hiddenState = (bfloat16 *)HiddenState_;
     bfloat16 *residual = (bfloat16 *)Residual_;
-    workSpace_[0] = {};
     for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
+        workSpace_[i] = {};
         auto layer = std::make_shared<Qwen3Layer<bfloat16>>(hiddenState, residual, positionId_, cosSinCache_,
                                                             (*KCache_)[i], (*VCache_)[i], KVSlotMapping_, FAMask_,
-                                                            KVBlockTable_, i, weight_, OpArgs, &(workSpace_[0]));
+                                                            KVBlockTable_, i, weight_, OpArgs, &(workSpace_[i]));
         layersPtr_.push_back(layer);
         layer->Build(Converter);
         hiddenState = (bfloat16 *)(layer->GetOutput()[0]);

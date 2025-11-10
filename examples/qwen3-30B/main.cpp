@@ -267,36 +267,6 @@ int main(int argc, char *argv[])
 
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
     uint32_t layerId = 0;
-
-    //    // prepare_attn
-    //    auto inputHiddenStateNode =
-    //        std::make_shared<InputNode>(HiddenState, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
-    //
-    //    auto inputResidualNode =
-    //        std::make_shared<InputNode>(Residual, std::vector<int>{int(ops_args.num_token), int(ops_args.hidden_size)});
-    //
-    //    // 组建tileGraph
-    //    auto inputPositionIdNode = std::make_shared<InputNode>(positionId, std::vector<int>{int(ops_args.num_token)});
-    //
-    //    auto inputCosSinCacheNode =
-    //        std::make_shared<InputNode>(cosSinCache, std::vector<int>{int(ops_args.num_token), int(ops_args.rotaryDim)});
-    //
-    //    Converter.addInputNode(inputHiddenStateNode);
-    //    Converter.addInputNode(inputResidualNode);
-    //    Converter.addInputNode(inputPositionIdNode);
-    //    Converter.addInputNode(inputCosSinCacheNode);
-    //    bfloat16 *hiddenState = (bfloat16 *)HiddenState;
-    //    bfloat16 *residual = (bfloat16 *)Residual;
-    //    std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr;
-    //    for (uint32_t i = 0; i < ops_args.layerCount; i++) {
-    //        auto layer = std::make_shared<Qwen3Layer<bfloat16>>(hiddenState, residual, positionId, cosSinCache, KCache[i],
-    //                                                            VCache[i], KVSlotMapping, FAMask, KVBlockTable, i,
-    //                                                            weight, ops_args);
-    //        layersPtr.push_back(layer);
-    //        layer->Build(Converter);
-    //        hiddenState = (bfloat16 *)(layer->GetOutput()[0]);
-    //        residual = (bfloat16 *)(layer->GetOutput()[1]);
-    //    }
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
     qwen3_30B.Build(Converter);
@@ -313,6 +283,7 @@ int main(int argc, char *argv[])
         CHECK_ACL(
             aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
+        std::cout << "warmup" << i << " done " << std::endl;
     }
     std::cout << "warmup done " << std::endl;
 
