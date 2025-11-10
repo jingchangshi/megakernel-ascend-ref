@@ -726,7 +726,7 @@ private:
                 processMoeInitRoutingOpOutput(opNode);
                 break;
             case OpType::GROUPEDMATMUL:
-                processGourpedMatmulOpOutput(opNode);
+                processGroupedMatmulOpOutput(opNode);
                 break;
             default:
                 processUnknownOpOutput(opNode);
@@ -813,9 +813,10 @@ private:
         }
     }
 
-    void processGourpedMatmulOpOutput(const std::shared_ptr<OpNode>& opNode) {
+    void processGroupedMatmulOpOutput(const std::shared_ptr<OpNode>& opNode) {
         auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]);
         auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
+        auto [cIsInput, cId, cOutputIdx] = resolveInput(opNode->inputs[2]); // groupList
 
         auto tileCount = opNode->tileNum;
 
@@ -860,6 +861,13 @@ private:
                         inputIdxs.push_back(tileOp->scoreboardIndex);
                         continue;
                     }
+                }
+            }
+            if(!cIsInput){
+                int baseIdx = getOpBaseTileIndex(cId);
+                for(auto tid = 0; tid < tileCountByOpId_[cId]; ++tid){
+                    // TODO: 细粒度tile构建
+                    inputIdxs.push_back(baseIdx + tid);
                 }
             }
             allocateTile(opNode, {0}, inputIdxs, currTileRegion);
