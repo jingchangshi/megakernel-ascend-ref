@@ -20,15 +20,17 @@ struct GroupedMatmulArgs {
     void *A, *B, *C;
     uint64_t M, N, K;
     void *groupList;
+    uint64_t TN;
 
-    GroupedMatmulArgs(void *A_, void *B_, void *C_, uint64_t M_, uint64_t N_, uint64_t K_, void *groupList_)
+    GroupedMatmulArgs(void *A_, void *B_, void *C_, uint64_t M_, uint64_t N_, uint64_t K_, void *groupList_, uint64_t TN_)
         : A(A_),
           B(B_),
           C(C_),
           M(M_),
           N(N_),
           K(K_),
-          groupList(groupList_){}
+          groupList(groupList_),
+          TN(TN_){}
 };
     template <typename DataType>
 class OpRunnerGroupMatmul : public OpRunner {
