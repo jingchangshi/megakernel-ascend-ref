@@ -25,6 +25,30 @@ struct trace_event {
     uint64_t dur;
 };
 
+typedef enum{
+    LOG_LEVEL_0 = 0, // prepare, firstcb, work
+    LOG_LEVEL_1 = 1, // in work: checkComplete, doLaunch（对应上发和下发通路）
+    LOG_LEVEL_2 = 2, // in checkComplete and doLaunch: readCond, getTask, writeTask, updateDMB
+    LOG_LEVEL_3 = 3, // in checkComplete: callback
+    LOG_LEVEL_4 = 4, // in callback: updateScoreboard, tileLaunch
+    LOG_LEVEL_5 = 5  // in callback: updateScoreboard, tileLaunch
+} profile_level_t;
+
+extern profile_level_t g_profile_filter_level;
+
+// enum{
+//     prepare          = 1u << 0,
+//     firstCB          = 1u << 1,
+//     work             = 1u << 2,
+//     checkComplete    = 1u << 3,
+//     doLaunch         = 1u << 4,
+//     readCond         = 1u << 5,
+//     getTask          = 1u << 6,
+//     writeTask        = 1u << 7,
+//     updateDMB        = 1u << 8,
+//     updateScoreboard = 1u << 9,
+//     launchTile       = 1u << 10
+// };
 
 extern void *g_profile_base;
 extern int g_cur_event_id[MAX_CPU_DIM];
@@ -47,28 +71,44 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     te->dur = dur;
 }
 
-#define PROFILE_LEVEL_3
-//#define PROFILE_LEVEL_0
 #ifdef ENABLE_PROFILE
-#define INIT_PROFILE(cpudim) \
-p_assert(0 == profile_init(cpudim));
-#define PROFILE_BEGIN(EVENT_ID) TRACE_BEGIN(EVENT_ID)
-#define PROFILE_END(EVENT_ID, cpuid) \
-TRACE_END(EVENT_ID) \
-profile_record(PROFILE_SPACE * cpuid + g_cur_event_id[cpuid] * sizeof(struct trace_event), \
-'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
-rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
-g_cur_event_id[cpuid]++;
+
+#define INIT_PROFILE(cpudim, filter_level) \
+    g_profile_filter_level = filter_level; \
+    p_assert(0 == profile_init(cpudim));
+
+#define PROFILE_BEGIN_L(EVENT_ID, LEVEL) \
+    uint64_t tpBegin##EVENT_ID; \
+    if (LEVEL <= g_profile_filter_level) { \
+        TRACE_BEGIN(EVENT_ID) \
+    }
+
+#define PROFILE_END_L(EVENT_ID, LEVEL, cpuid) \
+    uint64_t tpEnd##EVENT_ID; \
+    if (LEVEL <= g_profile_filter_level) { \
+        TRACE_END(EVENT_ID) \
+        profile_record(PROFILE_SPACE * cpuid + g_cur_event_id[cpuid] * sizeof(struct trace_event), \
+            'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
+            rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
+        g_cur_event_id[cpuid]++; \
+    }
+
+#define PROFILE_BEGIN(EVENT_ID) PROFILE_BEGIN_L(EVENT_ID, LOG_LEVEL_0)
+#define PROFILE_END(EVENT_ID, cpuid) PROFILE_END_L(EVENT_ID, LOG_LEVEL_0, cpuid)
 
 #define PROFILE_DUMP(cpuid) \
 profile_dump(cpuid);
 
 #else
-#define INIT_PROFILE(cpudim)
+
+#define INIT_PROFILE(cpudim, filter_level)
 #define PROFILE_BEGIN(EVENT_ID)
 #define PROFILE_END(EVENT_ID, cpuid)
+#define PROFILE_BEGIN_L(EVENT_ID, LEVEL)
+#define PROFILE_END_L(EVENT_ID, LEVEL, cpuid)
 #define PROFILE_DUMP(cpuid)
-#endif
+
+#endif // ENABLE_PROFILE
 
 #ifdef __cplusplus
 };
