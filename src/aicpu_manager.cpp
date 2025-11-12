@@ -171,7 +171,9 @@ struct AicpuLocal{
     std::vector<CoreInfo> coreInfo; //0-blockDim:cube ;blockDim-blockDim*3:vec
     std::vector<ThreadInfo> tInfo;
 
-    std::atomic<long> tileLaunchedCnt, tileFinishedCnt, tileLaunching;
+    std::atomic<long> tileLaunchedCnt __attribute__((aligned(64))) ;
+    std::atomic<long> tileFinishedCnt __attribute__((aligned(64))) ;
+    std::atomic<long> tileLaunching __attribute__((aligned(64))) ;
 } g_lctx;
 /*
  * 通路A：AICPU-(mmio r/w)-CHI总线？-(register)-AICore
@@ -383,7 +385,7 @@ int getCIDToLaunch(int tid, uint32_t type){
     p_assert(0);
 }
 int doLaunch(int cid, const TaskEle &ele){
-    g_lctx.tileLaunching--;
+//    g_lctx.tileLaunching--;
     if(ele.opId != QUIT_OPCODE){
         p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
     }
@@ -486,10 +488,10 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     PROFILE_END(rte_ring_enqueue, curTid)
 #endif
     ++g_lctx.tileLaunchedCnt;
-    ++g_lctx.tileLaunching;
+//    ++g_lctx.tileLaunching;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lctx.tileLaunchedCnt += g_lctx.vdc;
-        g_lctx.tileLaunching += g_lctx.vdc;
+//        g_lctx.tileLaunching += g_lctx.vdc;
     }
 #ifdef PROFILE_LEVEL_0
     PROFILE_END(tileLaunch, curTid)
@@ -523,10 +525,10 @@ extern "C" int tileLaunchEle(TaskEle *taskEle) {
     PROFILE_END(rte_ring_enqueue, curTid)
 #endif
     ++g_lctx.tileLaunchedCnt;
-    ++g_lctx.tileLaunching;
+//    ++g_lctx.tileLaunching;
     if (g_lctx.opCtx[taskEle->opId].type == OP_TYPE_MIX) {
         g_lctx.tileLaunchedCnt += g_lctx.vdc;
-        g_lctx.tileLaunching += g_lctx.vdc;
+//        g_lctx.tileLaunching += g_lctx.vdc;
     }
 #ifdef PROFILE_LEVEL_0
     PROFILE_END(tileLaunch, curTid)
@@ -591,14 +593,14 @@ void reset_mq_global_info()  {
 
 void uninitialed()
 {
+    g_lk.lock();
     if (g_inited) {
-        g_lk.lock();
         // cid.store(0);
         // vid.store(0);
         g_inited = false;
         reset_mq_global_info();
-        g_lk.unlock();
     }
+    g_lk.unlock();
 }
 
 extern "C" void *pullTask() {
@@ -793,9 +795,9 @@ extern "C" int testFunc(void *_args){
             PROFILE_BEGIN(checkCompleteLoop)
 #endif
             for(int bid = ci.startBID; bid < ci.endBID; ++bid){
-                if (g_lctx.tileLaunching != 0) {
-                    break;
-                }
+//                if (g_lctx.tileLaunching != 0) {
+//                    break;
+//                }
                 checkComplete(bid, cb, cbData);
                 for(int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
                     checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData);
@@ -900,9 +902,9 @@ extern "C" int testFunc(void *_args){
         //p_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
 #endif
     }
-//    if(!tid){
+    if(!tid){
         pthread_barrier_destroy(&g_barrier);
-//    }
+    }
     return 0;
 }
 
