@@ -580,7 +580,7 @@ void bind_thread_to_core(int core_id) {
 extern "C" int testFunc(void *_args){
     p_info("testFunc start");
     auto args = (AicpuCtxArgs *)_args;
-    INIT_PROFILE(args->aicpuDim, LOG_LEVEL_0)
+    INIT_PROFILE(args->aicpuDim)
     PROFILE_BEGIN_L(prepare, LOG_LEVEL_0)
     auto ctx = (AicCtx *)args->ctx;
     uint32_t flags = args->flags;

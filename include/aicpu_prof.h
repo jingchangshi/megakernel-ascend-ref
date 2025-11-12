@@ -34,8 +34,6 @@ typedef enum{
     LOG_LEVEL_5 = 5  // in callback: updateScoreboard, tileLaunch
 } profile_level_t;
 
-extern profile_level_t g_profile_filter_level;
-
 // enum{
 //     prepare          = 1u << 0,
 //     firstCB          = 1u << 1,
@@ -71,21 +69,24 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     te->dur = dur;
 }
 
+#ifndef PROFILE_FILTER_LEVEL
+    #define PROFILE_FILTER_LEVEL 5
+#endif
+
 #ifdef ENABLE_PROFILE
 
-#define INIT_PROFILE(cpudim, filter_level) \
-    g_profile_filter_level = filter_level; \
+#define INIT_PROFILE(cpudim) \
     p_assert(0 == profile_init(cpudim));
 
 #define PROFILE_BEGIN_L(EVENT_ID, LEVEL) \
     uint64_t tpBegin##EVENT_ID; \
-    if (LEVEL <= g_profile_filter_level) { \
+    if (LEVEL <= PROFILE_FILTER_LEVEL) { \
         TRACE_BEGIN(EVENT_ID) \
     }
 
 #define PROFILE_END_L(EVENT_ID, LEVEL, cpuid) \
     uint64_t tpEnd##EVENT_ID; \
-    if (LEVEL <= g_profile_filter_level) { \
+    if (LEVEL <= PROFILE_FILTER_LEVEL) { \
         TRACE_END(EVENT_ID) \
         profile_record(PROFILE_SPACE * cpuid + g_cur_event_id[cpuid] * sizeof(struct trace_event), \
             'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
