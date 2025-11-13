@@ -35,6 +35,8 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
         // vnode
         hiddenState = (bfloat16 *)(layer->GetOutput()[0]);
         residual = (bfloat16 *)(layer->GetOutput()[1]);
+//
+//        auto FakeNode = std::make_shared<OpNode>(layerId1, layerId2, OpInput_);
     }
     OpOutput_.push_back(hiddenState);
     OpOutput_.push_back(residual);
