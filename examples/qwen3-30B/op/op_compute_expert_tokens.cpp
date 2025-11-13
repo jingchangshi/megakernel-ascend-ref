@@ -36,7 +36,7 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
+Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
@@ -65,8 +65,8 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter)
 
     //----------------------- moe_compute_expert_tokens node
 
-    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(
-        std::vector<void *>{tilingData_computeToken->outData},
+    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(layerId,
+                                                               std::vector<void *>{tilingData_computeToken->outData},
         std::vector<void *>{tilingData_computeToken->inData},
         std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
         int(tilingData_computeToken->usedCoreNumBefore),

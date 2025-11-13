@@ -36,7 +36,7 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
+Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
@@ -57,8 +57,8 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
     std::vector<std::vector<int>> outputShapes_topk = {
         {int(Num_rows), int(Topk)}, {int(Num_rows), int(Topk)}, {int(Num_rows), int(Topk)}};
 
-    auto moeTopkNode = std::make_shared<OpNode>(
-        OpOutput_, OpInput_, outputShapes_topk,
+    auto moeTopkNode = std::make_shared<OpNode>(layerId,
+                                                OpOutput_, OpInput_, outputShapes_topk,
         int((Num_rows + tilingData_topk.blockFormer - 1) / tilingData_topk.blockFormer),
         // std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
         //                       TileInfo{int(tilingData_topk.blockFormer), int(Topk)},

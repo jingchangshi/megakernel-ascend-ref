@@ -36,7 +36,7 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
+Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
@@ -86,8 +86,8 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter)
               << std::endl;
 
     // -----------------------swiglu node
-    auto swigluNode = std::make_shared<OpNode>(
-        std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
+    auto swigluNode = std::make_shared<OpNode>(layerId,
+                                               std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
         std::vector<void *>{tilingData_swiglu->inData},
         std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
         int((real_row + tilingData_swiglu->rowLenPerTile - 1) / tilingData_swiglu->rowLenPerTile) * int((expert_weight_dim / 2 + tilingData_swiglu->colLenPerTile - 1) / tilingData_swiglu->colLenPerTile),

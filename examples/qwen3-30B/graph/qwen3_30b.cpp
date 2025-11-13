@@ -4,7 +4,7 @@
 #include "qwen3_30b.h"
 namespace Mega {
 template <typename DataType>
-Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter)
+Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare_attn
     auto inputHiddenStateNode =
@@ -31,7 +31,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter)
                                                             (*KCache_)[i], (*VCache_)[i], KVSlotMapping_, FAMask_,
                                                             KVBlockTable_, i, weight_, OpArgs, &(workSpace_[i]));
         layersPtr_.push_back(layer);
-        layer->Build(Converter);
+        layer->Build(Converter, i);
         hiddenState = (bfloat16 *)(layer->GetOutput()[0]);
         residual = (bfloat16 *)(layer->GetOutput()[1]);
     }

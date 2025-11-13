@@ -33,7 +33,7 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerAttention::Build(OpGraphTileConverter &Converter)
+Result OpRunnerAttention::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16

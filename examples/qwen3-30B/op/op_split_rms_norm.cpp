@@ -28,7 +28,7 @@ using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 namespace Mega {
 template <typename DataType>
-Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
+Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     uint32_t num_token = OpArgs.num_token;
     uint32_t hidden_size = stride_;
@@ -67,8 +67,8 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
     //InputGamma
     auto inputGammaNode = std::make_shared<InputNode>(weight_, std::vector<int>{int(gammaShape.info[0])});
 
-    auto RmsNormNode = std::make_shared<OpNode>(
-        OpOutput_, OpInput_,
+    auto RmsNormNode = std::make_shared<OpNode>(layerId,
+                                                OpOutput_, OpInput_,
         std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])}, {int(rstdShape.info[0])}},
         int((yShape.info[0] + rms_norm_args->blockFactor - 1) / rms_norm_args->blockFactor),
         // std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args->blockFactor), int(yShape.info[1])}),

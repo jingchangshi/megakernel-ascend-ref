@@ -212,7 +212,7 @@ bool prepare_data(std::vector<void *> &args, std::vector<uint8_t> &tilingHost, v
 
     return true;
 }
-Result OpRunnerExpert::Build(OpGraphTileConverter &Converter)
+Result OpRunnerExpert::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;

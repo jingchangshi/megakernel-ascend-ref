@@ -12,6 +12,7 @@
 #include <queue>
 #include <numeric>
 #include <cctype>
+#include <sstream>
 
 #include "data_pack.h"
 
@@ -341,7 +342,7 @@ public:
         ktype = ktype_;
     }
     // 多输出 不指定OpType 提供kernel信息  ---  tileInfo改造
-    OpNode(const std::vector<void*>& outputAddrs, const std::vector<void*>& inputsAddr,
+    OpNode(uint32_t layerId, const std::vector<void*>& outputAddrs, const std::vector<void*>& inputsAddr,
            const std::vector<std::vector<int>>& shapes,
            const int tileNum_,
            const char* kernel_name_, const char* obj_name_,
@@ -349,10 +350,10 @@ public:
         : opId(-1), opType(OpType::UNKNOWN), outputShapes(shapes), tileNum(tileNum_){
 
         for(auto &o : outputAddrs){
-            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)));
+            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)) + std::to_string(layerId));
         }
         for(auto &i : inputsAddr){
-            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)) + std::to_string(layerId));
         }
         kernel_name = kernel_name_;
         obj_name = obj_name_;
@@ -362,7 +363,7 @@ public:
     }
 
     // 多输出 指定OpType 提供kernel信息  ---  tileInfo改造
-    OpNode(const std::vector<void*>& outputAddrs, OpType type,
+    OpNode(uint32_t layerId, const std::vector<void*>& outputAddrs, OpType type,
            const std::vector<void*>& inputsAddr,
            const std::vector<std::vector<int>>& shapes,
            const int tileNum_,
@@ -371,10 +372,10 @@ public:
         : opId(-1), opType(type), outputShapes(shapes), tileNum(tileNum_){
 
         for(auto &o : outputAddrs){
-            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)));
+            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)) + std::to_string(layerId));
         }
         for(auto &i : inputsAddr){
-            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)) + std::to_string(layerId));
         }
         kernel_name = kernel_name_;
         obj_name = obj_name_;

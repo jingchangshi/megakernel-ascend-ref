@@ -33,7 +33,7 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
+Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
@@ -76,8 +76,8 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
                                                    {int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)}};
     OpOutput_.push_back(keyCache);
     OpOutput_.push_back(valueCache);
-    auto reshapeCacheNode = std::make_shared<OpNode>(
-        OpOutput_, /*OpType::ReshapeCache,*/
+    auto reshapeCacheNode = std::make_shared<OpNode>(layerId,
+                                                     OpOutput_, /*OpType::ReshapeCache,*/
         OpInput_, outputShapes2,
         tileNum,
         // std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),
