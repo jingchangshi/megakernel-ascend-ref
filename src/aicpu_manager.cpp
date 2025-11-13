@@ -174,6 +174,7 @@ struct AicpuLocal{
 
     std::atomic<long> tileLaunchedCnt __attribute__((aligned(64)));
     std::atomic<long> tileFinishedCnt __attribute__((aligned(64)));
+    std::atomic<long> tileLaunching __attribute__((aligned(64)));
 } g_lctx;
 /*
  * 通路A：AICPU-(mmio r/w)-CHI总线？-(register)-AICore
@@ -388,6 +389,7 @@ int getCIDToLaunch(int tid, uint32_t type){
 thread_local int curTid = 0;
 
 int doLaunch(int cid, const TaskEle &ele){
+    g_lctx.tileLaunching--;
     if(ele.opId != QUIT_OPCODE){
         p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
     }
@@ -473,8 +475,10 @@ extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
 
     PROFILE_BEGIN_L(updateTileCtx, LOG_LEVEL_5)
     ++g_lctx.tileLaunchedCnt;
+    ++g_lctx.tileLaunching;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lctx.tileLaunchedCnt += g_lctx.vdc;
+        g_lctx.tileLaunching += g_lctx.vdc;
     }
     PROFILE_END_L(updateTileCtx, LOG_LEVEL_5, curTid)
 
@@ -638,6 +642,7 @@ extern "C" int testFunc(void *_args){
             g_taskQueue = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0);
             g_lctx.tileLaunchedCnt = 0;
             g_lctx.tileFinishedCnt = 0;
+            g_lctx.tileLaunching = 0;
 
             // thread info init
             {
@@ -698,6 +703,9 @@ extern "C" int testFunc(void *_args){
     for(;checkFinish() == false;) {
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
         for(int bid = ci.startBID; bid < ci.endBID; ++bid){
+            if(g_lctx.tileLaunching != 0){
+                break;
+            }
             checkComplete(bid, cb, cbData);
             for(int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
                 checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData);
