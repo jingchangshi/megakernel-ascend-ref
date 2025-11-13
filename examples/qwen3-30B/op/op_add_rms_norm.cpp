@@ -79,7 +79,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
             add_rms_norm_args->numRow, add_rms_norm_args->numCol, add_rms_norm_args->blockFactor,
             add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor, add_rms_norm_args->epsilon,
             add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
-    auto inputGammaNode = std::make_shared<InputNode>(weight_, std::vector<int>{int(gammaShape.info[0])});
+    auto inputGammaNode = std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(gammaShape.info[0])});
 
     auto AddRmsNormNode = std::make_shared<OpNode>(layerId,
                                                    OpOutput_, OpInput_,

@@ -257,13 +257,13 @@ Result OpRunnerAttention::Build(OpGraphTileConverter &Converter, uint32_t layerI
     ACL_CHECK(aclrtMemcpy(tilingDevice, tilingSize, tilingHost, tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     // 组建tileGraph
-    auto inputPNode = std::make_shared<InputNode>(position, std::vector<int>{int(numTokens)});
+    auto inputPNode = std::make_shared<InputNode>(layerId, position, std::vector<int>{int(numTokens)});
 
-    auto inputQRNode = std::make_shared<InputNode>(query, std::vector<int>{int(numTokens), int(numHeads * headSize)});
+    auto inputQRNode = std::make_shared<InputNode>(layerId, query, std::vector<int>{int(numTokens), int(numHeads * headSize)});
 
-    auto inputKRNode = std::make_shared<InputNode>(key, std::vector<int>{int(numTokens), int(kvHeads * headSize)});
+    auto inputKRNode = std::make_shared<InputNode>(layerId, key, std::vector<int>{int(numTokens), int(kvHeads * headSize)});
 
-    auto inputCosNode = std::make_shared<InputNode>(cosSinCache, std::vector<int>{int(numTokens), int(rotaryDim)});
+    auto inputCosNode = std::make_shared<InputNode>(layerId, cosSinCache, std::vector<int>{int(numTokens), int(rotaryDim)});
 
     std::vector<std::vector<int>> outputShapes1 = {{int(numTokens), int(numHeads) * int(headSize)},
                                                    {int(numTokens), int(kvHeads) * int(headSize)}};
@@ -276,15 +276,15 @@ Result OpRunnerAttention::Build(OpGraphTileConverter &Converter, uint32_t layerI
         "rope_with_sin_cos_cache", "norm_rope.o", rope_cache_args, sizeof(*rope_cache_args), 1);
 
     auto inputVRNode =
-        std::make_shared<InputNode>(value, std::vector<int>{int(numTokens), int(headSize), int(kvHeads)});
+        std::make_shared<InputNode>(layerId, value, std::vector<int>{int(numTokens), int(headSize), int(kvHeads)});
 
-    auto inputKCacheNode = std::make_shared<InputNode>(
+    auto inputKCacheNode = std::make_shared<InputNode>(layerId,
         keyCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
 
-    auto inputVCacheNode = std::make_shared<InputNode>(
+    auto inputVCacheNode = std::make_shared<InputNode>(layerId,
         valueCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
 
-    auto inputSlotNode = std::make_shared<InputNode>(slotMapping, std::vector<int>{int(numTokens)});
+    auto inputSlotNode = std::make_shared<InputNode>(layerId, slotMapping, std::vector<int>{int(numTokens)});
 
     std::vector<std::vector<int>> outputShapes2 = {{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)},
                                                    {int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)}};
