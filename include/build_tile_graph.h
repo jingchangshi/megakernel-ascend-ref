@@ -228,9 +228,9 @@ public:
     InputNode(const std::string& name_, const std::vector<int>& shape_)
         : name(name_), shape(shape_), data_ptr(nullptr) {}
     
-    InputNode(void* data_ptr_, const std::vector<int>& shape_)
+    InputNode(uint32_t layerId, void* data_ptr_, const std::vector<int>& shape_)
         : shape(shape_), data_ptr(data_ptr_) {
-            name = std::to_string(reinterpret_cast<uintptr_t>(data_ptr_));
+            name = std::to_string(reinterpret_cast<uintptr_t>(data_ptr_)) + std::to_string(layerId);
         }
     
     std::string getIdentifier() const { return name; }

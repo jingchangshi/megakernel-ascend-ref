@@ -127,12 +127,12 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
     print_tiling(routing_args);
 
     //----------------------- moe_init_routing node
-    auto inputXNode =
-        std::make_shared<InputNode>(routing_args->x, std::vector<int>{int(routing_args->n), int(routing_args->cols)});
-    auto inputRowIdxNode =
-        std::make_shared<InputNode>(routing_args->rowIdx, std::vector<int>{int(routing_args->n), int(routing_args->k)});
-    auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
-                                                          std::vector<int>{int(routing_args->n), int(routing_args->k)});
+//    auto inputXNode =
+//        std::make_shared<InputNode>(routing_args->x, std::vector<int>{int(routing_args->n), int(routing_args->cols)});
+//    auto inputRowIdxNode =
+//        std::make_shared<InputNode>(routing_args->rowIdx, std::vector<int>{int(routing_args->n), int(routing_args->k)});
+//    auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
+//                                                          std::vector<int>{int(routing_args->n), int(routing_args->k)});
     auto InitRoutingNode = std::make_shared<OpNode>(layerId,
                                                     std::vector<void *>{routing_args->expandedX, routing_args->expandedRowIdx, routing_args->expandedExpertIdx},
         std::vector<void *>{routing_args->x, routing_args->rowIdx, routing_args->expertIdx},

@@ -533,10 +533,10 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     //---------------------- gate node
     auto inputHiddenStateNode =
-        std::make_shared<InputNode>(hidden_states, std::vector<int>{int(Num_rows), int(Hidden_size)});
+        std::make_shared<InputNode>(layerId, hidden_states, std::vector<int>{int(Num_rows), int(Hidden_size)});
 
     auto inputGateWeightNode =
-        std::make_shared<InputNode>(gate_weight, std::vector<int>{int(Hidden_size), int(inputExpertNum)});
+        std::make_shared<InputNode>(layerId, gate_weight, std::vector<int>{int(Hidden_size), int(inputExpertNum)});
 
     auto gateNode = std::make_shared<OpNode>(
         std::vector<void *>{gate_out}, std::vector<void *>{hidden_states, gate_weight},
@@ -558,10 +558,10 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     //----------------------- moe_init_routing node
     auto inputXNode =
-        std::make_shared<InputNode>(routing_args->x, std::vector<int>{int(routing_args->n), int(routing_args->cols)});
+        std::make_shared<InputNode>(layerId, routing_args->x, std::vector<int>{int(routing_args->n), int(routing_args->cols)});
     auto inputRowIdxNode =
-        std::make_shared<InputNode>(routing_args->rowIdx, std::vector<int>{int(routing_args->n), int(routing_args->k)});
-    auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
+        std::make_shared<InputNode>(layerId, routing_args->rowIdx, std::vector<int>{int(routing_args->n), int(routing_args->k)});
+    auto inputExpertIdxNode = std::make_shared<InputNode>(layerId, routing_args->expertIdx,
                                                           std::vector<int>{int(routing_args->n), int(routing_args->k)});
     auto InitRoutingNode = std::make_shared<OpNode>(
         std::vector<void *>{routing_args->expandedX, routing_args->expandedRowIdx, routing_args->expandedExpertIdx},
@@ -586,7 +586,7 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter, uint32_t layerId)
         sizeof(*tilingData_computeToken), 1);
 
     //------------------------grouped matmul1 node
-    auto inputExpertWeight1Node = std::make_shared<InputNode>(
+    auto inputExpertWeight1Node = std::make_shared<InputNode>(layerId,
         expertWeight1_device, std::vector<int>{int(inputExpertNum), int(Hidden_size), int(expert_weight_dim)});
     int averageRowPerTile = 1;
     // assert(
@@ -609,7 +609,7 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter, uint32_t layerId)
         "swiglu_forward", "swiglu_forward.o", tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
 
     // -----------------------group matmul2 node
-    auto inputExpertWeight2Node = std::make_shared<InputNode>(
+    auto inputExpertWeight2Node = std::make_shared<InputNode>(layerId,
         expertWeight2_device, std::vector<int>{int(inputExpertNum), int(expert_weight_dim / 2), int(Hidden_size)});
 
     auto groupedMatmul2Node = std::make_shared<OpNode>(
@@ -621,7 +621,7 @@ Result OpRunnerExpert::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     // -----------------------moe_finalize_routing node
 
-    auto inputscales = std::make_shared<InputNode>(tilingData_finalize->scales, inputs_MoeFinalize.scalesOptionalShape);
+    auto inputscales = std::make_shared<InputNode>(layerId, tilingData_finalize->scales, inputs_MoeFinalize.scalesOptionalShape);
 
     auto moeFinalizeRoutingNode = std::make_shared<OpNode>(
         std::vector<void *>{tilingData_finalize->out}, /*OpType::NormRope,*/

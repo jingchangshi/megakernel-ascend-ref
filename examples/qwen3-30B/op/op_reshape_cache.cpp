@@ -64,13 +64,13 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t lay
     auto reshape_cache_args = (ReshapeAndCacheTilingData *)malloc(sizeof(ReshapeAndCacheTilingData));
     *reshape_cache_args = reshape_cache_args_;
 
-    auto inputKCacheNode = std::make_shared<InputNode>(
+    auto inputKCacheNode = std::make_shared<InputNode>(layerId,
         keyCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
 
-    auto inputVCacheNode = std::make_shared<InputNode>(
+    auto inputVCacheNode = std::make_shared<InputNode>(layerId,
         valueCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
 
-    auto inputSlotNode = std::make_shared<InputNode>(slotMapping, std::vector<int>{int(numTokens)});
+    auto inputSlotNode = std::make_shared<InputNode>(layerId, slotMapping, std::vector<int>{int(numTokens)});
 
     std::vector<std::vector<int>> outputShapes2 = {{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)},
                                                    {int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)}};

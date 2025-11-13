@@ -48,7 +48,7 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
 
     //------------------------grouped matmul node
     auto inputExpertWeight1Node =
-        std::make_shared<InputNode>(weight_, std::vector<int>{int(mask), int(k), int(n)});
+        std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(mask), int(k), int(n)});
     int averageRowPerTile = 1;
     // assert(
     //     real_row % inputExpertNum == 0 &&
