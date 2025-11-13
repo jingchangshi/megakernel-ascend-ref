@@ -46,12 +46,15 @@ struct Metrics {
   TaskStat tasks[AICORE_MAX_EVENT_NUMS];
 };
 
-struct TaskEle {
+struct __attribute__((aligned(64))) TaskEle {
     uint16_t opId;
     uint16_t tileId;
     uint16_t tileCnt;
     uint16_t taskMode = 0; // default mode
     __gm__ void *data = nullptr; // args ptr
+    TaskEle() = default;
+    TaskEle(uint16_t opIdIN, uint16_t tileIdIn, uint16_t tileCntIn): opId(opIdIN), tileId(tileIdIn), tileCnt(tileCntIn){};
+
 };
 
 struct __attribute__((aligned(64))) AicLocal{
