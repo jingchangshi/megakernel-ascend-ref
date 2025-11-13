@@ -55,8 +55,8 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
     //     "Currently, grouped matmul only supports cases where M is evenly divisible by problemCnt."
     // );
 
-    auto groupedMatmul1Node = std::make_shared<OpNode>(
-        OpOutput_, OpType::GROUPEDMATMUL,
+    auto groupedMatmul1Node = std::make_shared<OpNode>(layerId,
+                                                       OpOutput_, OpType::GROUPEDMATMUL,
         std::vector<void *>{group_matmul_args->A, group_matmul_args->B, group_matmul_args->groupList},
         std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
         int(m / averageRowPerTile * ((n + 512 - 1) / 512)),

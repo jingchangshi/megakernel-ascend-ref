@@ -133,8 +133,8 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
         std::make_shared<InputNode>(routing_args->rowIdx, std::vector<int>{int(routing_args->n), int(routing_args->k)});
     auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
                                                           std::vector<int>{int(routing_args->n), int(routing_args->k)});
-    auto InitRoutingNode = std::make_shared<OpNode>(
-        std::vector<void *>{routing_args->expandedX, routing_args->expandedRowIdx, routing_args->expandedExpertIdx},
+    auto InitRoutingNode = std::make_shared<OpNode>(layerId,
+                                                    std::vector<void *>{routing_args->expandedX, routing_args->expandedRowIdx, routing_args->expandedExpertIdx},
         std::vector<void *>{routing_args->x, routing_args->rowIdx, routing_args->expertIdx},
         std::vector<std::vector<int>>{
             {int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},

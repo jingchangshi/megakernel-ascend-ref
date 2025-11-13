@@ -269,7 +269,7 @@ int main(int argc, char *argv[])
     uint32_t layerId = 0;
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
-    qwen3_30B.Build(Converter);
+    qwen3_30B.Build(Converter, 0);
     Converter.process();
 
     std::vector<OpHandle> op = Converter.generateOpHandles();

@@ -65,8 +65,8 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint3
 
     //----------------------- moe_compute_expert_tokens node
 
-    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(
-        std::vector<void *>{tilingData_computeToken->outData},
+    auto moeComputeExpertTokensNode = std::make_shared<OpNode>(layerId,
+                                                               std::vector<void *>{tilingData_computeToken->outData},
         std::vector<void *>{tilingData_computeToken->inData},
         std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
         int(tilingData_computeToken->usedCoreNumBefore),

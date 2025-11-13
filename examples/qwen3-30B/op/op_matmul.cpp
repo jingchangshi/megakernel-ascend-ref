@@ -51,8 +51,8 @@ Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t
 
     auto inputWeightNode = std::make_shared<InputNode>(weight_, std::vector<int>{int(k), int(n)});
 
-    auto MatmulNode = std::make_shared<OpNode>(
-        OpOutput_, OpType::MATMUL, OpInput_,
+    auto MatmulNode = std::make_shared<OpNode>(layerId,
+                                               OpOutput_, OpType::MATMUL, OpInput_,
         std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
         ((matmul_args->N_ + matmul_args->projTN_ - 1) / matmul_args->projTN_) *
         ((matmul_args->M_ + matmul_args->projTM_ - 1) / matmul_args->projTM_),

@@ -67,8 +67,8 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
     //InputGamma
     auto inputGammaNode = std::make_shared<InputNode>(weight_, std::vector<int>{int(gammaShape.info[0])});
 
-    auto RmsNormNode = std::make_shared<OpNode>(
-        OpOutput_, OpInput_,
+    auto RmsNormNode = std::make_shared<OpNode>(layerId,
+                                                OpOutput_, OpInput_,
         std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])}, {int(rstdShape.info[0])}},
         int((yShape.info[0] + rms_norm_args->blockFactor - 1) / rms_norm_args->blockFactor),
         // std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args->blockFactor), int(yShape.info[1])}),

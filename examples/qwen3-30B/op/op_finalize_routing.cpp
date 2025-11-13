@@ -102,7 +102,7 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
 
     // -----------------------moe_finalize_routing node
 
-    auto moeFinalizeRoutingNode = std::make_shared<OpNode>(
+    auto moeFinalizeRoutingNode = std::make_shared<OpNode>(layerId,
         std::vector<void *>{tilingData_finalize->out},
         std::vector<void *>{tilingData_finalize->expandedPermutedRows, tilingData_finalize->scales,
                             tilingData_finalize->expandedSrcToDstRow, tilingData_finalize->expertForSourceRow},

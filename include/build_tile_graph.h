@@ -350,10 +350,10 @@ public:
         : opId(-1), opType(OpType::UNKNOWN), outputShapes(shapes), tileNum(tileNum_){
 
         for(auto &o : outputAddrs){
-            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)));
+            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)) + std::to_string(layerId));
         }
         for(auto &i : inputsAddr){
-            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)) + std::to_string(layerId));
         }
         kernel_name = kernel_name_;
         obj_name = obj_name_;
@@ -372,10 +372,10 @@ public:
         : opId(-1), opType(type), outputShapes(shapes), tileNum(tileNum_){
 
         for(auto &o : outputAddrs){
-            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)));
+            outputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(o)) + std::to_string(layerId));
         }
         for(auto &i : inputsAddr){
-            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)));
+            inputs.push_back(std::to_string(reinterpret_cast<uintptr_t>(i)) + std::to_string(layerId));
         }
         kernel_name = kernel_name_;
         obj_name = obj_name_;

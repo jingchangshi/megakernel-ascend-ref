@@ -72,8 +72,8 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     std::vector<std::vector<int>> outputShapes1 = {{int(numTokens), int(numHeads) * int(headSize)},
                                                    {int(numTokens), int(kvHeads) * int(headSize)}};
 
-    auto ropeCacheNode = std::make_shared<OpNode>(
-        OpOutput_, OpInput_, outputShapes1,
+    auto ropeCacheNode = std::make_shared<OpNode>(layerId,
+                                                  OpOutput_, OpInput_, outputShapes1,
         tileNum,
         // std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)),
                             //   TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},
