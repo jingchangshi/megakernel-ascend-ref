@@ -28,7 +28,7 @@ using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 namespace Mega {
 template <typename DataType>
-Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
+Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     uint32_t num_token = OpArgs.num_token;
     uint32_t hidden_size = stride_;

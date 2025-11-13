@@ -4,7 +4,7 @@
 #include "qwen3_30b.h"
 namespace Mega {
 template <typename DataType>
-Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter)
+Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare_attn
     auto inputHiddenStateNode =

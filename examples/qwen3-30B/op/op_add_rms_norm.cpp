@@ -26,7 +26,7 @@
 #include "logger.h"
 namespace Mega {
 template <typename DataType>
-Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
+Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     Mega::TilingTensor xShape, x1Shape, x2Shape, gammaShape, yShape, rstdShape;
 

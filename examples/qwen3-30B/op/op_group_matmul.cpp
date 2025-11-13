@@ -37,7 +37,7 @@ using fp16_t = op::fp16_t;
 namespace Mega {
 using namespace TileOps;
 template <typename DataType>
-Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter)
+Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     void *expandedX = OpInput_[0], *grouplist = OpInput_[1];
     GenerateOutput();

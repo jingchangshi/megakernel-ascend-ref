@@ -6,7 +6,7 @@
 
 namespace Mega {
 template <typename DataType>
-Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter)
+Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     std::string weightHead = "model.layers." + std::to_string(layerId_) + ".";
     std::string weightName = weightHead + "input_layernorm.weight";

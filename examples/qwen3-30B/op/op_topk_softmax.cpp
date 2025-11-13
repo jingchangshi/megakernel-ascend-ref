@@ -36,7 +36,7 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter)
+Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;

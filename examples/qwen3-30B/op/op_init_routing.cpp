@@ -110,7 +110,7 @@ bool prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdx
 
     return true;
 }
-Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter)
+Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare data ---- moe_init_routing
     int active_rows = OpArgs.active_rows;

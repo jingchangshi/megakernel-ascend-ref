@@ -26,7 +26,7 @@ using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 namespace Mega {
     template <typename DataType>
-Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter)
+Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // int m = OpArgs.num_token;
     // int n = (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim;
