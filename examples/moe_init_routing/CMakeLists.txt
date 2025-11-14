@@ -25,6 +25,7 @@ set(MOE_INIT_TEST_INCLUDE_DIR
         -I${MK_INCLUDE_DIR}
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
 )
 
 set(MOE_INIT_TEST_LINK_DIR
@@ -73,6 +74,8 @@ set(MOE_INIT_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
         -I${MK_SOURCE_DIR}/examples/moe_init_routing/kernel/
         -I${MK_SOURCE_DIR}/examples/moe_init_routing/tiling/
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
 )
 
 set(MOE_INIT_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/moe_init_routing.o)

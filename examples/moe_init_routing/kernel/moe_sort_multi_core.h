@@ -345,7 +345,7 @@ __aicore__ inline void MoeSortMultiCore::SortOutProcess()
         sorter.Init(&mrgsortParam, pipe);
         sorter.Process();
     }
-    SyncAll();
+    // SyncAll();
 }
 
 __aicore__ inline void MoeSortMultiCore::SortOutProcess(int64_t outRound)
