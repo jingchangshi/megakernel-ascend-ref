@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <limits>
 #include <vector>
+#include <cstddef>
+
 //#include "register/tilingdata_base.h"
 //#include "register/op_impl_registry.h"
 //#include "tiling/tiling_api.h"
