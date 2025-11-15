@@ -22,124 +22,124 @@ inline __gm__ struct OpSystemRunCfg g_opSystemRunCfg{Catlass::L2_OFFSET};
 namespace Catlass::Gemm::Kernel {
 
 // Template for grouped matmul kernel. Compute grouped C = A * B
-template <
-    class BlockMmad_,
-    class BlockEpilogue_,
-    class BlockScheduler_,
-    class ElementGroupList_
->
-class GroupedMatmulSliceM {
-public:
-    using BlockMmad = BlockMmad_;
-    using ArchTag = typename BlockMmad::ArchTag;
-    using L1TileShape = typename BlockMmad::L1TileShape;
-    using ElementA = typename BlockMmad::ElementA;
-    using LayoutA = typename BlockMmad::LayoutA;
-    using ElementB = typename BlockMmad::ElementB;
-    using LayoutB = typename BlockMmad::LayoutB;
-    using ElementC = typename BlockMmad::ElementC;
-    using LayoutC = typename BlockMmad::LayoutC;
-    using ElementAccumulator = typename BlockMmad::ElementAccumulator;
+    template <
+        class BlockMmad_,
+        class BlockEpilogue_,
+        class BlockScheduler_,
+        class ElementGroupList_
+    >
+    class GroupedMatmulSliceM {
+    public:
+        using BlockMmad = BlockMmad_;
+        using ArchTag = typename BlockMmad::ArchTag;
+        using L1TileShape = typename BlockMmad::L1TileShape;
+        using ElementA = typename BlockMmad::ElementA;
+        using LayoutA = typename BlockMmad::LayoutA;
+        using ElementB = typename BlockMmad::ElementB;
+        using LayoutB = typename BlockMmad::LayoutB;
+        using ElementC = typename BlockMmad::ElementC;
+        using LayoutC = typename BlockMmad::LayoutC;
+        using ElementAccumulator = typename BlockMmad::ElementAccumulator;
 
-    using ElementGroupList = ElementGroupList_;
+        using ElementGroupList = ElementGroupList_;
 
-    using BlockScheduler = BlockScheduler_;
+        using BlockScheduler = BlockScheduler_;
 
-    /// Parameters structure
-    struct Params {
-        // Data members
-        GemmCoord problemShape;
-        uint32_t problemCount;
-        uint32_t problemId;
-        uint32_t tileN;
-        __gm__ ElementGroupList *ptrGroupList;
-        __gm__ ElementA *ptrA;
-        LayoutA layoutA;
-        __gm__ ElementB *ptrB;
-        LayoutB layoutB;
-        __gm__ ElementC *ptrC;
-        LayoutC layoutC;
+        /// Parameters structure
+        struct Params {
+            // Data members
+            GemmCoord problemShape;
+            uint32_t problemCount;
+            uint32_t problemId;
+            uint32_t tileN;
+            __gm__ ElementGroupList *ptrGroupList;
+            __gm__ ElementA *ptrA;
+            LayoutA layoutA;
+            __gm__ ElementB *ptrB;
+            LayoutB layoutB;
+            __gm__ ElementC *ptrC;
+            LayoutC layoutC;
 
+            // Methods
+            CATLASS_HOST_DEVICE
+            Params() {}
+
+            CATLASS_HOST_DEVICE
+            Params(
+                GemmCoord const &problemShape_, uint32_t problemCount_, uint32_t problemId_,
+                uint32_t tileN_,
+                GM_ADDR ptrGroupList_,
+                GM_ADDR ptrA_, LayoutA const &layoutA_,
+                GM_ADDR ptrB_, LayoutB const &layoutB_,
+                GM_ADDR ptrC_, LayoutC const &layoutC_
+            ) : problemShape(problemShape_),
+                problemCount(problemCount_), problemId(problemId_), tileN(tileN_),
+                ptrGroupList(reinterpret_cast<__gm__ ElementGroupList *>(ptrGroupList_)),
+                             ptrA(reinterpret_cast<__gm__ ElementA *>(ptrA_)), layoutA(layoutA_),
+                                  ptrB(reinterpret_cast<__gm__ ElementB *>(ptrB_)), layoutB(layoutB_),
+                                       ptrC(reinterpret_cast<__gm__ ElementC *>(ptrC_)), layoutC(layoutC_)
+            {
+            }
+        };
+        struct Arguments{
+            GemmCoord problemShape;
+            uint32_t problemCount;
+            uint32_t problemId;
+            uint8_t *ptrGroupList;
+            uint8_t *ptrA;
+            uint8_t *ptrB;
+            uint8_t *ptrC;
+        };
+        static bool CanImplement(const Arguments &args)
+        {
+            return true;
+        }
+        static size_t GetWorkspaceSize(const Arguments &args)
+        {
+            return 0;
+        }
+        static Params ToUnderlyingArguments(const Arguments &args, void* workspace)
+        {
+            uint32_t m = args.problemShape.m();
+            uint32_t n = args.problemShape.n();
+            uint32_t k = args.problemShape.k();
+            LayoutA layoutA{m, k};
+            LayoutB layoutB{k, n};
+            LayoutC layoutC{m, n};
+            Params params{args.problemShape, args.problemCount, args.problemId,
+                          args.tileN,
+                          args.ptrGroupList,
+                          args.ptrA, layoutA,
+                          args.ptrB, layoutB,
+                          args.ptrC, layoutC};
+            return params;
+        }
         // Methods
         CATLASS_HOST_DEVICE
-        Params() {}
-
+        GroupedMatmulSliceM() {}
+        // Methods
         CATLASS_HOST_DEVICE
-        Params(
-            GemmCoord const &problemShape_, uint32_t problemCount_, uint32_t problemId_,
-            uint32_t tileN_,
-            GM_ADDR ptrGroupList_,
-            GM_ADDR ptrA_, LayoutA const &layoutA_,
-            GM_ADDR ptrB_, LayoutB const &layoutB_,
-            GM_ADDR ptrC_, LayoutC const &layoutC_
-        ) : problemShape(problemShape_),
-            problemCount(problemCount_), problemId(problemId_), tileN(tileN_),
-            ptrGroupList(reinterpret_cast<__gm__ ElementGroupList *>(ptrGroupList_)),
-            ptrA(reinterpret_cast<__gm__ ElementA *>(ptrA_)), layoutA(layoutA_),
-            ptrB(reinterpret_cast<__gm__ ElementB *>(ptrB_)), layoutB(layoutB_),
-            ptrC(reinterpret_cast<__gm__ ElementC *>(ptrC_)), layoutC(layoutC_)
+        ~GroupedMatmulSliceM(){}
+
+        template <int32_t CORE_TYPE = g_coreType>
+        CATLASS_DEVICE
+        void operator()(Params const &params);
+
+        template <>
+        CATLASS_DEVICE
+        void operator()<AscendC::AIC>(Params const &params)
         {
-        }
-    };
-    struct Arguments{
-        GemmCoord problemShape;
-        uint32_t problemCount;
-        uint32_t problemId;
-        uint8_t *ptrGroupList;
-        uint8_t *ptrA;
-        uint8_t *ptrB;
-        uint8_t *ptrC;
-    };
-    static bool CanImplement(const Arguments &args)
-    {
-        return true;
-    }
-    static size_t GetWorkspaceSize(const Arguments &args)
-    {
-        return 0;
-    }
-    static Params ToUnderlyingArguments(const Arguments &args, void* workspace)
-    {
-        uint32_t m = args.problemShape.m();
-        uint32_t n = args.problemShape.n();
-        uint32_t k = args.problemShape.k();
-        LayoutA layoutA{m, k};
-        LayoutB layoutB{k, n};
-        LayoutC layoutC{m, n};
-        Params params{args.problemShape, args.problemCount, args.problemId,
-            args.tileN,
-            args.ptrGroupList,
-            args.ptrA, layoutA,
-            args.ptrB, layoutB,
-            args.ptrC, layoutC};
-        return params;
-    }
-    // Methods
-    CATLASS_HOST_DEVICE
-    GroupedMatmulSliceM() {}
-    // Methods
-    CATLASS_HOST_DEVICE
-    ~GroupedMatmulSliceM(){}
+            BlockScheduler blockScheduler;
+            Arch::Resource<ArchTag> resource;
+            BlockMmad blockMmad(resource);
 
-    template <int32_t CORE_TYPE = g_coreType>
-    CATLASS_DEVICE
-    void operator()(Params const &params);
-
-    template <>
-    CATLASS_DEVICE
-    void operator()<AscendC::AIC>(Params const &params)
-    {
-        BlockScheduler blockScheduler;
-        Arch::Resource<ArchTag> resource;
-        BlockMmad blockMmad(resource);
-
-        // Represent the full gm
-        AscendC::GlobalTensor<ElementA> gmA;
-        gmA.SetGlobalBuffer(params.ptrA);
-        AscendC::GlobalTensor<ElementC> gmC;
-        gmC.SetGlobalBuffer(params.ptrC);
-        AscendC::GlobalTensor<ElementGroupList> groupList;
-        groupList.SetGlobalBuffer(params.ptrGroupList);
+            // Represent the full gm
+            AscendC::GlobalTensor<ElementA> gmA;
+            gmA.SetGlobalBuffer(params.ptrA);
+            AscendC::GlobalTensor<ElementC> gmC;
+            gmC.SetGlobalBuffer(params.ptrC);
+            AscendC::GlobalTensor<ElementGroupList> groupList;
+            groupList.SetGlobalBuffer(params.ptrGroupList);
 
         int64_t gmGroupOffsetA = 0;
         int64_t gmGroupOffsetB = 0;
@@ -181,56 +181,56 @@ public:
         //     gmGroupOffsetC = groupList.GetValue(groupIdx - 1) * inGroupProblemShape.n() + tileNId * tileN;
         // }
 
-        LayoutA layoutA = params.layoutA.GetTileLayout(actualProblemShape.GetCoordMK());
-        LayoutB layoutB = params.layoutB;
-        LayoutC layoutC = params.layoutC.GetTileLayout(actualProblemShape.GetCoordMN());
+            LayoutA layoutA = params.layoutA.GetTileLayout(actualProblemShape.GetCoordMK());
+            LayoutB layoutB = params.layoutB;
+            LayoutC layoutC = params.layoutC.GetTileLayout(actualProblemShape.GetCoordMN());
 
-        blockScheduler.Update(actualProblemShape, MakeCoord(L1TileShape::M, L1TileShape::N));
-        uint32_t coreLoops = blockScheduler.GetCoreLoops();
+            blockScheduler.Update(actualProblemShape, MakeCoord(L1TileShape::M, L1TileShape::N));
+            uint32_t coreLoops = blockScheduler.GetCoreLoops();
 
-        AscendC::GlobalTensor<ElementB> gmB;
-        gmB.SetGlobalBuffer(params.ptrB + gmGroupOffsetB);
-        if (CeilDiv(currentM, L1TileShape::M) == 1) {
-            gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+            AscendC::GlobalTensor<ElementB> gmB;
+            gmB.SetGlobalBuffer(params.ptrB + gmGroupOffsetB);
+            if (CeilDiv(currentM, L1TileShape::M) == 1) {
+                gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+            }
+
+            // Determine the starting loopIdx of the current core under the current groupIdx
+            // Loop through the matmul of each groupIdx
+            for (uint32_t loopIdx = 0; loopIdx < coreLoops; loopIdx += 1) {
+                // Compute block location
+                GemmCoord blockCoord = blockScheduler.GetBlockCoord(loopIdx);
+                GemmCoord actualBlockShape = blockScheduler.GetActualBlockShape(blockCoord);
+
+                // Compute initial location in logical coordinates
+                MatrixCoord offsetA{blockCoord.m() * L1TileShape::M, blockCoord.k() * L1TileShape::K};
+                MatrixCoord offsetB{blockCoord.k() * L1TileShape::K, blockCoord.n() * L1TileShape::N};
+                MatrixCoord offsetC{blockCoord.m() * L1TileShape::M, blockCoord.n() * L1TileShape::N};
+                int64_t gmOffsetA = layoutA.GetOffset(offsetA);
+                int64_t gmOffsetB = layoutB.GetOffset(offsetB);
+                int64_t gmOffsetC = layoutC.GetOffset(offsetC);
+
+                // Compute block-scoped matrix multiply-add
+                blockMmad(
+                    gmA[gmGroupOffsetA + gmOffsetA], layoutA,
+                    gmB[gmOffsetB], layoutB,
+                    gmC[gmGroupOffsetC + gmOffsetC], layoutC,
+                    actualBlockShape
+                );
+            }
+
+            if constexpr (BlockMmad::DispatchPolicy::ASYNC) {
+                blockMmad.SynchronizeBlock();
+            }
+
+            AscendC::PipeBarrier<PIPE_ALL>();
         }
 
-        // Determine the starting loopIdx of the current core under the current groupIdx
-        // Loop through the matmul of each groupIdx
-        for (uint32_t loopIdx = 0; loopIdx < coreLoops; loopIdx += 1) {
-            // Compute block location
-            GemmCoord blockCoord = blockScheduler.GetBlockCoord(loopIdx);
-            GemmCoord actualBlockShape = blockScheduler.GetActualBlockShape(blockCoord);
-
-            // Compute initial location in logical coordinates
-            MatrixCoord offsetA{blockCoord.m() * L1TileShape::M, blockCoord.k() * L1TileShape::K};
-            MatrixCoord offsetB{blockCoord.k() * L1TileShape::K, blockCoord.n() * L1TileShape::N};
-            MatrixCoord offsetC{blockCoord.m() * L1TileShape::M, blockCoord.n() * L1TileShape::N};
-            int64_t gmOffsetA = layoutA.GetOffset(offsetA);
-            int64_t gmOffsetB = layoutB.GetOffset(offsetB);
-            int64_t gmOffsetC = layoutC.GetOffset(offsetC);
-
-            // Compute block-scoped matrix multiply-add
-            blockMmad(
-                gmA[gmGroupOffsetA + gmOffsetA], layoutA,
-                gmB[gmOffsetB], layoutB,
-                gmC[gmGroupOffsetC + gmOffsetC], layoutC,
-                actualBlockShape
-            );
+        template <>
+        CATLASS_DEVICE
+        void operator()<AscendC::AIV>(Params const &params)
+        {
         }
-
-        if constexpr (BlockMmad::DispatchPolicy::ASYNC) {
-            blockMmad.SynchronizeBlock();
-        }
-
-        AscendC::PipeBarrier<PIPE_ALL>();
-    }
-
-    template <>
-    CATLASS_DEVICE
-    void operator()<AscendC::AIV>(Params const &params)
-    {
-    }
-};
+    };
 
 } // namespace Catlass::Gemm::Kernel
 

@@ -7,13 +7,6 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
-struct OpMatmulArgs {
-    int32_t m;
-    int32_t n;
-    int32_t k;
-    OpMatmulArgs(int32_t m_, int32_t n_, int32_t k_) : m(m_), n(n_), k(k_) {}
-};
-
 struct MatmulArgs {
     void *hidden_states_;
     void *weight_;
@@ -33,16 +26,27 @@ struct MatmulArgs {
           projTN_(projTN)
     {
     }
+    MatmulArgs(uint64_t M, uint64_t N, uint64_t K, uint64_t projTM,
+               uint64_t projTN)
+        : M_(M),
+          N_(N),
+          K_(K),
+          projTM_(projTM),
+          projTN_(projTN)
+    {
+    }
 };
 template <typename DataType>
 class OpRunnerMatmul : public OpRunner {
 public:
-    OpRunnerMatmul(OpsInputAddr &OpInput, DataType *weight, OpMatmulArgs &opArgs)
+    OpRunnerMatmul(OpsInputAddr &OpInput, DataType *weight, MatmulArgs &opArgs)
         : OpRunner(OpInput),
           weight_(weight),
-          m(opArgs.m),
-          n(opArgs.n),
-          k(opArgs.k)
+          m(opArgs.M_),
+          n(opArgs.N_),
+          k(opArgs.K_),
+          tm(opArgs.projTM_),
+          tn(opArgs.projTN_)
     {
         OpInput_.push_back(weight);
     }
@@ -54,6 +58,8 @@ private:
     int32_t m;
     int32_t n;
     int32_t k;
+    int32_t tm;
+    int32_t tn;
     DataType *weight_;
 };
 }

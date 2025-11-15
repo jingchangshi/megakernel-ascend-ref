@@ -44,7 +44,7 @@ Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t
     weight_mat --- [4096,2048]
     matmul_output --- [24,2048]
     */
-    *matmul_args = MatmulArgs(input_mat, weight_, OpOutput_[0], m, n, k, 1, 256);
+    *matmul_args = MatmulArgs(input_mat, weight_, OpOutput_[0], m, n, k, tm, tn);
 
     // auto inputMatNode = std::make_shared<InputNode>(input_mat,
     //                   std::vector<int>{int(num_token), int(num_attn_head * attn_head_dim)});
