@@ -84,8 +84,8 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
 template <typename DataType>
 Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
 {
-    auto iter = workSpace_->find(name_);
-    if (iter == workSpace_->end()) {
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
         std::cout << "OpRunnerSplitRmsNorm GenerateOutput" << std::endl;
         DataType *OutputY_device;
         float *OutputRstd_device;
@@ -93,10 +93,11 @@ Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
         CHECK_ACL(aclrtMalloc((void **)&OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(OutputY_device);
         OpOutput_.push_back(OutputRstd_device);
-        workSpace_->insert({name_, OpOutput_});
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
         std::cout << "OpRunnerSplitRmsNorm GetOutput" << std::endl;
-        OpOutput_ = iter->second;
+        OpOutput_ = iter->second.outputAddr_;
+        OpWorkSpace_ = iter->second.workSpace_;
     }
     return MEGA_OK;
 }

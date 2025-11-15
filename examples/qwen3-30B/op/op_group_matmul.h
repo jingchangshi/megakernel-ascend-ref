@@ -32,8 +32,8 @@ struct GroupedMatmulArgs {
     template <typename DataType>
 class OpRunnerGroupMatmul : public OpRunner {
 public:
-    OpRunnerGroupMatmul(OpsInputAddr &OpInput, DataType* weight, GroupedMatmulArgs &opArgs, int32_t mask)
-        : OpRunner(OpInput),
+    OpRunnerGroupMatmul(std::string &name, OpsInputAddr &OpInput, DataType* weight, GroupedMatmulArgs &opArgs, int32_t mask)
+        : OpRunner(name),
         weight_(weight),
           m_(opArgs.M),
           n_(opArgs.N),
@@ -41,6 +41,7 @@ public:
           tn_(opArgs.TN),
           mask_(mask)
     {
+        OpInput_ = OpInput;
         OpInput_.push_back(weight);
     }
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
