@@ -9,8 +9,9 @@
 namespace Mega {
 class OpRunnerSwiglu : public OpRunner {
 public:
-    OpRunnerSwiglu(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerSwiglu(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
         OpInput_ = OpInput;
+        LayerWorkSpace_ = workSpace;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
