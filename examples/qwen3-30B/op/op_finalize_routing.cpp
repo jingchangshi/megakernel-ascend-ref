@@ -130,10 +130,13 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
         std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
         void* Output_device;
         void* ws_device;
-
+        std::vector<bfloat16> out_host_hidden_state(out_hidden_state_size_ / sizeof(bfloat16));
+        fill_random<bfloat16>(out_host_hidden_state, 0.0f, 0.0f);
         CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(
             aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy(Output_device, out_hidden_state_size_, out_host_hidden_state.data(),
+                      out_hidden_state_size_, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
         OpOutput_.push_back(Output_device);
         OpWorkSpace_.push_back(ws_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
