@@ -58,7 +58,9 @@ void profile_dump(int cpuid);
 
 STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur)
 {
-    p_assert(offset < PROFILE_SPACE * g_cpu_dim);
+    if(offset >= PROFILE_SPACE * g_cpu_dim){
+        return ;
+    }
     struct trace_event *te = (struct trace_event *)((char *)g_profile_base + offset);
     te->phase = phase;
     strcpy(te->cat, cat);

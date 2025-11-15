@@ -26,7 +26,7 @@ static inline bool atomic_dec(int *addr){
 }
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-    p_info("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
     cbCtx.deserializeInPlace(ctx);
     if(opCode == -1) {
@@ -50,17 +50,18 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
         // TaskEle taskEle[256];
         // int index = 0;
-        // p_debug("opId:%d tileI:%d tileCnt:%d update scoreboad of ", opCode, tileI, tileCnt);
+        p_debug("opId:%d tileI:%d tileCnt:%d update scoreboad of ", opCode, tileI, tileCnt);
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
             // p_debug("   opId:%d realTileId:%d totalTiles:%d", opId, realTileId, totalTiles);
             //  cbCtx.scoreboard[toTileId]--;
             //  if(cbCtx.scoreboard[toTileId] == 0){
+            p_debug("    toTileId: %d", toTileId);
             if(atomic_dec(cbCtx.scoreboard + toTileId)){
                 int opId = cbCtx.findOpId(toTileId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
-                // p_info("launch %d %d %d from %d %d %d", opId, row, col, opCode, tileI, tileJ);
+                p_debug("    launch %d %d %d", opId, realTileId, totalTiles);
                 // taskEle[index].tileCnt = totalTiles;
                 // taskEle[index].opId = opId;
                 // taskEle[index].tileId = realTileId;

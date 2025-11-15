@@ -391,7 +391,7 @@ thread_local int curTid = 0;
 int doLaunch(int cid, const TaskEle &ele){
     g_lctx.tileLaunching--;
     if(ele.opId != QUIT_OPCODE){
-        p_info("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
+        p_debug("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
     }
     PROFILE_BEGIN_L(writeTask, LOG_LEVEL_3)
     auto &ci = g_lctx.coreInfo[cid];
@@ -457,7 +457,7 @@ std::vector<size_t> g_index;
 std::mutex g_tasks_mtx;
 
 extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
-    // p_info("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
+    p_debug("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
     PROFILE_BEGIN_L(launchTile, LOG_LEVEL_4)
 
     PROFILE_BEGIN_L(composeTask, LOG_LEVEL_5)
