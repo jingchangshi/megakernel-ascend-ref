@@ -15,7 +15,6 @@
 #ifndef __CCE_AICORE__
 #include "bfloat16.h"
 #endif
-
 namespace TileOps {
 // constexpr int64_t NUM_TWO = 2;
 // constexpr int64_t NUM_THREE = 3;
