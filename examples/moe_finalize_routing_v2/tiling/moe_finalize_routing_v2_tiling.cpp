@@ -15,6 +15,7 @@
 #include "moe_finalize_routing_v2_tiling.h"
 #include <stdio.h>
 #include <vector>
+#include <cstddef>
 //#include "error/ops_error.h"
 //#include "tiling/tiling_templates_registry.h"
 

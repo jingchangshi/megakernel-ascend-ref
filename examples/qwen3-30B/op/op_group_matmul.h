@@ -45,7 +45,7 @@ public:
     {
         OpInput_.push_back(weight);
     }
-    Result Build(OpGraphTileConverter &Converter) override;
+    Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 
     Result GenerateOutput() override;
 

@@ -33,7 +33,7 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerFAI::Build(OpGraphTileConverter &Converter)
+Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     int32_t batch = 1;
@@ -131,8 +131,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter)
     auto args = (fai_args *)malloc(sizeof(fai_args));
     *args = args_;
 
-    auto faiNode = std::make_shared<OpNode>(
-        std::vector<void *>{oDevice},                                                                // output
+    auto faiNode = std::make_shared<OpNode>(layerId,
+                                            std::vector<void *>{oDevice},                                                                // output
         std::vector<void *>{queryOut, keyCacheOut, valueCacheOut},                                   // input
         std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}},          // output shape
         int((numHeads + numHeadsInTile - 1) / numHeadsInTile),

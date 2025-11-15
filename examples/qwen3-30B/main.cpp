@@ -269,7 +269,7 @@ int main(int argc, char *argv[])
     uint32_t layerId = 0;
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
-    qwen3_30B.Build(Converter);
+    qwen3_30B.Build(Converter, 0);
     Converter.process();
 
     std::vector<OpHandle> op = Converter.generateOpHandles();
@@ -294,6 +294,7 @@ int main(int argc, char *argv[])
         CHECK_ACL(
             aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
+        std::cout << "test " << i << " done " << std::endl;
         //        uint64_t end = GetTimeNs() - time;
         //        TRACE_END_PRINT(aclrtLaunchMega);
         //        TRACE_RECORD_TICK(aclrtLaunchMega_sync, end);

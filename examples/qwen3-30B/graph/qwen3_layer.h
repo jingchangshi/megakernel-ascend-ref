@@ -52,7 +52,7 @@ public:
         OpInput_.push_back(KVBlockTable);
     }
 
-    Result Build(OpGraphTileConverter &Converter) override;
+    Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
     std::map<std::string, std::shared_ptr<OpRunner>> &GetOpOutputs()
     {
         return OpRunners_;

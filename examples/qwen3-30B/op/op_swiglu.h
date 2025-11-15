@@ -11,7 +11,7 @@ class OpRunnerSwiglu : public OpRunner {
 public:
     OpRunnerSwiglu(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
 
-    Result Build(OpGraphTileConverter &Converter) override;
+    Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 
     Result GenerateOutput() override;
 

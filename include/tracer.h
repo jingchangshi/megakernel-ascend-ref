@@ -180,14 +180,14 @@ STATIC_INLINE uint64_t rdtsc_elapsed_ns(uint64_t before, uint64_t after)
 p_assert(0 == rdtsc_init());
 
 #define TRACE_BEGIN(TP_ID) \
-uint64_t tpBegin##TP_ID = rdtsc();
+tpBegin##TP_ID = rdtsc();
 
 #define TRACE_END_PRINT(TP_ID) \
 uint64_t tpEnd##TP_ID = rdtsc(); \
 p_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(tpBegin##TP_ID, tpEnd##TP_ID)))
 
 #define TRACE_END(TP_ID) \
-uint64_t tpEnd##TP_ID = rdtsc();
+tpEnd##TP_ID = rdtsc();
 
 #define TRACE_PRINT(TP_ID) \
 p_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(tpBegin##TP_ID, tpEnd##TP_ID)))
