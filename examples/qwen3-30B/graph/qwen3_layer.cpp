@@ -199,6 +199,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     OpRunners_.emplace(opName, finalizeOp);
     OpOutput_ = finalizeOp->GetOutput();
     OpOutput_.push_back(addRmsNormPrepareMLPOp->GetOutput()[1]);
+    std::cout << "OpOutput_ size " << OpOutput_.size() << std::endl;
     return MEGA_OK;
 }
 template <typename DataType>

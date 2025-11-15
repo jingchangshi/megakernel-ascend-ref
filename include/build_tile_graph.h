@@ -17,6 +17,7 @@
 #include "data_pack.h"
 
 #include "megakernel.h"
+#include "logger.h"
 
 #ifdef DEBUG
     #define DEBUG_PRINT(fmt, ...) printf(fmt, ##__VA_ARGS__)
@@ -751,6 +752,8 @@ private:
 
         for(auto &outputName: opNode->outputs){
             auto realName = outputName + "_" + std::to_string(opNode->layerId1);
+            printf("realName %s\n", realName.c_str());
+            std::cout << "realName " << realName << std::endl;
             auto [isInput, opId, outputIdx] = resolveInput(realName); // 找到这个变量是由哪个op输出的
             assert(isInput == false && "Error, should not be input");
             auto &node = opGraphById_[opId];

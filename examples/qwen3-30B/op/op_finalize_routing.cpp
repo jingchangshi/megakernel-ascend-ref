@@ -117,8 +117,6 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
         1);  // (2, 1632)
 
     Converter.addOp(moeFinalizeRoutingNode);
-
-    OpOutput_.push_back(tilingData_finalize->out);
     return 0;
 }
 
