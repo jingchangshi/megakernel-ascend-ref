@@ -12,7 +12,9 @@
 
 #include <iostream>
 #include <vector>
+#ifndef __CCE_AICORE__
 #include "bfloat16.h"
+#endif
 
 namespace TileOps {
 // constexpr int64_t NUM_TWO = 2;

@@ -73,7 +73,7 @@ enum{
     OP_TYPE_MIX,
 };
 
-struct OpCtx{
+struct __attribute__((aligned(64))) OpCtx{
     void *addr;
     // In mix ops, addr stands for the addr of mix_aic, and addr + mix_aiv_offset stands for mix_aiv
     int64_t mix_aiv_offset;
@@ -126,7 +126,7 @@ struct AicCtx{
 #define p_assert(b) p_err_assert(b, "")
 
 
-struct CbLoadArgs{
+struct __attribute__((aligned(64))) CbLoadArgs{
     char kernelName[32];
     char soName[32];
     size_t hash;
@@ -134,7 +134,7 @@ struct CbLoadArgs{
     char soBuf[0];
 };
 
-struct AicpuCtxArgs{
+struct __attribute__((aligned(64))) AicpuCtxArgs{
     char kernelName[32];
     char soName[32];
     void *cbData;

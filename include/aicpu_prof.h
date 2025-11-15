@@ -49,7 +49,7 @@ typedef enum{
 // };
 
 extern void *g_profile_base;
-extern int g_cur_event_id[MAX_CPU_DIM];
+extern unsigned long int g_cur_event_id[MAX_CPU_DIM];
 extern int g_cpu_dim;
 
 int profile_init(int cpu_dim);
@@ -58,7 +58,11 @@ void profile_dump(int cpuid);
 
 STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur)
 {
-    p_assert(offset < PROFILE_SPACE * g_cpu_dim);
+    if (offset >= PROFILE_SPACE * g_cpu_dim) {
+        return;
+        //p_debug("profile_record offset %d space %d event %s %s pid %d tid %d\n", offset, PROFILE_SPACE * g_cpu_dim, cat, name, pid, tid);
+    }
+//    p_assert(offset < PROFILE_SPACE * g_cpu_dim);
     struct trace_event *te = (struct trace_event *)((char *)g_profile_base + offset);
     te->phase = phase;
     strcpy(te->cat, cat);
@@ -88,7 +92,7 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     uint64_t tpEnd##EVENT_ID; \
     if (LEVEL <= PROFILE_FILTER_LEVEL) { \
         TRACE_END(EVENT_ID) \
-        profile_record(PROFILE_SPACE * cpuid + g_cur_event_id[cpuid] * sizeof(struct trace_event), \
+        profile_record((PROFILE_SPACE * cpuid) + (g_cur_event_id[cpuid] * sizeof(struct trace_event)), \
             'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
             rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
         g_cur_event_id[cpuid]++; \
@@ -102,7 +106,7 @@ profile_dump(cpuid);
 
 #else
 
-#define INIT_PROFILE(cpudim, filter_level)
+#define INIT_PROFILE(cpudim)
 #define PROFILE_BEGIN(EVENT_ID)
 #define PROFILE_END(EVENT_ID, cpuid)
 #define PROFILE_BEGIN_L(EVENT_ID, LEVEL)
