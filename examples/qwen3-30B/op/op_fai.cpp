@@ -36,9 +36,9 @@ namespace Mega {
 Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
-    int32_t batch = 1;
-    int32_t qSeqlen = OpArgs.num_token;
-    int32_t kvSeqlen = OpArgs.num_token;
+    int32_t batch = OpArgs.num_token;
+    int32_t qSeqlen = 1;
+    int32_t kvSeqlen = 2048;
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;

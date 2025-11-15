@@ -819,7 +819,7 @@ private:
         auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
         auto [cIsInput, cId, cOutputIdx] = resolveInput(opNode->inputs[2]); // groupList
 
-        auto tileCount = opNode->tileNum;
+        auto tileCount = opNode->tileNum; // 一行一个tile
 
         struct GroupedMatmulArgs{
             void *A, *B, *C;
@@ -837,10 +837,10 @@ private:
 
         for (int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int groupIdx = tileIdx / nDimNum;
+            int rowIdx = tileIdx / nDimNum;
             int nIdx     = tileIdx % nDimNum;
-            int mStart = groupIdx;
-            int mEnd   = groupIdx + 1;
+            int mStart = rowIdx;
+            int mEnd   = rowIdx + 1;
             int nStart = nIdx * tn;
             int nEnd   = std::min(nStart + tn, n);
 
@@ -857,18 +857,20 @@ private:
                     }
                 }
             }
-            auto requiredBTileRegion = TileRegion(0, k, groupIdx * n + nStart, groupIdx * n + nEnd, k, tileCount * n);
-            if(!bIsInput){
-                int baseIdx = getOpBaseTileIndex(bId);
-                for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid) {
-                    auto &tileOp = tileOps_[baseIdx + tid];
-                    auto &tileRegion = tileOp->tileRegions[bOutputIdx];
-                    if(tileRegion.overlaps(requiredBTileRegion)){
-                        inputIdxs.push_back(tileOp->scoreboardIndex);
-                        continue;
-                    }
-                }
-            }
+            // B is always prepare, but the problem is that we cannot identify each row corresponds to which group,
+            // so cuurently ignore the B overlap
+            // auto requiredBTileRegion = TileRegion(0, k, groupIdx * n + nStart, groupIdx * n + nEnd, k, tileCount * n);
+            // if(!bIsInput){
+            //     int baseIdx = getOpBaseTileIndex(bId);
+            //     for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid) {
+            //         auto &tileOp = tileOps_[baseIdx + tid];
+            //         auto &tileRegion = tileOp->tileRegions[bOutputIdx];
+            //         if(tileRegion.overlaps(requiredBTileRegion)){
+            //             inputIdxs.push_back(tileOp->scoreboardIndex);
+            //             continue;
+            //         }
+            //     }
+            // }
             if(!cIsInput){
                 int baseIdx = getOpBaseTileIndex(cId);
                 for(auto tid = 0; tid < tileCountByOpId_[cId]; ++tid){

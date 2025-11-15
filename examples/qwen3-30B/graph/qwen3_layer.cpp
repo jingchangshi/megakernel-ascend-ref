@@ -18,8 +18,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
 
     // qkv_proj
     OpsInputAddr InputQkvProjMatmul{addRmsNormPrepareATTNOp->GetOutput()[0]};
-    OpMatmulArgs qkvProjMatmulArgs(OpArgs.num_token, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
-                                   OpArgs.hidden_size);
+    MatmulArgs qkvProjMatmulArgs(OpArgs.num_token, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
+                                   OpArgs.hidden_size, 256, 256);
     weightName = weightHead + "self_attn.qkv_proj.weight";
     auto qkvProjMatmulOp =
         std::make_shared<OpRunnerMatmul<DataType>>(InputQkvProjMatmul, weight_[weightName], qkvProjMatmulArgs);
@@ -67,7 +67,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     //prepare_MLP
     OpsInputAddr InputMatmul{faiOp->GetOutput()[0]};
     weightName = weightHead + "self_attn.o_proj.weight";
-    OpMatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
+    MatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim, 8, 128);
     auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(InputMatmul, weight_[weightName], matmulArgs);
     matmulOp->Build(Converter, layerId);
     OpRunners_.emplace("matmulOp", matmulOp);
@@ -84,7 +84,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
 
     //moe
     OpsInputAddr InputGate{addRmsNormPrepareMLPOp->GetOutput()[0]};
-    OpMatmulArgs gateMatmulArgs(OpArgs.num_token, OpArgs.num_expert, OpArgs.hidden_size);
+    MatmulArgs gateMatmulArgs(OpArgs.num_token, OpArgs.num_expert, OpArgs.hidden_size, 8, OpArgs.num_expert);
     weightName = weightHead + "mlp.gate.weight";
     auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(InputGate, weight_[weightName], gateMatmulArgs);
     gateMatmulOp->Build(Converter, layerId);
@@ -108,10 +108,10 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
 
     OpsInputAddr InputGroupMatmul1{initRoutingOp->GetOutput()[0], computeTokensOp->GetOutput()[0]};
     weightName = weightHead + "mlp.experts.w13_weight";
-    OpGroupMatmulArgs groupMatmulArgs1(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
-                                       OpArgs.expert_weight_dim, OpArgs.hidden_size, OpArgs.num_expert);
+    GroupedMatmulArgs groupMatmulArgs1(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
+                                       OpArgs.expert_weight_dim, OpArgs.hidden_size, 1536);
     auto groupMatmulOp1 =
-        std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul1, weight_[weightName], groupMatmulArgs1);
+        std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul1, weight_[weightName], groupMatmulArgs1, OpArgs.num_expert);
     groupMatmulOp1->Build(Converter, layerId);
     OpRunners_.emplace("groupMatmulOp1", groupMatmulOp1);
 
@@ -122,10 +122,10 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
 
     OpsInputAddr InputGroupMatmul2{swigluOp->GetOutput()[0], computeTokensOp->GetOutput()[0]};
     weightName = weightHead + "mlp.experts.w2_weight";
-    OpGroupMatmulArgs groupMatmulArgs2(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
-                                       OpArgs.hidden_size, OpArgs.expert_weight_dim / 2, OpArgs.num_expert);
+    GroupedMatmulArgs groupMatmulArgs2(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
+                                       OpArgs.hidden_size, OpArgs.expert_weight_dim / 2, 2048);
     auto groupMatmulOp2 =
-        std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul2, weight_[weightName], groupMatmulArgs2);
+        std::make_shared<OpRunnerGroupMatmul<DataType>>(InputGroupMatmul2, weight_[weightName], groupMatmulArgs2, OpArgs.num_expert);
     groupMatmulOp2->Build(Converter, layerId);
     OpRunners_.emplace("groupMatmulOp2", groupMatmulOp2);
 
