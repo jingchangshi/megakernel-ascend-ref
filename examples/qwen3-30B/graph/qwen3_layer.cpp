@@ -194,7 +194,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "finalizeOp";
     OpsInputAddr InputFinalize{groupMatmulOp2->GetOutput()[0], topkOp->GetOutput()[0], initRoutingOp->GetOutput()[1],
                                topkOp->GetOutput()[1]};
-    auto finalizeOp = std::make_shared<OpRunnerFinalizeRouting>(opName, InputFinalize, OpArgs);
+    auto finalizeOp = std::make_shared<OpRunnerFinalizeRouting>(opName, InputFinalize, workSpace_, OpArgs);
     finalizeOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, finalizeOp);
     OpOutput_ = finalizeOp->GetOutput();

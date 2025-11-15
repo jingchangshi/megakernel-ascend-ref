@@ -57,9 +57,9 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
     uint64_t expanded_row_idx_size = Topk * Num_rows * sizeof(uint32_t);
     uint64_t topk_ids_size = Num_rows * Topk * sizeof(uint32_t);
 
-    uint64_t out_hidden_state_size = Num_rows * Hidden_size * sizeof(uint16_t);
-    std::vector<bfloat16> out_host_hidden_state(Num_rows * Hidden_size);
-    fill_random<bfloat16>(out_host_hidden_state, 0.0f, 0.0f);
+    out_hidden_state_size_ = Num_rows * Hidden_size * sizeof(uint16_t);
+//    std::vector<bfloat16> out_host_hidden_state(Num_rows * Hidden_size);
+//    fill_random<bfloat16>(out_host_hidden_state, 0.0f, 0.0f);
 
     // malloc gm and perform memcpy
     TileOps::MoeFinalizeRoutingV2TilingData tilingData_finalize_;
@@ -70,9 +70,9 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
     tilingData_finalize_.expandedSrcToDstRow = expandedRowIdx;
     tilingData_finalize_.expertForSourceRow = expertIdx;
 
-    CHECK_ACL(aclrtMalloc(&(tilingData_finalize_.out), out_hidden_state_size, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(tilingData_finalize_.out, out_hidden_state_size, out_host_hidden_state.data(),
-                          out_hidden_state_size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+//    CHECK_ACL(aclrtMalloc(&(tilingData_finalize_.out), out_hidden_state_size, ACL_MEM_MALLOC_HUGE_FIRST));
+//    CHECK_ACL(aclrtMemcpy(tilingData_finalize_.out, out_hidden_state_size, out_host_hidden_state.data(),
+//                          out_hidden_state_size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     TileOps::MoeFinalizeRoutingV2InputShapes inputs_MoeFinalize;
     inputs_MoeFinalize.expandedXShape = {
@@ -93,8 +93,11 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
     TileOps::DataType dataType_MoeFinalize = TileOps::DataType::BF16;
     TileOps::Tiling4MoeFinalizeRoutingV2(inputs_MoeFinalize, tilingData_finalize_, tileNums_MoeFinalize,
                                          ubSize_MoeFinalize, dataType_MoeFinalize);
-    CHECK_ACL(
-        aclrtMalloc(&(tilingData_finalize_.userWS), tilingData_finalize_.workSpaceSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    workSpaceSize_ = tilingData_finalize_.workSpaceSize;
+    GenerateOutput();
+    tilingData_finalize_.out = OpOutput_[0];
+    tilingData_finalize_.userWS = OpWorkSpace_[0];
+
 
     MoeFinalizeRoutingV2TilingData *tilingData_finalize =
         (MoeFinalizeRoutingV2TilingData *)malloc(sizeof(MoeFinalizeRoutingV2TilingData));
@@ -119,8 +122,26 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
     return 0;
 }
 
-    Result OpRunnerFinalizeRouting::GenerateOutput()
-    {
-        return 0;
+Result OpRunnerFinalizeRouting::GenerateOutput()
+{
+    // void *InputX2_device;
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
+        void* Output_device;
+        void* ws_device;
+
+        CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(
+            aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        OpOutput_.push_back(Output_device);
+        OpWorkSpace_.push_back(ws_device);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
     }
+    return MEGA_OK;
+}
 }

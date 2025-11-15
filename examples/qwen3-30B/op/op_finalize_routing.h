@@ -9,8 +9,9 @@
 namespace Mega {
 class OpRunnerFinalizeRouting : public OpRunner {
 public:
-    OpRunnerFinalizeRouting(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerFinalizeRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
         OpInput_ = OpInput;
+        LayerWorkSpace_ = workSpace;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -19,6 +20,8 @@ public:
 
 private:
     ModelArgs OpArgs;
+    uint64_t out_hidden_state_size_;
+    int64_t workSpaceSize_;
 };
 }
 #endif  //MEGAKERNEL_OP_FINALIZE_ROUTING_H
