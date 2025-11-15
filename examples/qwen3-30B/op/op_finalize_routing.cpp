@@ -36,7 +36,7 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
+Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
@@ -102,7 +102,7 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter)
 
     // -----------------------moe_finalize_routing node
 
-    auto moeFinalizeRoutingNode = std::make_shared<OpNode>(
+    auto moeFinalizeRoutingNode = std::make_shared<OpNode>(layerId,
         std::vector<void *>{tilingData_finalize->out},
         std::vector<void *>{tilingData_finalize->expandedPermutedRows, tilingData_finalize->scales,
                             tilingData_finalize->expandedSrcToDstRow, tilingData_finalize->expertForSourceRow},

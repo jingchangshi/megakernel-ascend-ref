@@ -33,7 +33,7 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerRope::Build(OpGraphTileConverter &Converter)
+Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
@@ -72,8 +72,8 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter)
     std::vector<std::vector<int>> outputShapes1 = {{int(numTokens), int(numHeads) * int(headSize)},
                                                    {int(numTokens), int(kvHeads) * int(headSize)}};
 
-    auto ropeCacheNode = std::make_shared<OpNode>(
-        OpOutput_, OpInput_, outputShapes1,
+    auto ropeCacheNode = std::make_shared<OpNode>(layerId,
+                                                  OpOutput_, OpInput_, outputShapes1,
         tileNum,
         // std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)),
                             //   TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},

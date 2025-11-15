@@ -33,7 +33,7 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
+Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
@@ -64,20 +64,20 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter)
     auto reshape_cache_args = (ReshapeAndCacheTilingData *)malloc(sizeof(ReshapeAndCacheTilingData));
     *reshape_cache_args = reshape_cache_args_;
 
-    auto inputKCacheNode = std::make_shared<InputNode>(
+    auto inputKCacheNode = std::make_shared<InputNode>(layerId,
         keyCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
 
-    auto inputVCacheNode = std::make_shared<InputNode>(
+    auto inputVCacheNode = std::make_shared<InputNode>(layerId,
         valueCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
 
-    auto inputSlotNode = std::make_shared<InputNode>(slotMapping, std::vector<int>{int(numTokens)});
+    auto inputSlotNode = std::make_shared<InputNode>(layerId, slotMapping, std::vector<int>{int(numTokens)});
 
     std::vector<std::vector<int>> outputShapes2 = {{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)},
                                                    {int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)}};
     OpOutput_.push_back(keyCache);
     OpOutput_.push_back(valueCache);
-    auto reshapeCacheNode = std::make_shared<OpNode>(
-        OpOutput_, /*OpType::ReshapeCache,*/
+    auto reshapeCacheNode = std::make_shared<OpNode>(layerId,
+                                                     OpOutput_, /*OpType::ReshapeCache,*/
         OpInput_, outputShapes2,
         tileNum,
         // std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),

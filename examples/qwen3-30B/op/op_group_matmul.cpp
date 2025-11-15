@@ -37,7 +37,7 @@ using fp16_t = op::fp16_t;
 namespace Mega {
 using namespace TileOps;
 template <typename DataType>
-Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter)
+Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     void *expandedX = OpInput_[0], *grouplist = OpInput_[1];
     GenerateOutput();
@@ -48,15 +48,15 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter)
 
     //------------------------grouped matmul node
     auto inputExpertWeight1Node =
-        std::make_shared<InputNode>(weight_, std::vector<int>{int(mask), int(k), int(n)});
+        std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(mask), int(k), int(n)});
     int averageRowPerTile = 1;
     // assert(
     //     real_row % inputExpertNum == 0 &&
     //     "Currently, grouped matmul only supports cases where M is evenly divisible by problemCnt."
     // );
 
-    auto groupedMatmul1Node = std::make_shared<OpNode>(
-        OpOutput_, OpType::GROUPEDMATMUL,
+    auto groupedMatmul1Node = std::make_shared<OpNode>(layerId,
+                                                       OpOutput_, OpType::GROUPEDMATMUL,
         std::vector<void *>{group_matmul_args->A, group_matmul_args->B, group_matmul_args->groupList},
         std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
         int(m / averageRowPerTile * ((n + 512 - 1) / 512)),

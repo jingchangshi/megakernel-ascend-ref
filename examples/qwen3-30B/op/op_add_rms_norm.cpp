@@ -26,7 +26,7 @@
 #include "logger.h"
 namespace Mega {
 template <typename DataType>
-Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
+Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     Mega::TilingTensor xShape, x1Shape, x2Shape, gammaShape, yShape, rstdShape;
 
@@ -79,10 +79,10 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter)
             add_rms_norm_args->numRow, add_rms_norm_args->numCol, add_rms_norm_args->blockFactor,
             add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor, add_rms_norm_args->epsilon,
             add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
-    auto inputGammaNode = std::make_shared<InputNode>(weight_, std::vector<int>{int(gammaShape.info[0])});
+    auto inputGammaNode = std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(gammaShape.info[0])});
 
-    auto AddRmsNormNode = std::make_shared<OpNode>(
-        OpOutput_, OpInput_,
+    auto AddRmsNormNode = std::make_shared<OpNode>(layerId,
+                                                   OpOutput_, OpInput_,
         std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0])}},
