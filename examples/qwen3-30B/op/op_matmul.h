@@ -39,7 +39,7 @@ struct MatmulArgs {
 template <typename DataType>
 class OpRunnerMatmul : public OpRunner {
 public:
-    OpRunnerMatmul(std::string &name, DataType *OpInput, DataType *weight, MatmulArgs &opArgs)
+    OpRunnerMatmul(std::string &name, DataType *OpInput, DataType *weight, LayerWorkSpace *workSpace, MatmulArgs &opArgs)
         : OpRunner(name),
           weight_(weight),
           m(opArgs.M_),
@@ -50,6 +50,7 @@ public:
     {
         OpInput_.push_back(OpInput);
         OpInput_.push_back(weight);
+        LayerWorkSpace_ = workSpace;
     }
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 

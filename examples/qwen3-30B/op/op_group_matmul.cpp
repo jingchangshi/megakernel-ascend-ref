@@ -74,17 +74,27 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
 template <typename DataType>
 Result OpRunnerGroupMatmul<DataType>::GenerateOutput()
 {
-    void *upProject_device;
-    std::vector<bfloat16> upProject_host(m_ * n_);
-    // fill matrix with random values
-    fill_random<bfloat16>(upProject_host, 0.0f, 0.0f);
+    // void *InputX2_device;
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerGroupMatmul GenerateOutput" << std::endl;
+        void *upProject_device;
+        std::vector<bfloat16> upProject_host(m_ * n_);
+        // fill matrix with random values
+        fill_random<bfloat16>(upProject_host, 0.0f, 0.0f);
 
-    // malloc gm and perform memcpy
-    CHECK_ACL(aclrtMalloc(&upProject_device, m_ * n_ * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(upProject_device, m_ * n_  * sizeof(uint16_t), upProject_host.data(), m_ * n_  * sizeof(uint16_t),
-                          aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-    OpOutput_.push_back(upProject_device);
-    return 0;
+        // malloc gm and perform memcpy
+        CHECK_ACL(aclrtMalloc(&upProject_device, m_ * n_ * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy(upProject_device, m_ * n_  * sizeof(uint16_t), upProject_host.data(), m_ * n_  * sizeof(uint16_t),
+                              aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        OpOutput_.push_back(upProject_device);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerGroupMatmul GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
+    }
+    return MEGA_OK;
 }
 template class OpRunnerGroupMatmul<bfloat16>;  // 实例化整个类
 }
