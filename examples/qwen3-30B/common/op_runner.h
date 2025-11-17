@@ -5,6 +5,7 @@
 #ifndef MEGAKERNEL_OP_RUNNER_H
 #define MEGAKERNEL_OP_RUNNER_H
 
+#include <map>
 #include "build_tile_graph.h"
 #include "common.h"
 #include "model_args.h"
@@ -12,7 +13,7 @@ namespace Mega {
 class OpRunner {
 public:
     OpRunner() {}
-    OpRunner(OpsInputAddr &OpInput_) : OpInput_(OpInput_)
+    OpRunner(std::string &name) : name_(name)
     {}
     virtual Result Build(OpGraphTileConverter &Converter, uint32_t layerId) = 0;
 //    virtual Result GenerateOutput() = 0;
@@ -23,8 +24,11 @@ public:
 
     virtual Result GenerateOutput() = 0;
 protected:
+    std::string name_;
     OpsInputAddr OpInput_;
     OpsOutputAddr OpOutput_;
+    OpsInputAddr OpWorkSpace_;
+    LayerWorkSpace *LayerWorkSpace_;
 };
 }
 

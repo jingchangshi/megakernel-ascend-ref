@@ -9,7 +9,9 @@
 namespace Mega {
 class OpRunnerTopkSoftmax : public OpRunner {
 public:
-    OpRunnerTopkSoftmax(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
+    OpRunnerTopkSoftmax(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+        OpInput_ = OpInput;
+    }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 

@@ -101,8 +101,8 @@ template <typename DataType>
 Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
 {
     // void *InputX2_device;
-    auto iter = workSpace_->find(name_);
-    if (iter == workSpace_->end()) {
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
         std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
         DataType* OutputX_device;
         DataType* OutputY_device;
@@ -114,10 +114,11 @@ Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
         OpOutput_.push_back(OutputY_device);
         OpOutput_.push_back(OutputX_device);
         OpOutput_.push_back(OutputRstd_device);
-        workSpace_->insert({name_, OpOutput_});
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
         std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
-        OpOutput_ = iter->second;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
     }
     return MEGA_OK;
 }

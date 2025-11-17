@@ -11,18 +11,19 @@ namespace Mega {
 template <typename DataType>
 class OpRunnerAddRmsNorm : public OpRunner {
 public:
-    OpRunnerAddRmsNorm(std::string name, DataType *hiddenState, DataType *residual, DataType *weight,
-                       std::map<std::string, OpsInputAddr> *workSpace, ModelArgs &opArgs)
-        : name_(name),
+    OpRunnerAddRmsNorm(std::string &name, DataType *hiddenState, DataType *residual, DataType *weight,
+                       LayerWorkSpace *workSpace, ModelArgs &opArgs)
+        : OpRunner(name),
           hiddenState_(hiddenState),
           residual_(residual),
           weight_(weight),
-          workSpace_(workSpace),
+
           OpArgs(opArgs)
     {
         OpInput_.push_back((void *)hiddenState);
         OpInput_.push_back((void *)residual);
         OpInput_.push_back(weight);
+        LayerWorkSpace_ = workSpace;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -32,8 +33,6 @@ public:
     Result Check();
 
 private:
-    std::string name_;
-    std::map<std::string, OpsInputAddr> *workSpace_;
     ModelArgs OpArgs;
     DataType *hiddenState_;
     DataType *residual_;

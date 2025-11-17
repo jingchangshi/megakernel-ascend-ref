@@ -32,7 +32,7 @@ static inline bool atomic_dec(int *addr){
 thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
 thread_local uint32_t TaskEleIndex;
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-    p_info("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
     cbCtx.deserializeInPlace(ctx);
     if(opCode == -1) {
@@ -63,12 +63,13 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
         // TaskEle taskEle[256];
         // int index = 0;
-        // p_debug("opId:%d tileI:%d tileCnt:%d update scoreboad of ", opCode, tileI, tileCnt);
+//        p_debug("opId:%d tileI:%d tileCnt:%d update scoreboad of ", opCode, tileI, tileCnt);
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
             // p_debug("   opId:%d realTileId:%d totalTiles:%d", opId, realTileId, totalTiles);
             //  cbCtx.scoreboard[toTileId]--;
             //  if(cbCtx.scoreboard[toTileId] == 0){
+//            p_debug("    toTileId: %d", toTileId);
             if(atomic_dec(cbCtx.scoreboard + toTileId)){
                 int opId = cbCtx.findOpId(toTileId);
 //                auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;

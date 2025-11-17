@@ -9,7 +9,10 @@
 namespace Mega {
 class OpRunnerRope : public OpRunner {
 public:
-    OpRunnerRope(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
+    OpRunnerRope(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+        OpInput_ = OpInput;
+        LayerWorkSpace_ = workSpace;
+    }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 

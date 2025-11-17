@@ -41,22 +41,25 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint3
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
     int64_t M = Num_rows * Topk;
-    int inputExpertNum = OpArgs.num_expert;
+    inputExpertNum_ = OpArgs.num_expert;
 
     // prepare input data ---- moe_compute_expert_tokens
-    void *data[2];
+//    void *workSpace;
+//    void *output;
 
-    CHECK_ACL(aclrtMalloc(&data[0], inputExpertNum * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    //CHECK_ACL(aclrtMalloc(&output, inputExpertNum * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     // prepare args for op and pass to opHandle
 
     MoeComputeExpertTokensTilingData tilingData_computeToken_;
     std::vector<int64_t> inShape_computeToken{M};
 
-    Tiling4MoeComputeExpertTokens(inShape_computeToken, inputExpertNum, tilingData_computeToken_, 20);
-    tilingData_computeToken_.outData = data[0];
-    CHECK_ACL(aclrtMalloc(&data[1], tilingData_computeToken_.userWorkspaceSize * sizeof(uint32_t),
-                          ACL_MEM_MALLOC_HUGE_FIRST));
-    tilingData_computeToken_.ws = data[1];
+    Tiling4MoeComputeExpertTokens(inShape_computeToken, inputExpertNum_, tilingData_computeToken_, 20);
+    userWorkspaceSize_ = tilingData_computeToken_.userWorkspaceSize;
+    GenerateOutput();
+    tilingData_computeToken_.outData = OpOutput_[0];
+//    CHECK_ACL(aclrtMalloc(&workSpace,  * sizeof(uint32_t),
+//                          ACL_MEM_MALLOC_HUGE_FIRST));
+    tilingData_computeToken_.ws = OpWorkSpace_[0];
     tilingData_computeToken_.inData = OpInput_[0];
 
     MoeComputeExpertTokensTilingData *tilingData_computeToken =
@@ -68,7 +71,7 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint3
     auto moeComputeExpertTokensNode = std::make_shared<OpNode>(layerId,
                                                                std::vector<void *>{tilingData_computeToken->outData},
         std::vector<void *>{tilingData_computeToken->inData},
-        std::vector<std::vector<int>>{std::vector<int>{inputExpertNum}},
+        std::vector<std::vector<int>>{std::vector<int>{inputExpertNum_}},
         int(tilingData_computeToken->usedCoreNumBefore),
         // std::vector<TileInfo>{TileInfo{{inputExpertNum / int(tilingData_computeToken->usedCoreNumBefore)}}},
         "moe_compute_expert_tokens", "moe_compute_expert_tokens.o", tilingData_computeToken,
@@ -76,14 +79,30 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint3
 
     Converter.addOp(moeComputeExpertTokensNode);
 
-    OpOutput_.push_back(tilingData_computeToken_.outData);
+//    OpOutput_.push_back(tilingData_computeToken_.outData);
     return 0;
 }
 
-    Result OpRunnerComputeExpertTokens::GenerateOutput()
-    {
-        return 0;
+Result OpRunnerComputeExpertTokens::GenerateOutput()
+{
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerComputeExpertTokens GenerateOutput" << std::endl;
+        void *workSpace;
+        void *output;
+        CHECK_ACL(aclrtMalloc(&output, inputExpertNum_ * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMalloc(&workSpace, userWorkspaceSize_ * sizeof(uint32_t),ACL_MEM_MALLOC_HUGE_FIRST));
+        OpOutput_.push_back(output);
+        OpWorkSpace_.push_back(workSpace);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerComputeExpertTokens GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
     }
+    return 0;
+}
+
 Result OpRunnerComputeExpertTokens::Check(){
     size_t InputSize = OpArgs.num_token * OpArgs.topk * sizeof(uint32_t);
     size_t OutputSize = OpArgs.num_expert * sizeof(uint32_t);

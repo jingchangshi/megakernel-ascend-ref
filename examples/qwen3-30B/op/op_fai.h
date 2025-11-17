@@ -9,7 +9,10 @@
 namespace Mega {
 class OpRunnerFAI : public OpRunner {
 public:
-    OpRunnerFAI(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
+    OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+        OpInput_ = OpInput;
+        LayerWorkSpace_ = workSpace;
+    }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 
@@ -17,6 +20,11 @@ public:
 
 private:
     ModelArgs OpArgs;
+    int32_t kvSeqlen = 2048;
+    int32_t qSeqlen = 1;
+    int32_t blockSize = 128;
+    int32_t maskType = 1;
+    int32_t numBlocks = 128;
 };
 }
 #endif  //MEGAKERNEL_OP_FAI_H

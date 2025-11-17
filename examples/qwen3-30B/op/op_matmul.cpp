@@ -44,7 +44,7 @@ Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t
     weight_mat --- [4096,2048]
     matmul_output --- [24,2048]
     */
-    *matmul_args = MatmulArgs(input_mat, weight_, OpOutput_[0], m, n, k, 1, 256);
+    *matmul_args = MatmulArgs(input_mat, weight_, OpOutput_[0], m, n, k, tm, tn);
 
     // auto inputMatNode = std::make_shared<InputNode>(input_mat,
     //                   std::vector<int>{int(num_token), int(num_attn_head * attn_head_dim)});
@@ -68,10 +68,20 @@ Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t
     template <typename DataType>
     Result OpRunnerMatmul<DataType>::GenerateOutput()
     {
-        int output_size = m * n * sizeof(DataType);
-        void *matmul_output;
-        CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
-        OpOutput_.push_back(matmul_output);
+        // void *InputX2_device;
+        auto iter = LayerWorkSpace_->find(name_);
+        if (iter == LayerWorkSpace_->end()) {
+            std::cout << "OpRunnerMatmul GenerateOutput" << std::endl;
+            int output_size = m * n * sizeof(DataType);
+            void *matmul_output;
+            CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
+            OpOutput_.push_back(matmul_output);
+            LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+        } else {
+            std::cout << "OpRunnerMatmul GetOutput" << std::endl;
+            OpWorkSpace_ = iter->second.workSpace_;
+            OpOutput_ = iter->second.outputAddr_;
+        }
         return MEGA_OK;
     }
     template class OpRunnerMatmul<bfloat16>;  // 实例化整个类

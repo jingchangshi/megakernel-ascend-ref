@@ -7,14 +7,6 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
-struct OpGroupMatmulArgs {
-    int32_t m;
-    int32_t n;
-    int32_t k;
-    int32_t mask;
-    OpGroupMatmulArgs(int32_t m_, int32_t n_, int32_t k_, int32_t mask_) : m(m_), n(n_), k(k_), mask(mask_) {}
-};
-
 // prepare args for op and pass to opHandle
 struct GroupedMatmulArgs {
     void *A, *B, *C;
@@ -31,29 +23,38 @@ struct GroupedMatmulArgs {
           K(K_),
           groupList(groupList_),
           TN(TN_){}
+    GroupedMatmulArgs(uint64_t M_, uint64_t N_, uint64_t K_, uint64_t TN_)
+        : M(M_),
+          N(N_),
+          K(K_),
+          TN(TN_){}
 };
     template <typename DataType>
 class OpRunnerGroupMatmul : public OpRunner {
 public:
-    OpRunnerGroupMatmul(OpsInputAddr &OpInput, DataType* weight, OpGroupMatmulArgs &opArgs)
-        : OpRunner(OpInput),
+    OpRunnerGroupMatmul(std::string &name, OpsInputAddr &OpInput, DataType* weight, GroupedMatmulArgs &opArgs, int32_t mask, LayerWorkSpace *workSpace)
+        : OpRunner(name),
         weight_(weight),
-          m(opArgs.m),
-          n(opArgs.n),
-          k(opArgs.k),
-          mask(opArgs.mask)
+          m_(opArgs.M),
+          n_(opArgs.N),
+          k_(opArgs.K),
+          tn_(opArgs.TN),
+          mask_(mask)
     {
+        OpInput_ = OpInput;
         OpInput_.push_back(weight);
+        LayerWorkSpace_ = workSpace;
     }
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 
     Result GenerateOutput() override;
 
 private:
-    int32_t m;
-    int32_t n;
-    int32_t k;
-    int32_t mask;
+    int32_t m_;
+    int32_t n_;
+    int32_t k_;
+    int32_t tn_;
+    int32_t mask_;
     DataType* weight_;
 };
 }

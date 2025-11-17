@@ -42,13 +42,13 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
     void *expandedX = OpInput_[0], *grouplist = OpInput_[1];
     GenerateOutput();
     GroupedMatmulArgs *group_matmul_args = (GroupedMatmulArgs *)malloc(sizeof(GroupedMatmulArgs));
-    *group_matmul_args = GroupedMatmulArgs(expandedX, weight_, OpOutput_[0], m, n, k, grouplist, 512);
+    *group_matmul_args = GroupedMatmulArgs(expandedX, weight_, OpOutput_[0], m_, n_, k_, grouplist, tn_);
     // GroupedMatmulArgs group_matmul_args1{routing_args->expandedX, expertWeight1_device,
     //                      upProject_device, real_row, expert_weight_dim, Hidden_size, tilingData_computeToken.outData};
 
     //------------------------grouped matmul node
     auto inputExpertWeight1Node =
-        std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(mask), int(k), int(n)});
+        std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(mask_), int(k_), int(n_)});
     int averageRowPerTile = 1;
     // assert(
     //     real_row % inputExpertNum == 0 &&
@@ -58,8 +58,8 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
     auto groupedMatmul1Node = std::make_shared<OpNode>(layerId,
                                                        OpOutput_, OpType::GROUPEDMATMUL,
         std::vector<void *>{group_matmul_args->A, group_matmul_args->B, group_matmul_args->groupList},
-        std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-        int(m / averageRowPerTile * ((n + 512 - 1) / 512)),
+        std::vector<std::vector<int>>{std::vector<int>{int(m_), int(n_)}},
+        int(m_ / averageRowPerTile * ((n_ + tn_ - 1) / tn_)),
         // std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}}, 
         "tiled_grouped_matmul",
         "tiled_grouped_matmul_op.o", group_matmul_args, sizeof(GroupedMatmulArgs), 0);
@@ -74,17 +74,27 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
 template <typename DataType>
 Result OpRunnerGroupMatmul<DataType>::GenerateOutput()
 {
-    void *upProject_device;
-    std::vector<bfloat16> upProject_host(m * n);
-    // fill matrix with random values
-    fill_random<bfloat16>(upProject_host, 0.0f, 0.0f);
+    // void *InputX2_device;
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerGroupMatmul GenerateOutput" << std::endl;
+        void *upProject_device;
+        std::vector<bfloat16> upProject_host(m_ * n_);
+        // fill matrix with random values
+        fill_random<bfloat16>(upProject_host, 0.0f, 0.0f);
 
-    // malloc gm and perform memcpy
-    CHECK_ACL(aclrtMalloc(&upProject_device, m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(upProject_device, m * n * sizeof(uint16_t), upProject_host.data(), m * n * sizeof(uint16_t),
-                          aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-    OpOutput_.push_back(upProject_device);
-    return 0;
+        // malloc gm and perform memcpy
+        CHECK_ACL(aclrtMalloc(&upProject_device, m_ * n_ * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy(upProject_device, m_ * n_  * sizeof(uint16_t), upProject_host.data(), m_ * n_  * sizeof(uint16_t),
+                              aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        OpOutput_.push_back(upProject_device);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerGroupMatmul GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
+    }
+    return MEGA_OK;
 }
 template class OpRunnerGroupMatmul<bfloat16>;  // 实例化整个类
 }
