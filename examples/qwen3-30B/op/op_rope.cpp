@@ -88,22 +88,33 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
 Result OpRunnerRope::GenerateOutput()
 {
-    int32_t numHeads = OpArgs.num_head;
-    int32_t kvHeads = OpArgs.kvHeads;
-    int32_t embeddingSize = OpArgs.head_dim;
-    int32_t numTokens = OpArgs.num_token;
-    int32_t headSize = embeddingSize;
-    void *queryOut, *keyOut;
-    std::vector<bfloat16> host_query_out(numTokens * numHeads * headSize);
-    std::vector<bfloat16> host_key_out(numTokens * kvHeads * headSize);
-    allocateTensor(host_query_out, queryOut, numTokens * numHeads * headSize);
-    allocateTensor(host_key_out, keyOut, numTokens * kvHeads * headSize);
-    fill_random<bfloat16>(host_query_out, 0.0f, 0.0f);
-    copyTensorH2D(host_query_out, queryOut);
-    fill_random<bfloat16>(host_key_out, 0.0f, 0.0f);
-    copyTensorH2D(host_key_out, keyOut);
-    OpOutput_.push_back(queryOut);
-    OpOutput_.push_back(keyOut);
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerRope GenerateOutput" << std::endl;
+        int32_t numHeads = OpArgs.num_head;
+        int32_t kvHeads = OpArgs.kvHeads;
+        int32_t embeddingSize = OpArgs.head_dim;
+        int32_t numTokens = OpArgs.num_token;
+        int32_t headSize = embeddingSize;
+        void *queryOut, *keyOut;
+        std::vector<bfloat16> host_query_out(numTokens * numHeads * headSize);
+        std::vector<bfloat16> host_key_out(numTokens * kvHeads * headSize);
+        allocateTensor(host_query_out, queryOut, numTokens * numHeads * headSize);
+        allocateTensor(host_key_out, keyOut, numTokens * kvHeads * headSize);
+        fill_random<bfloat16>(host_query_out, 0.0f, 0.0f);
+        copyTensorH2D(host_query_out, queryOut);
+        fill_random<bfloat16>(host_key_out, 0.0f, 0.0f);
+        copyTensorH2D(host_key_out, keyOut);
+        OpOutput_.push_back(queryOut);
+        OpOutput_.push_back(keyOut);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
+    }
+    return MEGA_OK;
+
     return MEGA_OK;
 }
 }

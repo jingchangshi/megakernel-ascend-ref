@@ -9,9 +9,13 @@
 namespace Mega {
 class OpRunnerComputeExpertTokens : public OpRunner {
 public:
-    OpRunnerComputeExpertTokens(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
+    OpRunnerComputeExpertTokens(std::string &name, OpsInputAddr& OpInput, LayerWorkSpace *workSpace, ModelArgs& opArgs) :
+    OpRunner(name), OpArgs(opArgs) {
+        OpInput_ = OpInput;
+        LayerWorkSpace_ = workSpace;
+    }
 
-    Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
+    Result Build(OpGraphTileConverter& Converter, uint32_t layerId) override;
 
     Result GenerateOutput() override;
 
@@ -19,6 +23,8 @@ public:
 
 private:
     ModelArgs OpArgs;
+    int32_t inputExpertNum_;
+    int64_t userWorkspaceSize_;
 };
 }
 #endif  //MEGAKERNEL_OP_COMPUTE_EXPERT_TOKENS_H

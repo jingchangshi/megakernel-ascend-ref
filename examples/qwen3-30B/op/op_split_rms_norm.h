@@ -11,19 +11,19 @@ namespace Mega {
 template <typename DataType>
 class OpRunnerSplitRmsNorm : public OpRunner {
 public:
-    OpRunnerSplitRmsNorm(std::string name, OpsInputAddr &OpInput, DataType *weight, std::map<std::string, OpsInputAddr> *workSpace,
+    OpRunnerSplitRmsNorm(std::string &name, DataType *input, DataType *weight, LayerWorkSpace *workSpace,
                          ModelArgs &opArgs, uint32_t OffsetIn,
                          uint32_t strideQKVIn, uint32_t strideIn)
-        : name_(name),
-          OpRunner(OpInput),
+        : OpRunner(name),
           weight_(weight),
-          workSpace_(workSpace),
           OpArgs(opArgs),
           Offset(OffsetIn),
           strideQKV(strideQKVIn),
           stride_(strideIn)
     {
+        OpInput_.push_back(input);
         OpInput_.push_back(weight);
+        LayerWorkSpace_ = workSpace;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -33,8 +33,6 @@ public:
     Result Check();
 
 private:
-    std::string name_;
-    std::map<std::string, OpsInputAddr> *workSpace_;
     ModelArgs OpArgs;
     DataType *weight_;
     uint32_t Offset;

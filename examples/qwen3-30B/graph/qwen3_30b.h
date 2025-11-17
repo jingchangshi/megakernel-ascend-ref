@@ -65,7 +65,7 @@ private:
     void *FAMask_;
     void *KVBlockTable_;
     std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr_;
-    std::map<uint32_t, std::map<std::string, OpsInputAddr>> workSpace_;
+    GroupWorkSpace workSpace_;
 };
 
 }

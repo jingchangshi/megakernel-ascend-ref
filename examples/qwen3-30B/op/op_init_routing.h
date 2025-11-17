@@ -9,7 +9,9 @@
 namespace Mega {
 class OpRunnerInitRouting : public OpRunner {
 public:
-    OpRunnerInitRouting(OpsInputAddr &OpInput_, ModelArgs &opArgs) : OpRunner(OpInput_), OpArgs(opArgs) {}
+    OpRunnerInitRouting(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+        OpInput_ = OpInput;
+    }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 
