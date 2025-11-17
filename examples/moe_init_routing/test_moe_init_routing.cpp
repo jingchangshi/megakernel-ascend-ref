@@ -384,7 +384,7 @@ int main(int argc, char* argv[])
     auto ctx = InitRoutingConverter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    // InitRoutingConverter.printResults();
+    InitRoutingConverter.printResults();
 
     CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
@@ -431,18 +431,23 @@ int main(int argc, char* argv[])
     // printf(" moe_init_routing_args[5] %p\n",  moe_init_routing_args[5]);
     CHECK_ACL(aclrtMemcpy(expandedExpertIdxOut, expandedExpertIdxSize, (void *)moe_init_routing_args[5], expandedExpertIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
-    auto rowIdx = (const float *)expandedExpertIdxOut;
-    std::cout << "\033[32;1mexpandedExpertIdxOut float: \033[0m" << std::endl;
-    for (auto i = 0; i < 16; ++i) {
-        std::cout << *(rowIdx+i) << ", ";
-    }
-    std::cout << std::endl;
+    // auto rowIdx = (const float *)expandedExpertIdxOut;
+    // std::cout << "\033[32;1mexpandedExpertIdxOut float: \033[0m" << std::endl;
+    // for (auto i = 0; i < Num_rows * Topk; ++i) {
+    //     std::cout << *(rowIdx+i) << ", ";
+    // }
+    // std::cout << std::endl;
 
     auto rowIdxint = reinterpret_cast<const int32_t *>(expandedExpertIdxOut);
     std::cout << "\033[32;1mexpandedExpertIdxOut 555: \033[0m" << std::endl;
-    for (auto i = 0; i < 16; ++i) {
-        std::cout << (int32_t)(*(rowIdxint+i)) << ", ";
+    int cnt1=0, cnt2=0;
+    for (auto i = 0; i < Num_rows * Topk; ++i) {
+        // std::cout << (int32_t)(*(rowIdxint+i)) << ", ";
+        if((int32_t)(*(rowIdxint+i)) < 0)++cnt1;
+        if((int32_t)(*(rowIdxint+i)) == 0)++cnt2;
     }
+    std::cout<<cnt1<<std::endl;
+    std::cout<<cnt2<<std::endl;
     std::cout << std::endl;
 
     // auto src2dst = reinterpret_cast<const int32_t *>(expandedRowIdxOut.data());

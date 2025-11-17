@@ -87,7 +87,6 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
         op.Process();
         return;
     }
-
     TPipe sortPipe;
     // sort
     if (tilingKey == 1 || tilingKey == 3) {
@@ -98,26 +97,40 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
             return;
         }
     } else if (tilingKey == 2 || tilingKey == 4) {
-        MoeSortMultiCore op;
-        op.Init(expertIdx, rowIdx, expandedExpertIdx/*sorted expertId*/, userWS/*dst_to_src*/, t, &sortPipe, tileId, numTiles);
-        op.Process();
+        if(tileId < tilingData.vbsComputeParamsOp.needCoreNum){
+            MoeSortMultiCore op;
+            op.Init(expertIdx, rowIdx, expandedExpertIdx/*sorted expertId*/, userWS/*dst_to_src*/, t, &sortPipe, tileId, tilingData.vbsComputeParamsOp.needCoreNum);
+            op.VBSProcess();
+            return;
+        }
+        tileId -= tilingData.vbsComputeParamsOp.needCoreNum;
+        int block_cnt = tilingData.vbsComputeParamsOp.needCoreNum;
+        int round_tile = 0;
+        int round = 1;
+        while(block_cnt > MRG_LIST_NUM){
+            round_tile = (block_cnt + MRG_LIST_NUM - 1) / MRG_LIST_NUM;
+            block_cnt = (block_cnt + MRG_LIST_NUM - 1) / MRG_LIST_NUM;
+            if(tileId < round_tile){
+                MoeSortMultiCore op;
+                op.Init(expertIdx, rowIdx, expandedExpertIdx/*sorted expertId*/, userWS/*dst_to_src*/, t, &sortPipe, tileId, tilingData.vbsComputeParamsOp.needCoreNum);
+                op.SingleMSProcess(round);
+                return;
+            }
+            tileId -= round_tile;
+            assert(tileId >= 0);
+            round++;
+        }
+        if(tileId < 1){
+            MoeSortMultiCore op;
+            op.Init(expertIdx, rowIdx, expandedExpertIdx/*sorted expertId*/, userWS/*dst_to_src*/, t, &sortPipe, tileId, tilingData.vbsComputeParamsOp.needCoreNum);
+            op.SortOutProcess(round);
+            return;
+        }
+        tileId--;
     }
     sortPipe.Destroy();
 
     if(tilingKey == 1 || tilingKey == 3) tileId--;
-    else {
-        tileId -= tilingData.vbsComputeParamsOp.needCoreNum;
-        /*
-            Todo 计算sort阶段的总tile数，并让tileId减去总tile数，得到当前的局部tileId
-        */
-        // tileId -= tilingData.vbsComputeParamsOp.needCoreNum;
-        // int block_cnt = tilingData.vbsComputeParamsOp.needCoreNum;
-        // while (block_cnt > 4){
-        //     tileId -= (block_cnt + 3)/4;
-        //     block_cnt = (block_cnt + 3)/4;
-        // }
-        // --tileId;
-    }
     assert(tileId >= 0);
 
     if(tileId >= 0 && tileId < tilingData.srcToDstComputeParamsOp.needCoreNum){
@@ -135,15 +148,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_impl(
         return;
     }
 
-    if(tilingKey == 1 || tilingKey == 3){
-        tileId -= tilingData.srcToDstComputeParamsOp.needCoreNum;
-    }
-    else {
-        /*
-            Todo 计算sort和srcTodst阶段的总tile数，并让tileId减去总tile数，得到当前局部tileId
-        */
-        // tileId -= tilingData.srcToDstComputeParamsOp.needCoreNum;
-    }
+    tileId -= tilingData.srcToDstComputeParamsOp.needCoreNum;
 
     TPipe gatherPipe;
     if (tilingKey == 1 || tilingKey == 2) {

@@ -550,6 +550,15 @@ int main(int argc, char *argv[])
     }
     std::cout << std::endl;
 
+// ------------------------------------ Init Routing Check
+    std::cout << "----------moe_init_routing check" << std::endl;
+    std::shared_ptr<OpRunnerInitRouting> initRoutingOp =
+        static_pointer_cast<OpRunnerInitRouting>(qwen3_30B.GetLayers(0)->GetOpOutputs()["initRoutingOp"]);
+    if (initRoutingOp->Check()) {
+        puts("init routing check failed!");
+    } else {
+        puts("init routing check successful!");
+    }
     // // copy result to host
     // auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();
     // size_t out_row = ops_args.num_token > ops_args.active_rows ? ops_args.active_rows : ops_args.num_token;
