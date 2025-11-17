@@ -79,7 +79,7 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint3
 
     Converter.addOp(moeComputeExpertTokensNode);
 
-    OpOutput_.push_back(tilingData_computeToken_.outData);
+//    OpOutput_.push_back(tilingData_computeToken_.outData);
     return 0;
 }
 

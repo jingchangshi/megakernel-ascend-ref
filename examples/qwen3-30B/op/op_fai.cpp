@@ -37,14 +37,9 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     int32_t batch = OpArgs.num_token;
-    int32_t qSeqlen = 1;
-    int32_t kvSeqlen = 2048;
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
-    int32_t blockSize = 128;
-    int32_t maskType = 1;
-    int32_t numBlocks = 128;
     int32_t numTokens = OpArgs.num_token;
 
     int32_t headSize = embeddingSize;
@@ -59,7 +54,13 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
     void *queryOut = OpInput_[0], *keyCacheOut = OpInput_[1], *valueCacheOut = OpInput_[2];
     void *maskDevice = OpInput_[3], *blockTableDevice = OpInput_[4];
-    void *qSeqDevice, *kvSeqDevice;
+    GenerateOutput();
+    void *oDevice = OpOutput_[0];
+    // ACL_CHECK(aclrtMalloc((void **)(&oDevice), qoSize * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+
+
+    void *qSeqDevice = OpWorkSpace_[0];
+    void *kvSeqDevice = OpWorkSpace_[1];
     allocateTensor(host_q_seq, qSeqDevice, batch);
     allocateTensor(host_kv_seq, kvSeqDevice, batch);
     ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
@@ -68,30 +69,29 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
                           ACL_MEMCPY_HOST_TO_DEVICE));
 
     // prepare attn args
-    uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
-    uint64_t smOnlineOutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
-    uint64_t mm2OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
-    uint64_t UpdateSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
-    uint64_t workSpaceSize = mm1OutSize + smOnlineOutSize + mm2OutSize + UpdateSize;
+//    uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+//    uint64_t smOnlineOutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
+//    uint64_t mm2OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+//    uint64_t UpdateSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+//    uint64_t workSpaceSize = mm1OutSize + smOnlineOutSize + mm2OutSize + UpdateSize;
 
-    uint8_t *sDevice;
-    ACL_CHECK(aclrtMalloc((void **)(&sDevice), mm1OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    uint8_t *pDevice;
-    ACL_CHECK(aclrtMalloc((void **)(&pDevice), smOnlineOutSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    uint8_t *oTempDevice;
-    ACL_CHECK(aclrtMalloc((void **)(&oTempDevice), mm2OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    uint8_t *oUpdateDevice;
-    ACL_CHECK(aclrtMalloc((void **)(&oUpdateDevice), UpdateSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    uint8_t *oDevice{nullptr};
-    ACL_CHECK(aclrtMalloc((void **)(&oDevice), qoSize * 2, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    uint8_t *tilingDevice;
-    ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), tilingSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    void *sDevice = OpWorkSpace_[2];
+    //ACL_CHECK(aclrtMalloc((void **)(&sDevice), mm1OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    void *pDevice = OpWorkSpace_[3];
+    //ACL_CHECK(aclrtMalloc((void **)(&pDevice), smOnlineOutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    void *oTempDevice = OpWorkSpace_[4];
+    //ACL_CHECK(aclrtMalloc((void **)(&oTempDevice), mm2OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    void *oUpdateDevice = OpWorkSpace_[5];
+    //ACL_CHECK(aclrtMalloc((void **)(&oUpdateDevice), UpdateSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    void *tilingDevice = OpWorkSpace_[6];
+    //ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), tilingSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
     // get tiling
-    void *tilingHost = nullptr;
-    ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
+    //void *tilingHost = nullptr;
+    //ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
 
     uint32_t numHeadsInTile = 4;
     uint32_t group = numHeads / kvHeads;
@@ -118,7 +118,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData);
 
-    tilingHost = reinterpret_cast<void *>(&faTilingData);
+    void *tilingHost = reinterpret_cast<void *>(&faTilingData);
 
     ACL_CHECK(aclrtMemcpy(tilingDevice, tilingSize, tilingHost, tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
@@ -132,7 +132,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     *args = args_;
 
     auto faiNode = std::make_shared<OpNode>(layerId,
-                                            std::vector<void *>{oDevice},                                                                // output
+                                            OpOutput_,                                                                // output
         std::vector<void *>{queryOut, keyCacheOut, valueCacheOut},                                   // input
         std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}},          // output shape
         int((numHeads + numHeadsInTile - 1) / numHeadsInTile),
@@ -141,7 +141,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     Converter.addOp(faiNode);
 
-    OpOutput_.push_back(oDevice);
+    //OpOutput_.push_back(oDevice);
 
     return 0;
 }
@@ -149,5 +149,61 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
 Mega::Result Mega::OpRunnerFAI::GenerateOutput()
 {
-    return 0;
+    // void *InputX2_device;
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerFAI GenerateOutput" << std::endl;
+        int32_t batch = OpArgs.num_token;
+        int32_t numTokens = OpArgs.num_token;
+        int32_t numHeads = OpArgs.num_head;
+        int32_t kvHeads = OpArgs.kvHeads;
+        int32_t embeddingSize = OpArgs.head_dim;
+        uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
+
+        std::vector<int64_t> host_q_seq = {(int64_t)numTokens};  // batch为1的场景 24
+        std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
+        void *qSeqDevice, *kvSeqDevice;
+        allocateTensor(host_q_seq, qSeqDevice, batch);
+        allocateTensor(host_kv_seq, kvSeqDevice, batch);
+//        ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
+//                              ACL_MEMCPY_HOST_TO_DEVICE));
+//        ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
+//                              ACL_MEMCPY_HOST_TO_DEVICE));
+
+        // prepare attn args
+        uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+        uint64_t smOnlineOutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
+        uint64_t mm2OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+        uint64_t UpdateSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+        uint64_t workSpaceSize = mm1OutSize + smOnlineOutSize + mm2OutSize + UpdateSize;
+
+        uint8_t *sDevice;
+        ACL_CHECK(aclrtMalloc((void **)(&sDevice), mm1OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+        uint8_t *pDevice;
+        ACL_CHECK(aclrtMalloc((void **)(&pDevice), smOnlineOutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+        uint8_t *oTempDevice;
+        ACL_CHECK(aclrtMalloc((void **)(&oTempDevice), mm2OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
+        uint8_t *oUpdateDevice;
+        ACL_CHECK(aclrtMalloc((void **)(&oUpdateDevice), UpdateSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+        uint8_t *oDevice{nullptr};
+        ACL_CHECK(aclrtMalloc((void **)(&oDevice), qoSize * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+
+        uint8_t *tilingDevice;
+        ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), sizeof(FAInferTiling::FATilingData), ACL_MEM_MALLOC_HUGE_FIRST));
+        OpOutput_.push_back(oDevice);
+        OpWorkSpace_.push_back(qSeqDevice);
+        OpWorkSpace_.push_back(kvSeqDevice);
+        OpWorkSpace_.push_back(sDevice);
+        OpWorkSpace_.push_back(pDevice);
+        OpWorkSpace_.push_back(oTempDevice);
+        OpWorkSpace_.push_back(oUpdateDevice);
+        OpWorkSpace_.push_back(tilingDevice);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerFAI GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
+    }
+    return MEGA_OK;
 }

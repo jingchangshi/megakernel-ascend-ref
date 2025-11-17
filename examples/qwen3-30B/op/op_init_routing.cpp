@@ -36,8 +36,8 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-bool prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdxDevice_,
-                  void *expertIdxDevice_, ModelArgs &OpArgs)
+bool OpRunnerInitRouting::prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdxDevice_,
+                  void *expertIdxDevice_)
 {
     const char *OpName = "moe_init_routing";
     size_t Num_rows = OpArgs.num_token;
@@ -74,39 +74,38 @@ bool prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdx
     size_t cols = tiling->cols;
     size_t out_row = num_rows > active_rows ? active_rows : num_rows;
 
-    size_t expandedX_FileSize = out_row * k * cols * sizeof(bfloat16);
-    size_t expandedRowIdx_FileSize = num_rows * k * sizeof(int32_t);
-    size_t expandedExpertIdx_FileSize = num_rows * k * sizeof(int32_t);
-    size_t workspace_FileSize = tiling_.GetUserWorkspace();
+    expandedX_FileSize = out_row * k * cols * sizeof(bfloat16);
+    expandedRowIdx_FileSize = num_rows * k * sizeof(int32_t);
+    expandedExpertIdx_FileSize = num_rows * k * sizeof(int32_t);
+    workspace_FileSize = tiling_.GetUserWorkspace();
+    GenerateOutput();
 
     tiling->x = xDevice_;
     tiling->rowIdx = rowIdxDevice_;
     tiling->expertIdx = expertIdxDevice_;
 
-    void *expandedXDevice;
-    CHECK_ACL(aclrtMalloc(&expandedXDevice, expandedX_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    tiling->expandedX = expandedXDevice;
+    tiling->expandedX = OpOutput_[0];
 
     // output: expandedRowIdx
-    void *expandedRowIdxDevice;
-    CHECK_ACL(aclrtMalloc(&expandedRowIdxDevice, expandedRowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    tiling->expandedRowIdx = expandedRowIdxDevice;
+//    void *expandedRowIdxDevice;
+//    CHECK_ACL(aclrtMalloc(&expandedRowIdxDevice, expandedRowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    tiling->expandedRowIdx = OpOutput_[1];
 
     // output: expandedExpertIdx
-    void *expandedExpertIdxDevice;
-    CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    tiling->expandedExpertIdx = expandedExpertIdxDevice;
+//    void *expandedExpertIdxDevice;
+//    CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    tiling->expandedExpertIdx = OpOutput_[2];
 
     // workspace
-    void *workspaceDevice;
-    CHECK_ACL(aclrtMalloc(&workspaceDevice, workspace_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    tiling->workspace = workspaceDevice;
+//    void *workspaceDevice;
+//    CHECK_ACL(aclrtMalloc(&workspaceDevice, workspace_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    tiling->workspace = OpWorkSpace_[0];
 
-    void *assistDevice;
-    size_t assistSize = assist.size() * sizeof(int32_t);
-    CHECK_ACL(aclrtMalloc(&assistDevice, assistSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(assistDevice, assistSize, assist.data(), assistSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    tiling->assist = assistDevice;
+//    void *assistDevice;
+//    size_t assistSize = assist.size() * sizeof(int32_t);
+//    CHECK_ACL(aclrtMalloc(&assistDevice, assistSize, ACL_MEM_MALLOC_HUGE_FIRST));
+//    CHECK_ACL(aclrtMemcpy(assistDevice, assistSize, assist.data(), assistSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    tiling->assist = OpWorkSpace_[1];
 
     return true;
 }
@@ -120,7 +119,7 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
     void *expertIdx_ = OpInput_[2];
 
     std::vector<uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
-    prepare_data(tilingInfo, hidden_states, rowIdx_, expertIdx_, OpArgs);
+    prepare_data(tilingInfo, hidden_states, rowIdx_, expertIdx_);
 
     auto routing_args = (MoeInitRoutingTilingData *)malloc(sizeof(MoeInitRoutingTilingData));
     memcpy(routing_args, tilingInfo.data(), tilingInfo.size());
@@ -134,7 +133,7 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
 //    auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
 //                                                          std::vector<int>{int(routing_args->n), int(routing_args->k)});
     auto InitRoutingNode = std::make_shared<OpNode>(layerId,
-                                                    std::vector<void *>{routing_args->expandedX, routing_args->expandedRowIdx, routing_args->expandedExpertIdx},
+                                                    OpOutput_,
         std::vector<void *>{routing_args->x, routing_args->rowIdx, routing_args->expertIdx},
         std::vector<std::vector<int>>{
             {int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},
@@ -148,14 +147,48 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
 
     Converter.addOp(InitRoutingNode);
 
-    OpOutput_.push_back(routing_args->expandedX);
-    OpOutput_.push_back(routing_args->expandedRowIdx);
-    OpOutput_.push_back(routing_args->expandedExpertIdx);
+//    OpOutput_.push_back(routing_args->expandedX);
+//    OpOutput_.push_back(routing_args->expandedRowIdx);
+//    OpOutput_.push_back(routing_args->expandedExpertIdx);
     return 0;
 }
 
-    Result OpRunnerInitRouting::GenerateOutput()
-    {
-        return 0;
+Result OpRunnerInitRouting::GenerateOutput()
+{
+    // void *InputX2_device;
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerInitRouting GenerateOutput" << std::endl;
+        void *expandedXDevice;
+        CHECK_ACL(aclrtMalloc(&expandedXDevice, expandedX_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+        // output: expandedRowIdx
+        void *expandedRowIdxDevice;
+        CHECK_ACL(aclrtMalloc(&expandedRowIdxDevice, expandedRowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+        // output: expandedExpertIdx
+        void *expandedExpertIdxDevice;
+        CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+        // workspace
+        void *workspaceDevice;
+        CHECK_ACL(aclrtMalloc(&workspaceDevice, workspace_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
+
+        void *assistDevice;
+        size_t assistSize = assist.size() * sizeof(int32_t);
+        CHECK_ACL(aclrtMalloc(&assistDevice, assistSize, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy(assistDevice, assistSize, assist.data(), assistSize, ACL_MEMCPY_HOST_TO_DEVICE));
+        OpOutput_.push_back(expandedXDevice);
+        OpOutput_.push_back(expandedRowIdxDevice);
+        OpOutput_.push_back(expandedExpertIdxDevice);
+        OpWorkSpace_.push_back(workspaceDevice);
+        OpWorkSpace_.push_back(assistDevice);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerInitRouting GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
     }
+    return MEGA_OK;
+}
 }
