@@ -106,7 +106,8 @@ public:
         LayoutA layoutA{m, k};
         LayoutB layoutB{k, n};
         LayoutC layoutC{m, n};
-        Params params{args.problemShape, args.problemCount, args.problemId,
+        Params params{args.problemShape, args.problemCount /* expert number */,
+            args.problemId,
             args.tileN,
             args.ptrGroupList,
             args.ptrA, layoutA,
@@ -145,8 +146,8 @@ public:
         int64_t gmGroupOffsetB = 0;
         int64_t gmGroupOffsetC = 0;
         uint32_t problemId = params.problemId;
-        uint32_t tileNNum = CeilDiv(params.problemShape.n(), params.tileN); // 在N轴上的Tile个数
         uint32_t tileN = params.tileN;
+        uint32_t tileNNum = CeilDiv(params.problemShape.n(), tileN); // 在N轴上的Tile个数
         uint32_t rowIdx = problemId / tileNNum;
         uint32_t groupIdx;
         for(int i = 0; i < params.problemCount; i++){

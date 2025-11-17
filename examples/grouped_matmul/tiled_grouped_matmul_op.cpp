@@ -34,9 +34,9 @@ using DispatchPolicy = Gemm::MmadAtlasA2PreloadAsync<
 using L1TileShape = GemmShape<128, 256, 256>;
 using L0TileShape = GemmShape<128, 256, 64>;
 
-using AType = Gemm::GemmType<bfloat16_t, LayoutA>;
-using BType = Gemm::GemmType<bfloat16_t, LayoutB>;
-using CType = Gemm::GemmType<bfloat16_t, LayoutC>;
+using AType = Gemm::GemmType<half, LayoutA>;
+using BType = Gemm::GemmType<half, LayoutB>;
+using CType = Gemm::GemmType<half, LayoutC>;
 
 using BlockMmad = Gemm::Block::BlockMmad<DispatchPolicy, L1TileShape, L0TileShape, AType, BType, CType>;
 using BlockEpilogue = void;
@@ -58,7 +58,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_grouped_matmul_impl(
     unsigned int n = (unsigned int)(args_ptr[4]);
     unsigned int k = (unsigned int)(args_ptr[5]);
     __gm__ uint8_t *groupList = (__gm__ uint8_t*)(args_ptr[6]);
-    unsigned int tileN = (unsigned int)(args_ptr[7]);
+    unsigned int problemCnt = (unsigned int)(args_ptr[7]); // expert number
+    unsigned int tileN = (unsigned int)(args_ptr[8]);
 
     MatmulKernel gemm_op;
 
@@ -68,7 +69,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_grouped_matmul_impl(
     LayoutB layoutB{k, n};
     LayoutC layoutC{m, n};
 
-    MatmulKernel::Params params{problemShape, tCnt, tId, tileN, groupList, A, layoutA, B, layoutB, C, layoutC};
+    MatmulKernel::Params params{problemShape, problemCnt, tId, tileN, groupList, A, layoutA, B, layoutB, C, layoutC};
 
     gemm_op(params);
 }

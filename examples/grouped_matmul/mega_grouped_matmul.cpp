@@ -59,8 +59,8 @@ int main(int argc, char* argv[])
 
     std::vector<fp16_t> hostA(m * k), hostB(k * n * problemCnt), hostC(m * n);
     // fill matrix with random values
-    fill_random<fp16_t>(hostA, -1.0f, 1.0f);
-    fill_random<fp16_t>(hostB, -1.0f, 1.0f);
+    fill_random<fp16_t>(hostA, 1.0f, 1.0f);
+    fill_random<fp16_t>(hostB, 1.0f, 1.0f);
     fill_random<fp16_t>(hostC, 0.0f, 0.0f);
     std::vector<int64_t> hostGroupList = GenerateGroupList<int64_t>(m, problemCnt);
 
@@ -91,8 +91,10 @@ int main(int argc, char* argv[])
         void *A, *B, *C;
         uint64_t M, N, K;
         void* groupList;
+        uint64_t problemCnt;
+        uint64_t tn;
     };
-    GroupedMatmulArgs args{A, B, C, m, n, k, groupList};
+    GroupedMatmulArgs args{A, B, C, m, n, k, groupList, problemCnt, tn};
 
     auto inputANode = std::make_shared<InputNode>(A,
                       std::vector<int>{int(m), int(k)});
@@ -103,16 +105,10 @@ int main(int argc, char* argv[])
     auto inputGroupListNode = std::make_shared<InputNode>(groupList,
                               std::vector<int>{int(problemCnt)});
 
-    int averageRowPerTile = int(m) / problemCnt;
-    assert(
-        m % problemCnt == 0 &&
-        "Currently, grouped matmul only supports cases where M is evenly divisible by problemCnt."
-    );
-
     auto groupedMatmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
                       std::vector<void*>{A, B, groupList},
                       std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-                      int(problemCnt * (n + tn - 1) / tn)),
+                      int(m * ((n + tn - 1) / tn)),
                       fn, target_obj.c_str(),
                       &args, sizeof(GroupedMatmulArgs), 0);
 
@@ -125,6 +121,8 @@ int main(int argc, char* argv[])
     converter.addOp(groupedMatmulNode);
 
     converter.process();
+
+    converter.printResults();
 
     std::vector<OpHandle> op = converter.generateOpHandles();
     auto ctx = converter.buildDepCbCtx();
