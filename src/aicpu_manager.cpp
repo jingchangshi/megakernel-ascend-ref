@@ -390,9 +390,9 @@ thread_local int curTid = 0;
 
 int doLaunch(int cid, const TaskEle &ele){
 //    g_lctx.tileLaunching--;
-    if(ele.opId != QUIT_OPCODE){
-        p_debug("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
-    }
+//    if(ele.opId != QUIT_OPCODE){
+//        p_debug("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
+//    }
     PROFILE_BEGIN_L(writeTask, LOG_LEVEL_3)
     auto &ci = g_lctx.coreInfo[cid];
     ci.runningTaskCnt++;
@@ -457,7 +457,7 @@ std::vector<size_t> g_index;
 std::mutex g_tasks_mtx;
 
 extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
-    p_debug("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
+    //p_debug("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
     PROFILE_BEGIN_L(launchTile, LOG_LEVEL_4)
 
     PROFILE_BEGIN_L(composeTask, LOG_LEVEL_5)
@@ -912,7 +912,7 @@ extern "C" void aicpu_mq_agent(void *_args) {
 // 第一次cb 被调用时调用这个api, opcode -2
 // 根据 cpudim数量下发启动任务,每个任务通过barrier同步,都到达时同时下发任务,确保每个aicore都有task执行
 extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
-    p_debug("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
+//    p_debug("kernelLaunch opCode: %d tileCnt %d data %p", opCode, tileCnt, data);
     {
         std::lock_guard<std::mutex> lk(g_tasks_mtx);
         for (size_t cpuId = 0; cpuId < g_lctx.cpuDim; cpuId++) {
@@ -923,7 +923,7 @@ extern "C" int kernelLaunch(int opCode, int tileCnt, void *data) {
             ele.taskMode = MEGA_KERNEL_TASK_MODE;
             g_tasks.push_back(ele);
             size_t index = g_tasks.size() - 1;
-            p_debug("rte_ring_enqueue with index: %d ", index);
+//            p_debug("rte_ring_enqueue with index: %d ", index);
             p_assert(0 == rte_ring_enqueue(g_taskQueue, (void *)index));
             ++g_lctx.tileLaunchedCnt;
         }

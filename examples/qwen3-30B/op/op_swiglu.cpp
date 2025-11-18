@@ -87,7 +87,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     Converter.addOp(swigluNode);
 
-    OpOutput_.push_back(tilingData_swiglu->outData);
+//    OpOutput_.push_back(tilingData_swiglu->outData);
     return 0;
 }
 
