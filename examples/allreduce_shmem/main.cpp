@@ -36,7 +36,15 @@ using bfloat16 = op::bfloat16;
 
 
 #include "acl/acl.h"
-#include "shmem_api.h"
+//#include "shmem_api.h"
+#include "host/shmem_host_def.h"
+#include "host/shmem_host_heap.h"
+#include "host/shmem_host_init.h"
+#include "host/shmem_host_rma.h"
+#include "host/shmem_host_sync.h"
+#include "host/shmem_host_team.h"
+#include "smem.h"
+#include "smem_shm.h"
 
 int g_npus = 8;
 const char *ipport;
@@ -244,7 +252,7 @@ int main(int argc, char *argv[])
     f_npu = atoi(argv[idx++]);
     data_type = argv[idx++];
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
-    int32_t ret = shmem_set_conf_store_tls(false, nullptr, 0);
+    auto ret = smem_set_conf_store_tls(false, nullptr, 0);
     std::cout << "init shmem tls result:" << ret << std::endl;
     if (std::string(data_type) == "int") {
         test_shmem_all_gather<int>(rank_id, n_ranks, local_mem_size);
