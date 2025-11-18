@@ -114,9 +114,7 @@ int mega_init_device(uint32_t devId){
 int mega_launch_aicpu(
     const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags) {
     int ret = 0;
-    printf("mega launch aicpu 1\n");
     p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
-    printf("mega launch aicpu 2\n");
     //ret = aclrtResetEvent(env.ev, aicpuStream);
     //p_err_assert(0 == ret, "ret %d", ret);
     AicpuCtxArgs args;
@@ -132,9 +130,8 @@ int mega_launch_aicpu(
     rtArgs.argsSize = sizeof(args);
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
-    printf("mega launch aicpu 3\n");
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
-    printf("mega launch aicpu 4\n");
+    printf("mega launch aicpu done\n");
     if(ret){
         printf("%s aicpu launch error\n", __func__);
         return ret;
@@ -401,12 +398,10 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 //    TRACE_BEGIN(aclrtLaunchMega_);
     int ret;
 //    TRACE_BEGIN(aclrtLaunchMega_lk);
-    printf("in aclrtLaunchMegan");
     std::lock_guard<std::mutex> lk(g_mutex);
 //    TRACE_END(aclrtLaunchMega_lk);
     int32_t devId;
 //    TRACE_BEGIN(aclrtGetDevice);
-    printf("mega get devID\n");
     if((ret = aclrtGetDevice(&devId))){
         printf("mega get devID wrong\n");
         return ret;

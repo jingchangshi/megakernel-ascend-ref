@@ -80,7 +80,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "faiOp";
     OpsInputAddr InputFai{ropeOp->GetOutput()[0], reshapeOp->GetOutput()[0], reshapeOp->GetOutput()[1], FAMask_,
                           KVBlockTable_};
-    auto faiOp = std::make_shared<OpRunnerFAI>(opName, InputFai, OpArgs);
+    auto faiOp = std::make_shared<OpRunnerFAI>(opName, InputFai, workSpace_, OpArgs);
     faiOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, faiOp);
 
@@ -137,7 +137,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "initRoutingOp";
     OpsInputAddr InputInitRouting{addRmsNormPrepareMLPOp->GetOutput()[0], topkOp->GetOutput()[2],
                                   topkOp->GetOutput()[1]};
-    auto initRoutingOp = std::make_shared<OpRunnerInitRouting>(opName, InputInitRouting, OpArgs);
+    auto initRoutingOp = std::make_shared<OpRunnerInitRouting>(opName, InputInitRouting, workSpace_, OpArgs);
     initRoutingOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, initRoutingOp);
 

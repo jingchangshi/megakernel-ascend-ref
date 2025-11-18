@@ -63,6 +63,22 @@ struct TileRegion {
         dims = dims_;
     }
 
+    TileRegion(std::vector<int> upperbound, std::vector<int> &dims_){
+        ranges.resize(dims_.size());
+        for(int i=0; i<dims_.size(); ++i){
+            ranges[i] = {0, upperbound[i]};
+        }
+        dims = dims_;
+    }
+
+    TileRegion(std::vector<std::pair<int, int>> ranges_, std::vector<int> &dims_){
+        ranges.resize(dims_.size());
+        for(int i=0; i<dims_.size(); ++i){
+            ranges[i] = ranges_[i];
+        }
+        dims = dims_;
+    }
+
     TileRegion(int mStart, int mEnd, int nStart, int nEnd, int M, int N){
         ranges.resize(2);
         dims.resize(2);
@@ -877,7 +893,7 @@ private:
 
         2. srcTodst  这一阶段会接受阶段1的计算结果 expanededDstToSrcRow（从workspace中获取）作为输入，并计算得到输出 expandedRowIdx
 
-        3. gatherout  这一阶段会接受原始输入x 和阶段2的输出 expandedRowIdx 作为输入，并计算得到输出 expandedX
+        3. gatherout  这一阶段会接受原始输入x 和阶段2的计算结果 expandedRowIdx 作为输入，并计算得到输出 expandedX
 
     
         */
@@ -946,75 +962,85 @@ private:
             // 第1个tile（sort tile)的依赖建立
 
             // std::cout<<"!!!"<<std::endl;
-            // std::vector<int> inPlaceConsumers0;
-            // if (opNode->isOutputInPlace(2)) {
-            //     const std::string& name = opNode->getOutput(2);
-            //     auto consumers = findConsumerTiles(name, opNode->opId);
-            //     inPlaceConsumers0.insert(inPlaceConsumers0.end(), consumers.begin(), consumers.end());
-            // }
-            // std::vector<int> InputIdxs0 = inPlaceConsumers0;
-            // //依赖于第2/3个输入，idx从1开始
-            // for(int idx=1; idx<opNode->inputs.size(); ++idx){
-            //     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
-            //     if(isInput)continue;
+            std::vector<int> inPlaceConsumers0;
+            if (opNode->isOutputInPlace(2)) {
+                const std::string& name = opNode->getOutput(2);
+                auto consumers = findConsumerTiles(name, opNode->opId);
+                inPlaceConsumers0.insert(inPlaceConsumers0.end(), consumers.begin(), consumers.end());
+            }
+            //依赖于第2/3个输入，idx从1开始
+            std::vector<int> InputIdxs0 = inPlaceConsumers0;
+            for(int idx=1; idx<opNode->inputs.size(); ++idx){
+                auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
+                if(isInput)continue;
 
-            //     int baseIdx = getOpBaseTileIndex(inputId);
-            //     for(int j=0; j<tileCountByOpId_[inputId]; ++j){
-            //         InputIdxs0.push_back(baseIdx + j);
-            //     }
-            // }
-            // std::sort(InputIdxs0.begin(), InputIdxs0.end());
-            // InputIdxs0.erase(std::unique(InputIdxs0.begin(), InputIdxs0.end()), InputIdxs0.end());
+                int baseIdx = getOpBaseTileIndex(inputId);
+                for(int j=0; j<tileCountByOpId_[inputId]; ++j){
+                    InputIdxs0.push_back(baseIdx + j);
+                }
+            }
 
-            // allocateTile(opNode, 2, InputIdxs0);
-
-            // // ---------------
-            // // 第二阶段srcTodst tile建立
-            // std::vector<int> inPlaceConsumers1;
-            // if (opNode->isOutputInPlace(1)) {
-            //     const std::string& name = opNode->getOutput(1);
-            //     auto consumers = findConsumerTiles(name, opNode->opId);
-            //     inPlaceConsumers1.insert(inPlaceConsumers1.end(), consumers.begin(), consumers.end());
-            // }
-            // std::vector<int> InputIdxs1 = inPlaceConsumers1;
-            // //当前op的tile0完整计算了第一阶段，第二阶段的所有tile直接依赖当前op的tile0
-            // InputIdxs1.push_back(getOpBaseTileIndex(opNode->opId));
-            // std::sort(InputIdxs1.begin(), InputIdxs1.end());
-            // InputIdxs1.erase(std::unique(InputIdxs1.begin(), InputIdxs1.end()), InputIdxs1.end());
-            // for(int i=0; i<*ptr4; ++i){
-            //     allocateTile(opNode, 1, InputIdxs1);
-            // }
-
-            // // -----------------
-            // // 第三阶段gatherout tile建立
-            // std::vector<int> inPlaceConsumers2;
-            // if (opNode->isOutputInPlace(0)) {
-            //     const std::string& name = opNode->getOutput(0);
-            //     auto consumers = findConsumerTiles(name, opNode->opId);
-            //     inPlaceConsumers2.insert(inPlaceConsumers2.end(), consumers.begin(), consumers.end());
-            // }
+            std::vector<TileRegion> tileRegions0;
+            tileRegions0.reserve(opNode->outputs.size());
+            tileRegions0.push_back(TileRegion(std::vector<int>{0, 0}, opNode->outputShapes[0]));
+            tileRegions0.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[1]));
+            tileRegions0.push_back(TileRegion(opNode->outputShapes[2]));
             
-            // for(int i=0; i<*ptr5; ++i){
-            //     std::vector<int> InputIdxs2 = inPlaceConsumers2;
-            //     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[0]);
-            //     //加入输入1的依赖
-            //     if(!isInput){
-            //         int baseIdx = getOpBaseTileIndex(inputId);
-            //         for(int j=0; j<tileCountByOpId_[inputId]; ++j){
-            //             InputIdxs2.push_back(baseIdx + j);
-            //         }
-            //     }
+            allocateTile(opNode, {2}, InputIdxs0, tileRegions0);
 
-            //     //加入阶段2输出的依赖
-            //     int baseIdx = getOpBaseTileIndex(opNode->opId);
-            //     for(int j=1; j<=*ptr4; ++j){
-            //         InputIdxs2.push_back(baseIdx + j);
-            //     }
-            //     std::sort(InputIdxs2.begin(), InputIdxs2.end());
-            //     InputIdxs2.erase(std::unique(InputIdxs2.begin(), InputIdxs2.end()), InputIdxs2.end());
+            // ---------------
+            // 第二阶段srcTodst tile建立
+            std::vector<int> inPlaceConsumers1;
+            if (opNode->isOutputInPlace(1)) {
+                const std::string& name = opNode->getOutput(1);
+                auto consumers = findConsumerTiles(name, opNode->opId);
+                inPlaceConsumers1.insert(inPlaceConsumers1.end(), consumers.begin(), consumers.end());
+            }
+            //当前op的tile0完整计算了第一阶段，第二阶段的所有tile直接依赖当前op的tile0
+            std::vector<int> InputIdxs1 = inPlaceConsumers1;
+            InputIdxs1.push_back(getOpBaseTileIndex(opNode->opId));
 
-            //     allocateTile(opNode, 0, InputIdxs2);
-            // }
+            std::vector<TileRegion> tileRegions1;
+            tileRegions1.reserve(opNode->outputs.size());
+            tileRegions1.push_back(TileRegion(std::vector<int>{0, 0}, opNode->outputShapes[0]));
+            tileRegions1.push_back(TileRegion(opNode->outputShapes[1]));
+            tileRegions1.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[2]));
+
+            for(int i=0; i<*ptr4; ++i){
+                allocateTile(opNode, {1}, InputIdxs1, tileRegions1);
+            }
+
+            // -----------------
+            // 第三阶段gatherout tile建立
+            std::vector<int> inPlaceConsumers2;
+            if (opNode->isOutputInPlace(0)) {
+                const std::string& name = opNode->getOutput(0);
+                auto consumers = findConsumerTiles(name, opNode->opId);
+                inPlaceConsumers2.insert(inPlaceConsumers2.end(), consumers.begin(), consumers.end());
+            }
+            std::vector<int> InputIdxs2 = inPlaceConsumers2;
+            auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[0]);
+            //加入输入1的依赖
+            if(!isInput){
+                int baseIdx = getOpBaseTileIndex(inputId);
+                for(int j=0; j<tileCountByOpId_[inputId]; ++j){
+                    InputIdxs2.push_back(baseIdx + j);
+                }
+            }
+            //加入阶段2输出的依赖
+            for(int i=1; i<=*ptr4; ++i){
+                InputIdxs2.push_back(getOpBaseTileIndex(opNode->opId) + i);
+            }
+
+            std::vector<TileRegion> tileRegions2;
+            tileRegions2.reserve(opNode->outputs.size());
+            tileRegions2.push_back(TileRegion(opNode->outputShapes[0]));
+            tileRegions2.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[1]));
+            tileRegions2.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[2]));
+
+            for(int i=0; i<*ptr5; ++i){
+                allocateTile(opNode, {0}, InputIdxs2, tileRegions2);
+            }
         }
         else if(tilingkey == 2 || tilingkey == 4){
             // 1. sort  这一阶段会接受输入 expertIdx, rowIdx，并计算得到输出 expandedExpertIdx
@@ -1028,115 +1054,145 @@ private:
 
             //-------------------- 1. sort
             //1.1 block sort
-            // int baseIdx = getOpBaseTileIndex(opNode->opId);
-            // int total_tile = 0;
-            // for(int i=0; i<*ptr1; ++i){
-            //     std::vector<int> InputIdxs;
-            //     for(int idx=1; idx<opNode->inputs.size(); ++idx){
-            //         auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
-            //         if(isInput)continue;
+            int baseIdx = getOpBaseTileIndex(opNode->opId);
+            int sort_tile = 0;
+            for(int i=0; i<*ptr1; ++i){
+                std::vector<int> InputIdxs;
+
+                std::vector<TileRegion> tileRegions;
+                tileRegions.reserve(opNode->outputs.size());
+                tileRegions.push_back(TileRegion(std::vector<int>{0, 0}, opNode->outputShapes[0]));
+                tileRegions.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[1]));
+                tileRegions.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[2]));
+
+                int PerTileElement = *(ptr1 + 1);
+                int l = i * PerTileElement, r = std::min((i + 1) * PerTileElement, opNode->outputShapes[2][0]);
+                auto requireTileRegion = TileRegion(std::vector<std::pair<int, int>>{{l, r}}, opNode->outputShapes[2]);
+
+                for(int idx=1; idx<opNode->inputs.size(); ++idx){
+                    auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
+                    if(isInput)continue;
                     
-            //         int baseIdx = getOpBaseTileIndex(inputId);
-            //         for(int j=0; j<tileCountByOpId_[inputId]; ++j){
-            //             InputIdxs.push_back(baseIdx + j);
-            //         }
-            //     }
+                    int baseIdx = getOpBaseTileIndex(inputId);
+                    for(int j=0; j<tileCountByOpId_[inputId]; ++j){
+                        auto &tileOp = tileOps_[baseIdx + j];
+                        auto &tileRegion = tileOp->tileRegions[inputOutputIdx];
+                        if(requireTileRegion.overlaps(tileRegion)){
+                            InputIdxs.push_back(baseIdx + j);
+                        }
+                    }
+                }
 
-            //     allocateTile(opNode, 2, InputIdxs);
-            // }
-            // total_tile = *ptr1;
+                allocateTile(opNode, {2}, InputIdxs, tileRegions);
+            }
+            sort_tile = *ptr1;
 
-            // //1.2 merge sort
-            // auto RoundCeil = [](int a, int b) -> int {
-            //     return (a+b-1)/b;
-            // };
-            // int block_cnt = *ptr1;
-            // std::vector<int>last_round(*ptr1);
-            // for(int i=0; i<*ptr1; ++i) last_round[i] = i + baseIdx;
-            // while(block_cnt > 4){
-            //     int cur_tile = RoundCeil(block_cnt, 4);
-            //     std::vector<int>cur_round(cur_tile);
-            //     for(int i=0; i<cur_tile; ++i){
-            //         std::vector<int> inputIdxs;
-            //         if(i == cur_tile - 1){
-            //             for(int j=i<<2; j<cur_tile; ++j){
-            //                 inputIdxs.push_back(last_round[j]);
-            //             }
-            //         }
-            //         else {
-            //             for(int j=i<<2; j<(i+1<<2); ++j){
-            //                 inputIdxs.push_back(last_round[j]);
-            //             }
-            //         }
-            //         allocateTile(opNode, 2, inputIdxs);
-            //         cur_round[i] = baseIdx + total_tile + i;
-            //     }
-            //     total_tile += cur_tile;
-            //     block_cnt = cur_tile;
-            //     last_round = cur_round;
-            // }
+            //1.2 merge sort
+            auto RoundCeil = [](int a, int b) -> int {
+                return (a+b-1)/b;
+            };
+            int block_cnt = *ptr1;
+            std::vector<int>last_round(*ptr1);
+            for(int i=0; i<*ptr1; ++i) last_round[i] = i + baseIdx;
+            while(block_cnt > 4){
+                int cur_tile = RoundCeil(block_cnt, 4);
+                std::vector<int>cur_round(cur_tile);
+                for(int i=0; i<cur_tile; ++i){
+                    std::vector<int> inputIdxs;
+                    if(i == cur_tile - 1){
+                        for(int j=i<<2; j<block_cnt; ++j){
+                            inputIdxs.push_back(last_round[j]);
+                        }
+                    }
+                    else {
+                        for(int j=i<<2; j<(i+1<<2); ++j){
+                            inputIdxs.push_back(last_round[j]);
+                        }
+                    }
+                    std::vector<TileRegion> tileRegions;
+                    tileRegions.reserve(opNode->outputs.size());
+                    tileRegions.push_back(TileRegion(std::vector<int>{0, 0}, opNode->outputShapes[0]));
+                    tileRegions.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[1]));
+                    tileRegions.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[2]));
 
-            // //1.3 merge sort & copy out
-            // std::vector<int> inPlaceConsumers0;
-            // if (opNode->isOutputInPlace(2)) {
-            //     const std::string& name = opNode->getOutput(2);
-            //     auto consumers = findConsumerTiles(name, opNode->opId);
-            //     inPlaceConsumers0.insert(inPlaceConsumers0.end(), consumers.begin(), consumers.end());
-            // }
-            // std::sort(inPlaceConsumers0.begin(), inPlaceConsumers0.end());
-            // inPlaceConsumers0.erase(std::unique(inPlaceConsumers0.begin(), inPlaceConsumers0.end()), inPlaceConsumers0.end());
-            // std::vector<int> InputIdxs0 = inPlaceConsumers0;
-            // for(int i=0; i<block_cnt; ++i){
-            //     InputIdxs0.push_back(last_round[i]);
-            // }
-            // allocateTile(opNode, 2, InputIdxs0);
-            // ++total_tile;
+                    allocateTile(opNode, {2}, inputIdxs, tileRegions);
+                    cur_round[i] = baseIdx + sort_tile + i;
+                }
+                sort_tile += cur_tile;
+                block_cnt = cur_tile;
+                last_round = cur_round;
+            }
 
-            // //--------------------- 2. srcTodst
-            // std::vector<int> inPlaceConsumers1;
-            // if (opNode->isOutputInPlace(1)) {
-            //     const std::string& name = opNode->getOutput(1);
-            //     auto consumers = findConsumerTiles(name, opNode->opId);
-            //     inPlaceConsumers1.insert(inPlaceConsumers1.end(), consumers.begin(), consumers.end());
-            // }
-            // std::sort(inPlaceConsumers1.begin(), inPlaceConsumers1.end());
-            // inPlaceConsumers1.erase(std::unique(inPlaceConsumers1.begin(), inPlaceConsumers1.end()), inPlaceConsumers1.end());
-            // std::vector<int> InputIdxs1 = inPlaceConsumers1;
-            // //当前op的tile0完整计算了第一阶段，第二阶段的所有tile直接依赖当前op的tile0
-            // InputIdxs1.push_back(baseIdx + total_tile - 1);
-            // for(int i=0; i<*ptr4; ++i){
-            //     allocateTile(opNode, 1, InputIdxs1);
-            // }
+            //1.3 merge sort & copy out
+            std::vector<int> inPlaceConsumers0;
+            if (opNode->isOutputInPlace(2)) {
+                const std::string& name = opNode->getOutput(2);
+                auto consumers = findConsumerTiles(name, opNode->opId);
+                inPlaceConsumers0.insert(inPlaceConsumers0.end(), consumers.begin(), consumers.end());
+            }
+            std::vector<int> InputIdxs0 = inPlaceConsumers0;
+            for(int i=0; i<block_cnt; ++i){
+                InputIdxs0.push_back(last_round[i]);
+            }
 
-            // //--------------------- 3. gatherout
-            // std::vector<int> inPlaceConsumers2;
-            // if (opNode->isOutputInPlace(0)) {
-            //     const std::string& name = opNode->getOutput(0);
-            //     auto consumers = findConsumerTiles(name, opNode->opId);
-            //     inPlaceConsumers2.insert(inPlaceConsumers2.end(), consumers.begin(), consumers.end());
-            // }
-            // std::sort(inPlaceConsumers2.begin(), inPlaceConsumers2.end());
-            // inPlaceConsumers2.erase(std::unique(inPlaceConsumers2.begin(), inPlaceConsumers2.end()), inPlaceConsumers2.end());
-            
-            // for(int i=0; i<*ptr5; ++i){
-            //     std::vector<int> InputIdxs2 = inPlaceConsumers2;
-            //     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[0]);
-            //     //加入输入1的依赖
-            //     if(!isInput){
-            //         int baseIdx = getOpBaseTileIndex(inputId);
-            //         for(int j=0; j<tileCountByOpId_[inputId]; ++j){
-            //             InputIdxs2.push_back(baseIdx + j);
-            //         }
-            //     }
+            std::vector<TileRegion> tileRegions0;
+            tileRegions0.reserve(opNode->outputs.size());
+            tileRegions0.push_back(TileRegion(std::vector<int>{0, 0}, opNode->outputShapes[0]));
+            tileRegions0.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[1]));
+            tileRegions0.push_back(TileRegion(opNode->outputShapes[2]));
 
-            //     //加入阶段2输出的依赖
-            //     int baseIdx = getOpBaseTileIndex(opNode->opId);
-            //     for(int j=0; j<*ptr4; ++j){
-            //         InputIdxs2.push_back(baseIdx + j + total_tile);
-            //     }
+            allocateTile(opNode, {2}, InputIdxs0, tileRegions0);
+            ++sort_tile;
 
-            //     allocateTile(opNode, 0, InputIdxs2);
-            // }
+            //--------------------- 2. srcTodst
+            std::vector<int> inPlaceConsumers1;
+            if (opNode->isOutputInPlace(1)) {
+                const std::string& name = opNode->getOutput(1);
+                auto consumers = findConsumerTiles(name, opNode->opId);
+                inPlaceConsumers1.insert(inPlaceConsumers1.end(), consumers.begin(), consumers.end());
+            }
+            std::vector<int> InputIdxs1 = inPlaceConsumers1;
+            InputIdxs1.push_back(baseIdx + sort_tile - 1);
+
+            std::vector<TileRegion> tileRegions1;
+            tileRegions1.reserve(opNode->outputs.size());
+            tileRegions1.push_back(TileRegion(std::vector<int>{0, 0}, opNode->outputShapes[0]));
+            tileRegions1.push_back(TileRegion(opNode->outputShapes[1]));
+            tileRegions1.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[2]));
+
+            for(int i=0; i<*ptr4; ++i){
+                allocateTile(opNode, {1}, InputIdxs1, tileRegions1);
+            }
+
+            //--------------------- 3. gatherout
+            std::vector<int> inPlaceConsumers2;
+            if (opNode->isOutputInPlace(0)) {
+                const std::string& name = opNode->getOutput(0);
+                auto consumers = findConsumerTiles(name, opNode->opId);
+                inPlaceConsumers2.insert(inPlaceConsumers2.end(), consumers.begin(), consumers.end());
+            }
+            std::vector<int> InputIdxs2 = inPlaceConsumers2;
+            auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[0]);
+            //加入输入1的依赖
+            if(!isInput){
+                int baseIdx_ = getOpBaseTileIndex(inputId);
+                for(int j=0; j<tileCountByOpId_[inputId]; ++j){
+                    InputIdxs2.push_back(baseIdx_ + j);
+                }
+            }
+            //加入阶段2输出的依赖
+            for(int j=0; j<*ptr4; ++j){
+                InputIdxs2.push_back(baseIdx + j + sort_tile);
+            }
+
+            std::vector<TileRegion> tileRegions2;
+            tileRegions2.reserve(opNode->outputs.size());
+            tileRegions2.push_back(TileRegion(opNode->outputShapes[0]));
+            tileRegions2.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[1]));
+            tileRegions2.push_back(TileRegion(std::vector<int>{0}, opNode->outputShapes[2]));
+            for(int i=0; i<*ptr5; ++i){
+                allocateTile(opNode, {0}, InputIdxs2, tileRegions2);
+            }
         }
     }
 
