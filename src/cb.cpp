@@ -28,7 +28,7 @@ static inline bool atomic_dec(int *addr){
     int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_ACQ_REL);
     return new_val == 0;
 }
-#define TASK_ELE_SIZE 256
+#define TASK_ELE_SIZE 4096
 thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
 thread_local uint32_t TaskEleIndex;
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
@@ -44,11 +44,13 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             g_tasks[taskIndex].opId = opId;
             g_tasks[taskIndex].tileId = tileId - cbCtx.opRanges[opId].baseIndex;
             g_tasks[taskIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
-//            int tileId = cbCtx.readyTiles[i];
-//            int opId = cbCtx.findOpId(tileId);
-//            auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
-//            auto totalTiles = cbCtx.opRanges[opId].totalTiles;
-            p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[taskIndex].tileId, g_tasks[taskIndex].tileCnt, opCode, tileI, tileCnt);
+            // int tileId = cbCtx.readyTiles[i];
+            // int opId = cbCtx.findOpId(tileId);
+            // auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
+            // auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+            // p_debug("!!!!!!!!!!launch op: %d tileId: %d totalTiles:%d", opId, tileId, tileCnt);
+            // tileLaunch(opId, realTileId, totalTiles, nullptr);
+            // p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[taskIndex].tileId, g_tasks[taskIndex].tileCnt, opCode, tileI, tileCnt);
             tileLaunchEle(&(g_tasks[taskIndex]));
             TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
         }

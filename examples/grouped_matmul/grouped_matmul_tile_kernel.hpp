@@ -106,8 +106,7 @@ public:
         LayoutA layoutA{m, k};
         LayoutB layoutB{k, n};
         LayoutC layoutC{m, n};
-        Params params{args.problemShape, args.problemCount /* expert number */,
-            args.problemId,
+        Params params{args.problemShape, args.problemCount, args.problemId,
             args.tileN,
             args.ptrGroupList,
             args.ptrA, layoutA,
@@ -146,9 +145,11 @@ public:
         int64_t gmGroupOffsetB = 0;
         int64_t gmGroupOffsetC = 0;
         uint32_t problemId = params.problemId;
+        uint32_t tileNNum = CeilDiv(params.problemShape.n(), params.tileN); // 在N轴上的Tile个数
         uint32_t tileN = params.tileN;
-        uint32_t tileNNum = CeilDiv(params.problemShape.n(), tileN); // 在N轴上的Tile个数
+        // uint32_t groupIdx = problemId / tileNNum;
         uint32_t rowIdx = problemId / tileNNum;
+        uint32_t tileNId  = problemId % tileNNum;
         uint32_t groupIdx;
         for(int i = 0; i < params.problemCount; i++){
             if(groupList.GetValue(i) > rowIdx){
@@ -156,13 +157,12 @@ public:
                 break;
             }
         }
-        uint32_t tileNId  = problemId % tileNNum;
 
         // tiling方式
-        // 按行切分
+        // 横向上切分专家，纵向上切分N（M行专家内不进行切分）
+        uint32_t currentM = 1;
         // uint32_t currentM = (groupIdx == 0) ? groupList.GetValue(groupIdx) :
-        //     (groupList.GetValue(groupIdx) - groupList.GetValue(groupIdx - 1));
-        uint32_t currentM = 1; // 每行一个tile，所以currentM永远算是1
+            // (groupList.GetValue(groupIdx) - groupList.GetValue(groupIdx - 1));
         uint32_t actualNShape = (tileNId == tileNNum - 1) ? params.problemShape.n() - (tileNNum - 1) * tileN : tileN;
         GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
         GemmCoord actualProblemShape{currentM, actualNShape, params.problemShape.k()};

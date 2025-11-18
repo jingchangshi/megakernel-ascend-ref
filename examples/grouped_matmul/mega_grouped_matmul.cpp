@@ -55,12 +55,12 @@ int main(int argc, char* argv[])
     // prepare input data
     void *A, *B, *C, *groupList;
     uint64_t m = std::stoi(argv[3]), n = std::stoi(argv[4]), k = std::stoi(argv[5]);
-    uint64_t problemCnt = std::stoi(argv[6]), tn = std::stoi(argv[7]);
+    uint64_t problemCnt = std::stoi(argv[6]), tileN = std::stoi(argv[7]);
 
     std::vector<fp16_t> hostA(m * k), hostB(k * n * problemCnt), hostC(m * n);
     // fill matrix with random values
-    fill_random<fp16_t>(hostA, 1.0f, 1.0f);
-    fill_random<fp16_t>(hostB, 1.0f, 1.0f);
+    fill_random<fp16_t>(hostA, -1.0f, 1.0f);
+    fill_random<fp16_t>(hostB, -1.0f, 1.0f);
     fill_random<fp16_t>(hostC, 0.0f, 0.0f);
     std::vector<int64_t> hostGroupList = GenerateGroupList<int64_t>(m, problemCnt);
 
@@ -91,10 +91,10 @@ int main(int argc, char* argv[])
         void *A, *B, *C;
         uint64_t M, N, K;
         void* groupList;
-        uint64_t problemCnt;
-        uint64_t tn;
+        uint64_t tileN;
+        uint64_t expertNum;
     };
-    GroupedMatmulArgs args{A, B, C, m, n, k, groupList, problemCnt, tn};
+    GroupedMatmulArgs args{A, B, C, m, n, k, groupList, tileN, problemCnt};
 
     auto inputANode = std::make_shared<InputNode>(A,
                       std::vector<int>{int(m), int(k)});
@@ -105,10 +105,20 @@ int main(int argc, char* argv[])
     auto inputGroupListNode = std::make_shared<InputNode>(groupList,
                               std::vector<int>{int(problemCnt)});
 
+    int averageRowPerTile = int(m) / problemCnt;
+    assert(
+        m % problemCnt == 0 &&
+        "Currently, grouped matmul only supports cases where M is evenly divisible by problemCnt."
+    );
+
+    std::cout << "A: " << A << std::endl;
+    std::cout << "B: " << B << std::endl;
+    std::cout << "C: " << C << std::endl;
+
     auto groupedMatmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
                       std::vector<void*>{A, B, groupList},
                       std::vector<std::vector<int>>{std::vector<int>{int(m), int(n)}},
-                      int(m * ((n + tn - 1) / tn)),
+                      int(m * ((n + tileN - 1) / tileN)),
                       fn, target_obj.c_str(),
                       &args, sizeof(GroupedMatmulArgs), 0);
 
@@ -122,11 +132,15 @@ int main(int argc, char* argv[])
 
     converter.process();
 
-    converter.printResults();
-
     std::vector<OpHandle> op = converter.generateOpHandles();
+    auto readyTiles = converter.buildReadyList();
+    for(auto tile: readyTiles){
+        std::cout << tile << " ";
+    }
+    std::cout << "\n";
     auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
+    std::cout << "ready tiles: " << ctx.readyTilesSize << "\n";
 
     // perform
     CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
