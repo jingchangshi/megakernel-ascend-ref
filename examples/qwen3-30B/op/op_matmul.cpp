@@ -65,24 +65,24 @@ Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t
 
     return 0;
 }
-    template <typename DataType>
-    Result OpRunnerMatmul<DataType>::GenerateOutput()
-    {
-        // void *InputX2_device;
-        auto iter = LayerWorkSpace_->find(name_);
-        if (iter == LayerWorkSpace_->end()) {
-            std::cout << "OpRunnerMatmul GenerateOutput" << std::endl;
-            int output_size = m * n * sizeof(DataType);
-            void *matmul_output;
-            CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
-            OpOutput_.push_back(matmul_output);
-            LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
-        } else {
-            std::cout << "OpRunnerMatmul GetOutput" << std::endl;
-            OpWorkSpace_ = iter->second.workSpace_;
-            OpOutput_ = iter->second.outputAddr_;
-        }
-        return MEGA_OK;
+template <typename DataType>
+Result OpRunnerMatmul<DataType>::GenerateOutput()
+{
+    // void *InputX2_device;
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerMatmul GenerateOutput" << std::endl;
+        int output_size = m * n * sizeof(DataType);
+        void *matmul_output;
+        CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
+        OpOutput_.push_back(matmul_output);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerMatmul GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
     }
-    template class OpRunnerMatmul<bfloat16>;  // 实例化整个类
+    return MEGA_OK;
+}
+template class OpRunnerMatmul<bfloat16>;  // 实例化整个类
 }
