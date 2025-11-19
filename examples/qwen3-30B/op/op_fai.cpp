@@ -50,8 +50,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     std::string dataPath = OpArgs.DataPath;
 
     // fai input & output
-    std::vector<int64_t> host_q_seq = {(int64_t)numTokens};  // batch为1的场景 24
-    std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
+    std::vector<int64_t> host_q_seq (batch, (int64_t)1);  // batch为1的场景 24
+    std::vector<int64_t> host_kv_seq (batch, (int64_t)kvSeqlen);  // batch为1的场景 512
     void *queryOut = OpInput_[0], *keyCacheOut = OpInput_[1], *valueCacheOut = OpInput_[2];
     void *maskDevice = OpInput_[3], *blockTableDevice = OpInput_[4];
     GenerateOutput();
