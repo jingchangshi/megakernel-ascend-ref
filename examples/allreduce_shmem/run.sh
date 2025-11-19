@@ -15,6 +15,31 @@ CURRENT_DIR=$(pwd)
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 PROJECT_ROOT=$( dirname $(dirname "$SCRIPT_DIR"))
 
+
+CUR_DIR=$(dirname "$(readlink -f "$0")")
+
+PROJECT_DIR=$(cd "$CUR_DIR/../.." && pwd)
+
+
+#source /usr/local/Ascend/ascend-toolkit/set_env.sh
+#
+#cd ${PROJECT_DIR}/output/examples/qwen3-30B
+source ${PROJECT_DIR}/mega_env.sh
+
+sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
+
+sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/tools/mod/aic_pt_sig.ko HwHiAiUser@${DEVICE_IP}:~/
+sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'echo Huawei12#$ | su root  -c "insmod aic_pt_sig.ko"'
+
+sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/pk_log.log'
+sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/raw_profile*'
+
+export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${PROJECT_DIR}/output/examples/allreduce_shmem:${LD_LIBRARY_PATH}
+echo "LD_LIBRARY_PATH ${LD_LIBRARY_PATH}"
+echo "PROJECT_DIR ${PROJECT_DIR}"
+# 单核测试
+./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so 8 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 3 3 100     #tilingkey = 0
+
 cd ${SCRIPT_DIR}
 
 RANK_SIZE="2"
@@ -99,11 +124,14 @@ done
 # Kernel test
 #rm -rf ./output
 export LD_LIBRARY_PATH=${PROJECT_ROOT}/build/lib:${PROJECT_ROOT}/install/memfabric_hybrid/lib/:${ASCEND_HOME_PATH}/lib64:$LD_LIBRARY_PATH
-for (( idx =0; idx < ${GNPU_NUM}; idx = idx + 1 )); do
-    ${PROJECT_ROOT}/output/examples/allreduce_shmem/allgather_shmem $RANK_SIZE $idx $IPPORT $GNPU_NUM $FIRST_RANK $FIRST_NPU $TEST_TYPE &
+cd ${PROJECT_ROOT}/output/examples/allreduce_shmem/
+for (( idx =0; idx < $((GNPU_NUM - 1)); idx = idx + 1 )); do
+    ./allreduce $RANK_SIZE $idx $IPPORT $GNPU_NUM $FIRST_RANK $FIRST_NPU $TEST_TYPE liballreduce_cb.so &
 done
+gdb --args ./allreduce $RANK_SIZE $((GNPU_NUM - 1)) $IPPORT $GNPU_NUM $FIRST_RANK $FIRST_NPU $TEST_TYPE liballreduce_cb.so
+cd -
 wait
-
+# bash examples/allreduce_shmem/run.sh -ranks 2 -frank 0 -gnpus 2 -fnpu 2
 # Profiling data statistic
 #python3 ./scripts/data_statistic.py
 

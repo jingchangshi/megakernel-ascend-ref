@@ -183,6 +183,7 @@ int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size, std
         if (rank_id == 0) {
             std::cout << "ShmemSize: " << BLOCK_NUM * SYNC_FLAG_INTERVAL * sizeof(T) + GVA_BUFF_MAX_SIZE << "." << std::endl;
         }
+        std::cout << "ptr " << ptr << std::endl;
         void *input_ptr;
         CHECK_ACL(aclrtMalloc(&input_ptr, trans_size * sizeof(T), ACL_MEM_MALLOC_HUGE_FIRST));
         uint8_t *input_host;
@@ -195,6 +196,7 @@ int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size, std
         void *output_ptr;
         size_t output_size = trans_size * n_ranks * sizeof(T);
         CHECK_ACL(aclrtMalloc(&output_ptr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
+        std::cout << "output_ptr " << output_ptr << std::endl;
 
         // sync Buffer + data Buffer
         //uint32_t aiv_num = BLOCK_NUM;
@@ -223,7 +225,7 @@ int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size, std
                                                    std::vector<void*>{(void*)args.input},
                                                    std::vector<std::vector<int>>{std::vector<int>{2, int(args.len)}},
                                                    2,
-                                                   "all_gather_kernel", "allreduce_shmem.o", &args, sizeof(args),
+                                                   "all_gather_kernel", "allreduce_shmem.o", &args, sizeof(struct allGatherArgs),
                                                    1);
 
         OpGraphTileConverter converter;
@@ -240,7 +242,7 @@ int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size, std
         for (int zz = 0; zz < PERF_TIMES; zz++) {
             //all_gather_kernel_launch(BLOCK_NUM, stream, (uint8_t *)ptr, (uint8_t *)output_ptr, (uint8_t *)ptr, trans_size * sizeof(T), rank_id, n_ranks);
 
-            CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stream, libcb_path, cbData, ctx.getSerializedSize(), 0));
+            CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 2, 1, stream, libcb_path, cbData, ctx.getSerializedSize(), 0));
             CHECK_ACL(aclrtSynchronizeStream(stream));
         }
 

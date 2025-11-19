@@ -33,71 +33,71 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     __gm__ int32_t* flag_ptr = (__gm__ int32_t*)(reinterpret_cast<GM_ADDR>(shmemPtr) + flag_offset);
     __gm__ int32_t* local_flag_ptr = flag_ptr + (i + rankSize) * FLAG_STRIDE;
     int32_t local_flag_value = *local_flag_ptr;
-    
+
     local_flag_value += 1;
-    *local_flag_ptr = local_flag_value;
+//    *local_flag_ptr = local_flag_value;
     // 更新自己的第i个flag
-    shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
-    
-    // set第i卡的第rank个flag，
-    __gm__ int32_t* set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;
-    __gm__ int32_t* wait_flag_ptr = flag_ptr + i * FLAG_STRIDE;
-    shmemx_signal_op(set_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, i);
-    // wait 本卡的第i个flag
-    shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
-    
-    // 从第i个卡搬运data
-    GM_ADDR src_ptr = reinterpret_cast<GM_ADDR>(shmem_ptr(inData, i));
-    GM_ADDR dst_ptr = reinterpret_cast<GM_ADDR>(outData) + i * len;
-    AscendC::GlobalTensor<uint8_t> src;
-    src.SetGlobalBuffer(src_ptr);
-    AscendC::GlobalTensor<uint8_t> dst;
-    dst.SetGlobalBuffer(dst_ptr);
-    CopyGMToGM(dst, src, len, len);
+//    shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
+//
+//    // set第i卡的第rank个flag，
+//    __gm__ int32_t* set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;
+//    __gm__ int32_t* wait_flag_ptr = flag_ptr + i * FLAG_STRIDE;
+//    shmemx_signal_op(set_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, i);
+//    // wait 本卡的第i个flag
+//    shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
+//
+//    // 从第i个卡搬运data
+//    GM_ADDR src_ptr = reinterpret_cast<GM_ADDR>(shmem_ptr(inData, i));
+//    GM_ADDR dst_ptr = reinterpret_cast<GM_ADDR>(outData) + i * len;
+//    AscendC::GlobalTensor<uint8_t> src;
+//    src.SetGlobalBuffer(src_ptr);
+//    AscendC::GlobalTensor<uint8_t> dst;
+//    dst.SetGlobalBuffer(dst_ptr);
+//    CopyGMToGM(dst, src, len, len);
 }
 
 template<typename T>
 inline __aicore__ void reduce_scatter_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
 {
-    size_t flag_offset = 99 * MB_SIZE;
+//    size_t flag_offset = 99 * MB_SIZE;
 
     // 总共2*rankSize个flag，前rankSize个flag是remoteflag，后rankSize个flag是localFlag
-    __gm__ int32_t* flag_ptr = (__gm__ int32_t*)(reinterpret_cast<GM_ADDR>(shmemPtr) + flag_offset);
-    __gm__ int32_t* local_flag_ptr = flag_ptr + (i + rankSize) * FLAG_STRIDE;
-    int32_t local_flag_value = *local_flag_ptr;
+//    __gm__ int32_t* flag_ptr = (__gm__ int32_t*)(reinterpret_cast<GM_ADDR>(shmemPtr) + flag_offset);
+//    __gm__ int32_t* local_flag_ptr = flag_ptr + (i + rankSize) * FLAG_STRIDE;
+//    int32_t local_flag_value = *local_flag_ptr;
     
-    local_flag_value += 1;
-    *local_flag_ptr = local_flag_value;
-    // 更新自己的第i个flag
-    shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
-    
-    // set第i卡的第rank个flag，
-    __gm__ int32_t* set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;
-    __gm__ int32_t* wait_flag_ptr = flag_ptr + i * FLAG_STRIDE;
-    shmemx_signal_op(set_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, i);
-    // wait 本卡的第i个flag
-    shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
-    
-    // 从第i个卡搬运data
-    AscendC::SetAtomicAdd<T>();
-    AscendC::PipeBarrier<PIPE_ALL>();
-    GM_ADDR src_ptr = reinterpret_cast<T>(shmem_ptr(inData, i));
-    GM_ADDR dst_ptr = reinterpret_cast<T>(outData);
-    AscendC::GlobalTensor<T> src;
-    src.SetGlobalBuffer(src_ptr + rank * len / rankSize);
-    AscendC::GlobalTensor<T> dst;
-    dst.SetGlobalBuffer(dst_ptr);
-    CopyGMToGM(dst, src, len / rankSize, len / rankSize);
-    AscendC::PipeBarrier<PIPE_ALL>();
-    AscendC::SetAtomicNone();
+//    local_flag_value += 1;
+//    *local_flag_ptr = local_flag_value;
+//    // 更新自己的第i个flag
+//    shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
+//
+//    // set第i卡的第rank个flag，
+//    __gm__ int32_t* set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;
+//    __gm__ int32_t* wait_flag_ptr = flag_ptr + i * FLAG_STRIDE;
+//    shmemx_signal_op(set_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, i);
+//    // wait 本卡的第i个flag
+//    shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
+//
+//    // 从第i个卡搬运data
+//    AscendC::SetAtomicAdd<T>();
+//    AscendC::PipeBarrier<PIPE_ALL>();
+//    GM_ADDR src_ptr = reinterpret_cast<T>(shmem_ptr(inData, i));
+//    GM_ADDR dst_ptr = reinterpret_cast<T>(outData);
+//    AscendC::GlobalTensor<T> src;
+//    src.SetGlobalBuffer(src_ptr + rank * len / rankSize);
+//    AscendC::GlobalTensor<T> dst;
+//    dst.SetGlobalBuffer(dst_ptr);
+//    CopyGMToGM(dst, src, len / rankSize, len / rankSize);
+//    AscendC::PipeBarrier<PIPE_ALL>();
+//    AscendC::SetAtomicNone();
 }
 
 // for shmem
-extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize){
-    uint32_t i = get_block_idx();
-    if (i >= rankSize) {
-        return;
-    }
+extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_real(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint16_t i){
+//    i = get_block_idx();
+//    if (i >= rankSize) {
+//        return;
+//    }
     all_gather_shmem(inData, outData, shmemPtr, len, rank, rankSize, i);
 }
 extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm__ uint8_t* args, uint16_t i, uint16_t j)
@@ -115,7 +115,12 @@ extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm
     uint32_t len = *D;
     uint32_t rank = *E;
     uint32_t rankSize = *F;
-    all_gather_kernel(inData, outData, shmemPtr, len, rank, rankSize);
+all_gather_kernel_real(inData, outData, shmemPtr, len, rank, rankSize, i);
+}
+
+
+extern "C" __global__ __aicore__ void all_gather_kernel(){
+    all_gather_kernel_impl(nullptr, 0, 0);
 }
 
 //extern "C" void all_gather_kernel_launch(uint32_t block_dim, void *stream, uint8_t *input, uint8_t *output,
