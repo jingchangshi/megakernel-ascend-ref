@@ -28,7 +28,7 @@ static inline bool atomic_dec(int *addr){
     int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_ACQ_REL);
     return new_val == 0;
 }
-#define TASK_ELE_SIZE 256
+#define TASK_ELE_SIZE 4096
 thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
 thread_local uint32_t TaskEleIndex;
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {

@@ -22,14 +22,18 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <memory>
+#include "megakernel.h"
+
+#include "build_tile_graph.h"
 //#ifndef __CCE_AICORE__
-#include "fp16_t.h"
-#include "bfloat16.h"
-using fp16_t = op::fp16_t;
-using bfloat16 = op::bfloat16;
+//#include "fp16_t.h"
+//#include "bfloat16.h"
+//using fp16_t = op::fp16_t;
+//using bfloat16 = op::bfloat16;
 //#else
-//using fp16_t = half;
-//using bfloat16 = bfloat16_t;
+using fp16_t = half;
+using bfloat16 = bfloat16_t;
 //#endif
 //#include "utils.h"
 #include <experiment/runtime/runtime/kernel.h>
@@ -138,7 +142,7 @@ extern "C" void all_gather_kernel_launch(uint32_t block_dim, void *stream, uint8
                            uint8_t *shmem, uint32_t len, uint32_t rank, uint32_t rankSize);
 
 template <class T>
-int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size)
+int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size, std::string &libcb_path)
 {
     // 初始化ACL和SHMEM
     int32_t device_id = rank_id % g_npus + f_npu;
@@ -156,7 +160,7 @@ int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size)
     //uint64_t fftsAddr = shmemx_get_ffts_config();
 
     int PERF_TIMES = 10;
-    std::vector<uint32_t> test_cases = {16384};
+    std::vector<uint32_t> test_cases = {1};
 
     uint32_t BLOCK_NUM = n_ranks;
 
@@ -197,10 +201,49 @@ int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size)
         
 
         // alltoall
+        struct allGatherArgs {
+            uint64_t *input;
+            uint64_t *output;
+            uint64_t *shmem;
+            uint64_t len;
+            uint64_t rank;
+            uint64_t rankSize;
+        };
+        struct allGatherArgs args;
+        args.input = (uint64_t *)ptr;
+        args.output = (uint64_t *)output_ptr;
+        args.shmem = (uint64_t *)ptr;
+        args.len = trans_size * sizeof(T);
+        args.rank = rank_id;
+        args.rankSize = n_ranks;
+        auto inputNode = std::make_shared<InputNode>(args.input,
+                                                     std::vector<int>{int(1), int(args.len)});
+
+        auto swigluNode = std::make_shared<OpNode>(0, std::vector<void*>{(void*)args.output},
+                                                   std::vector<void*>{(void*)args.input},
+                                                   std::vector<std::vector<int>>{std::vector<int>{2, int(args.len)}},
+                                                   2,
+                                                   "all_gather_kernel", "allreduce_shmem.o", &args, sizeof(args),
+                                                   1);
+
+        OpGraphTileConverter converter;
+
+        converter.addInputNode(inputNode);
+
+        converter.addOp(swigluNode);
+
+        converter.process();
+
+        std::vector<OpHandle> op = converter.generateOpHandles();
+        auto ctx = converter.buildDepCbCtx();
+        void* cbData = ctx.serialize();
         for (int zz = 0; zz < PERF_TIMES; zz++) {
-            all_gather_kernel_launch(BLOCK_NUM, stream, (uint8_t *)ptr, (uint8_t *)output_ptr, (uint8_t *)ptr, trans_size * sizeof(T), rank_id, n_ranks);
+            //all_gather_kernel_launch(BLOCK_NUM, stream, (uint8_t *)ptr, (uint8_t *)output_ptr, (uint8_t *)ptr, trans_size * sizeof(T), rank_id, n_ranks);
+
+            CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stream, libcb_path, cbData, ctx.getSerializedSize(), 0));
+            CHECK_ACL(aclrtSynchronizeStream(stream));
         }
-        CHECK_ACL(aclrtSynchronizeStream(stream));
+
 
         T *shmem_host;
         size_t input_size = trans_size * sizeof(T);
@@ -251,17 +294,18 @@ int main(int argc, char *argv[])
     f_rank = atoi(argv[idx++]);
     f_npu = atoi(argv[idx++]);
     data_type = argv[idx++];
+    std::string libcb_path(argv[idx++]);
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
     auto ret = smem_set_conf_store_tls(false, nullptr, 0);
     std::cout << "init shmem tls result:" << ret << std::endl;
     if (std::string(data_type) == "int") {
-        test_shmem_all_gather<int>(rank_id, n_ranks, local_mem_size);
+        test_shmem_all_gather<int>(rank_id, n_ranks, local_mem_size, libcb_path);
     } else if (std::string(data_type) == "int32_t") {
-        test_shmem_all_gather<int32_t>(rank_id, n_ranks, local_mem_size);
+        test_shmem_all_gather<int32_t>(rank_id, n_ranks, local_mem_size, libcb_path);
     } else if (std::string(data_type) == "float16_t") {
-        test_shmem_all_gather<fp16_t>(rank_id, n_ranks, local_mem_size);
+        test_shmem_all_gather<fp16_t>(rank_id, n_ranks, local_mem_size, libcb_path);
     } else if (std::string(data_type) == "bfloat16_t") {
-        test_shmem_all_gather<bfloat16>(rank_id, n_ranks, local_mem_size);
+        test_shmem_all_gather<bfloat16>(rank_id, n_ranks, local_mem_size, libcb_path);
     }
     std::cout << "[SUCCESS] demo run success in rank " << rank_id << std::endl;
 

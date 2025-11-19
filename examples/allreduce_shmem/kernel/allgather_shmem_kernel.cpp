@@ -93,20 +93,36 @@ inline __aicore__ void reduce_scatter_shmem(GM_ADDR inData, GM_ADDR outData, GM_
 }
 
 // for shmem
-__global__ __aicore__ void all_gather_kernel(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize){
+extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize){
     uint32_t i = get_block_idx();
     if (i >= rankSize) {
         return;
     }
     all_gather_shmem(inData, outData, shmemPtr, len, rank, rankSize, i);
 }
-
-
-extern "C" void all_gather_kernel_launch(uint32_t block_dim, void *stream, uint8_t *input, uint8_t *output,
-                           uint8_t *shmem, uint32_t len, uint32_t rank, uint32_t rankSize)
+extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm__ uint8_t* args, uint16_t i, uint16_t j)
 {
-    all_gather_kernel<<<block_dim, nullptr, stream>>>(input, output, shmem, len, rank, rankSize);
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[1]);
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[2]);
+    __gm__ uint32_t *D = (__gm__ uint32_t*)(args_ptr[3]);
+    __gm__ uint32_t *E = (__gm__ uint32_t*)(args_ptr[4]);
+    __gm__ uint32_t *F = (__gm__ uint32_t*)(args_ptr[5]);
+    GM_ADDR inData = A;
+    GM_ADDR outData = B;
+    GM_ADDR shmemPtr = C;
+    uint32_t len = *D;
+    uint32_t rank = *E;
+    uint32_t rankSize = *F;
+    all_gather_kernel(inData, outData, shmemPtr, len, rank, rankSize);
 }
+
+//extern "C" void all_gather_kernel_launch(uint32_t block_dim, void *stream, uint8_t *input, uint8_t *output,
+//                           uint8_t *shmem, uint32_t len, uint32_t rank, uint32_t rankSize)
+//{
+//    all_gather_kernel<<<block_dim, nullptr, stream>>>(input, output, shmem, len, rank, rankSize);
+//}
 // for megakernel
 // extern "C" __attribute__((noinline)) __aicore__ void all_gather_impl(__gm__ uint8_t* args, uint16_t i, uint16_t j)
 // {
