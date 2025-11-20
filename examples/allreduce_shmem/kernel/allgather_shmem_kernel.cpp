@@ -103,22 +103,13 @@ extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_real(GM_A
 extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm__ uint8_t* args, uint16_t i, uint16_t j)
 {
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
-    __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[1]);
-    __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[2]);
-    uint32_t D = (uint32_t)(args_ptr[3]);
-    uint32_t E = (uint32_t)(args_ptr[4]);
-    uint32_t F = (uint32_t)(args_ptr[5]);
-
-
-    GM_ADDR inData = A;
-    GM_ADDR outData = B;
-    GM_ADDR shmemPtr = C;
-    uint32_t len = D;
-    uint32_t rank = E;
-    uint32_t rankSize = F;
+    GM_ADDR inData = (__gm__ uint8_t*)(args_ptr[0]);
+    GM_ADDR outData = (__gm__ uint8_t*)(args_ptr[1]);
+    GM_ADDR shmemPtr = (__gm__ uint8_t*)(args_ptr[2]);
+    uint32_t len = (uint32_t)(args_ptr[3]);
+    uint32_t rank = (uint32_t)(args_ptr[4]);
+    uint32_t rankSize = (uint32_t)(args_ptr[3]);
     all_gather_kernel_real(inData, outData, shmemPtr, len, rank, rankSize, i);
-
 }
 
 
