@@ -3,3 +3,8 @@
 /.vscode
 output/
 build/
+
+# custom add
+benchmark/perf_output/*
+*.bin
+*.log

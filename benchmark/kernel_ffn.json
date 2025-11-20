@@ -1,0 +1,32 @@
+{
+    "operator": "ffn",
+    "dtype": "float16",
+    "shape": [
+        {
+            "name": "seq_len",
+            "range": [1024, 1024, 1024]
+        },
+        {
+            "name": "hidden_size",
+            "range": [1024, 1024, 256]
+        },
+        {
+            "name": "intermediate_size",
+            "range": [1024, 1024, 256]
+        }
+    ],
+    "tile_shape": [
+        {
+            "name": "tm",
+            "range": [256, 256, 128]
+        },
+        {
+            "name": "tn",
+            "range": [256, 256, 128]
+        },
+        {
+            "name": "tile_count",
+            "range": [4, 4, 4]
+        }
+    ]
+}
