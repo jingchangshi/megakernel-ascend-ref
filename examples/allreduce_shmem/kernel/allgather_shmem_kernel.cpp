@@ -11,21 +11,13 @@
 #include "kernel_operator.h"
 #include "shmem_api.h"
 #include "datacopy.h"
+#include "../tiling/allreduce_tiling.h"
 using namespace AscendC;
-
-struct AllGatherTilingData {
-    void *inData;
-    void *outData;
-    void *shmemPtr;
-    uint32_t len; // 
-    uint32_t rank; // 
-    uint32_t rankSize; // 
-};
 constexpr size_t MB_SIZE = 1024 * 1024;
 constexpr size_t FLAG_TAIL_OFFSET = MB_SIZE;
 constexpr size_t FLAG_STRIDE = 16;      // 16个int组成一个64bit的cache
 // inData必须在本卡的shmem上
-inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
+__aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
 {
     size_t flag_offset = 99 * MB_SIZE;
 
@@ -56,7 +48,6 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     CopyGMToGM(dst, src, len, len);
 }
 
-template<typename T>
 inline __aicore__ void reduce_scatter_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
 {
     size_t flag_offset = 99 * MB_SIZE;
@@ -79,13 +70,13 @@ inline __aicore__ void reduce_scatter_shmem(GM_ADDR inData, GM_ADDR outData, GM_
     shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
 
     // 从第i个卡搬运data
-    AscendC::SetAtomicAdd<T>();
+    AscendC::SetAtomicAdd<uint8_t>();
     AscendC::PipeBarrier<PIPE_ALL>();
-    GM_ADDR src_ptr = reinterpret_cast<T>(shmem_ptr(inData, i));
-    GM_ADDR dst_ptr = reinterpret_cast<T>(outData);
-    AscendC::GlobalTensor<T> src;
+    GM_ADDR src_ptr = reinterpret_cast<GM_ADDR>(shmem_ptr(inData, i));
+    GM_ADDR dst_ptr = reinterpret_cast<GM_ADDR>(outData);
+    AscendC::GlobalTensor<uint8_t> src;
     src.SetGlobalBuffer(src_ptr + rank * len / rankSize);
-    AscendC::GlobalTensor<T> dst;
+    AscendC::GlobalTensor<uint8_t> dst;
     dst.SetGlobalBuffer(dst_ptr);
     CopyGMToGM(dst, src, len / rankSize, len / rankSize);
     AscendC::PipeBarrier<PIPE_ALL>();
@@ -100,23 +91,50 @@ extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_real(GM_A
     }
     all_gather_shmem(inData, outData, shmemPtr, len, rank, rankSize, i);
 }
+
+extern "C" __attribute__((noinline)) __aicore__ void reduce_scatter_real(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint16_t i){
+//    i = get_block_idx();
+    if (i >= rankSize) {
+        return;
+    }
+    reduce_scatter_shmem(inData, outData, shmemPtr, len, rank, rankSize, i);
+}
+
 extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm__ uint8_t* args, uint16_t i, uint16_t j)
 {
-    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    GM_ADDR inData = (__gm__ uint8_t*)(args_ptr[0]);
-    GM_ADDR outData = (__gm__ uint8_t*)(args_ptr[1]);
-    GM_ADDR shmemPtr = (__gm__ uint8_t*)(args_ptr[2]);
-    uint32_t len = (uint32_t)(args_ptr[3]);
-    uint32_t rank = (uint32_t)(args_ptr[4]);
-    uint32_t rankSize = (uint32_t)(args_ptr[3]);
+    __gm__ AllGatherTilingData *args_ptr = (__gm__ AllGatherTilingData*)args;
+    __gm__ uint64_t *args_ptr2 = (__gm__ uint64_t*)args;
+    GM_ADDR inData = (GM_ADDR)(args_ptr2[0]);
+    GM_ADDR outData = (GM_ADDR)(args_ptr2[1]);
+    GM_ADDR shmemPtr = (GM_ADDR)(args_ptr2[2]);
+    uint32_t len = args_ptr->len;
+    uint32_t rank = args_ptr->rank;
+    uint32_t rankSize = args_ptr->rankSize;
     all_gather_kernel_real(inData, outData, shmemPtr, len, rank, rankSize, i);
 }
+
+extern "C" __attribute__((noinline)) __aicore__ void reduce_scatter_kernel_impl(__gm__ uint8_t* args, uint16_t i, uint16_t j)
+{
+    __gm__ AllGatherTilingData *args_ptr = (__gm__ AllGatherTilingData*)args;
+    __gm__ uint64_t *args_ptr2 = (__gm__ uint64_t*)args;
+    GM_ADDR inData = (GM_ADDR)(args_ptr2[0]);
+    GM_ADDR outData = (GM_ADDR)(args_ptr2[1]);
+    GM_ADDR shmemPtr = (GM_ADDR)(args_ptr2[2]);
+    uint32_t len = args_ptr->len;
+    uint32_t rank = args_ptr->rank;
+    uint32_t rankSize = args_ptr->rankSize;
+    all_gather_kernel_real(inData, outData, shmemPtr, len, rank, rankSize, i);
+}
+
 
 
 extern "C" __global__ __aicore__ void all_gather_kernel(){
     all_gather_kernel_impl(nullptr, 0, 0);
 }
 
+extern "C" __global__ __aicore__ void reduce_scatter_kernel(){
+    reduce_scatter_kernel_impl(nullptr, 0, 0);
+}
 //extern "C" void all_gather_kernel_launch(uint32_t block_dim, void *stream, uint8_t *input, uint8_t *output,
 //                           uint8_t *shmem, uint32_t len, uint32_t rank, uint32_t rankSize)
 //{
