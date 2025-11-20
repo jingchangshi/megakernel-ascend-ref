@@ -40,6 +40,10 @@ add_custom_target(build_tile_swiglu_op ALL
         WORKING_DIRECTORY ${MK_DEMO_BUILD_DIR}
 )
 
+install(FILES ${ALL_REDUCE_KERNEL_OBJ}
+        DESTINATION ${MK_OUTPUT_DIR}/examples/allreduce_shmem
+)
+
 add_library(allreduce_cb SHARED ${ALL_REDUCE_CB_SRC})
 
 target_compile_definitions(allreduce_cb PRIVATE
@@ -100,7 +104,7 @@ set(ALL_REDUCE_LINK_LIBRARIES
         -lmf_smem -lmf_hybm_core
 )
 
-set(ALL_REDUCE_EXE swiglu_exe)
+set(ALL_REDUCE_EXE allreduce)
 set(ALL_REDUCE_BUILD_DIR ${MK_BUILD_DIR}/examples/allreduce_shmem)
 
 set(ALL_REDUCE_MACROS
@@ -120,12 +124,6 @@ add_custom_target(build_swiglu ALL
 add_dependencies(build_swiglu build_libmega build_tile_swiglu_op)
 
 install(PROGRAMS ${ALL_REDUCE_BUILD_DIR}/${ALL_REDUCE_EXE}
-        DESTINATION ${MK_OUTPUT_DIR}/examples/allreduce_shmem
-)
-
-
-
-install(FILES ${ALL_REDUCE_KERNEL_OBJ}
         DESTINATION ${MK_OUTPUT_DIR}/examples/allreduce_shmem
 )
 
