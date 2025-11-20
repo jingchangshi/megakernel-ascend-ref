@@ -20,7 +20,7 @@ public:
 
 private:
     ModelArgs OpArgs;
-    int32_t kvSeqlen = 2048;
+    int32_t kvSeqlen = 1200;
     int32_t qSeqlen = 1;
     int32_t blockSize = 128;
     int32_t maskType = 1;

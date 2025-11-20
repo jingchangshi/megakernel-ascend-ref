@@ -91,35 +91,35 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     return 0;
 }
 
-    Result OpRunnerSwiglu::GenerateOutput()
-    {
-        // void *InputX2_device;
-        auto iter = LayerWorkSpace_->find(name_);
-        if (iter == LayerWorkSpace_->end()) {
-            std::cout << "OpRunnerSwiglu GenerateOutput" << std::endl;
-            size_t Num_rows = OpArgs.num_token;
-            size_t Topk = OpArgs.topk;
-            uint64_t expert_weight_dim = OpArgs.expert_weight_dim;
-            size_t active_rows = OpArgs.active_rows;
-            uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
-            void *swigluOut_device;
-            std::vector<bfloat16> swigluOut_host(real_row * expert_weight_dim / 2);
-            // fill matrix with random values
-            fill_random<bfloat16>(swigluOut_host, 0.0f, 0.0f);
+Result OpRunnerSwiglu::GenerateOutput()
+{
+    // void *InputX2_device;
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        std::cout << "OpRunnerSwiglu GenerateOutput" << std::endl;
+        size_t Num_rows = OpArgs.num_token;
+        size_t Topk = OpArgs.topk;
+        uint64_t expert_weight_dim = OpArgs.expert_weight_dim;
+        size_t active_rows = OpArgs.active_rows;
+        uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
+        void *swigluOut_device;
+        std::vector<bfloat16> swigluOut_host(real_row * expert_weight_dim / 2);
+        // fill matrix with random values
+        fill_random<bfloat16>(swigluOut_host, 0.0f, 0.0f);
 
-            // malloc gm and perform memcpy
-            CHECK_ACL(
-                aclrtMalloc(&swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, ACL_MEM_MALLOC_HUGE_FIRST));
-            CHECK_ACL(aclrtMemcpy(swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, swigluOut_host.data(),
-                                  real_row * expert_weight_dim * sizeof(uint16_t) / 2,
-                                  aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
-            OpOutput_.push_back(swigluOut_device);
-            LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
-        } else {
-            std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
-            OpWorkSpace_ = iter->second.workSpace_;
-            OpOutput_ = iter->second.outputAddr_;
-        }
-        return MEGA_OK;
+        // malloc gm and perform memcpy
+        CHECK_ACL(
+            aclrtMalloc(&swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, ACL_MEM_MALLOC_HUGE_FIRST));
+        CHECK_ACL(aclrtMemcpy(swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, swigluOut_host.data(),
+                              real_row * expert_weight_dim * sizeof(uint16_t) / 2,
+                              aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        OpOutput_.push_back(swigluOut_device);
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+    } else {
+        std::cout << "OpRunnerSwiglu GetOutput" << std::endl;
+        OpWorkSpace_ = iter->second.workSpace_;
+        OpOutput_ = iter->second.outputAddr_;
     }
+    return MEGA_OK;
+}
 }
