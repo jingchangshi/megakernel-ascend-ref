@@ -107,16 +107,6 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /*******************************MOE: AllReduce  *************************/
     /**************************************************************************/
 
-//    opName = "reduceScatterOp";
-//    auto reduceScatterOp = std::make_shared<OpReduceScatter<DataType>>(opName,  (DataType*)matmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
-//    reduceScatterOp->Build(Converter, layerId);
-//    OpRunners_.emplace(opName, reduceScatterOp);
-//
-//    opName = "allgatherOp";
-//    auto allgatherOp = std::make_shared<OpAllGather<DataType>>(opName,  (DataType*)reduceScatterOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
-//    allgatherOp->Build(Converter, layerId);
-//    OpRunners_.emplace(opName, allgatherOp);
-
     opName = "allReduceOp";
     auto allReduceOp = std::make_shared<OpAllReduce<DataType>>(opName,  (DataType*)matmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
     allReduceOp->Build(Converter, layerId);
@@ -217,10 +207,21 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "finalizeOp";
     OpsInputAddr InputFinalize{groupMatmulOp2->GetOutput()[0], topkOp->GetOutput()[0], initRoutingOp->GetOutput()[1],
                                topkOp->GetOutput()[1]};
-    auto finalizeOp = std::make_shared<OpRunnerFinalizeRouting>(opName, InputFinalize, workSpace_, OpArgs);
+    auto finalizeOp = std::make_shared<OpRunnerFinalizeRouting>(opName, InputFinalize, workSpace_, OpArgs, true);
     finalizeOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, finalizeOp);
-    OpOutput_ = finalizeOp->GetOutput();
+
+    /**************************************************************************/
+    /*******************************MOE: AllReduce  *************************/
+    /**************************************************************************/
+
+    opName = "moeAllReduceOp";
+    auto moeAllReduceOp = std::make_shared<OpAllReduce<DataType>>(opName,  (DataType*)finalizeOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
+    moeAllReduceOp->Build(Converter, layerId);
+    OpRunners_.emplace(opName, moeAllReduceOp);
+
+
+    OpOutput_ = moeAllReduceOp->GetOutput();
     OpOutput_.push_back(addRmsNormPrepareMLPOp->GetOutput()[1]);
     std::cout << "OpOutput_ size " << OpOutput_.size() << std::endl;
     return MEGA_OK;

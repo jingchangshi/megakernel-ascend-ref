@@ -9,7 +9,10 @@
 namespace Mega {
 class OpRunnerFinalizeRouting : public OpRunner {
 public:
-    OpRunnerFinalizeRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerFinalizeRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs, bool isShmem = false) :
+    OpRunner(name), OpArgs(opArgs), allocShmem(isShmem)
+
+    {
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
     }
@@ -22,6 +25,7 @@ private:
     ModelArgs OpArgs;
     uint64_t out_hidden_state_size_;
     int64_t workSpaceSize_;
+    bool allocShmem;
 };
 }
 #endif  //MEGAKERNEL_OP_FINALIZE_ROUTING_H

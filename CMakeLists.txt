@@ -2,9 +2,9 @@ cmake_minimum_required(VERSION 3.20.0)
 project(megakernel)
 option(BUILD_KERNELS "build kernel or not" ON)
 
-#if (NOT ASCEND_TOOLKIT_HOME)
-#    message(FATAL_ERROR "ASCEND_TOOLKIT_HOME is not specified!!")
-#endif()
+if (NOT ASCEND_TOOLKIT_HOME)
+    message(FATAL_ERROR "ASCEND_TOOLKIT_HOME is not specified!!")
+endif()
 # megkernel source code directory
 set(MK_SOURCE_DIR ${CMAKE_SOURCE_DIR})
 # megakernel build directory

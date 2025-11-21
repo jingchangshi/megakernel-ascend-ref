@@ -31,6 +31,7 @@
 #include "prof_utils.h"
 #include "fp16_t.h"
 #include "bfloat16.h"
+#include "communication.h"
 using fp16_t = op::fp16_t;
 #include "common_type.hpp"
 #include "helper_func.hpp"
@@ -130,7 +131,12 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
         void* ws_device;
         std::vector<bfloat16> out_host_hidden_state(out_hidden_state_size_ / sizeof(bfloat16));
         fill_random<bfloat16>(out_host_hidden_state, 0.0f, 0.0f);
-        CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+        if (allocShmem) {
+            constexpr size_t MB_SIZE = 1024 * 1024;
+            Output_device = shmem_malloc(100 * MB_SIZE);
+        } else {
+            CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+        }
         CHECK_ACL(
             aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMemcpy(Output_device, out_hidden_state_size_, out_host_hidden_state.data(),
