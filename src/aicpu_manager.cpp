@@ -769,13 +769,15 @@ extern "C" int testFunc(void *_args){
         if (tid < (g_lctx.cpuDim / 2) || (totalThread % 2 != 0)) {
             PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
             TaskEle* ele;
+//            size_t idx;
             for (uint32_t i = 0; i < 1; i++) {
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
                 int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &ele);
+                //int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &idx);
                 PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
 
                 if (0 == dequeueRet) {
-//                    TaskEle ele = g_tasks[idx];
+                    //TaskEle ele = g_tasks[idx];
                     if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele->opId];
