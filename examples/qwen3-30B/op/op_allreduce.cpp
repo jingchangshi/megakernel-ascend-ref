@@ -74,10 +74,9 @@ namespace Mega {
         argsPtr->len = trans_size_ * sizeof(DataType);
         argsPtr->rank = rank_id;
         argsPtr->rankSize = n_ranks;
-        auto reduceScatterNode = std::make_shared<OpNode>(layerId, std::vector<void*>{(void*)argsPtr->outData},
-                                                   std::vector<void*>{(void*)argsPtr->inData},
+        auto reduceScatterNode = std::make_shared<OpNode>(layerId, OpOutput_, OpInput_,
                                                    std::vector<std::vector<int>>{std::vector<int>{2, int(argsPtr->len)}},
-                                                   2,
+                                                   argsPtr->rankSize,
                                                    "allreduce_kernel", "allreduce.o", argsPtr, sizeof(struct AllGatherTilingData),
                                                    1);
 

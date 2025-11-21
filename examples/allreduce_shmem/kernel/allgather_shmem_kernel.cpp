@@ -10,7 +10,6 @@
 
 #include "kernel_operator.h"
 #include "shmem_api.h"
-#include "datacopy.h"
 #include "../tiling/allreduce_tiling.h"
 #include "allreduce.h"
 // inData必须在本卡的shmem上
@@ -154,7 +153,7 @@ extern "C" __global__ __aicore__ void reduce_scatter_kernel(){
 }
 
 extern "C" __global__ __aicore__ void allreduce_kernel(){
-    reduce_scatter_kernel_impl(nullptr, 0, 0);
+    allreduce_kernel_impl(nullptr, 0, 0);
 }
 //extern "C" void all_gather_kernel_launch(uint32_t block_dim, void *stream, uint8_t *input, uint8_t *output,
 //                           uint8_t *shmem, uint32_t len, uint32_t rank, uint32_t rankSize)

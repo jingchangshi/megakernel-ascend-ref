@@ -6,7 +6,6 @@
 #define MEGAKERNEL_ALLREDUCE_H
 #include "kernel_operator.h"
 #include "shmem_api.h"
-#include "datacopy.h"
 #include "../tiling/allreduce_tiling.h"
 using namespace AscendC;
 constexpr size_t MB_SIZE = 1024 * 1024;
