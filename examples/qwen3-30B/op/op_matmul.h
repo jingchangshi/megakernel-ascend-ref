@@ -64,7 +64,7 @@ private:
     int32_t tm;
     int32_t tn;
     DataType *weight_;
-    bool allocShmem;
+    bool allocShmem = false;
 };
 }
 #endif  //MEGAKERNEL_OP_MATMUL_H

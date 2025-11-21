@@ -72,6 +72,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 g_tasks[TaskEleIndex].opId = opId;
                 g_tasks[TaskEleIndex].tileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 g_tasks[TaskEleIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
+                p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[TaskEleIndex].tileId, g_tasks[TaskEleIndex].tileCnt, opCode, tileI, tileCnt);
                 tileLaunchEle(&(g_tasks[TaskEleIndex]));
                 TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
             }

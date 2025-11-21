@@ -13,10 +13,10 @@ namespace Mega {
 class OpRunner {
 public:
     OpRunner() {}
-    OpRunner(std::string &name) : name_(name)
+    explicit OpRunner(std::string &name) : name_(name)
     {}
     virtual Result Build(OpGraphTileConverter &Converter, uint32_t layerId) = 0;
-//    virtual Result GenerateOutput() = 0;
+
     inline OpsOutputAddr &GetOutput()
     {
         return OpOutput_;

@@ -32,9 +32,6 @@ namespace Mega {
         ModelArgs OpArgs;
         uint32_t rank_id;
         uint32_t n_ranks;
-//        uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
-//        uint32_t g_npus;
-//        uint32_t f_npu;
         std::string ipport = "tcp://127.0.0.1:8766";
         uint32_t trans_size_ = 2048;
 

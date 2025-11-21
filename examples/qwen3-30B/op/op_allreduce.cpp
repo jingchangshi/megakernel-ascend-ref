@@ -37,35 +37,7 @@ namespace Mega {
     template<typename DataType>
     Result OpAllReduce<DataType>::Build(OpGraphTileConverter& Converter, uint32_t layerId)
     {
-
-        uint32_t BLOCK_NUM = n_ranks;
-        constexpr int64_t SYNC_FLAG_INTERVAL = 16;
-        constexpr int64_t UB_DMA_MAX_SIZE = 190 * 1024;
-        constexpr int64_t GVA_BUFF_MAX_SIZE = 100 * 1024 * 1024;
-
-
-        // magic is used to sync.
-        //int magic = 1;
-
-//        if (rank_id == 0) {
-//            std::cout << "Case: " << rank_id << " Started." << std::endl;
-//        }
-//        void *ptr = shmem_malloc(BLOCK_NUM * SYNC_FLAG_INTERVAL * sizeof(DataType) + GVA_BUFF_MAX_SIZE);
-//        if (rank_id == 0) {
-//            std::cout << "ShmemSize: " << BLOCK_NUM * SYNC_FLAG_INTERVAL * sizeof(DataType) + GVA_BUFF_MAX_SIZE << "." << std::endl;
-//        }
-//        std::cout << "ptr " << ptr << std::endl;
-//        void *input_ptr;
-//        CHECK_ACL(aclrtMalloc(&input_ptr, trans_size * sizeof(DataType), ACL_MEM_MALLOC_HUGE_FIRST));
-//        uint8_t *input_host;
-//        CHECK_ACL(aclrtMallocHost((void **)(&input_host), trans_size * sizeof(DataType)));
-//        CHECK_ACL(aclrtMemcpy(ptr, trans_size * sizeof(DataType), input_host, trans_size * sizeof(DataType), ACL_MEMCPY_HOST_TO_DEVICE));
-
-        // sync Buffer + data Buffer
-        //uint32_t aiv_num = BLOCK_NUM;
         GenerateOutput();
-
-
         // alltoall
         auto *argsPtr = (AllGatherTilingData *)malloc(sizeof(AllGatherTilingData));
         argsPtr->inData = (uint64_t *)OpInput_[0];
