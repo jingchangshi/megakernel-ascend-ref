@@ -32,7 +32,7 @@ static inline bool atomic_dec(int *addr){
 thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
 thread_local uint32_t TaskEleIndex;
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+    // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
     cbCtx.deserializeInPlace(ctx);
     if(opCode == -1) {
@@ -43,7 +43,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             g_tasks[TaskEleIndex].opId = opId;
             g_tasks[TaskEleIndex].tileId = tileId - cbCtx.opRanges[opId].baseIndex;
             g_tasks[TaskEleIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
-            p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[TaskEleIndex].tileId, g_tasks[TaskEleIndex].tileCnt, opCode, tileI, tileCnt);
+            // p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[TaskEleIndex].tileId, g_tasks[TaskEleIndex].tileCnt, opCode, tileI, tileCnt);
             tileLaunchEle(&(g_tasks[TaskEleIndex]));
             TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
 //            int tileId = cbCtx.readyTiles[i];
