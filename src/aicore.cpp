@@ -73,7 +73,7 @@ inline [aicore]  void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
-#define ENABLE_PROFILE_AICORE
+// #define ENABLE_PROFILE_AICORE
 extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     auto ctx = (__gm__ AicCtx *) ctxData;
 
