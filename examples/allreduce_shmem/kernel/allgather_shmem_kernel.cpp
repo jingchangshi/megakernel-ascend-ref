@@ -10,7 +10,6 @@
 
 #include "kernel_operator.h"
 #include "shmem_api.h"
-#include "datacopy.h"
 #include "../tiling/allreduce_tiling.h"
 #include "allreduce.h"
 // inData必须在本卡的shmem上
