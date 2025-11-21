@@ -48,3 +48,6 @@ build_fai(tiled_fai_op examples/qwen3-30B)
 
 include(../../rms_norm/kernel/CMakeLists.txt)
 build_rms_norm(rms_norm_op examples/qwen3-30B)
+
+include(../../allreduce_shmem/kernel/CMakeLists.txt)
+build_all_reduce(allreduce examples/qwen3-30B)

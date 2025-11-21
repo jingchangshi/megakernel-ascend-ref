@@ -3,6 +3,9 @@
 //
 #include "qwen3_layer.h"
 #include "logger.h"
+#include "op_reduce_scatter.h"
+#include "op_allgather.h"
+#include "op_allreduce.h"
 
 namespace Mega {
 template <typename DataType>
@@ -94,10 +97,30 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "matmulOp";
     weightName = weightHead + "self_attn.o_proj.weight";
     MatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim, 8, 128);
-    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0], weight_[weightName], workSpace_, matmulArgs);
+    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0], weight_[weightName], workSpace_, matmulArgs, true);
     matmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, matmulOp);
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
+
+
+    /**************************************************************************/
+    /*******************************MOE: AllReduce  *************************/
+    /**************************************************************************/
+
+//    opName = "reduceScatterOp";
+//    auto reduceScatterOp = std::make_shared<OpReduceScatter<DataType>>(opName,  (DataType*)matmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
+//    reduceScatterOp->Build(Converter, layerId);
+//    OpRunners_.emplace(opName, reduceScatterOp);
+//
+//    opName = "allgatherOp";
+//    auto allgatherOp = std::make_shared<OpAllGather<DataType>>(opName,  (DataType*)reduceScatterOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
+//    allgatherOp->Build(Converter, layerId);
+//    OpRunners_.emplace(opName, allgatherOp);
+
+    opName = "allReduceOp";
+    auto allReduceOp = std::make_shared<OpAllReduce<DataType>>(opName,  (DataType*)matmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
+    allReduceOp->Build(Converter, layerId);
+    OpRunners_.emplace(opName, allReduceOp);
 
     /**************************************************************************/
     /************************prepare MLP: AddRmsNorm  *************************/
@@ -105,7 +128,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "addRmsNormPrepareMLPOp";
     weightName = weightHead + "post_attention_layernorm.weight";
     auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<bfloat16>>(
-        opName, (DataType *)matmulOp->GetOutput()[0], (DataType *)addRmsNormPrepareATTNOp->GetOutput()[1],
+        opName, (DataType *)allReduceOp->GetOutput()[0], (DataType *)addRmsNormPrepareATTNOp->GetOutput()[1],
         weight_[weightName], workSpace_, OpArgs);
     addRmsNormPrepareMLPOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, addRmsNormPrepareMLPOp);

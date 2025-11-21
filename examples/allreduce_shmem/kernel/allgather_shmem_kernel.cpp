@@ -12,11 +12,12 @@
 #include "shmem_api.h"
 #include "datacopy.h"
 #include "../tiling/allreduce_tiling.h"
-using namespace AscendC;
-constexpr size_t MB_SIZE = 1024 * 1024;
-constexpr size_t FLAG_TAIL_OFFSET = MB_SIZE;
-constexpr size_t FLAG_STRIDE = 16;      // 16个int组成一个64bit的cache
+#include "allreduce.h"
 // inData必须在本卡的shmem上
+
+// inData shmem 16*2048 + 8*2048 +flg
+// outData 16*2048
+
 __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
 {
     size_t flag_offset = 99 * MB_SIZE;
@@ -123,7 +124,23 @@ extern "C" __attribute__((noinline)) __aicore__ void reduce_scatter_kernel_impl(
     uint32_t len = args_ptr->len;
     uint32_t rank = args_ptr->rank;
     uint32_t rankSize = args_ptr->rankSize;
-    all_gather_kernel_real(inData, outData, shmemPtr, len, rank, rankSize, i);
+    reduce_scatter_real(inData, outData, shmemPtr, len, rank, rankSize, i);
+}
+
+extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm__ uint8_t* args, uint16_t i, uint16_t j)
+{
+    __gm__ AllGatherTilingData *args_ptr = (__gm__ AllGatherTilingData*)args;
+    __gm__ uint64_t *args_ptr2 = (__gm__ uint64_t*)args;
+    GM_ADDR inData = (GM_ADDR)(args_ptr2[0]);
+    GM_ADDR outData = (GM_ADDR)(args_ptr2[1]);
+    GM_ADDR shmemPtr = (GM_ADDR)(args_ptr2[2]);
+    uint32_t len = args_ptr->len;
+    uint32_t rank = args_ptr->rank;
+    uint32_t rankSize = args_ptr->rankSize;
+    if (i >= rankSize) {
+        return;
+    }
+    all_reduce_shmem<bfloat16_t>(inData, outData, shmemPtr, len, rank, rankSize, i);
 }
 
 
@@ -133,6 +150,10 @@ extern "C" __global__ __aicore__ void all_gather_kernel(){
 }
 
 extern "C" __global__ __aicore__ void reduce_scatter_kernel(){
+    reduce_scatter_kernel_impl(nullptr, 0, 0);
+}
+
+extern "C" __global__ __aicore__ void allreduce_kernel(){
     reduce_scatter_kernel_impl(nullptr, 0, 0);
 }
 //extern "C" void all_gather_kernel_launch(uint32_t block_dim, void *stream, uint8_t *input, uint8_t *output,
