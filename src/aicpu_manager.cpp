@@ -151,7 +151,7 @@ pthread_barrier_t g_barrier;
 struct rte_ring *g_taskQueue;
 
 struct AicpuLocal{
-    struct __attribute__((aligned(64))) CoreInfo{
+    struct CoreInfo{
         uint16_t blockID;
         uint16_t coreID;
         uint16_t subBlockID;
@@ -172,9 +172,9 @@ struct AicpuLocal{
     std::vector<CoreInfo> coreInfo; //0-blockDim:cube ;blockDim-blockDim*3:vec
     std::vector<ThreadInfo> tInfo;
 
-    std::atomic<long> tileLaunchedCnt __attribute__((aligned(128))) ;
-    std::atomic<long> tileFinishedCnt __attribute__((aligned(128))) ;
-    // std::atomic<long> tileLaunching __attribute__((aligned(128))) ;
+    std::atomic<long> tileLaunchedCnt __attribute__((aligned(64))) ;
+    std::atomic<long> tileFinishedCnt __attribute__((aligned(64))) ;
+    std::atomic<long> tileLaunching __attribute__((aligned(64))) ;
 } g_lctx;
 /*
  * 通路A：AICPU-(mmio r/w)-CHI总线？-(register)-AICore
@@ -397,7 +397,7 @@ int doLaunch(int cid, const TaskEle &ele){
     auto &ci = g_lctx.coreInfo[cid];
     ci.runningTaskCnt++;
     p_assert(ci.lastDMB - ci.finishedIdx < TASK_RING_SIZE);
-    int idx = ci.lastDMB & (TASK_RING_SIZE - 1);
+    int idx = ci.lastDMB % TASK_RING_SIZE;
     TaskEle *tgt = &ci.al->ring[idx];
     *tgt = ele;
     uint64_t cl = ALIGN_DOWN((uint64_t)tgt, 64);
@@ -430,11 +430,11 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
 
     PROFILE_BEGIN_L(getTileTask, LOG_LEVEL_2)
     for(int i = ci.finishedIdx; i < cond; ++i){
-        int idx = i & (TASK_RING_SIZE - 1);
+        int idx = i % TASK_RING_SIZE;
         uint64_t cl = ALIGN_DOWN((uint64_t)&ci.al->ring[idx], 64);
         if(cl != lastcl){
             asm volatile("dc cvau, %[ptr]" : : [ptr] "r" (cl) : "memory"); // ivau
-            // rmb();
+            rmb();
             lastcl = cl;
         }
         if(likely(g_lctx.opCtx[ci.al->ring[idx].opId].type != OP_TYPE_MIX || cid < g_lctx.blockDim)) {
@@ -446,7 +446,7 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     PROFILE_END_L(getTileTask, LOG_LEVEL_2, curTid)
 
     PROFILE_BEGIN_L(updateCheckCtx, LOG_LEVEL_2)
-    g_lctx.tileFinishedCnt.fetch_add(cond - ci.finishedIdx, std::memory_order_relaxed);
+    g_lctx.tileFinishedCnt += cond - ci.finishedIdx;
     ci.runningTaskCnt -= cond - ci.finishedIdx;
     ci.finishedIdx = cond;
     PROFILE_END_L(updateCheckCtx, LOG_LEVEL_2, curTid)
@@ -455,41 +455,6 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
 std::vector<TaskEle> g_tasks;
 std::vector<size_t> g_index;
 std::mutex g_tasks_mtx;
-
-extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void *data) {
-#ifdef PROFILE_LEVEL_
-    PROFILE_BEGIN(tileLaunch)
-#endif
-    const int *innerId = &curTid;
-    size_t offset = MEGA_KERNEL_TASK_SIZE * (*innerId);
-    size_t index = offset + ((g_index[(*innerId)]++) & (MEGA_KERNEL_TASK_SIZE - 1));
-    g_tasks[index].opId = opCode;
-    g_tasks[index].tileId = tileId;
-    g_tasks[index].tileCnt = tileCnt;
-    g_tasks[index].data = data;
-#ifdef PROFILE_LEVEL_4
-    PROFILE_END(tileLaunch, (*innerId))
-#endif
-    if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
-        return 1;
-    }
-    return 0;
-}
-
-extern "C" int lazyTileEnque(uint32_t size, int mixCnts) {
-    size_t indexBatch[256] = {0};
-    const int *innerId = &curTid;
-    size_t offset = MEGA_KERNEL_TASK_SIZE * (*innerId);
-    size_t curindex = offset + ((g_index[(*innerId)]) & (MEGA_KERNEL_TASK_SIZE - 1));
-    for (uint32_t i = 0; i < size; ++i) {
-        indexBatch[i] = curindex - size + i;
-    }
-    uint32_t freeSpace;
-    p_assert(size == rte_ring_enqueue_burst_elem(g_taskQueue, (void* const*)(indexBatch), sizeof(size_t), size, &freeSpace));
-    g_lctx.tileLaunchedCnt.fetch_add(size + mixCnts * g_lctx.vdc, std::memory_order_relaxed);
-    // g_lctx.tileLaunching.fetch_add(size + mixCnts * g_lctx.vdc, std::memory_order_relaxed);
-    return 0;
-}
 
 extern "C" int tileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     //p_debug("tileLaunch opCode: %d tileId: %d tileCnt %d data %p", opCode, tileId, tileCnt, data);
@@ -711,7 +676,7 @@ extern "C" int testFunc(void *_args){
             g_taskQueue = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0);
             g_lctx.tileLaunchedCnt = 0;
             g_lctx.tileFinishedCnt = 0;
-            // g_lctx.tileLaunching = 0;
+            g_lctx.tileLaunching = 0;
 
             // thread info init
             {
@@ -803,19 +768,19 @@ extern "C" int testFunc(void *_args){
 
         if (tid < (g_lctx.cpuDim / 2) || (totalThread % 2 != 0)) {
             PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
-            // TaskEle* ele;
-           size_t idx;
-            for (uint32_t i = 0; i < 3; i++) {
+            TaskEle* ele;
+//            size_t idx;
+            for (uint32_t i = 0; i < 1; i++) {
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
-                // int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &ele);
-                int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &idx);
+                int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &ele);
+                //int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &idx);
                 PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
 
                 if (0 == dequeueRet) {
-                    TaskEle ele = g_tasks[idx];
-                    if (likely(ele.taskMode != MEGA_KERNEL_TASK_MODE)) {
+                    //TaskEle ele = g_tasks[idx];
+                    if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        auto& opCtx = ctx->opCtx[ele.opId];
+                        auto& opCtx = ctx->opCtx[ele->opId];
                         int currId;
                         if (opCtx.type == OP_TYPE_VEC) {
                             vidTmp = (vidTmp + 1) % ((ci.endBID - ci.startBID) * g_lctx.vdc);
@@ -827,13 +792,13 @@ extern "C" int testFunc(void *_args){
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
-                        p_assert(0 == doLaunch(currId, ele));
+                        p_assert(0 == doLaunch(currId, *ele));
 
                         if (opCtx.type == OP_TYPE_MIX) {
                             int vecId = 0;
                             for (int i = 0; i < g_lctx.vdc; ++i) {
                                 vecId = g_lctx.blockDim + currId * (int) g_lctx.vdc + i;
-                                p_assert(0 == doLaunch(vecId, ele));
+                                p_assert(0 == doLaunch(vecId, *ele));
                             }
                         }
                         PROFILE_END_L(enqueueAIC, LOG_LEVEL_2, curTid)
@@ -843,18 +808,18 @@ extern "C" int testFunc(void *_args){
                         kernel_launch_barrier_.wait();
                         for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
                             TaskEle e;
-                            e.data = ele.data;
-                            e.opId = ele.opId;
-                            e.tileCnt = ele.tileCnt;
+                            e.data = ele->data;
+                            e.opId = ele->opId;
+                            e.tileCnt = ele->tileCnt;
                             e.tileId = bid;
                             p_assert(0 == doLaunch(bid, e));
                             // mix mode
-                            auto& opCtx = ctx->opCtx[ele.opId];
+                            auto& opCtx = ctx->opCtx[ele->opId];
                             if (opCtx.type == OP_TYPE_MIX) {
                                 int vecId = 0;
                                 for (int i = 0; i < g_lctx.vdc; ++i) {
                                     vecId = g_lctx.blockDim + bid * (int) g_lctx.vdc + i;
-                                    p_assert(0 == doLaunch(vecId, ele));
+                                    p_assert(0 == doLaunch(vecId, *ele));
                                 }
                             }
                         }
