@@ -20,4 +20,4 @@
 # add_subdirectory(reshape_and_cache_nd)
 # add_subdirectory(attn_gqa)
 add_subdirectory(qwen3-30B)
-add_subdirectory(allreduce_shmem)
+#add_subdirectory(allreduce_shmem)

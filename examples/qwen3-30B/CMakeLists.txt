@@ -11,6 +11,7 @@ install(TARGETS qwen3-30B_cb
 
 set(TARGET_NAME "test_qwen3_30B")
 set(BUILD_DIR "${MK_BUILD_DIR}/examples/qwen3-30B")
+set(SHMEM_INSTALL_DIR /usr/local/Ascend/shmem/latest)
 
 file(GLOB_RECURSE SOURCE_FILES
         "${MK_SOURCE_DIR}/examples/qwen3-30B/main.cpp"
@@ -55,12 +56,31 @@ target_include_directories(${TARGET_NAME} PRIVATE
         "${MK_SOURCE_DIR}/examples/moe_gating_topk_softmax/tiling"
         "${MK_SOURCE_DIR}/examples/moe_init_routing/tiling"
         "${MK_SOURCE_DIR}/examples/swiglu_forward/tiling"
+        "${MK_SOURCE_DIR}/examples/allreduce_shmem/tiling"
+        "${SHMEM_INSTALL_DIR}/shmem/include"
+        "${SHMEM_INSTALL_DIR}/shmem/include/host"
+        "${SHMEM_INSTALL_DIR}/shmem/include/host_device"
+        "${SHMEM_INSTALL_DIR}/shmem/include/device"
+        "${SHMEM_INSTALL_DIR}/shmem/include/internal/host"
+        "${SHMEM_INSTALL_DIR}/shmem/include/internal/device"
+        "${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/host/"
+        "${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device/"
+        "${ASCEND_TOOLKIT_HOME}/include"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/runtime"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/msprof"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
+        "${SHMEM_INSTALL_DIR}/3rdparty/memfabric_hybrid/output/smem/include/smem/host/"
+        "${SHMEM_INSTALL_DIR}/3rdparty/memfabric_hybrid/output/smem/include/smem/device/"
 )
 
 target_link_directories(${TARGET_NAME} PRIVATE
         "${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
         "${MK_OUTPUT_DIR}/lib"
         "/usr/local/Ascend/driver/lib64/common/"
+        "${SHMEM_INSTALL_DIR}/shmem/lib"
+        "${SHMEM_INSTALL_DIR}/memfabric_hybrid/lib"
 )
 
 target_link_libraries(${TARGET_NAME} PRIVATE
@@ -75,6 +95,9 @@ target_link_libraries(${TARGET_NAME} PRIVATE
         register
         ascendalog
         securec
+        mf_smem
+        mf_hybm_core
+        shmem
 )
 
 set_target_properties(${TARGET_NAME} PROPERTIES

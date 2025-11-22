@@ -22,6 +22,7 @@
 #include "prof_utils.h"
 #include "fp16_t.h"
 #include "bfloat16.h"
+#include "communication.h"
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 namespace Mega {
@@ -73,8 +74,12 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
     if (iter == LayerWorkSpace_->end()) {
         std::cout << "OpRunnerMatmul GenerateOutput" << std::endl;
         int output_size = m * n * sizeof(DataType);
-        void *matmul_output;
-        CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
+        void *matmul_output = nullptr;
+        if (allocShmem) {
+            matmul_output = GetShmem(0);
+        } else {
+            CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
+        }
         OpOutput_.push_back(matmul_output);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {

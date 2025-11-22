@@ -2,48 +2,8 @@ set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
 set(ALL_REDUCE_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 set(SHMEM_INSTALL_DIR /usr/local/Ascend/shmem/latest)
 
-set(ALL_REDUCE_KERNEL_SRC ${MK_SOURCE_DIR}/examples/allreduce_shmem/kernel/allgather_shmem_kernel.cpp)
-set(ALL_REDUCE_KERNEL_FLAGS
-        -c
-        -O2
-        -g
-        -x cce
-        -std=c++17
-        --cce-aicore-only
-        #        --cce-aicore-arch=dav-c220-cube
-        --cce-aicore-arch=dav-c220-vec
-        --cce-enable-print
-)
-
-set(ALL_REDUCE_KERNEL_INCLUDE_DIR
-        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
-        -I${ASCEND_TOOLKIT_HOME}/acllib/include
-        -I${ASCEND_TOOLKIT_HOME}/
-        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
-        -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
-        -I${SHMEM_INSTALL_DIR}/shmem/include
-        -I${SHMEM_INSTALL_DIR}/shmem/include/host
-        -I${SHMEM_INSTALL_DIR}/shmem/include/host_device
-        -I${SHMEM_INSTALL_DIR}/shmem/include/device
-        -I${SHMEM_INSTALL_DIR}/shmem/include/internal/host
-        -I${SHMEM_INSTALL_DIR}/shmem/include/internal/device
-        -I${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/host/
-        -I${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device/
-
-)
-
-set(ALL_REDUCE_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/allreduce_shmem.o)
-add_custom_target(build_tile_swiglu_op ALL
-        COMMAND ${CCEC} ${ALL_REDUCE_KERNEL_FLAGS} ${ALL_REDUCE_KERNEL_INCLUDE_DIR} -o ${ALL_REDUCE_KERNEL_OBJ} ${ALL_REDUCE_KERNEL_SRC}
-        WORKING_DIRECTORY ${MK_DEMO_BUILD_DIR}
-)
-
-install(FILES ${ALL_REDUCE_KERNEL_OBJ}
-        DESTINATION ${MK_OUTPUT_DIR}/examples/allreduce_shmem
-)
-
+include(./kernel/CMakeLists.txt)
+build_all_reduce(allreduce_shmem examples/allreduce_shmem)
 add_library(allreduce_cb SHARED ${ALL_REDUCE_CB_SRC})
 
 target_compile_definitions(allreduce_cb PRIVATE
@@ -115,13 +75,13 @@ set(ALL_REDUCE_MACROS
         -DMatrixTN=${MatrixTN}
 )
 
-add_custom_target(build_swiglu ALL
+add_custom_target(build_allreduce_test ALL
         COMMAND ${CCEC} ${ALL_REDUCE_FLAGS} ${ALL_REDUCE_MACROS} ${ALL_REDUCE_INCLUDE_DIR} ${ALL_REDUCE_LINK_DIR}
         ${ALL_REDUCE_LINK_LIBRARIES} -o ${ALL_REDUCE_EXE} ${ALL_REDUCE_SRC}
         WORKING_DIRECTORY ${ALL_REDUCE_BUILD_DIR}
 )
 
-add_dependencies(build_swiglu build_libmega build_tile_swiglu_op)
+add_dependencies(build_allreduce_test build_libmega build_allreduce)
 
 install(PROGRAMS ${ALL_REDUCE_BUILD_DIR}/${ALL_REDUCE_EXE}
         DESTINATION ${MK_OUTPUT_DIR}/examples/allreduce_shmem

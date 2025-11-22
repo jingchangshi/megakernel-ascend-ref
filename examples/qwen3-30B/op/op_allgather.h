@@ -1,0 +1,40 @@
+//
+// Created by x00464572 on 2025/11/20.
+//
+
+#ifndef MEGAKERNEL_OP_ALLGATHER_H
+#define MEGAKERNEL_OP_ALLGATHER_H
+#include <map>
+#include "common.h"
+#include "op_runner.h"
+namespace Mega {
+    template <typename DataType>
+    class OpAllGather : public OpRunner {
+        public:
+        OpAllGather(std::string &name, DataType *inData, uint32_t trans_size, LayerWorkSpace *workSpace, ModelArgs &opArgs)
+            : OpRunner(name),
+              trans_size_(trans_size),
+              rank_id(opArgs.rankId),
+              n_ranks(opArgs.ranks),
+              OpArgs(opArgs)
+        {
+            OpInput_.push_back(inData);
+            LayerWorkSpace_ = workSpace;
+        }
+
+
+        Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
+
+        Result GenerateOutput() override;
+
+        Result Check();
+
+        private:
+        ModelArgs OpArgs;
+        uint32_t rank_id;
+        uint32_t n_ranks;
+        std::string ipport = "tcp://127.0.0.1:8766";
+        uint32_t trans_size_ = 2048;
+    };
+}
+#endif //MEGAKERNEL_OP_ALLGATHER_H

@@ -22,7 +22,8 @@ struct ModelArgs{
     int layerCount;
     int KVBlockSize;
     int KVNumBlocks;
-
+    int rankId;
+    int ranks;
 };
 }
 #endif //MEGAKERNEL_MODEL_ARGS_H

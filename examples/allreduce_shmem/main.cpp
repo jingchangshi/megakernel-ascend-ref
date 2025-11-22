@@ -49,6 +49,7 @@ using bfloat16 = bfloat16_t;
 #include "host/shmem_host_team.h"
 #include "smem.h"
 #include "smem_shm.h"
+#include "tiling/allreduce_tiling.h"
 
 int g_npus = 8;
 const char *ipport;
@@ -203,29 +204,21 @@ int test_shmem_all_gather(int rank_id, int n_ranks, uint64_t local_mem_size, std
         
 
         // alltoall
-        struct allGatherArgs {
-            uint64_t *input;
-            uint64_t *output;
-            uint64_t *shmem;
-            uint64_t len;
-            uint64_t rank;
-            uint64_t rankSize;
-        };
-        struct allGatherArgs args;
-        args.input = (uint64_t *)ptr;
-        args.output = (uint64_t *)output_ptr;
-        args.shmem = (uint64_t *)ptr;
+        struct AllGatherTilingData args;
+        args.inData = (uint64_t *)ptr;
+        args.outData = (uint64_t *)output_ptr;
+        args.shmemPtr = (uint64_t *)ptr;
         args.len = trans_size * sizeof(T);
         args.rank = rank_id;
         args.rankSize = n_ranks;
-        auto inputNode = std::make_shared<InputNode>(args.input,
+        auto inputNode = std::make_shared<InputNode>(args.inData,
                                                      std::vector<int>{int(1), int(args.len)});
 
-        auto swigluNode = std::make_shared<OpNode>(0, std::vector<void*>{(void*)args.output},
-                                                   std::vector<void*>{(void*)args.input},
+        auto swigluNode = std::make_shared<OpNode>(0, std::vector<void*>{(void*)args.outData},
+                                                   std::vector<void*>{(void*)args.inData},
                                                    std::vector<std::vector<int>>{std::vector<int>{2, int(args.len)}},
                                                    2,
-                                                   "all_gather_kernel", "allreduce_shmem.o", &args, sizeof(struct allGatherArgs),
+                                                   "reduce_scatter_kernel", "allreduce_shmem.o", &args, sizeof(struct AllGatherTilingData),
                                                    1);
 
         OpGraphTileConverter converter;

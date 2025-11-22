@@ -31,6 +31,7 @@
 #include "prof_utils.h"
 #include "fp16_t.h"
 #include "bfloat16.h"
+#include "communication.h"
 using fp16_t = op::fp16_t;
 #include "common_type.hpp"
 #include "helper_func.hpp"
@@ -125,21 +126,25 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
+        std::cout << "OpRunnerFinalizeRouting GenerateOutput" << std::endl;
         void* Output_device;
         void* ws_device;
         std::vector<bfloat16> out_host_hidden_state(out_hidden_state_size_ / sizeof(bfloat16));
         fill_random<bfloat16>(out_host_hidden_state, 0.0f, 0.0f);
-        CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
-        CHECK_ACL(
-            aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
+        if (allocShmem) {
+            Output_device = GetShmem(1);
+            std::cout << "OpRunnerFinalizeRouting Output_device shmem " << Output_device << std::endl;
+        } else {
+            CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+        }
+        CHECK_ACL(aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMemcpy(Output_device, out_hidden_state_size_, out_host_hidden_state.data(),
                       out_hidden_state_size_, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
         OpOutput_.push_back(Output_device);
         OpWorkSpace_.push_back(ws_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
+        std::cout << "OpRunnerFinalizeRouting GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

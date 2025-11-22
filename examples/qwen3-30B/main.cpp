@@ -43,6 +43,7 @@
 #include "prof_utils.h"
 #include "bfloat16.h"
 #include "common.h"
+#include "communication.h"
 using namespace Mega;
 using fp16_t = op::fp16_t;
 // using OpsInputAddr = std::vector<void*>;
@@ -210,7 +211,7 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
 
 int main(int argc, char *argv[])
 {
-    if (argc != 11) {
+    if (argc != 14) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
         fprintf(stderr,
                 "用法: %s <path to kernel obj file> <path of cb so file> num_tokens topk hidden_size expert_weight_dim "
@@ -222,9 +223,8 @@ int main(int argc, char *argv[])
 
     int ret = 0;
     std::string libcb_path(argv[2]);
-    const char *devIdEnv = std::getenv("DEVICE_ID");
-    int32_t deviceId = std::stoi(devIdEnv);
-
+//    const char *devIdEnv = std::getenv("DEVICE_ID");
+    int32_t deviceId = std::stoi(argv[13]);
     // 初始化
     printf("start init %ld\n", (long)getpid());
     CHECK_ACL(aclInit(nullptr));
@@ -233,7 +233,7 @@ int main(int argc, char *argv[])
     aclrtStream stm = nullptr;
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
-
+    int tpSize = std::stoi(argv[12]);
     ModelArgs ops_args = {
         .num_token = std::stoi(argv[3]),
         .active_rows = std::stoi(argv[3]),
@@ -241,7 +241,7 @@ int main(int argc, char *argv[])
         .hidden_size = std::stoi(argv[5]),
         .num_expert = 128,
         .expert_weight_dim = std::stoi(argv[6]),
-        .head_dim = 128,
+        .head_dim = 128 / tpSize,
         .num_head = 32,
         .kvHeads = 4,
         .intermediate_size = 1536,
@@ -250,11 +250,16 @@ int main(int argc, char *argv[])
         .layerCount = 48,
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
+        .rankId = std::stoi(argv[11]),
+        .ranks = tpSize,
     };
 
     int aicpuDim = std::stoi(argv[8]);
     int warmupNum = std::stoi(argv[9]);
     int testNum = std::stoi(argv[10]);
+
+    ShmemInit(ops_args.rankId, ops_args.ranks);
+
 
     OpGraphTileConverter Converter;
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
@@ -265,7 +270,7 @@ int main(int argc, char *argv[])
     GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
     GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable);
 
-    std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
+    std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
@@ -274,10 +279,13 @@ int main(int argc, char *argv[])
 
     std::vector<OpHandle> op = Converter.generateOpHandles();
     auto ctx = Converter.buildDepCbCtx();
+    for (uint32_t i = 0; i < ctx.readyTilesSize; i++) {
+        std::cout << "ctx  readyTile " << ctx.readyTiles[i] << std::endl;
+    }
     void *cbData = ctx.serialize();
 
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
-    Converter.printResults();
+//    Converter.printResults();
     //    uint64_t time = 0;
     for (uint32_t i = 0; i < warmupNum; i++) {
         CHECK_ACL(
@@ -719,6 +727,7 @@ int main(int argc, char *argv[])
     // CHECK_ACL(aclrtFree(moe_init_routing_args[0]));
     // CHECK_ACL(aclrtFree(moe_init_routing_args[1]));
     // CHECK_ACL(aclrtFreeHost(expandedExpertIdxOut));
+    ShmemUninit();
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());
