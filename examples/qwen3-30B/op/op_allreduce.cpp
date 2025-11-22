@@ -68,7 +68,8 @@ namespace Mega {
         if (iter == LayerWorkSpace_->end()) {
             std::cout << "OpAllReduce GenerateOutput rank " << rank_id << std::endl;
             void *output_ptr;
-            size_t output_size = trans_size_ * n_ranks * sizeof(DataType);
+            // todo why * 2
+            size_t output_size = trans_size_ * n_ranks * sizeof(DataType) * 2;
             CHECK_ACL(aclrtMalloc(&output_ptr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
             OpOutput_.push_back(output_ptr);
             LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});

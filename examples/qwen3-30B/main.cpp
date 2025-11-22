@@ -246,7 +246,7 @@ int main(int argc, char *argv[])
         .intermediate_size = 1536,
         .rotaryDim = 32,
         .DataPath = argv[7],
-        .layerCount = 1,
+        .layerCount = 48,
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
         .rankId = std::stoi(argv[11]),
