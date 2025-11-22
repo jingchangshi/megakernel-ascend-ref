@@ -33,7 +33,7 @@ namespace Mega {
         uint32_t rank_id;
         uint32_t n_ranks;
         std::string ipport = "tcp://127.0.0.1:8766";
-        uint32_t trans_size_ = 2048;
+        uint32_t trans_size_;
 
     };
 }

@@ -71,23 +71,23 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter, uint32_t laye
     return 0;
 }
 
-    Result OpRunnerTopkSoftmax::GenerateOutput()
-    {
-        size_t Num_rows = OpArgs.num_token;
-        size_t Topk = OpArgs.topk;
-        int inputExpertNum = OpArgs.num_expert;
-        void *topk_weight_, *expertIdx_, *rowIdx_;
+Result OpRunnerTopkSoftmax::GenerateOutput()
+{
+    size_t Num_rows = OpArgs.num_token;
+    size_t Topk = OpArgs.topk;
+    int inputExpertNum = OpArgs.num_expert;
+    void *topk_weight_, *expertIdx_, *rowIdx_;
 
-        uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(uint16_t);
-        size_t rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
-        size_t expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+    uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(uint16_t);
+    size_t rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+    size_t expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
 
-        CHECK_ACL(aclrtMalloc(&topk_weight_, topk_weights_size_, ACL_MEM_MALLOC_HUGE_FIRST));
-        CHECK_ACL(aclrtMalloc(&rowIdx_, rowIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
-        CHECK_ACL(aclrtMalloc(&expertIdx_, expertIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
-        OpOutput_.push_back(topk_weight_);
-        OpOutput_.push_back(expertIdx_);
-        OpOutput_.push_back(rowIdx_);
-        return MEGA_OK;
-    }
+    CHECK_ACL(aclrtMalloc(&topk_weight_, topk_weights_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&rowIdx_, rowIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&expertIdx_, expertIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
+    OpOutput_.push_back(topk_weight_);
+    OpOutput_.push_back(expertIdx_);
+    OpOutput_.push_back(rowIdx_);
+    return MEGA_OK;
+}
 }

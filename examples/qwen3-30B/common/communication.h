@@ -14,22 +14,10 @@
 #include "smem_shm.h"
 #include "common.h"
 namespace Mega {
-    inline Result ShmemInit(uint32_t rank_id, uint32_t n_ranks, uint64_t local_mem_size = 1024UL * 1024UL * 1024UL,
-                     std::string ipport = "tcp://127.0.0.1:8766")
-    {
-        auto ret = smem_set_conf_store_tls(false, nullptr, 0);
-        std::cout << "init shmem tls result:" << ret << std::endl;
-        shmem_init_attr_t* attributes;
-        shmem_set_attr(rank_id, n_ranks, local_mem_size, ipport.c_str(), &attributes);
-        shmem_init_attr(attributes);
-        std::cout << "init shmem success rand id " << rank_id << std::endl;
-        return MEGA_OK;
-    }
+    Result ShmemInit(uint32_t rank_id, uint32_t n_ranks, uint64_t local_mem_size = 1024UL * 1024UL * 1024UL,
+                 std::string ipport = "tcp://127.0.0.1:8766");
+    Result ShmemUninit();
 
-    inline Result ShmemUninit()
-    {
-        shmem_finalize();
-        return MEGA_OK;
-    }
+    void *GetShmem(uint32_t i);
 }
 #endif //MEGAKERNEL_COMMUNICATION_H

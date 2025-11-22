@@ -66,14 +66,14 @@ namespace Mega {
     {
         auto iter = LayerWorkSpace_->find(name_);
         if (iter == LayerWorkSpace_->end()) {
-            std::cout << "OpAllReduce GenerateOutput" << std::endl;
+            std::cout << "OpAllReduce GenerateOutput rank " << rank_id << std::endl;
             void *output_ptr;
-            size_t output_size = trans_size_ * sizeof(DataType);
+            size_t output_size = trans_size_ * n_ranks * sizeof(DataType);
             CHECK_ACL(aclrtMalloc(&output_ptr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
             OpOutput_.push_back(output_ptr);
             LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
         } else {
-            std::cout << "OpAllReduce GetOutput" << std::endl;
+            std::cout << "OpAllReduce GetOutput rank " << rank_id << std::endl;
             OpWorkSpace_ = iter->second.workSpace_;
             OpOutput_ = iter->second.outputAddr_;
         }
