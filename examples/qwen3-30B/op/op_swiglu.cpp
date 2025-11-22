@@ -40,7 +40,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
-    uint64_t expert_weight_dim = OpArgs.expert_weight_dim;
+    uint64_t expert_weight_dim = OpArgs.expert_weight_dim / OpArgs.ranks;
     size_t active_rows = OpArgs.active_rows;
     uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
 

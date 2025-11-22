@@ -270,7 +270,7 @@ int main(int argc, char *argv[])
     GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
     GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable);
 
-    std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
+    std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
