@@ -233,6 +233,7 @@ int main(int argc, char *argv[])
     aclrtStream stm = nullptr;
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
+    int tpSize = std::stoi(argv[12]);
     ModelArgs ops_args = {
         .num_token = std::stoi(argv[3]),
         .active_rows = std::stoi(argv[3]),
@@ -240,7 +241,7 @@ int main(int argc, char *argv[])
         .hidden_size = std::stoi(argv[5]),
         .num_expert = 128,
         .expert_weight_dim = std::stoi(argv[6]),
-        .head_dim = 128,
+        .head_dim = 128 / tpSize,
         .num_head = 32,
         .kvHeads = 4,
         .intermediate_size = 1536,
@@ -250,7 +251,7 @@ int main(int argc, char *argv[])
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
         .rankId = std::stoi(argv[11]),
-        .ranks = std::stoi(argv[12]),
+        .ranks = tpSize,
     };
 
     int aicpuDim = std::stoi(argv[8]);

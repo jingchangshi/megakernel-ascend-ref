@@ -26,6 +26,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /**************************************************************************/
     /*********************attn: qkv proj matmul********************************/
     /**************************************************************************/
+
     MatmulArgs qkvProjMatmulArgs(OpArgs.num_token, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
                                    OpArgs.hidden_size, 256, 256);
     weightName = weightHead + "self_attn.qkv_proj.weight";
@@ -41,7 +42,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     weightName = weightHead + "self_attn.q_norm.weight";
     opName = "splitRmsNormQOp";
     auto splitRmsNormQOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(opName, (DataType*)qkvProjMatmulOp->GetOutput()[0], weight_[weightName],
-                                                                            workSpace_, OpArgs, 0, 5120, 4096);
+                                                                            workSpace_, OpArgs, 0, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim ,
+                                                                            OpArgs.num_head * OpArgs.head_dim);
     splitRmsNormQOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, splitRmsNormQOp);
 
@@ -51,7 +53,9 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     weightName = weightHead + "self_attn.k_norm.weight";
     opName = "splitRmsNormKOp";
     auto splitRmsNormKOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(opName, (DataType*)qkvProjMatmulOp->GetOutput()[0], weight_[weightName],
-                                                                            workSpace_, OpArgs, 4096, 5120, 512);
+                                                                            workSpace_, OpArgs, OpArgs.num_head * OpArgs.head_dim,
+                                                                            (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim ,
+                                                                            OpArgs.kvHeads * OpArgs.head_dim);
     splitRmsNormKOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, splitRmsNormKOp);
     //Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormK, OpArgs, 4096, 5120, 512);
