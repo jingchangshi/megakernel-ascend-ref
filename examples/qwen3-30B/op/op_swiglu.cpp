@@ -58,7 +58,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     SwiGluForwardTilingData tilingData_swiglu_;
     std::vector<int64_t> inShape_swiglu{(int64_t)real_row, (int64_t)expert_weight_dim};
     const uint32_t dataType_swiglu = TENSOR_DTYPE_BF16;
-    SwiGluForwardTiling(inShape_swiglu, upProject, swigluOut_device, dataType_swiglu, tilingData_swiglu_, 8,
+    SwiGluForwardTiling(inShape_swiglu, upProject, swigluOut_device, OpInput_[1], dataType_swiglu, tilingData_swiglu_, 8,
                         -1);
 
     SwiGluForwardTilingData *tilingData_swiglu = (SwiGluForwardTilingData *)malloc(sizeof(SwiGluForwardTilingData));
@@ -68,7 +68,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
               << " out addr " << tilingData_swiglu->outData << "\n"
               << "tilingData_swiglu.rowLen " << tilingData_swiglu->rowLen << "\n"
               << "tilingData_swiglu.colLen " << tilingData_swiglu->colLen << "\n"
-              << "tilingData_swiglu.rowLenPerTile " << tilingData_swiglu->rowLenPerTile << "\n"
+            //   << "tilingData_swiglu.rowLenPerTile " << tilingData_swiglu->rowLenPerTile << "\n"
               << "tilingData_swiglu.colLenPerTile " << tilingData_swiglu->colLenPerTile << "\n"
               << "tilingData_swiglu.tileNumPerLine " << tilingData_swiglu->tileNumPerLine << "\n"
               << "tilingData_swiglu.basicRowLen " << tilingData_swiglu->basicRowLen << "\n"
@@ -78,10 +78,11 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     // -----------------------swiglu node
     auto swigluNode = std::make_shared<OpNode>(layerId,
-                                               std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
-        std::vector<void *>{tilingData_swiglu->inData},
+                                               std::vector<void *>{tilingData_swiglu->outData}, OpType::UNKNOWN,
+        std::vector<void *>{tilingData_swiglu->inData, OpInput_[1]},
         std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
-        int((real_row + tilingData_swiglu->rowLenPerTile - 1) / tilingData_swiglu->rowLenPerTile) * int((expert_weight_dim / 2 + tilingData_swiglu->colLenPerTile - 1) / tilingData_swiglu->colLenPerTile),
+        OpArgs.num_expert,
+        // int((real_row + tilingData_swiglu->rowLenPerTile - 1) / tilingData_swiglu->rowLenPerTile) * int((expert_weight_dim / 2 + tilingData_swiglu->colLenPerTile - 1) / tilingData_swiglu->colLenPerTile),
         // std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
         "swiglu_forward", "swiglu_forward.o", tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
 
