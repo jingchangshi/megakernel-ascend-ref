@@ -102,6 +102,21 @@ void swiglu_forward(
     }
 }
 
+template <typename T = int32_t>
+std::vector<T> GenerateGroupList(uint32_t m, uint32_t problemCnt) {
+    std::vector<T> groupList(problemCnt);
+    std::srand(std::time(nullptr));
+    for (int i = 0; i < problemCnt - 1; ++i){
+        groupList[i] = rand() % (m + 1);
+    }
+    
+    // make sure all rows are computed
+    groupList[problemCnt - 1] = m;
+    std::sort(groupList.begin(), groupList.end());
+
+    return groupList;
+}
+
 int main(int argc, char* argv[])
 {
     if (argc != 3) {
@@ -128,12 +143,15 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtCreateStream(&stm));
     // prepare input data
     void *data[2];
+    void* groupList;
     uint64_t M = MatrixM, N = MatrixN;
 
     std::vector<fp16_t> hostA(M * N), hostC(M * N / 2);
+    std::vector<int32_t> hostGroupList = GenerateGroupList(M, 128);
     // fill matrix with random values
     fill_random<fp16_t>(hostA, -5.0f, 5.0f);
     fill_random<fp16_t>(hostC, 0.0f, 0.0f);
+    
 
     // malloc gm and perform memcpy
     CHECK_ACL(aclrtMalloc(&data[0],  M * N * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -142,17 +160,21 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMalloc(&data[1],  M * N * sizeof(uint16_t) / 2, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(data[1], M * N * sizeof(uint16_t) / 2, hostC.data(),
                           M * N * sizeof(uint16_t) / 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&groupList,  128 * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(groupList, 128 * sizeof(uint32_t), hostGroupList.data(),
+                          128 * sizeof(uint32_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
     // prepare args for op and pass to opHandle
 
     SwiGluForwardTilingData tilingData;
     std::vector<int64_t> inShape {(int64_t)M, (int64_t)N};
     const uint32_t dataType = TENSOR_DTYPE_FLOAT16;
-    SwiGluForwardTiling(inShape, data[0], data[1], dataType, tilingData, 20, -1);
+    SwiGluForwardTiling(inShape, data[0], data[1], groupList, dataType, tilingData, 20, -1);
     std::cout << " in addr " << tilingData.inData << "\n"
               << " out addr " << tilingData.outData << "\n"
+              << " groupList addr " << tilingData.groupList << "\n"
               << "tilingData.rowLen " << tilingData.rowLen << "\n"
               << "tilingData.colLen " << tilingData.colLen << "\n"
-              << "tilingData.rowLenPerTile " <<tilingData.rowLenPerTile << "\n"
+            //   << "tilingData.rowLenPerTile " <<tilingData.rowLenPerTile << "\n"
               << "tilingData.colLenPerTile " <<tilingData.colLenPerTile << "\n"
               << "tilingData.tileNumPerLine " <<tilingData.tileNumPerLine << "\n"
               << "tilingData.basicRowLen " <<tilingData.basicRowLen << "\n"
@@ -166,7 +188,7 @@ int main(int argc, char* argv[])
     auto swigluNode = std::make_shared<OpNode>(std::vector<void*>{tilingData.outData},
                       std::vector<void*>{tilingData.outData},
                       std::vector<std::vector<int>>{{int(M), int(N/2)}},
-                      int(M / tilingData.rowLenPerTile) * int(N / 2 / tilingData.colLenPerTile),
+                      128,
                       fn, target_obj.c_str(),
                       &tilingData, sizeof(tilingData), 1);
 
