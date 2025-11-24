@@ -48,27 +48,27 @@ public:
         pipe.InitBuffer(tempBufferY, tileLength * sizeof(float));
     }
 
-    __aicore__ inline void Process(uint16_t i, uint16_t j)
+    __aicore__ inline void Process(uint16_t tileI, uint16_t tileCnt)
     {
         if (basicColLen == 0) { // 边界情况，n在32B以内
-            ProcessSmallN(i, j);
+            ProcessSmallN(tileI, tileCnt);
         } else if (colLenPerTile == colLen) { // 一核处理多行的情况
             if (basicRowLen == 1) { // ub空间可容纳1行内数据
-                ProcessCoreMultiUbSingle(i, j);
+                ProcessCoreMultiUbSingle(tileI, tileCnt);
             } else { // ub空间可容纳多行
-                ProcessCoreMultiUbMulti(i, j); // in
+                ProcessCoreMultiUbMulti(tileI, tileCnt); // in
             }
         } else { // 一行多核处理的情况
-            ProcessCoreSingle(i, j);
+            ProcessCoreSingle(tileI, tileCnt);
         }
     }
 
-    __aicore__ inline void ProcessSmallN(uint16_t i, uint16_t j) // // 边界情况，n在32B以内
+    __aicore__ inline void ProcessSmallN(uint16_t tileI, uint16_t tileCnt) // // 边界情况，n在32B以内
     {
-        uint64_t coreIdx = static_cast<uint64_t>(i);
-        int32_t groupIdx = i / tileNumPerLine;
-        // uint32_t rowLenPerTileCal = coreIdx == j - 1 ?
-        //     rowLen - (j - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
+        int32_t groupIdx = tileI / tileNumPerLine;
+        // uint32_t rowLenPerTileCal = coreIdx == tileCnt - 1 ?
+        //     rowLen - (tileCnt - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
         uint32_t rowLenPerTileCal = (groupIdx == 0) ? groupListGm.GetValue(groupIdx) : groupListGm.GetValue(groupIdx) - groupListGm.GetValue(groupIdx - 1);
         uint32_t rowOffset = (groupIdx == 0) ? 0 : groupListGm.GetValue(groupIdx - 1);
 
@@ -97,11 +97,11 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessCoreSingle(uint16_t i, uint16_t j) // 一行多核处理的情况
+    __aicore__ inline void ProcessCoreSingle(uint16_t tileI, uint16_t tileCnt) // 一行多核处理的情况
     {
         // 暂时不处理这种case
         uint32_t core_num_per_line = tileNumPerLine;
-        uint64_t coreIdx = static_cast<uint64_t>(i);
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
         uint64_t core_ridx = coreIdx / core_num_per_line; // actually, this is group idx
         uint64_t core_cidx = coreIdx % core_num_per_line;
         uint32_t colLenPerTileCal = core_cidx == core_num_per_line - 1 ?
@@ -133,12 +133,12 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessCoreMultiUbSingle(uint16_t i, uint16_t j) // 一核处理多行, ub空间可容纳1行内数据
+    __aicore__ inline void ProcessCoreMultiUbSingle(uint16_t tileI, uint16_t tileCnt) // 一核处理多行, ub空间可容纳1行内数据
     {
-        uint64_t coreIdx = static_cast<uint64_t>(i);
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
         uint64_t groupIdx = coreIdx;
-        // uint32_t rowLenPerTileCal = coreIdx == j - 1 ?
-        //     rowLen - (j - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        // uint32_t rowLenPerTileCal = coreIdx == tileCnt - 1 ?
+        //     rowLen - (tileCnt - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
         // 计算行数
         uint32_t rowLenPerTileCal = (coreIdx == 0) ? groupListGm.GetValue(groupIdx) : groupListGm.GetValue(groupIdx) - groupListGm.GetValue(groupIdx - 1);
         uint32_t rowOffset = (coreIdx == 0) ? 0 : groupListGm.GetValue(groupIdx - 1);
@@ -176,11 +176,11 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessCoreMultiUbMulti(uint16_t i, uint16_t j) // 一核处理多行, ub空间可容纳多行
+    __aicore__ inline void ProcessCoreMultiUbMulti(uint16_t tileI, uint16_t tileCnt) // 一核处理多行, ub空间可容纳多行
     {
-        uint64_t coreIdx = static_cast<uint64_t>(i);
-        uint32_t rowLenPerTileCal = coreIdx == j - 1 ?
-            rowLen - (j - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
+        uint32_t rowLenPerTileCal = coreIdx == tileCnt - 1 ?
+            rowLen - (tileCnt - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
         uint32_t rowLoop = CeilDiv(rowLenPerTileCal, static_cast<uint32_t>(basicRowLen));
         uint16_t basicRowLenCal = basicRowLen;
         for (uint32_t ridx = 0; ridx < rowLoop; ridx++) {
