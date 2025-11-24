@@ -1366,6 +1366,9 @@ public:
         }
         ctx.scoreboard = scoreboard_.data();
         ctx.scoreboardSize = scoreboard_.size();
+#ifdef ENDLESS
+        ctx.scoreboardBackup = scoreboard_.data();
+#endif
         ctx.row_ptr = dependencyGraph_.row_ptr.data();
         ctx.row_ptrSize = dependencyGraph_.row_ptr.size();
         ctx.col_indices = dependencyGraph_.col_indices.data();

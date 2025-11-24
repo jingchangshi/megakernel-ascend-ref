@@ -31,10 +31,20 @@ static inline bool atomic_dec(int *addr){
 #define TASK_ELE_SIZE 2048
 thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
 thread_local uint32_t TaskEleIndex;
+
+#ifdef ENDLESS
+std::atomic<int> currLastOpTile(0);
+#endif
+
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-    // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
     cbCtx.deserializeInPlace(ctx);
+
+#ifdef ENDLESS
+    int targetLastOpTile = cbCtx.opRanges[cbCtx.opNum - 1].totalTiles; // 最後一個op的tile數量
+#endif
+
     if(opCode == -1) {
         // 第一次launch，调用所有的ready tile
         for(int i = 0; i < cbCtx.readyTilesSize; i++){
@@ -75,13 +85,22 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 tileLaunchEle(&(g_tasks[TaskEleIndex]));
                 TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
             }
-
         }
-        // if (index != 0) {
-        //     PROFILE_BEGIN(cbFunc);
-        //     tileLaunchBatch(taskEle, index);
-        //     PROFILE_END(cbFunc, 0);
-        // }
+
+#ifdef ENDLESS
+        if(opCode == cbCtx.opNum - 1){
+            // 最後一個算子
+            int value = ++currLastOpTile;
+            p_debug("enter last op one time and upate the value to %d with target of %d", currLastOpTile.load(), targetLastOpTile);
+            if(value == targetLastOpTile){
+                currLastOpTile = 0;
+                p_debug("a new round begin");
+                memcpy(cbCtx.scoreboard, cbCtx.scoreboardBackup, cbCtx.scoreboardSize * sizeof(int));
+                cbFunc(ctx, -1, 0, 1); // 开启新一轮的callback
+            }
+        }
+#endif
+
         return 0;
     }
     else {
