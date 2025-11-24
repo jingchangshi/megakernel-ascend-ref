@@ -78,7 +78,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     // -----------------------swiglu node
     auto swigluNode = std::make_shared<OpNode>(layerId,
-                                               std::vector<void *>{tilingData_swiglu->outData}, OpType::UNKNOWN,
+                                               std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
         std::vector<void *>{tilingData_swiglu->inData, OpInput_[1]},
         std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
         OpArgs.num_expert,

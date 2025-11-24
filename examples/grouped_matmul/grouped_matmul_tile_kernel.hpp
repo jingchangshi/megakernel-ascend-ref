@@ -147,40 +147,46 @@ public:
         uint32_t problemId = params.problemId;
         uint32_t tileNNum = CeilDiv(params.problemShape.n(), params.tileN); // 在N轴上的Tile个数
         uint32_t tileN = params.tileN;
-        // uint32_t groupIdx = problemId / tileNNum;
-        uint32_t rowIdx = problemId / tileNNum;
+        
+        // 行方向按照专家切分
+        uint32_t groupIdx = problemId / tileNNum;
         uint32_t tileNId  = problemId % tileNNum;
-        uint32_t groupIdx;
-        for(int i = 0; i < params.problemCount; i++){
-            if(groupList.GetValue(i) > rowIdx){
-                groupIdx = i;
-                break;
-            }
-        }
+        uint32_t currentM = (groupIdx == 0) ? groupList.GetValue(groupIdx) :
+            (groupList.GetValue(groupIdx) - groupList.GetValue(groupIdx - 1));
 
-        // tiling方式
-        // 横向上切分专家，纵向上切分N（M行专家内不进行切分）
-        uint32_t currentM = 1;
-        // uint32_t currentM = (groupIdx == 0) ? groupList.GetValue(groupIdx) :
-            // (groupList.GetValue(groupIdx) - groupList.GetValue(groupIdx - 1));
         uint32_t actualNShape = (tileNId == tileNNum - 1) ? params.problemShape.n() - (tileNNum - 1) * tileN : tileN;
         GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
         GemmCoord actualProblemShape{currentM, actualNShape, params.problemShape.k()};
-
-        gmGroupOffsetA = rowIdx * inGroupProblemShape.k();
-        gmGroupOffsetB = groupIdx * inGroupProblemShape.n() * inGroupProblemShape.k() + tileNId * tileN * inGroupProblemShape.k();
-        gmGroupOffsetC = rowIdx * inGroupProblemShape.n() + tileNId * tileN;
-
-        // if (groupIdx == 0) {
-        //     gmGroupOffsetA = 0;
-        //     gmGroupOffsetB = tileNId * tileN * inGroupProblemShape.k();
-        //     gmGroupOffsetC = tileNId * tileN;
+        
+        if (groupIdx == 0) {
+            gmGroupOffsetA = 0;
+            gmGroupOffsetB = tileNId * tileN * inGroupProblemShape.k();
+            gmGroupOffsetC = tileNId * tileN;
+        }
+        else {
+            gmGroupOffsetA = groupList.GetValue(groupIdx - 1) * inGroupProblemShape.k();
+            gmGroupOffsetB = (groupIdx * inGroupProblemShape.n() + tileNId * tileN)* inGroupProblemShape.k();
+            gmGroupOffsetC = groupList.GetValue(groupIdx - 1) * inGroupProblemShape.n() + tileNId * tileN;
+        }
+        
+        // 行方向每行均切tile
+        // uint32_t rowIdx = problemId / tileNNum;
+        // uint32_t groupIdx;
+        // for(int i = 0; i < params.problemCount; i++){
+        //     if(groupList.GetValue(i) > rowIdx){
+        //         groupIdx = i;
+        //         break;
+        //     }
         // }
-        // else {
-        //     gmGroupOffsetA = groupList.GetValue(groupIdx - 1) * inGroupProblemShape.k();
-        //     gmGroupOffsetB = (groupIdx * inGroupProblemShape.n() + tileNId * tileN)* inGroupProblemShape.k();
-        //     gmGroupOffsetC = groupList.GetValue(groupIdx - 1) * inGroupProblemShape.n() + tileNId * tileN;
-        // }
+        // uint32_t currentM = 1;
+
+        // uint32_t actualNShape = (tileNId == tileNNum - 1) ? params.problemShape.n() - (tileNNum - 1) * tileN : tileN;
+        // GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
+        // GemmCoord actualProblemShape{currentM, actualNShape, params.problemShape.k()};
+
+        // gmGroupOffsetA = rowIdx * inGroupProblemShape.k();
+        // gmGroupOffsetB = groupIdx * inGroupProblemShape.k() * inGroupProblemShape.n() + tileNId * tileN * inGroupProblemShape.k();
+        // gmGroupOffsetC = rowIdx * inGroupProblemShape.n() + tileNId * tileN;
 
         LayoutA layoutA = params.layoutA.GetTileLayout(actualProblemShape.GetCoordMK());
         LayoutB layoutB = params.layoutB;
