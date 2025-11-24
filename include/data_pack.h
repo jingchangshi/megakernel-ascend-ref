@@ -229,6 +229,7 @@ void deserialize_members(SerializeBuffer& buffer, T& first, Args&... rest) {
 
 struct DepCbCtx {
     uint64_t opNum;
+    void* groupList;
 
     struct OpRange_{
         uint64_t baseIndex;
@@ -254,7 +255,7 @@ struct DepCbCtx {
     int* readyTiles;
     size_t readyTilesSize;
     
-    DepCbCtx() : opNum(0),
+    DepCbCtx() : opNum(0), groupList(nullptr),
                  opRanges(nullptr), opRangesSize(0),
                  row_ptr(nullptr), row_ptrSize(0),
                  col_indices(nullptr), col_indicesSize(0),
@@ -265,7 +266,7 @@ struct DepCbCtx {
                  readyTiles(nullptr), readyTilesSize(0) {}
     
     size_t getSerializedSize() const {
-        return sizeof(uint64_t) * 1 + sizeof(size_t) * 5 +
+        return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 5 +
                sizeof(OpRange_) * opRangesSize +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
@@ -283,6 +284,7 @@ struct DepCbCtx {
         
         // 写入基本数据
         *(uint64_t*)ptr = opNum; ptr += sizeof(uint64_t);
+        *(uint64_t*)ptr = (uint64_t)groupList; ptr += sizeof(int32_t*); // to check whether void* is okay
         
         // 写入大小
         *(size_t*)ptr = opRangesSize; ptr += sizeof(size_t);
@@ -328,6 +330,7 @@ struct DepCbCtx {
         
         // 读取基本数据
         opNum = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
+        groupList = (void*)(*(uint64_t*)ptr); ptr += sizeof(void*);
         
         // 读取大小
         opRangesSize = *(size_t*)ptr; ptr += sizeof(size_t);
