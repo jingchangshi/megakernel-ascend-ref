@@ -211,7 +211,7 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
 
 int main(int argc, char *argv[])
 {
-    if (argc != 14) {
+    if (argc != 16) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
         fprintf(stderr,
                 "用法: %s <path to kernel obj file> <path of cb so file> num_tokens topk hidden_size expert_weight_dim "
@@ -247,11 +247,12 @@ int main(int argc, char *argv[])
         .intermediate_size = 1536,
         .rotaryDim = 32,
         .DataPath = argv[7],
-        .layerCount = 48,
+        .layerCount = std::stoi(argv[14]),
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
         .rankId = std::stoi(argv[11]),
         .ranks = tpSize,
+        .kvSeqLens = std::stoi(argv[15])
     };
 
     int aicpuDim = std::stoi(argv[8]);

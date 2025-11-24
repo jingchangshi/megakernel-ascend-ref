@@ -24,6 +24,7 @@ struct ModelArgs{
     int KVNumBlocks;
     int rankId;
     int ranks;
+    int kvSeqLens;
 };
 }
 #endif //MEGAKERNEL_MODEL_ARGS_H
