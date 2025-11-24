@@ -246,6 +246,10 @@ struct DepCbCtx {
     
     int* scoreboard;
     size_t scoreboardSize;
+
+#ifdef ENDLESS
+    int* scoreboardBackup;
+#endif
     
     int* readyTiles;
     size_t readyTilesSize;
@@ -255,12 +259,19 @@ struct DepCbCtx {
                  row_ptr(nullptr), row_ptrSize(0),
                  col_indices(nullptr), col_indicesSize(0),
                  scoreboard(nullptr), scoreboardSize(0),
+#ifdef ENDLESS
+                 scoreboardBackup(nullptr),
+#endif
                  readyTiles(nullptr), readyTilesSize(0) {}
     
     size_t getSerializedSize() const {
         return sizeof(uint64_t) * 1 + sizeof(size_t) * 5 +
                sizeof(OpRange_) * opRangesSize +
+#ifdef ENDLESS
+               sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
+#else
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + readyTilesSize);
+#endif
     }
     
     void* serialize() const {
@@ -297,6 +308,12 @@ struct DepCbCtx {
             memcpy(ptr, scoreboard, sizeof(int) * scoreboardSize);
             ptr += sizeof(int) * scoreboardSize;
         }
+#ifdef ENDLESS
+        if (scoreboardSize > 0){
+            memcpy(ptr, scoreboardBackup, sizeof(int) * scoreboardSize);
+            ptr += sizeof(int) * scoreboardSize;
+        }
+#endif
         if (readyTilesSize > 0) {
             memcpy(ptr, readyTiles, sizeof(int) * readyTilesSize);
             ptr += sizeof(int) * readyTilesSize;
@@ -331,6 +348,11 @@ struct DepCbCtx {
         
         scoreboard = scoreboardSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * scoreboardSize;
+
+#ifdef ENDLESS
+        scoreboardBackup = scoreboardSize > 0 ? (int*)ptr : nullptr;
+        ptr += sizeof(int) * scoreboardSize;
+#endif
         
         readyTiles = readyTilesSize > 0 ? (int*)ptr : nullptr;
     }
