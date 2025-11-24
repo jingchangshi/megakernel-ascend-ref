@@ -190,7 +190,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /****************************MOE: swigluOp ********************************/
     /**************************************************************************/
     opName = "swigluOp";
-    OpsInputAddr InputSwiglu{groupMatmulOp1->GetOutput()[0]};
+    OpsInputAddr InputSwiglu{groupMatmulOp1->GetOutput()[0], computeTokensOp->GetOutput()[0]};
     auto swigluOp = std::make_shared<OpRunnerSwiglu>(opName, InputSwiglu, workSpace_, OpArgs);
     swigluOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, swigluOp);
