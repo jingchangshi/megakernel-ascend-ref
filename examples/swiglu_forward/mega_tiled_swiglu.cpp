@@ -169,7 +169,7 @@ int main(int argc, char *argv[])
                                                  std::vector<int>{int(tilingData.rowLen), int(tilingData.colLen)});
 
     auto swigluNode = std::make_shared<OpNode>(std::vector<void *>{tilingData.outData},
-                                               std::vector<void *>{tilingData.outData},
+                                               std::vector<void *>{tilingData.inData, tilingData.groupList},
                                                std::vector<std::vector<int>>{{int(m), int(n / 2)}}, expertNum, fn,
                                                target_obj.c_str(), &tilingData, sizeof(tilingData), 1);
 
