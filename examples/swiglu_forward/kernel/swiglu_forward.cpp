@@ -17,14 +17,16 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ 
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
     __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[1]);
+    __gm__ uint8_t *groupList = (__gm__ uint8_t*)(args_ptr[2]);
     GM_ADDR input_gm = A;
     GM_ADDR output_gm = B;
+    GM_ADDR groupList_gm = groupList;
 
     TileOps::SwiGluForwardTilingData tiling;
     __gm__ TileOps::SwiGluForwardTilingData *args_ptr2 = (__gm__ TileOps::SwiGluForwardTilingData*)args;
     tiling.rowLen = args_ptr2->rowLen;
     tiling.colLen = args_ptr2->colLen;
-    tiling.rowLenPerTile = args_ptr2->rowLenPerTile;
+    // tiling.rowLenPerTile = args_ptr2->rowLenPerTile;
     tiling.colLenPerTile = args_ptr2->colLenPerTile;
     tiling.tileNumPerLine = args_ptr2->tileNumPerLine;
     tiling.basicRowLen = args_ptr2->basicRowLen;
@@ -33,16 +35,16 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ 
 
     if (tiling.dataType == TENSOR_DTYPE_FLOAT16) { // 1代表fp16 type
         SwigluForward<half, half> op;
-        op.Init(input_gm, output_gm, tiling);
+        op.Init(input_gm, output_gm, groupList_gm, tiling);
         op.Process(i, j);
     } else if (tiling.dataType == TENSOR_DTYPE_FLOAT) { // 0代表float type
         SwigluForward<float, float> op;
-        op.Init(input_gm, output_gm, tiling);
+        op.Init(input_gm, output_gm, groupList_gm, tiling);
         op.Process(i, j);
     } else if (tiling.dataType ==  TENSOR_DTYPE_BF16) {
 // #if defined(__CCE_KT_TEST__) || (__CCE_AICORE__ == 220)
         SwigluForward<bfloat16_t, bfloat16_t> op;
-        op.Init(input_gm, output_gm, tiling);
+        op.Init(input_gm, output_gm, groupList_gm, tiling);
         op.Process(i, j);
 // #endif
     }
