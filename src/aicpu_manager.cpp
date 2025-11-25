@@ -243,7 +243,7 @@ uint64_t getReg32(uint32_t globalBlockID, uint32_t reg){
 
 int DumpTaskProf(AicCtx *ctx, int cid, FILE *fp)
 {
-#ifdef ENABLE_PROFILE
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     volatile struct Metrics* metric = &(ctx->profSts)[cid];
     if (metric == nullptr) {
         p_debug("aicore %d Null metric.\n", cid);
@@ -848,7 +848,7 @@ extern "C" int testFunc(void *_args){
     //p_debug("uninitialed tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
     PROFILE_DUMP(curTid)
     if (tid < (g_lctx.cpuDim / 2)|| (totalThread % 2 != 0)) {
-#ifdef ENABLE_PROFILE
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         DumpAicoreProf(ctx, curTid);
         //p_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
 #endif
