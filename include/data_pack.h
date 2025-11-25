@@ -8,6 +8,17 @@
 
 // #include "build_tile_graph.h"
 
+// ===== Op types =====
+enum class OpType {
+    MATMUL = 0,
+    ELEMENTWISE,
+    SWIGLU,
+    MoeInitRouting,
+    GROUPEDMATMUL,
+    FAKE,
+    UNKNOWN
+};
+
 namespace serialization {
 
 // 序列化缓冲区类
@@ -238,7 +249,10 @@ struct DepCbCtx {
     
     OpRange_* opRanges;
     size_t opRangesSize;
-    
+
+    OpType* opTypes;
+    size_t opTypesSize;
+
     int* row_ptr;
     size_t row_ptrSize;
     
@@ -251,12 +265,13 @@ struct DepCbCtx {
 #ifdef ENDLESS
     int* scoreboardBackup;
 #endif
-    
+
     int* readyTiles;
     size_t readyTilesSize;
     
     DepCbCtx() : opNum(0), groupList(nullptr),
                  opRanges(nullptr), opRangesSize(0),
+                 opTypes(nullptr), opTypesSize(0),
                  row_ptr(nullptr), row_ptrSize(0),
                  col_indices(nullptr), col_indicesSize(0),
                  scoreboard(nullptr), scoreboardSize(0),
@@ -266,8 +281,8 @@ struct DepCbCtx {
                  readyTiles(nullptr), readyTilesSize(0) {}
     
     size_t getSerializedSize() const {
-        return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 5 +
-               sizeof(OpRange_) * opRangesSize +
+        return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 6 +
+               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
 #else
@@ -285,9 +300,10 @@ struct DepCbCtx {
         // 写入基本数据
         *(uint64_t*)ptr = opNum; ptr += sizeof(uint64_t);
         *(uint64_t*)ptr = (uint64_t)groupList; ptr += sizeof(int32_t*); // to check whether void* is okay
-        
+
         // 写入大小
         *(size_t*)ptr = opRangesSize; ptr += sizeof(size_t);
+        *(size_t*)ptr = opTypesSize; ptr += sizeof(size_t);
         *(size_t*)ptr = row_ptrSize; ptr += sizeof(size_t);
         *(size_t*)ptr = col_indicesSize; ptr += sizeof(size_t);
         *(size_t*)ptr = scoreboardSize; ptr += sizeof(size_t);
@@ -297,6 +313,10 @@ struct DepCbCtx {
         if (opRangesSize > 0) {
             memcpy(ptr, opRanges, sizeof(OpRange_) * opRangesSize);
             ptr += sizeof(OpRange_) * opRangesSize;
+        }
+        if (opTypesSize > 0) {
+            memcpy(ptr, opTypes, sizeof(OpType) * opTypesSize);
+            ptr += sizeof(int) * opTypesSize;
         }
         if (row_ptrSize > 0) {
             memcpy(ptr, row_ptr, sizeof(int) * row_ptrSize);
@@ -330,10 +350,12 @@ struct DepCbCtx {
         
         // 读取基本数据
         opNum = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
-        groupList = (void*)(*(uint64_t*)ptr); ptr += sizeof(void*);
-        
+        // groupList = (void*)(*(uint64_t*)ptr); ptr += sizeof(void*);
+        groupList = *(void**)ptr;; ptr += sizeof(void*);
+
         // 读取大小
         opRangesSize = *(size_t*)ptr; ptr += sizeof(size_t);
+        opTypesSize = *(size_t*)ptr; ptr += sizeof(size_t);
         row_ptrSize = *(size_t*)ptr; ptr += sizeof(size_t);
         col_indicesSize = *(size_t*)ptr; ptr += sizeof(size_t);
         scoreboardSize = *(size_t*)ptr; ptr += sizeof(size_t);
@@ -342,7 +364,10 @@ struct DepCbCtx {
         // 直接指向内存中的数据（零拷贝）
         opRanges = opRangesSize > 0 ? (OpRange_*)ptr : nullptr;
         ptr += sizeof(OpRange_) * opRangesSize;
-        
+
+        opTypes = opTypesSize > 0 ? (OpType*)ptr : nullptr;
+        ptr += sizeof(OpType) * opTypesSize;
+
         row_ptr = row_ptrSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * row_ptrSize;
         
@@ -356,7 +381,7 @@ struct DepCbCtx {
         scoreboardBackup = scoreboardSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * scoreboardSize;
 #endif
-        
+
         readyTiles = readyTilesSize > 0 ? (int*)ptr : nullptr;
     }
     

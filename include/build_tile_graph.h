@@ -25,16 +25,16 @@
     #define DEBUG_PRINT(fmt, ...)
 #endif
 
-// ===== Op types =====
-enum class OpType {
-    MATMUL,
-    ELEMENTWISE,
-    SWIGLU,
-    MoeInitRouting,
-    GROUPEDMATMUL,
-    FAKE,
-    UNKNOWN
-};
+// // ===== Op types =====
+// enum class OpType {
+//     MATMUL,
+//     ELEMENTWISE,
+//     SWIGLU,
+//     MoeInitRouting,
+//     GROUPEDMATMUL,
+//     FAKE,
+//     UNKNOWN
+// };
 
 inline std::string opTypeToString(OpType type) {
     switch (type) {
@@ -1381,11 +1381,22 @@ public:
     DepCbCtx buildDepCbCtx() {
         DepCbCtx ctx;
         ctx.opNum = opNum_;
+        std::cout << "OpGraph number: " << opGraphById_.size() << std::endl;
+        std::cout << "opNum: " << opNum_ << std::endl;
         ctx.opRangesSize = ctx.opNum;
         ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opNum);
         for(int i = 0; i < ctx.opNum; ++i){
             ctx.opRanges[i].baseIndex = opBaseTileIndex_[i];
             ctx.opRanges[i].totalTiles = tileCountByOpId_[i];
+        }
+        ctx.opTypes = (OpType*)malloc(sizeof(int) * ctx.opNum);
+        int idx = 0;
+        ctx.opTypesSize = opNum_;
+        for(auto node: opGraphById_){
+            // fake类型的节点不统计在内
+            if(node->opType != OpType::FAKE){
+                ctx.opTypes[idx++] = node->opType;
+            }
         }
         ctx.scoreboard = scoreboard_.data();
         ctx.scoreboardSize = scoreboard_.size();
