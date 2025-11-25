@@ -11,7 +11,7 @@ PROJECT_DIR=$(dirname "$CUR_PATH")
 echo "prepare for device $DEVICE_ID, IP=$DEVICE_IP"
 
 dev_cmd(){
-  sshpass -p Huawei2012# ssh HwHiAiUser@$DEVICE_IP "$@"
+  sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP "$@"
 }
 
 # upload fake
