@@ -12,7 +12,7 @@
 #include "tiling_data.h"
 
 namespace TileOps {
-uint32_t SwiGluForwardTiling(std::vector<int64_t> inShape, void *inData, void *outData, const uint32_t dataType,
+uint32_t SwiGluForwardTiling(std::vector<int64_t> inShape, void *inData, void *outData, void *groupList, const uint32_t dataType,
                            SwiGluForwardTilingData &tilingData, const uint32_t tileCount, const uint32_t dim)
 {
 //    MKI_LOG(INFO) << "----- [ Enter SwiGluForwardTiling ] -----";
@@ -39,15 +39,26 @@ uint32_t SwiGluForwardTiling(std::vector<int64_t> inShape, void *inData, void *o
         inDim += static_cast<int32_t>(inShape.size());
     }
 
+    // 將shape轉化為二維
+    // 仅仅需要这个函数计算得到rowLen和colLen
     if (!SetTotalShape<SwiGluForwardTilingData *>(inShape, inDim, &tilingData)) {
         return 1;
     }
 
     // 计算每核处理的数据情况
-    uint64_t dataNumPerCore = CalDataPerCore<SwiGluForwardTilingData *>(totalCore, dataType, &tilingData);
+    // 无法使用静态的方法计算每个Tile包含多少行
+    // 设计新的计算逻辑迁移至Kernel计算内部
+    // tilingData.rowLenPerTile = null;
+    // 多少列由用户直接写死
+    tilingData.colLenPerTile = tilingData.colLen;
+    tilingData.tileNumPerLine = CeilDiv(tilingData.colLen, tilingData.colLenPerTile);
+    // uint64_t dataNumPerCore = CalDataPerCore<SwiGluForwardTilingData *>(totalCore, dataType, &tilingData);
+
     // 处理每核内的循环情况
     bool isGrad = false; // 正向
-    bool isSuccess = CalDataPerLoop<SwiGluForwardTilingData *>(ubSize, dataNumPerCore, dataType, &tilingData, isGrad);
+    // 仅仅需要由这个函数计算得到basicDataPerLine和basicDataPerRow
+    // 针对basicRowLen按照UB的大小进行计算，而非rowLenPerTile和UB大小的最小值
+    bool isSuccess = CalDataPerLoop<SwiGluForwardTilingData *>(ubSize, dataType, &tilingData, isGrad);
     if (!isSuccess) {
         return 1;
 //        return Status::FailStatus(ERROR_INVALID_VALUE, "input error");
@@ -56,6 +67,7 @@ uint32_t SwiGluForwardTiling(std::vector<int64_t> inShape, void *inData, void *o
 //    return Status::OkStatus();
     tilingData.inData = inData;
     tilingData.outData = outData;
+    tilingData.groupList = groupList;
     tilingData.dataType = dataType;
     return 0;
 }

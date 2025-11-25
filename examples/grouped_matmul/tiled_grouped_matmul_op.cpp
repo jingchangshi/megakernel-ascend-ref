@@ -54,15 +54,11 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_grouped_matmul_impl(
     __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
     __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[1]);
     __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[2]);
-    // __gm__ uint8_t *A = (__gm__ uint8_t*)0x12c0c0013000;
-    // __gm__ uint8_t *B = (__gm__ uint8_t*)0x12c041200000;
-    // __gm__ uint8_t *C = (__gm__ uint8_t*)0x12c0c0094000;
     unsigned int m = (unsigned int)(args_ptr[3]);
     unsigned int n = (unsigned int)(args_ptr[4]);
     unsigned int k = (unsigned int)(args_ptr[5]);
     __gm__ uint8_t *groupList = (__gm__ uint8_t*)(args_ptr[6]);
     unsigned int tileN = (unsigned int)(args_ptr[7]);
-    unsigned int expertNum = (unsigned int)(args_ptr[8]);
 
     MatmulKernel gemm_op;
 
@@ -72,7 +68,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_grouped_matmul_impl(
     LayoutB layoutB{k, n};
     LayoutC layoutC{m, n};
 
-    MatmulKernel::Params params{problemShape, expertNum, tId, tileN, groupList, A, layoutA, B, layoutB, C, layoutC};
+    MatmulKernel::Params params{problemShape, tCnt, tId, tileN, groupList, A, layoutA, B, layoutB, C, layoutC};
 
     gemm_op(params);
 }

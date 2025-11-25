@@ -179,6 +179,17 @@ STATIC_INLINE uint64_t rdtsc_elapsed_ns(uint64_t before, uint64_t after)
 #define INIT_TRACE \
 p_assert(0 == rdtsc_init());
 
+
+#define TRACE_BEGIN_HOST(EVENT_ID) \
+uint64_t tpBegin##EVENT_ID = rdtsc();
+
+#define TRACE_END_HOST(EVENT_ID) \
+uint64_t tpEnd##EVENT_ID = rdtsc();
+
+#define TRACE_END_PRINT_HOST(EVENT_ID) \
+uint64_t tpEnd##EVENT_ID = rdtsc(); \
+p_debug("%s timecost %d ns",  #EVENT_ID, (rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)))
+
 #define TRACE_BEGIN(TP_ID) \
 tpBegin##TP_ID = rdtsc();
 

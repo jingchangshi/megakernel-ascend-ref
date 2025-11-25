@@ -27,17 +27,18 @@ public:
     __aicore__ inline SwigluForward() {}
     __aicore__ inline ~SwigluForward() {}
 
-    __aicore__ inline void Init(GM_ADDR input_gm, GM_ADDR output_gm, TileOps::SwiGluForwardTilingData &tiling_data)
+    __aicore__ inline void Init(GM_ADDR input_gm, GM_ADDR output_gm, GM_ADDR groupList_gm, TileOps::SwiGluForwardTilingData &tiling_data)
     {
         this->rowLen = tiling_data.rowLen;
         this->colLen = tiling_data.colLen;
-        this->rowLenPerTile = tiling_data.rowLenPerTile;
+        // this->rowLenPerTile = tiling_data.rowLenPerTile;
         this->colLenPerTile = tiling_data.colLenPerTile;
         this->basicRowLen = tiling_data.basicRowLen;
         this->basicColLen = tiling_data.basicColLen;
         this->tileNumPerLine = tiling_data.tileNumPerLine;
         xGm.SetGlobalBuffer((__gm__ inType*)input_gm, SPLIT_NUM * rowLen * colLen);
         yGm.SetGlobalBuffer((__gm__ outType*)output_gm, rowLen * colLen);
+        groupListGm.SetGlobalBuffer((__gm__ int32_t*)groupList_gm, 128);
         uint64_t tileLength = basicRowLen * (basicColLen == 0 ? (BLOCK_SIZE / sizeof(inType)) : basicColLen);
         pipe.InitBuffer(inQueueA, BUFFER_NUM, tileLength * sizeof(inType));
         pipe.InitBuffer(inQueueB, BUFFER_NUM, tileLength * sizeof(inType));
@@ -47,26 +48,29 @@ public:
         pipe.InitBuffer(tempBufferY, tileLength * sizeof(float));
     }
 
-    __aicore__ inline void Process(uint16_t i, uint16_t j)
+    __aicore__ inline void Process(uint16_t tileI, uint16_t tileCnt)
     {
         if (basicColLen == 0) { // 边界情况，n在32B以内
-            ProcessSmallN(i, j);
+            ProcessSmallN(tileI, tileCnt);
         } else if (colLenPerTile == colLen) { // 一核处理多行的情况
             if (basicRowLen == 1) { // ub空间可容纳1行内数据
-                ProcessCoreMultiUbSingle(i, j);
+                ProcessCoreMultiUbSingle(tileI, tileCnt);
             } else { // ub空间可容纳多行
-                ProcessCoreMultiUbMulti(i, j); // in
+                ProcessCoreMultiUbMulti(tileI, tileCnt); // in
             }
         } else { // 一行多核处理的情况
-            ProcessCoreSingle(i, j);
+            ProcessCoreSingle(tileI, tileCnt);
         }
     }
 
-    __aicore__ inline void ProcessSmallN(uint16_t i, uint16_t j) // // 边界情况，n在32B以内
+    __aicore__ inline void ProcessSmallN(uint16_t tileI, uint16_t tileCnt) // // 边界情况，n在32B以内
     {
-        uint64_t coreIdx = static_cast<uint64_t>(i);
-        uint32_t rowLenPerTileCal = coreIdx == j - 1 ?
-            rowLen - (j - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
+        int32_t groupIdx = tileI / tileNumPerLine;
+        // uint32_t rowLenPerTileCal = coreIdx == tileCnt - 1 ?
+        //     rowLen - (tileCnt - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        uint32_t rowLenPerTileCal = (groupIdx == 0) ? groupListGm.GetValue(groupIdx) : groupListGm.GetValue(groupIdx) - groupListGm.GetValue(groupIdx - 1);
+        uint32_t rowOffset = (groupIdx == 0) ? 0 : groupListGm.GetValue(groupIdx - 1);
 
         uint32_t rowLoop = CeilDiv(rowLenPerTileCal, (uint32_t)basicRowLen);
         uint16_t basicRowLenCal = basicRowLen;
@@ -81,21 +85,25 @@ public:
             uint64_t splitCopyoutOffset;
             AscendC::DataCopyPadExtParams<inType> padParams;
             splitCopyinParams = {basicRowLenCal, colLen * sizeof(inType), colLen * sizeof(inType), 0, 0};
-            splitCopyinOffset = coreIdx * rowLenPerTile * SPLIT_NUM * colLen + ridx * basicRowLen * SPLIT_NUM * colLen;
+            // splitCopyinOffset = coreIdx * rowLenPerTile * SPLIT_NUM * colLen + ridx * basicRowLen * SPLIT_NUM * colLen;
+            splitCopyinOffset = rowOffset * SPLIT_NUM * colLen + ridx * basicRowLen * SPLIT_NUM * colLen;
             padParams = {false, 0, 0, 0};
             splitCopyoutParams = {basicRowLenCal, colLen * sizeof(outType), 0, 0, 0};
-            splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen;
+            // splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen;
+            splitCopyoutOffset = rowOffset * colLen + ridx * basicRowLen * colLen;
             CopyInPad(splitCopyinOffset, splitCopyinParams, padParams);
             Compute(basicRowLen * BLOCK_SIZE / sizeof(inType));
             CopyOutPad(splitCopyoutOffset, splitCopyoutParams);
         }
     }
 
-    __aicore__ inline void ProcessCoreSingle(uint16_t i, uint16_t j) // 一行多核处理的情况
+    __aicore__ inline void ProcessCoreSingle(uint16_t tileI, uint16_t tileCnt) // 一行多核处理的情况
     {
+        // 暂时不处理这种case
+        return ;
         uint32_t core_num_per_line = tileNumPerLine;
-        uint64_t coreIdx = static_cast<uint64_t>(i);
-        uint64_t core_ridx = coreIdx / core_num_per_line;
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
+        uint64_t core_ridx = coreIdx / core_num_per_line; // actually, this is group idx
         uint64_t core_cidx = coreIdx % core_num_per_line;
         uint32_t colLenPerTileCal = core_cidx == core_num_per_line - 1 ?
             colLen - (core_num_per_line - 1) * colLenPerTile: colLenPerTile;
@@ -126,11 +134,15 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessCoreMultiUbSingle(uint16_t i, uint16_t j) // 一核处理多行, ub空间可容纳1行内数据
+    __aicore__ inline void ProcessCoreMultiUbSingle(uint16_t tileI, uint16_t tileCnt) // 一核处理多行, ub空间可容纳1行内数据
     {
-        uint64_t coreIdx = static_cast<uint64_t>(i);
-        uint32_t rowLenPerTileCal = coreIdx == j - 1 ?
-            rowLen - (j - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
+        uint64_t groupIdx = coreIdx;
+        // uint32_t rowLenPerTileCal = coreIdx == tileCnt - 1 ?
+        //     rowLen - (tileCnt - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        // 计算行数
+        uint32_t rowLenPerTileCal = (coreIdx == 0) ? groupListGm.GetValue(groupIdx) : groupListGm.GetValue(groupIdx) - groupListGm.GetValue(groupIdx - 1);
+        uint32_t rowOffset = (coreIdx == 0) ? 0 : groupListGm.GetValue(groupIdx - 1);
 
         uint32_t colLoop = CeilDiv(colLenPerTile, static_cast<uint32_t>(basicColLen));
         uint16_t basicColLenCal = basicColLen;
@@ -145,17 +157,17 @@ public:
                 uint64_t splitCopyoutOffset;
                 if (cidx == colLoop - 1) { // 无论colLen是否32B对齐，每行最后一块都回退到(列basicColLen)再处理
                     splitCopyinParams = {basicRowLen, basicColLen * sizeof(inType) / BLOCK_SIZE, 0, 0};
-                    splitCopyinOffset = coreIdx * rowLenPerTile * SPLIT_NUM * colLen +
+                    splitCopyinOffset = rowOffset * SPLIT_NUM * colLen +
                         ridx * basicRowLen * SPLIT_NUM * colLen + colLenPerTile - basicColLen;
                     splitCopyoutParams = {basicRowLen, basicColLen * sizeof(outType) / BLOCK_SIZE, 0, 0};
-                    splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen +
+                    splitCopyoutOffset = rowOffset * colLen + ridx * basicRowLen * colLen +
                         colLenPerTile - basicColLen;
                 } else {
                     splitCopyinParams = {basicRowLen, basicColLen * sizeof(inType) / BLOCK_SIZE, 0, 0};
-                    splitCopyinOffset = coreIdx * rowLenPerTile * SPLIT_NUM * colLen +
+                    splitCopyinOffset = rowOffset * SPLIT_NUM * colLen +
                         ridx * basicRowLen * SPLIT_NUM * colLen + cidx * basicColLen;
                     splitCopyoutParams = {basicRowLen, basicColLen * sizeof(outType) / BLOCK_SIZE, 0, 0};
-                    splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen +
+                    splitCopyoutOffset = rowOffset * colLen + ridx * basicRowLen * colLen +
                         cidx * basicColLen;
                 }
                 CopyIn(splitCopyinOffset, splitCopyinParams);
@@ -165,26 +177,33 @@ public:
         }
     }
 
-    __aicore__ inline void ProcessCoreMultiUbMulti(uint16_t i, uint16_t j) // 一核处理多行, ub空间可容纳多行
+    __aicore__ inline void ProcessCoreMultiUbMulti(uint16_t tileI, uint16_t tileCnt) // 一核处理多行, ub空间可容纳多行
     {
-        uint64_t coreIdx = static_cast<uint64_t>(i);
-        uint32_t rowLenPerTileCal = coreIdx == j - 1 ?
-            rowLen - (j - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+        uint64_t coreIdx = static_cast<uint64_t>(tileI);
+        uint64_t groupIdx = coreIdx;
+        uint32_t rowLenPerTileCal = (coreIdx == 0) ? groupListGm.GetValue(groupIdx) : groupListGm.GetValue(groupIdx) - groupListGm.GetValue(groupIdx - 1);
+        uint32_t rowOffset = (coreIdx == 0) ? 0 : groupListGm.GetValue(groupIdx - 1);
+        // uint32_t rowLenPerTileCal = coreIdx == tileCnt - 1 ?
+        //     rowLen - (tileCnt - 1) * rowLenPerTile : rowLenPerTile; // 最后一核单独处理
+
         uint32_t rowLoop = CeilDiv(rowLenPerTileCal, static_cast<uint32_t>(basicRowLen));
         uint16_t basicRowLenCal = basicRowLen;
+
         for (uint32_t ridx = 0; ridx < rowLoop; ridx++) {
             basicRowLenCal = static_cast<uint16_t>((ridx == rowLoop - 1) ?
                 (rowLenPerTileCal - (rowLoop - 1) * basicRowLen) : basicRowLen); // 每核处理的最后一个行循环单独处理
 
             if (colLen % (BLOCK_SIZE / sizeof(inType)) == 0) { // colLen 32B对齐, 此时basicColLen = colLenPerTile
-                ProcessCoreMultiUbMultiAlign(ridx, coreIdx, basicRowLenCal);
+                // ProcessCoreMultiUbMultiAlign(ridx, coreIdx, basicRowLenCal);
+                ProcessCoreMultiUbMultiAlign(ridx, rowOffset, basicRowLenCal);
             } else { // colLen 非32B对齐
                 ProcessCoreMultiUbMultiNotAlign(ridx, coreIdx, basicRowLenCal);
             }
         }
     }
 
-    __aicore__ inline void ProcessCoreMultiUbMultiAlign(uint32_t ridx, uint64_t coreIdx, uint16_t basicRowLenCal)
+    // __aicore__ inline void ProcessCoreMultiUbMultiAlign(uint32_t ridx, uint64_t coreIdx, uint16_t basicRowLenCal)
+    __aicore__ inline void ProcessCoreMultiUbMultiAlign(uint32_t ridx, uint64_t rowOffset, uint16_t basicRowLenCal)
     {
         AscendC::DataCopyParams splitCopyinParams;
         AscendC::DataCopyParams splitCopyoutParams;
@@ -192,11 +211,14 @@ public:
         uint64_t splitCopyoutOffset;
         splitCopyinParams = {basicRowLenCal, basicColLen * sizeof(inType) / BLOCK_SIZE,
             (SPLIT_NUM * colLen - basicColLen) * sizeof(inType) / BLOCK_SIZE, 0};
-        splitCopyinOffset = coreIdx * rowLenPerTile * SPLIT_NUM * colLen +
+        // splitCopyinOffset = coreIdx * rowLenPerTile * SPLIT_NUM * colLen +
+        //     ridx * basicRowLen * SPLIT_NUM * colLen;
+        splitCopyinOffset = rowOffset * SPLIT_NUM * colLen +
             ridx * basicRowLen * SPLIT_NUM * colLen;
         splitCopyoutParams = {basicRowLenCal, basicColLen * sizeof(outType) / BLOCK_SIZE, 0,
             (colLenPerTile - basicColLen) * sizeof(outType) / BLOCK_SIZE};
-        splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen;
+        // splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen;
+        splitCopyoutOffset = rowOffset * colLen + ridx * basicRowLen * colLen;
         CopyIn(splitCopyinOffset, splitCopyinParams);
         Compute(basicRowLen * basicColLen);
         CopyOut(splitCopyoutOffset, splitCopyoutParams);
@@ -338,6 +360,7 @@ private:
 
     AscendC::GlobalTensor<inType> xGm;
     AscendC::GlobalTensor<outType> yGm;
+    AscendC::GlobalTensor<int32_t> groupListGm;
 
     uint32_t rowLen;
     uint32_t colLen;

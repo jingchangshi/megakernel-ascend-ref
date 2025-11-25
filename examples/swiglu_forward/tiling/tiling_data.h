@@ -23,9 +23,10 @@ namespace TileOps {
 struct SwiGluForwardTilingData {
     void *inData;
     void *outData;
+    void *groupList;
     uint32_t rowLen; // 行数
     uint32_t colLen; // 列数, 输入x的一半
-    uint32_t rowLenPerTile; // 每Tile处理行数
+    // uint32_t rowLenPerTile; // 每Tile处理行数
     uint32_t colLenPerTile; // 每Tile处理列数
     uint32_t tileNumPerLine; // 用于一行多Tile处理情况，处理每行的核数
     uint16_t basicRowLen; // 每次计算的行数

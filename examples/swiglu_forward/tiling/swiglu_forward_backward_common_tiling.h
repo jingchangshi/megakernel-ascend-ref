@@ -147,7 +147,7 @@ template<typename T>
 
 // 处理每核内的循环情况
 template<typename T>
-inline bool CalDataPerLoop(uint32_t ubSize, uint64_t dataNumPerCore, int32_t dataType, T tilingData, bool isGrad)
+inline bool CalDataPerLoop(uint32_t ubSize, int32_t dataType, T tilingData, bool isGrad)
 {
     // ub空间情况
     uint32_t dataNumSingleUb = 0;
@@ -179,8 +179,8 @@ inline bool CalDataPerLoop(uint32_t ubSize, uint64_t dataNumPerCore, int32_t dat
         }
         tilingData->basicColLen = static_cast<uint16_t>(basicColLenTmp);
     } else { // ub空间容纳数据量大于等于1行
-        uint32_t basicRowLenTmp = Min((uint32_t)(tilingData->rowLenPerTile), dataLineSingleUb);
-        uint32_t basicColLenTmp = AlignDown(Min(static_cast<uint64_t>(tilingData->colLen), dataNumPerCore),
+        uint32_t basicRowLenTmp = dataLineSingleUb;
+        uint32_t basicColLenTmp = AlignDown(static_cast<uint64_t>(tilingData->colLen),
             static_cast<uint64_t>(((typeLength == 0) ? 0 : (BLOCK_SIZE / typeLength))));
         if (basicColLenTmp > std::numeric_limits<uint16_t>::max() || basicRowLenTmp > INSTRUCTION_LIMIT) {
 //            MKI_LOG(ERROR) << "SwiGlu basicColLen cannot cast to uint16 or basicRowLen > 4095";
