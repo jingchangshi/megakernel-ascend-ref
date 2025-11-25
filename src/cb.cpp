@@ -79,7 +79,8 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
                 // tileLaunch(opId, realTileId, totalTiles, nullptr);
-                if(((opId % 17) == 13) || ((opId % 17) == 14) || ((opId % 17) == 15)){
+                // 针对group wise tiling跳过空tile
+                if(cbCtx.opTypes[opId] == OpType::SWIGLU || cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
                     int currRow = (realTileId == 0) ? groupList[realTileId] : groupList[realTileId] - groupList[realTileId - 1];
                     if(currRow == 0){
                         // p_debug("skip one tile for tileId %d of opId %d\n", realTileId, opId);
