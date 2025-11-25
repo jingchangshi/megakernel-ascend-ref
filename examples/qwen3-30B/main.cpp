@@ -280,6 +280,7 @@ int main(int argc, char *argv[])
 
     std::vector<OpHandle> op = Converter.generateOpHandles();
     auto ctx = Converter.buildDepCbCtx();
+    ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
     for (uint32_t i = 0; i < ctx.readyTilesSize; i++) {
         std::cout << "ctx  readyTile " << ctx.readyTiles[i] << std::endl;
     }

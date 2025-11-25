@@ -37,9 +37,10 @@ std::atomic<int> currLastOpTile(0);
 #endif
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+    // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     DepCbCtx cbCtx;
     cbCtx.deserializeInPlace(ctx);
+    int32_t *groupList = (int32_t*)cbCtx.groupList;
 
 #ifdef ENDLESS
     int targetLastOpTile = cbCtx.opRanges[cbCtx.opNum - 1].totalTiles; // 最後一個op的tile數量
@@ -74,16 +75,49 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
             if(atomic_dec(cbCtx.scoreboard + toTileId)){
-//                int opId = cbCtx.findOpId(toTileId);
-//                auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
-//                auto totalTiles = cbCtx.opRanges[opId].totalTiles;
-//                tileLaunch(opId, realTileId, totalTiles, nullptr);
                 int opId = cbCtx.findOpId(toTileId);
-                g_tasks[TaskEleIndex].opId = opId;
-                g_tasks[TaskEleIndex].tileId = toTileId - cbCtx.opRanges[opId].baseIndex;
-                g_tasks[TaskEleIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
-                tileLaunchEle(&(g_tasks[TaskEleIndex]));
-                TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+                auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
+                auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+                // tileLaunch(opId, realTileId, totalTiles, nullptr);
+                // 针对group wise tiling跳过空tile
+                if(cbCtx.opTypes[opId] == OpType::SWIGLU || cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
+                    int currRow = (realTileId == 0) ? groupList[realTileId] : groupList[realTileId] - groupList[realTileId - 1];
+                    if(currRow == 0){
+                        // p_debug("skip one tile for tileId %d of opId %d\n", realTileId, opId);
+                        DepCbCtx::OpRange_ opRange_in = cbCtx.opRanges[opId];
+                        int tileIdGlobal_in = opRange_in.baseIndex + realTileId;
+                        int col_start_in = cbCtx.row_ptr[tileIdGlobal_in];
+                        int col_end_in   = cbCtx.row_ptr[tileIdGlobal_in + 1];
+                        for(int col_ptr_in = col_start_in; col_ptr_in < col_end_in; col_ptr_in++){
+                            int toTileId_in = cbCtx.col_indices[col_ptr_in];
+                            if(atomic_dec(cbCtx.scoreboard + toTileId_in)){
+                                int opId_in = cbCtx.findOpId(toTileId_in);
+                                auto realTileId_in = toTileId_in - cbCtx.opRanges[opId_in].baseIndex;
+                                auto totalTiles_in = cbCtx.opRanges[opId_in].totalTiles;
+                                g_tasks[TaskEleIndex].opId = opId_in;
+                                g_tasks[TaskEleIndex].tileId = realTileId_in;
+                                g_tasks[TaskEleIndex].tileCnt = totalTiles_in;
+                                tileLaunchEle(&(g_tasks[TaskEleIndex]));
+                                TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+                            }
+                        }
+                    }
+                    else {
+                        // p_debug("execute one tile for tileId %d of opId %d\n", realTileId, opId);
+                        g_tasks[TaskEleIndex].opId = opId;
+                        g_tasks[TaskEleIndex].tileId = realTileId;
+                        g_tasks[TaskEleIndex].tileCnt = totalTiles;
+                        tileLaunchEle(&(g_tasks[TaskEleIndex]));
+                        TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+                    }
+                }
+                else{
+                    g_tasks[TaskEleIndex].opId = opId;
+                    g_tasks[TaskEleIndex].tileId = realTileId;
+                    g_tasks[TaskEleIndex].tileCnt = totalTiles;
+                    tileLaunchEle(&(g_tasks[TaskEleIndex]));
+                    TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+                }
             }
         }
 

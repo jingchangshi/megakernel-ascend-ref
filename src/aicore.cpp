@@ -73,7 +73,7 @@ inline [aicore]  void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
-#define ENABLE_PROFILE_AICORE
+//#define ENABLE_PROFILE_AICORE
 extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     auto ctx = (__gm__ AicCtx *) ctxData;
 
@@ -83,7 +83,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     blockIdx = get_block_idx();
 #endif
     auto lctx = &(ctx->local)[blockIdx];
-#ifdef ENABLE_PROFILE
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     auto metrics = &(ctx->profSts)[blockIdx];
 #endif
     //setup blockid and coreid
@@ -169,7 +169,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     //lctx->_lastInfo = lastDMB;
     lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
     dcci(&lctx->_lastInfo, SINGLE_CACHE_LINE, CACHELINE_OUT);
-#ifdef ENABLE_PROFILE
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     FlushMetricStatistic(metrics);
 #endif
     SetStatus(lctx, STAGE_QUIT);

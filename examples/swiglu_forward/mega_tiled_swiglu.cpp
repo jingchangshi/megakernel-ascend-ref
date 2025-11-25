@@ -167,15 +167,18 @@ int main(int argc, char *argv[])
 
     auto inputNode = std::make_shared<InputNode>(tilingData.inData,
                                                  std::vector<int>{int(tilingData.rowLen), int(tilingData.colLen)});
+    auto groupListNode = std::make_shared<InputNode>(tilingData.groupList,
+                                                 std::vector<int>{expertNum});
 
     auto swigluNode = std::make_shared<OpNode>(std::vector<void *>{tilingData.outData},
-                                               std::vector<void *>{tilingData.outData},
+                                               std::vector<void *>{tilingData.inData, tilingData.groupList},
                                                std::vector<std::vector<int>>{{int(m), int(n / 2)}}, expertNum, fn,
                                                target_obj.c_str(), &tilingData, sizeof(tilingData), 1);
 
     OpGraphTileConverter converter;
 
     converter.addInputNode(inputNode);
+    converter.addInputNode(groupListNode);
 
     converter.addOp(swigluNode);
 
