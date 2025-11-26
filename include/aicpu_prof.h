@@ -74,7 +74,7 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
 }
 
 #ifndef PROFILE_FILTER_LEVEL
-    #define PROFILE_FILTER_LEVEL 0
+    #define PROFILE_FILTER_LEVEL 5
 #endif
 
 #ifdef ENABLE_PROFILE

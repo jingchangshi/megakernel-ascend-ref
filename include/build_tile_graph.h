@@ -1281,11 +1281,11 @@ private:
     }
 
     void calculateScoreboard() {
-        scoreboard_.assign(totalTiles_, 0);
+        scoreboard_.assign(alignUp(totalTiles_, TILE_ID_ALIGN), 0);
         for (int idx = 0; idx < (int)tileOps_.size(); ++idx) {
             auto& tileOp = tileOps_[idx];
             if (!tileOp) continue;
-            scoreboard_[idx] = (int)tileOp->inputTileIndices.size();
+            scoreboard_[tileIdMap(idx, totalTiles_)] = (int)tileOp->inputTileIndices.size();
         }
     }
 
@@ -1371,7 +1371,7 @@ public:
     std::vector<int> buildReadyList() const {
         std::vector<int> ready;
         for (int idx = 0; idx < totalTiles_; ++idx) {
-            if (scoreboard_[idx] == 0 && tileOps_[idx]) {
+            if (scoreboard_[tileIdMap(idx, totalTiles_)] == 0 && tileOps_[idx]) {
                 ready.push_back(idx);
             }
         }

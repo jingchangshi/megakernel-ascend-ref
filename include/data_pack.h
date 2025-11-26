@@ -238,6 +238,19 @@ void deserialize_members(SerializeBuffer& buffer, T& first, Args&... rest) {
 //     SERIALIZABLE_STRUCT(DepCbCtx, opNum, inputNum, opRanges, row_ptr, col_indices, scoreboard, readyTiles);
 // };
 
+
+inline uint32_t alignUp(uint32_t input, uint32_t align)
+{
+    return ((input + align - 1) / align) * align;
+}
+#define TILE_ID_ALIGN 32
+inline int32_t tileIdMap(int32_t in, int32_t total)
+{
+    uint32_t index = (total + TILE_ID_ALIGN - 1 ) / TILE_ID_ALIGN;
+    uint32_t y = in % index;
+    uint32_t x = in / index;
+    return y * TILE_ID_ALIGN + x;
+}
 struct DepCbCtx {
     uint64_t opNum;
     void* groupList;
