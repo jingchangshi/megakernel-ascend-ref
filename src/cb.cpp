@@ -25,7 +25,7 @@ __attribute__((weak)) int tileLaunchBatch(TaskEle *taskEle, uint32_t size){
 }
 
 static inline bool atomic_dec(int *addr){
-    int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_ACQ_REL);
+    int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_RELAXED);
     return new_val == 0;
 }
 #define TASK_ELE_SIZE 2048
