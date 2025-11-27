@@ -69,9 +69,9 @@ inline std::vector<uint64_t> CompareData(const std::vector<ElementResult>& resul
     float rtol = computeNum < computeNumThreshold ? rtolGeneral : rtolOverThreshold;
     std::vector<uint64_t> errorIndices;
     for (uint64_t i = 0; i < result.size(); ++i) {
-        ElementCompare actualValue = static_cast<ElementCompare>(result[i]);
-        ElementCompare expectValue = expect[i];
-        ElementCompare diff = std::fabs(actualValue - expectValue);
+        float actualValue = static_cast<float>(result[i]);
+        float expectValue = expect[i];
+        float diff = std::fabs(actualValue - expectValue);
         if (diff > rtol * std::max(1.0f, std::fabs(expectValue))) {
             std::cout << "CompareData failed. Index = " << i << ", actualValue = " << actualValue
                       << ", expectValue = " << expectValue << ", diff = " << diff << ", rtol = " << rtol << std::endl;

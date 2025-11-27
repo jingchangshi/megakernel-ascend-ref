@@ -32,6 +32,7 @@
 #include "fp16_t.h"
 #include "bfloat16.h"
 using fp16_t = op::fp16_t;
+using bfloat16 = op::bfloat16;
 #include "common_type.hpp"
 #include "helper_func.hpp"
 namespace Mega {
@@ -123,4 +124,38 @@ Result OpRunnerSwiglu::GenerateOutput()
     }
     return MEGA_OK;
 }
+Result OpRunnerSwiglu::Check(){
+    uint64_t real_row = std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk;
+    std::vector<bfloat16>InputX(real_row * OpArgs.expert_weight_dim);
+    std::vector<bfloat16>OutputY(real_row * OpArgs.expert_weight_dim/2);
+    int size = real_row * OpArgs.expert_weight_dim * sizeof(bfloat16);
+    CHECK_ACL(aclrtMemcpy(InputX.data(), size, OpInput_[0], size, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(OutputY.data(), size/2, OpOutput_[0], size/2, ACL_MEMCPY_DEVICE_TO_HOST));
+    const float eps = 1.0f / 256;
+    const float beta = 1.0f;
+    auto Eql = [=](const float a, const float b){
+        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+        };
+    int col = OpArgs.expert_weight_dim/2;
+    for(int i=0; i<real_row; i++){
+        for (int j = 0; j <col ; ++j) {
+            uint64_t OffA = i * OpArgs.expert_weight_dim + j;
+            uint64_t OffB = i * OpArgs.expert_weight_dim +col + j;
+            uint64_t OffC = i * col + j;
+            float cur_x = (float)(InputX[OffA])* (1.0f / (1.0f + expf(-beta * (float)(InputX[OffA]))))*(float)(InputX[OffB]);
+            float cur_y = (float)(OutputY[OffC]);
+            if(!Eql(cur_x, cur_y)){
+                p_debug("[swigluForward Output wrong!!]\n");
+                p_debug("row = %d , col = %d\nAdd calc wrong! OutputX = %.6f, Real_out should be %.6f, diff = %.6f\n",
+                i,
+                j,
+                cur_y,
+                cur_x,
+                fabs(cur_y-cur_x));
+                return 1;
+            }
+        }
+    }
+    return 0;
+    }
 }

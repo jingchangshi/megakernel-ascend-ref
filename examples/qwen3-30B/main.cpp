@@ -343,7 +343,14 @@ int main(int argc, char *argv[])
     //Matmul check
 
     std::cout << std::endl << "------------ Matmul0_host output " << std::endl;
-
+    std::shared_ptr<OpRunnerMatmul<bfloat16>> matmul0_OP =
+        static_pointer_cast<OpRunnerMatmul<bfloat16>>(
+            qwen3_30B.GetLayers(0)->GetOpOutputs()["qkvProjMatmulOp"]);
+    if (matmul0_OP->Check()) {
+        puts("matmul0 check failed!!");
+    } else {
+        puts("matmul0 check successful!");
+    }
     size_t total_element = ops_args.num_token * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim);
     std::vector<bfloat16> OutputMatmul0_host(total_element);
     copyTensorD2H(OutputMatmul0_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["qkvProjMatmulOp"]->GetOutput()[0],
@@ -403,10 +410,19 @@ int main(int argc, char *argv[])
     // Attn check
 
     std::cout << std::endl << "------------ Attn_host output " << std::endl;
+    std::shared_ptr<OpRunnerFAI> attentionOp =
+        static_pointer_cast<OpRunnerFAI>(qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]);
+    if (attentionOp->Check()) {
+        puts("attention check failed!");
+    } else {
+        puts("attention check successful!");
+    }
+   
     total_element = 2 * 32 * 128;
     std::vector<bfloat16> OutputAttn_host(total_element);
     copyTensorD2H(OutputAttn_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetOutput()[0], total_element);
 
+    std::cout << std::endl << "==============================------------ Attn_host output " << std::endl;
     for (int i = 0; i < ops_args.num_token; ++i) {
         for (int j = 0; j < 100; ++j) {
             std::cout << "idx#" << i * 4096 + j << ' ' << (float)OutputAttn_host[i * 4096 + j] << " ";
@@ -445,6 +461,14 @@ int main(int argc, char *argv[])
     //Matmul check
 
     std::cout << std::endl << "------------ Matmul1_host output " << std::endl;
+    std::shared_ptr<OpRunnerMatmul<bfloat16>> matmul1_OP =
+        static_pointer_cast<OpRunnerMatmul<bfloat16>>(
+            qwen3_30B.GetLayers(0)->GetOpOutputs()["matmulOp"]);
+    if (matmul1_OP->Check()) {
+        puts("matmul1 check failed!!");
+    } else {
+        puts("matmul1 check successful!");
+    }
 
     total_element = ops_args.num_token * ops_args.hidden_size;
     std::vector<bfloat16> OutputMatmul_host(total_element);
@@ -494,6 +518,14 @@ int main(int argc, char *argv[])
 
     // // gate out check
     std::cout << "\n-------------------- gate output\n" << std::endl;
+    std::shared_ptr<OpRunnerMatmul<bfloat16>> gateMatmulOp =
+        static_pointer_cast<OpRunnerMatmul<bfloat16>>(
+            qwen3_30B.GetLayers(0)->GetOpOutputs()["gateMatmulOp"]);
+    if (gateMatmulOp->Check()) {
+        puts("gate check failed!!");
+    } else {
+        puts("gate check successful!");
+    }
     uint32_t gate_out_num = ops_args.num_token * ops_args.num_expert;
     std::vector<bfloat16> host_gate_out(gate_out_num);
     CHECK_ACL(aclrtMemcpy(host_gate_out.data(), gate_out_num * sizeof(bfloat16),
@@ -513,7 +545,14 @@ int main(int argc, char *argv[])
 
     // moe_gating_topk_softmax check
     std::cout << "\n-------------------- Topk output\n" << std::endl;
-
+    std::shared_ptr<OpRunnerTopkSoftmax> topkOp =
+        static_pointer_cast<OpRunnerTopkSoftmax>(
+            qwen3_30B.GetLayers(0)->GetOpOutputs()["topkOp"]);
+    if (topkOp->Check()) {
+        puts("topK check failed!!");
+    } else {
+        puts("topK check successful!");
+    }
     int Num_rows = ops_args.num_token;
     int Hidden_size = ops_args.hidden_size;
     int Topk = ops_args.topk;
@@ -645,6 +684,15 @@ int main(int argc, char *argv[])
     for (int i = 0; i < 100; ++i)
         std::cout << i << ' ' << (float)upProject_host[i] << " ";
 
+    std::shared_ptr<OpRunnerGroupMatmul<bfloat16>> gmmMatmulOp1 =
+        static_pointer_cast<OpRunnerGroupMatmul<bfloat16>>(qwen3_30B.GetLayers(0)->GetOpOutputs()["groupMatmulOp1"]);
+    
+    if (gmmMatmulOp1->Check()){
+        puts("group matmul1 check failed!");
+    } else {
+        puts("group matmul1 check successful!");
+    }
+       
     // float rtol = 1.0f/256.0f;
     // int reported = 0;
     // int max_report = 100;
@@ -671,7 +719,17 @@ int main(int argc, char *argv[])
     for (int i = 0; i < 100; ++i)
         std::cout << i << ' ' << (float)swigluOut_host[i] << " ";
     // check result with a stride of 16
-    swiglu_forward<bfloat16>(upProject_host, swigluOut_host, real_row, expert_weight_dim);
+    //swiglu_forward<bfloat16>(upProject_host, swigluOut_host, real_row, expert_weight_dim);
+
+    std::cout << std::endl << "----------swiglu_forward check" << std::endl;
+    std::shared_ptr<OpRunnerSwiglu> swigluOp =
+        static_pointer_cast<OpRunnerSwiglu>(qwen3_30B.GetLayers(0)->GetOpOutputs()["swigluOp"]);
+    if (swigluOp->Check()) {
+        puts("swiglu_forward check failed!");
+    } else {
+        puts("swiglu_forward check successful!");
+    }
+    
 
     // //-----------------group matmul2 check
 
@@ -682,6 +740,15 @@ int main(int argc, char *argv[])
                           real_row * Hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     for (int i = 0; i < 100; ++i)
         std::cout << i << ' ' << (float)downProject_host[i] << " ";
+    
+    std::shared_ptr<OpRunnerGroupMatmul<bfloat16>> gmmMatmulOp2 =
+        static_pointer_cast<OpRunnerGroupMatmul<bfloat16>>(qwen3_30B.GetLayers(0)->GetOpOutputs()["groupMatmulOp2"]);
+    if (gmmMatmulOp2->Check()){
+        puts("group matmul2 check failed!");
+    } else {
+        puts("group matmul2 check successful!");
+    }
+    
 
     // for(int i=0; i<real_row * Hidden_size; ++i){
     //     float got = downProject_host[i];
@@ -698,6 +765,13 @@ int main(int argc, char *argv[])
     //-----------------Moe_Finalize_Routing_v2 check
 
     std::cout << std::endl << "----------moe_finalize_routing_v2 check" << std::endl;
+    std::shared_ptr<OpRunnerFinalizeRouting> finalizeRoutingOp = static_pointer_cast<OpRunnerFinalizeRouting>(qwen3_30B.GetLayers(0)->GetOpOutputs()["finalizeOp"]);
+    if (finalizeRoutingOp->Check()){
+        puts("moe finalizeRouting check failed!");
+    } else {
+        puts("moe finalizeRouting check successful!");
+    }
+    
     std::vector<bfloat16> Final_Output(ops_args.num_token * ops_args.hidden_size);
     CHECK_ACL(aclrtMemcpy(Final_Output.data(), ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t),
                           qwen3_30B.GetLayers(0)->GetOpOutputs()["finalizeOp"]->GetOutput()[0],

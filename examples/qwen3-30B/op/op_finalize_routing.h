@@ -20,6 +20,7 @@ public:
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 
     Result GenerateOutput() override;
+    Result Check();
 
 private:
     ModelArgs OpArgs;
