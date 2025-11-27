@@ -18,6 +18,6 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'ec
 
 
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
-gdb --args ./fai_exe tiled_fai_op.o libfai_cb.so
+./fai_exe tiled_fai_op.o libfai_cb.so
 
 cd -

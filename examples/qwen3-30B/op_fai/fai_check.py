@@ -178,8 +178,6 @@ class TestFlashAttentionInfer():
             if not data_bytes:
                 raise ValueError(f"文件为空：{file_path}")
         data_array = np.frombuffer(data_bytes, dtype=dtype)
-        if (len(data_array)>=640):
-            print(f"索引384的值: {data_array[640]}")
         expected_total_elems = np.prod(tensor_shape)  # num_tokens * num_heads * head_size_qk
         print(f"读取的长度是: {expected_total_elems}")
         if len(data_array) != expected_total_elems:
@@ -209,14 +207,6 @@ class TestFlashAttentionInfer():
         value_cache = None
         if gen_data_params.kv_dtype == 1:
             print(f"key input_paths: {input_paths[3]}")
-            '''
-            key_cache = self.read_file_to_array("/home/y00648680/megakernel/examples/fai/data/k.bin",gen_data_params.dtype,tensor_shape=( 
-            gen_data_params.num_blocks,
-            gen_data_params.block_size,
-            gen_data_params.kv_heads,
-            head_size_qk
-            ))
-            '''
             key_cache = self.read_file_to_array(input_paths[3],gen_data_params.dtype,tensor_shape=( 
             gen_data_params.num_blocks,
             gen_data_params.block_size,
@@ -224,11 +214,9 @@ class TestFlashAttentionInfer():
             head_size_qk
             ))
             print(f"value input_paths: {input_paths[4]}")
-            #value_cache = self.read_file_to_array("/home/y00648680/megakernel/examples/fai/data/v.bin",gen_data_params.dtype,tensor_shape=(gen_data_params.num_blocks, gen_data_params.block_size,gen_data_params.kv_heads, head_size_vo))
             value_cache = self.read_file_to_array(input_paths[4],gen_data_params.dtype,tensor_shape=(gen_data_params.num_blocks, gen_data_params.block_size,gen_data_params.kv_heads, head_size_vo))
             max_num_blocks_per_seq = (max_k_seqlen + gen_data_params.block_size - 1) // gen_data_params.block_size
             print(f"max_num_blocks_per_seq: {max_num_blocks_per_seq}")
-            #block_tables = self.read_file_to_array("/home/y00648680/megakernel/examples/fai/data/block_table.bin",np.int32,tensor_shape=(batch_size,max_num_blocks_per_seq)) # 16
             block_tables = self.read_file_to_array(input_paths[6],np.int32,tensor_shape=(batch_size,max_num_blocks_per_seq)) # 16
             print(f"BlockTable: {block_tables}")
         if gen_data_params.mask_type == 1:
