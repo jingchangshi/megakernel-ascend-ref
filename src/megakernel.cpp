@@ -15,6 +15,9 @@
 #include <sstream>
 #include <chrono>
 #include "tracer.h"
+
+FILE *g_logfp = fopen("/tmp/mk_qwen30b.log", "a+");
+
 uint64_t rdtsc_resolution_hz = 0;
 #define CHECK_RT(x)                                                                        \
     do {                                                                                   \
