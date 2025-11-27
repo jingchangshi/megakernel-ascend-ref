@@ -13,12 +13,8 @@
 #include "build_tile_graph.h"
 #include "data_pack.h"
 
-<<<<<<< HEAD
 #include "fai_tiling.h"
 #include "fai_tiling.cpp"
-=======
-#include "./fai_tiling.cpp"
->>>>>>> origin/benchmark_yjy_new
 
 #include "common_type.hpp"
 

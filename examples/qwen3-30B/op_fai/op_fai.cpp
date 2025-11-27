@@ -157,7 +157,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
                    maskDevice,     blockTableDevice, qSeqDevice,    kvSeqDevice,
                    sDevice,        pDevice,          oTempDevice,   oUpdateDevice,
                    tilingDevice,   numHeadsInTile,   kvHeadsInTile, (uint32_t)embeddingSize,
-                   numSeqlenInTile};
+                   numSeqlenInTile,numHTilePerGroup};
 
     auto args = (fai_args *)malloc(sizeof(fai_args));
     *args = args_;
@@ -394,15 +394,14 @@ Result OpRunnerFAI::Check()
     for (int i =0; i<batch; i++) {
         printf("host_q_seq is %ld",host_q_seq[i]);
     }
-
-    CHECK_ACL(aclrtMemcpy(host_kv_seq.data(), seqArraySize, OpWorkSpace_[1], seqArraySize, ACL_MEMCPY_DEVICE_TO_HOST));
-    for (int i =0; i<batch; i++) {
-        printf("host_kv_seq is %ld",host_kv_seq[i]);
-    }
     */
+
+    
+    
     std::vector<int64_t> host_q_seq = {(int64_t)numTokens};  // batch为1的场景 24
     std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
 
+    
     CHECK_ACL(aclrtMemcpy(queryOut.data(), qoSize, OpInput_[0], qoSize, ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(keyCacheOut.data(), kvSize, OpInput_[1], kvSize, ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(valueCacheOut.data(), kvSize, OpInput_[2], kvSize, ACL_MEMCPY_DEVICE_TO_HOST));

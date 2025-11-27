@@ -422,6 +422,7 @@ int main(int argc, char *argv[])
     std::vector<bfloat16> OutputAttn_host(total_element);
     copyTensorD2H(OutputAttn_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetOutput()[0], total_element);
 
+    std::cout << std::endl << "==============================------------ Attn_host output " << std::endl;
     for (int i = 0; i < ops_args.num_token; ++i) {
         for (int j = 0; j < 100; ++j) {
             std::cout << "idx#" << i * 4096 + j << ' ' << (float)OutputAttn_host[i * 4096 + j] << " ";
