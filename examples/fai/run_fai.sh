@@ -9,7 +9,7 @@ export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
 cd ${PROJECT_DIR}/output/examples/fai
 source ${PROJECT_DIR}/mega_env.sh
 
-python ${PROJECT_DIR}/examples/fai/gen_data.py 1 177 512 32 8 128 0 1 half 1
+python ${PROJECT_DIR}/examples/fai/gen_data.py 1 1 2048 32 4 128 0 1 bf16 1
 
 sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
 
@@ -18,6 +18,6 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'ec
 
 
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
-./fai_exe tiled_fai_op.o libfai_cb.so
+gdb --args ./fai_exe tiled_fai_op.o libfai_cb.so
 
 cd -
