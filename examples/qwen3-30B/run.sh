@@ -90,7 +90,7 @@ export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 
 cd ${PROJECT_DIR}/output/examples/qwen3-30B
 test_func() {
-  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 3 3 5 ${1} ${2} ${3} 3 6800
+  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 3 3 100 ${1} ${2} ${3} 48 1200
 }
 
 deploy_device() {
