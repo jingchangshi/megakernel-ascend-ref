@@ -126,7 +126,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
                    maskDevice,     blockTableDevice, qSeqDevice,    kvSeqDevice,
                    sDevice,        pDevice,          oTempDevice,   oUpdateDevice,
                    tilingDevice,   numHeadsInTile,   kvHeadsInTile, (uint32_t)embeddingSize,
-                   numSeqlenInTile};
+                   numSeqlenInTile, numHTilePerGroup};
 
     auto args = (fai_args *)malloc(sizeof(fai_args));
     *args = args_;
