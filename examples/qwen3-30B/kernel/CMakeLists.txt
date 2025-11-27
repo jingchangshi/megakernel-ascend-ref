@@ -41,7 +41,8 @@ include(../../attn_gqa/kernel/CMakeLists.txt)
 build_reshape_cache(reshape_cache examples/qwen3-30B)
 
 #fai
-include(../../attn_gqa/kernel/CMakeLists.txt)
+# include(../../attn_gqa/kernel/CMakeLists.txt)
+include(../../fai/kernel/CMakeLists.txt)
 build_fai(tiled_fai_op examples/qwen3-30B)
 
 # rms_norm op

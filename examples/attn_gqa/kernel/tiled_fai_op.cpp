@@ -86,18 +86,53 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     unsigned int kvHeadsInTile     = (unsigned int)(args_ptr[14]);
     unsigned int embeddingSize     = (unsigned int)(args_ptr[15]);
     unsigned int numSeqlenInTile   = (unsigned int)(args_ptr[16]);
+    unsigned int numHTilePerGroup  = (unsigned int)(args_ptr[17]);
 
-    __gm__ uint8_t *qTile = q + tileIdx * numHeadsInTile * embeddingSize * sizeof(uint16_t);
-    __gm__ uint8_t *oTile = o + tileIdx * numHeadsInTile * embeddingSize * sizeof(uint16_t);
-    __gm__ uint8_t *kTile = k + tileIdx * kvHeadsInTile * embeddingSize * sizeof(uint16_t);
-    __gm__ uint8_t *vTile = v + tileIdx * kvHeadsInTile * embeddingSize * sizeof(uint16_t);
+    struct FATilingData {
+        uint32_t numHeads = 0;
+        uint32_t embeddingSize = 0;
+        uint32_t numBlocks = 0;
+        uint32_t blockSize = 0;
+        uint32_t maxKvSeqlen = 0;
+        uint32_t kvHeads = 0;
+        uint32_t batch = 0;
+        uint32_t maxNumBlocksPerBatch = 0;
+        uint32_t firstBatchTaskNum = 0;
+        uint32_t totalTaskNum = 0;
+        uint32_t maskType = 0;
+        uint64_t mm1OutSize = 0;
+        uint64_t smOnlineOutSize = 0;
+        uint64_t mm2OutSize = 0;
+        uint64_t UpdateSize = 0;
+        uint64_t workSpaceSize = 0;
+        float scaleValue = 0.0;
+        uint32_t numHeadsTotal = 0; 
+        uint32_t kvHeadsTotal = 0;
+        uint32_t numSeqlenTilesTotal = 0;
+        uint32_t numHTilePerGroup = 0;
+    };
+
+    __gm__ FATilingData* faTilingData = (__gm__ FATilingData*)(tiling);
+    unsigned int totalQOHead = faTilingData->numHeadsTotal;
+    unsigned int totalKVHead = faTilingData->kvHeadsTotal;
+    unsigned int groupSize = totalQOHead / totalKVHead;
+    unsigned int kvHeadIdx = tileIdx / numHTilePerGroup;
+    unsigned int qoHeadIdx = kvHeadIdx * groupSize + (tileIdx % numHTilePerGroup) * numHeadsInTile;
+    if((tileIdx % numHTilePerGroup) == (numHTilePerGroup - 1)) {
+        faTilingData->numHeads = groupSize - (numHTilePerGroup - 1) * numHeadsInTile;
+    }
+
+    __gm__ uint8_t *qTile = q + qoHeadIdx * embeddingSize * sizeof(uint16_t);
+    __gm__ uint8_t *oTile = o + qoHeadIdx * embeddingSize * sizeof(uint16_t);
+    __gm__ uint8_t *kTile = k + kvHeadIdx * embeddingSize * sizeof(uint16_t);
+    __gm__ uint8_t *vTile = v + kvHeadIdx * embeddingSize * sizeof(uint16_t);
     __gm__ uint8_t *sTile = s + (tileIdx % 20) * 131072 * sizeof(float) * 3;
     __gm__ uint8_t *pTile = p + (tileIdx % 20) * 131072 * sizeof(uint16_t) * 3;
     __gm__ uint8_t *oTempTile = oTemp + (tileIdx % 20) * 131072 * sizeof(float) * 3;
     __gm__ uint8_t *oUpdateTile = oUpdate + (tileIdx % 20) * 131072 * sizeof(float) * 3;
 
     FAInfer::Params params{qTile, kTile, vTile, mask, blockTables, actualQseqlen, actualKvseqlen,
-                            oTile, sTile, pTile, oTempTile, oUpdateTile, tiling};
+                            oTile, sTile, pTile, oTempTile, oUpdateTile, (__gm__ uint8_t*)faTilingData};
 
     FAInfer flashAttnInfer;
 
