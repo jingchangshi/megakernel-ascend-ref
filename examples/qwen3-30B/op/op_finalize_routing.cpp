@@ -150,4 +150,60 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
     }
     return MEGA_OK;
 }
+Result OpRunnerFinalizeRouting::Check()
+{   
+    size_t Num_rows = OpArgs.num_token;//1
+    size_t Topk = OpArgs.topk; //8
+    size_t Hidden_size = OpArgs.hidden_size;//2048
+    int inputExpertNum = OpArgs.num_expert;//128
+    
+    uint64_t hidden_state_size = Topk * Num_rows * Hidden_size * sizeof(uint16_t); //num_Experts*batchSize*cols
+    uint64_t topk_weights_size = Topk * Num_rows * sizeof(uint16_t);
+    uint64_t expanded_row_idx_size = Topk * Num_rows * sizeof(uint32_t);
+    uint64_t topk_ids_size = Num_rows * Topk * sizeof(uint32_t);
+ 
+    uint64_t out_hidden_state_size_ = Num_rows * Hidden_size * sizeof(uint16_t);
+ 
+    std::vector<bfloat16>Hidden_States(hidden_state_size); //这个是第一个
+    std::vector<bfloat16>TopK_weight(topk_weights_size); 
+    std::vector<uint32_t>Expand_Row(expanded_row_idx_size);
+ 
+    std::vector<bfloat16>output(out_hidden_state_size_);
+    std::vector<float>GDoutput(out_hidden_state_size_);
+ 
+    CHECK_ACL(aclrtMemcpy(Hidden_States.data(), hidden_state_size, OpInput_[0], hidden_state_size, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(TopK_weight.data(), topk_weights_size, OpInput_[1], topk_weights_size, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(Expand_Row.data(), expanded_row_idx_size, OpInput_[2], expanded_row_idx_size, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(output.data(), out_hidden_state_size_, OpOutput_[0], out_hidden_state_size_, ACL_MEMCPY_DEVICE_TO_HOST));
+    
+    for (auto i = 0; i<Topk * Num_rows; ++i){
+        uint32_t bs_idx = Expand_Row[i]; //实际的专家数
+        uint32_t real_idx = bs_idx/Topk;
+        float scale = (float) (TopK_weight[bs_idx]); //这个是对应的内容
+        for (auto j = 0; j < Hidden_size; ++j) {
+            GDoutput[real_idx*Hidden_size + j] += scale * (float)(Hidden_States[real_idx*Hidden_size + j]);
+        }
+    }
+    const float eps = 1.0f / 256;
+    auto Eql = [=](const float a, const float b){
+        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+    };
+    for (uint32_t i=0; i<Num_rows*Hidden_size; ++i) {
+         if(!Eql((float)GDoutput[i], output[i])){
+            if (i%100==0){
+                printf("%f, index %d", GDoutput[i],i);
+            }
+            p_debug("[moe finialize routing v2 Output wrong!!]\n");
+            p_debug("bs_index = %d, hidden_idx = %d\n moe finialize routing wrong! Output = %.6f, Real_out should be %.6f, diff = %.6f\n",
+                i/Hidden_size,
+                i%Hidden_size,
+                (float)output[i],
+                (float)GDoutput[i],
+                fabs((float)GDoutput[i] - (float)output[i])
+                );
+                return -1;
+         }
+    }
+    return 0;
+}
 }

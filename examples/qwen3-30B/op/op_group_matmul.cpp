@@ -96,5 +96,61 @@ Result OpRunnerGroupMatmul<DataType>::GenerateOutput()
     }
     return MEGA_OK;
 }
+
+template <typename DataType>
+Result OpRunnerGroupMatmul<DataType>::Check()
+{
+    std::vector<DataType>A(m_*k_);
+    std::vector<DataType>B(k_*n_*mask_);
+    std::vector<int32_t> Lgrouplist(mask_); 
+    std::vector<float>C(m_*n_);
+    std::vector<DataType>Output(m_*n_);
+    int sizeX = m_*k_*sizeof(DataType);
+    int sizeZ = k_*n_*mask_*sizeof(DataType);
+    int sizeY = m_*n_*sizeof(DataType);
+    CHECK_ACL(aclrtMemcpy(A.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(B.data(), sizeZ, OpInput_[2], sizeZ, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(Lgrouplist.data(), mask_*sizeof(int32_t), OpInput_[1], mask_*sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(Output.data(), sizeY, OpOutput_[0], sizeY, ACL_MEMCPY_DEVICE_TO_HOST));
+    const float eps = 1.0f / 256;
+    size_t inGroupOffsetA = 0;
+    size_t inGroupOffsetB = 0;
+    size_t inGroupOffsetGolden = 0;
+    for (int problemId = 0; problemId < mask_; ++problemId) {
+        uint32_t currentM = (problemId == 0) ? Lgrouplist[problemId] : Lgrouplist[problemId] - Lgrouplist[problemId - 1];
+        for(int i = 0; i < currentM; ++i){
+            for(int j = 0; j < n_; ++j){
+                float accumulator = 0.0f;
+                for(int kk = 0; kk < k_; ++kk){
+                    accumulator += (float)(A[inGroupOffsetA + i * k_ + kk])* (float)(B[inGroupOffsetB + j * k_ + kk]);
+                }
+                C[inGroupOffsetGolden + i * n_ + j] = accumulator; 
+            }
+        }
+        
+        inGroupOffsetA += currentM * k_;
+        inGroupOffsetB += k_ * n_;
+        inGroupOffsetGolden += currentM * n_;
+    }
+ 
+    auto Eql = [=](const float a, const float b){
+        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+    };
+    for (uint64_t i = 0; i < m_*n_; ++i) {
+       if(!Eql((float)C[i], Output[i])){
+            p_debug("[groupmatmul Output wrong!!]\n");
+            p_debug("row = %d\n groupmatmul wrong! Output = %.6f, Real_out should be %.6f, diff = %.6f\n"
+                        "m = %d , n = %d\n",
+                i,
+                (float)Output[i],
+                (float)C[i],
+                fabs((float)Output[i] - (float)C[i]),
+                m_,
+                n_);
+            return -1;
+        } 
+    }
+    return 0;
+}
 template class OpRunnerGroupMatmul<bfloat16>;  // 实例化整个类
 }
