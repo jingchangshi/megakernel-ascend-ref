@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <stdexcept>
 #include <algorithm>
+#include "logger.h"
 
 // #include "build_tile_graph.h"
 
@@ -238,10 +239,10 @@ void deserialize_members(SerializeBuffer& buffer, T& first, Args&... rest) {
 //     SERIALIZABLE_STRUCT(DepCbCtx, opNum, inputNum, opRanges, row_ptr, col_indices, scoreboard, readyTiles);
 // };
 
-
-inline uint32_t alignUp(uint32_t input, uint32_t align)
+template<typename T>
+inline T alignUp(T input, uint32_t align)
 {
-    return ((input + align - 1) / align) * align;
+    return (T)((((uint64_t)input + align - 1) / align) * align);
 }
 #define TILE_ID_ALIGN 16
 inline int32_t tileIdMap(int32_t in, int32_t total)
@@ -264,7 +265,7 @@ struct DepCbCtx {
     OpRange_* opRanges;
     size_t opRangesSize;
 
-    uint64_t *opTable;
+    uint32_t *opTable;
     size_t opTableSize;
     size_t layerOps;
 
@@ -300,7 +301,7 @@ struct DepCbCtx {
     
     size_t getSerializedSize() const {
         return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 6 +
-               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint64_t) *  opTableSize + sizeof(size_t ) * 1 +sizeof(size_t ) * 1+
+               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint64_t) *  opTableSize + sizeof(size_t ) * 1 +sizeof(size_t ) * 1+ 100 +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
 #else
@@ -326,44 +327,75 @@ struct DepCbCtx {
         *(size_t*)ptr = col_indicesSize; ptr += sizeof(size_t);
         *(size_t*)ptr = scoreboardSize; ptr += sizeof(size_t);
         *(size_t*)ptr = readyTilesSize; ptr += sizeof(size_t);
+
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         
         // 写入数组数据
         if (opRangesSize > 0) {
             memcpy(ptr, opRanges, sizeof(OpRange_) * opRangesSize);
             ptr += sizeof(OpRange_) * opRangesSize;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
         }
         if (opTypesSize > 0) {
             memcpy(ptr, opTypes, sizeof(OpType) * opTypesSize);
             ptr += sizeof(int) * opTypesSize;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
         }
         if (row_ptrSize > 0) {
             memcpy(ptr, row_ptr, sizeof(int) * row_ptrSize);
             ptr += sizeof(int) * row_ptrSize;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
         }
         if (col_indicesSize > 0) {
             memcpy(ptr, col_indices, sizeof(int) * col_indicesSize);
             ptr += sizeof(int) * col_indicesSize;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
         }
         if (scoreboardSize > 0) {
             memcpy(ptr, scoreboard, sizeof(int) * scoreboardSize);
             ptr += sizeof(int) * scoreboardSize;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
         }
 #ifdef ENDLESS
         if (scoreboardSize > 0){
             memcpy(ptr, scoreboardBackup, sizeof(int) * scoreboardSize);
             ptr += sizeof(int) * scoreboardSize;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
         }
 #endif
         if (readyTilesSize > 0) {
             memcpy(ptr, readyTiles, sizeof(int) * readyTilesSize);
             ptr += sizeof(int) * readyTilesSize;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
         }
         if (opTableSize > 0) {
             memcpy(ptr, &opTableSize, sizeof(size_t) * 1);
             ptr += sizeof(size_t) * 1;
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
             memcpy(ptr, &layerOps, sizeof(size_t) * 1);
             ptr += sizeof(size_t) * 1;
-            memcpy(ptr, opTable, sizeof(uint64_t) * opTableSize);
+            if (((uint64_t)ptr & 0x7) != 0) {
+                ptr = alignUp<char*>(ptr, 8);
+            }
+            memcpy(ptr, opTable, sizeof(uint32_t) * opTableSize);
             ptr += sizeof(uint16_t) * opTableSize;
         }
         
@@ -388,34 +420,69 @@ struct DepCbCtx {
         readyTilesSize = *(size_t*)ptr; ptr += sizeof(size_t);
         
         // 直接指向内存中的数据（零拷贝）
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         opRanges = opRangesSize > 0 ? (OpRange_*)ptr : nullptr;
+//        p_debug("opRanges ptr %d ", ((uint64_t)opRanges & 7));
         ptr += sizeof(OpRange_) * opRangesSize;
 
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         opTypes = opTypesSize > 0 ? (OpType*)ptr : nullptr;
+//        p_debug("opTypes ptr %d ", ((uint64_t)opTypes & 7));
         ptr += sizeof(OpType) * opTypesSize;
 
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         row_ptr = row_ptrSize > 0 ? (int*)ptr : nullptr;
+//        p_debug("row_ptr ptr %d ", ((uint64_t)row_ptr & 7));
         ptr += sizeof(int) * row_ptrSize;
-        
+
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         col_indices = col_indicesSize > 0 ? (int*)ptr : nullptr;
+//        p_debug("col_indices ptr %d ", ((uint64_t)col_indices & 7));
         ptr += sizeof(int) * col_indicesSize;
-        
+
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         scoreboard = scoreboardSize > 0 ? (int*)ptr : nullptr;
+//        p_debug("scoreboard ptr %d ", ((uint64_t)scoreboard & 7));
         ptr += sizeof(int) * scoreboardSize;
 
 #ifdef ENDLESS
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         scoreboardBackup = scoreboardSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * scoreboardSize;
 #endif
-
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         readyTiles = readyTilesSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * readyTilesSize;
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         opTableSize = *(size_t *)ptr;
         ptr += sizeof(size_t) * 1;
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
         layerOps = *(size_t *)ptr;
         ptr += sizeof(size_t) * 1;
-        opTable =  opTableSize > 0 ? (uint64_t *)ptr : nullptr;
-        ptr += sizeof(uint16_t) * opTableSize;
+        if (((uint64_t)ptr & 0x7) != 0) {
+            ptr = alignUp<char*>(ptr, 8);
+        }
+        opTable =  opTableSize > 0 ? (uint32_t *)ptr : nullptr;
+//        p_debug("opTable ptr %d ", ((uint64_t)opTable & 7));
+        ptr += sizeof(uint32_t) * opTableSize;
     }
     
     // 查找函数

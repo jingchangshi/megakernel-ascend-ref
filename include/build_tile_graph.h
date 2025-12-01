@@ -1421,7 +1421,7 @@ public:
         ctx.readyTilesSize = readyTiles.size();
         ctx.opTableSize = layerTiles;
         ctx.layerOps = layerOps;
-        ctx.opTable = static_cast<uint64_t *>(malloc(sizeof(uint64_t) * ctx.opTableSize));
+        ctx.opTable = static_cast<uint32_t *>(malloc(sizeof(uint32_t) * ctx.opTableSize));
         uint32_t tileIndex = 0;
         for (uint32_t i = 0; i < layerOps; i++) {
             for (uint32_t j = 0; j < tileCountByOpId_[i]; j++) {
