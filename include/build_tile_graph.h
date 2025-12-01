@@ -463,6 +463,8 @@ private:
     std::vector<int> scoreboard_;
     CSRDependencyGraph dependencyGraph_;
     int totalTiles_ = 0;
+    int layerTiles = 0;
+    int layerOps = 0;
 
     std::tuple<bool, int, int> resolveInput(const std::string& ref) const {
         auto inputIt = inputNameToIndex_.find(ref);
@@ -1242,6 +1244,11 @@ private:
                 }
             }
             processOpOutput(opNode);
+            if(opNode->opType == OpType::FAKE && layerTiles == 0) {
+                layerTiles = totalTiles_;
+                layerOps = opId;
+                std::cout << "total tiles  " << totalTiles_<< "layer ops " << layerOps << std::endl;
+            }
             // update tile count
             opBaseTileIndex_[opId + 1] = opBaseTileIndex_[opId] + tileCountByOpId_[opId];
             // update inplace op dependency
@@ -1412,11 +1419,16 @@ public:
         std::copy(readyTiles.begin(), readyTiles.end(), readyTilesPtr);
         ctx.readyTiles = readyTilesPtr;
         ctx.readyTilesSize = readyTiles.size();
-        ctx.opTable = static_cast<uint16_t *>(malloc(sizeof(uint16_t) * ctx.scoreboardSize));
+        ctx.opTableSize = layerTiles;
+        ctx.layerOps = layerOps;
+        ctx.opTable = static_cast<uint64_t *>(malloc(sizeof(uint64_t) * ctx.opTableSize));
         uint32_t tileIndex = 0;
-        for (uint32_t i = 0; i < tileCountByOpId_.size(); i++) {
+        for (uint32_t i = 0; i < layerOps; i++) {
             for (uint32_t j = 0; j < tileCountByOpId_[i]; j++) {
                 ctx.opTable[tileIndex++] = i;
+            }
+            if (tileIndex >= layerTiles) {
+                break;
             }
         }
         return ctx;

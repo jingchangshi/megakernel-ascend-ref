@@ -264,8 +264,9 @@ struct DepCbCtx {
     OpRange_* opRanges;
     size_t opRangesSize;
 
-    uint16_t *opTable;
+    uint64_t *opTable;
     size_t opTableSize;
+    size_t layerOps;
 
     OpType* opTypes;
     size_t opTypesSize;
@@ -299,7 +300,7 @@ struct DepCbCtx {
     
     size_t getSerializedSize() const {
         return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 6 +
-               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) *  scoreboardSize +
+               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint64_t) *  opTableSize + sizeof(size_t ) * 1 +sizeof(size_t ) * 1+
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
 #else
@@ -357,9 +358,13 @@ struct DepCbCtx {
             memcpy(ptr, readyTiles, sizeof(int) * readyTilesSize);
             ptr += sizeof(int) * readyTilesSize;
         }
-        if (scoreboardSize > 0) {
-            memcpy(ptr, opTable, sizeof(uint16_t) * scoreboardSize);
-            ptr += sizeof(uint16_t) * scoreboardSize;
+        if (opTableSize > 0) {
+            memcpy(ptr, &opTableSize, sizeof(size_t) * 1);
+            ptr += sizeof(size_t) * 1;
+            memcpy(ptr, &layerOps, sizeof(size_t) * 1);
+            ptr += sizeof(size_t) * 1;
+            memcpy(ptr, opTable, sizeof(uint64_t) * opTableSize);
+            ptr += sizeof(uint16_t) * opTableSize;
         }
         
         return buffer;
@@ -405,7 +410,12 @@ struct DepCbCtx {
 
         readyTiles = readyTilesSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * readyTilesSize;
-        opTable =  scoreboardSize > 0 ? (uint16_t *)ptr : nullptr;
+        opTableSize = *(size_t *)ptr;
+        ptr += sizeof(size_t) * 1;
+        layerOps = *(size_t *)ptr;
+        ptr += sizeof(size_t) * 1;
+        opTable =  opTableSize > 0 ? (uint64_t *)ptr : nullptr;
+        ptr += sizeof(uint16_t) * opTableSize;
     }
     
     // 查找函数
@@ -422,9 +432,11 @@ struct DepCbCtx {
 //        const auto& R = opRanges[left];
 //        const int cnt = R.totalTiles;
 //        return (tileId < R.baseIndex + cnt) ? left : -1;
-        if (tileId >= scoreboardSize) {
-            return -1;
-        }
-        return opTable[tileId];
+        uint32_t index = tileId / opTableSize;
+        uint32_t tileTmp = tileId % opTableSize;
+//        if (tileId >= scoreboardSize) {
+//            return -1;
+//        }
+        return opTable[tileTmp] + (layerOps * index);
     }
 };
