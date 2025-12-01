@@ -243,14 +243,14 @@ inline uint32_t alignUp(uint32_t input, uint32_t align)
 {
     return ((input + align - 1) / align) * align;
 }
-#define TILE_ID_ALIGN 4
+#define TILE_ID_ALIGN 16
 inline int32_t tileIdMap(int32_t in, int32_t total)
 {
     uint32_t index = (total + TILE_ID_ALIGN - 1 ) / TILE_ID_ALIGN;
     uint32_t y = in % index;
     uint32_t x = in / index;
     return y * TILE_ID_ALIGN + x;
-//    return in;
+    //return in * 16;
 }
 struct DepCbCtx {
     uint64_t opNum;
@@ -263,6 +263,9 @@ struct DepCbCtx {
     
     OpRange_* opRanges;
     size_t opRangesSize;
+
+    uint16_t *opTable;
+    size_t opTableSize;
 
     OpType* opTypes;
     size_t opTypesSize;
@@ -296,7 +299,7 @@ struct DepCbCtx {
     
     size_t getSerializedSize() const {
         return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 6 +
-               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize +
+               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) *  scoreboardSize +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
 #else
@@ -354,6 +357,10 @@ struct DepCbCtx {
             memcpy(ptr, readyTiles, sizeof(int) * readyTilesSize);
             ptr += sizeof(int) * readyTilesSize;
         }
+        if (scoreboardSize > 0) {
+            memcpy(ptr, opTable, sizeof(uint16_t) * scoreboardSize);
+            ptr += sizeof(uint16_t) * scoreboardSize;
+        }
         
         return buffer;
     }
@@ -397,21 +404,27 @@ struct DepCbCtx {
 #endif
 
         readyTiles = readyTilesSize > 0 ? (int*)ptr : nullptr;
+        ptr += sizeof(int) * readyTilesSize;
+        opTable =  scoreboardSize > 0 ? (uint16_t *)ptr : nullptr;
     }
     
     // 查找函数
     int findOpId(int tileId) const {
-        if (!opRanges || opRangesSize == 0) return -1;
-        
-        auto it = std::upper_bound(
-            opRanges, opRanges + opRangesSize, tileId,
-            [](int x, const OpRange_& r){ return x < r.baseIndex; }
-        );
-        int left = int(it - opRanges) - 1;
-        if (left < 0) return -1;
-        
-        const auto& R = opRanges[left];
-        const int cnt = R.totalTiles;
-        return (tileId < R.baseIndex + cnt) ? left : -1;
+//        if (!opRanges || opRangesSize == 0) return -1;
+//
+//        auto it = std::upper_bound(
+//            opRanges, opRanges + opRangesSize, tileId,
+//            [](int x, const OpRange_& r){ return x < r.baseIndex; }
+//        );
+//        int left = int(it - opRanges) - 1;
+//        if (left < 0) return -1;
+//
+//        const auto& R = opRanges[left];
+//        const int cnt = R.totalTiles;
+//        return (tileId < R.baseIndex + cnt) ? left : -1;
+        if (tileId >= scoreboardSize) {
+            return -1;
+        }
+        return opTable[tileId];
     }
 };

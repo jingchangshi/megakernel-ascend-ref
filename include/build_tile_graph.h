@@ -1412,7 +1412,13 @@ public:
         std::copy(readyTiles.begin(), readyTiles.end(), readyTilesPtr);
         ctx.readyTiles = readyTilesPtr;
         ctx.readyTilesSize = readyTiles.size();
-
+        ctx.opTable = static_cast<uint16_t *>(malloc(sizeof(uint16_t) * ctx.scoreboardSize));
+        uint32_t tileIndex = 0;
+        for (uint32_t i = 0; i < tileCountByOpId_.size(); i++) {
+            for (uint32_t j = 0; j < tileCountByOpId_[i]; j++) {
+                ctx.opTable[tileIndex++] = i;
+            }
+        }
         return ctx;
     }
 
