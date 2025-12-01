@@ -28,21 +28,21 @@ file(GLOB_RECURSE SOURCE_FILES
         "${MK_SOURCE_DIR}/examples/qwen3-30B/graph/*.cpp"
 )
 
-# -------------------------- 步骤 2：单独定义 op_fai.cpp 路径，并标记为需要 Python 依赖--------------------------
-set(OP_FAI_DIR "${MK_SOURCE_DIR}/examples/qwen3-30B/op_fai")
-# 2.2 收集 op_fai 目录下的源文件（仅 op_fai.cpp）
-file(GLOB OP_FAI_SOURCES "${OP_FAI_DIR}/*.cpp")
-# 2.3 验证 op_fai 文件是否存在
-if(NOT OP_FAI_SOURCES OR NOT EXISTS "${OP_FAI_DIR}/op_fai.cpp")
-    message(FATAL_ERROR "op_fai 独立目录或文件不存在！请检查路径：${OP_FAI_DIR}")
-endif()
-message(STATUS "已找到 op_fai 独立目录：${OP_FAI_DIR}")
-message(STATUS "op_fai 源文件：${OP_FAI_SOURCES}")
-
+## -------------------------- 步骤 2：单独定义 op_fai.cpp 路径，并标记为需要 Python 依赖--------------------------
+#set(OP_FAI_DIR "${MK_SOURCE_DIR}/examples/qwen3-30B/op_fai")
+## 2.2 收集 op_fai 目录下的源文件（仅 op_fai.cpp）
+#file(GLOB OP_FAI_SOURCES "${OP_FAI_DIR}/*.cpp")
+## 2.3 验证 op_fai 文件是否存在
+#if(NOT OP_FAI_SOURCES OR NOT EXISTS "${OP_FAI_DIR}/op_fai.cpp")
+#    message(FATAL_ERROR "op_fai 独立目录或文件不存在！请检查路径：${OP_FAI_DIR}")
+#endif()
+#message(STATUS "已找到 op_fai 独立目录：${OP_FAI_DIR}")
+#message(STATUS "op_fai 源文件：${OP_FAI_SOURCES}")
+#
 # -------------------------- 步骤 3：创建目标（全局源文件 + op_fai 独立源文件）--------------------------
-add_executable(${TARGET_NAME} ${SOURCE_FILES} ${OP_FAI_SOURCES})
+#add_executable(${TARGET_NAME} ${SOURCE_FILES} ${OP_FAI_SOURCES})
 
-
+add_executable(${TARGET_NAME} ${SOURCE_FILES})
 # 编译选项
 target_compile_options(${TARGET_NAME} PRIVATE
         -O2
