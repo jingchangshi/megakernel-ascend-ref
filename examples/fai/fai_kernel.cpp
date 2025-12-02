@@ -75,6 +75,7 @@ public:
         GM_ADDR oTemp;
         GM_ADDR oUpdate;
         GM_ADDR tiling;
+        int batchId;
 
         // Methods
         CATLASS_DEVICE
@@ -82,9 +83,11 @@ public:
 
         CATLASS_DEVICE
         Params(GM_ADDR q_, GM_ADDR k_, GM_ADDR v_, GM_ADDR mask_, GM_ADDR blockTables_,
-               GM_ADDR actualQseqlen_, GM_ADDR actualKvseqlen_, GM_ADDR o_, GM_ADDR s_, GM_ADDR p_, GM_ADDR oTemp_, GM_ADDR oUpdate_, GM_ADDR tiling_)
+               GM_ADDR actualQseqlen_, GM_ADDR actualKvseqlen_, GM_ADDR o_, GM_ADDR s_, 
+               GM_ADDR p_, GM_ADDR oTemp_, GM_ADDR oUpdate_, GM_ADDR tiling_, int batchId_)
             : q(q_), k(k_), v(v_), mask(mask_), blockTables(blockTables_), actualQseqlen(actualQseqlen_),
-              actualKvseqlen(actualKvseqlen_), o(o_), s(s_), p(p_), oTemp(oTemp_), oUpdate(oUpdate_), tiling(tiling_) {}
+              actualKvseqlen(actualKvseqlen_), o(o_), s(s_), p(p_), oTemp(oTemp_),
+              oUpdate(oUpdate_), tiling(tiling_), batchId(batchId_) {}
     };
 
     struct FATilingData
@@ -199,17 +202,30 @@ public:
         uint64_t strideQO = qHeadsTotal * embed;  // ** tile后stride不能变 ** //
         uint64_t strideKV = kvHeadsTotal * embed; // ** tile后stride不能变 ** //
         uint32_t embedRound = RoundUp<BLOCK_SIZE>(embed);
-        // uint32_t groupSize = qHeadsTotal / kvHeadsTotal;
+        // uint32_t groupSize = qHeadsTotal / kvHeadsTotal; // 应该按照每个tile里分到的数量计算而非原始数量计算
+        // TODO: maybe wrong when kvHeads larger than 1
         uint32_t groupSize = qHeads / kvHeads;
 
         uint32_t coreIdx = 0;
         uint32_t coreNum = 1;
-        uint32_t preTotalTaskNum = 0;
-        uint32_t curBatch = 0;
+        // uint32_t preTotalTaskNum = 0;
+        uint32_t curBatch = params.batchId;
         uint64_t qBOffset = 0;
         uint64_t kBOffset = 0;
         uint64_t vBOffset = 0;
         uint64_t blockBOffset = 0;
+        for(int i = 0; i < curBatch; i++){
+            qBOffset += gActualQseqlen.GetValue(i) * strideQO;
+            if constexpr (!PAGED_CACHE_FLAG)
+            {
+                kBOffset += maxNumBlocksPerBatch;
+                vBOffset += maxNumBlocksPerBatch;
+            }
+            else
+            {
+                blockBOffset += maxNumBlocksPerBatch;
+            }
+        }
 
         uint32_t qSeqlen = static_cast<uint32_t>(gActualQseqlen.GetValue(curBatch));
         uint32_t kvSeqlen = static_cast<uint32_t>(gActualKvseqlen.GetValue(curBatch));
@@ -218,34 +234,36 @@ public:
         uint32_t curQNBlockNum = qNBlockNumPerGroup * kvHeads;
         uint32_t curQSBlockTile = GetQSBlockTile(kvSeqlen);
         uint32_t curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
-        uint32_t curTotalTaskNum = firstBatchTaskNum;
+        uint32_t curTotalTaskNum = curQNBlockNum * curQSBlockNum;
+        totalTaskNum = curTotalTaskNum;
 
         for (uint32_t taskIdx = coreIdx; taskIdx < totalTaskNum; taskIdx += uint32_t(coreNum))
         {
-            while (taskIdx >= curTotalTaskNum)
-            {
-                ++curBatch;
-                preTotalTaskNum = curTotalTaskNum;
-                qBOffset += qSeqlen * strideQO;
-                if constexpr (!PAGED_CACHE_FLAG)
-                {
-                    kBOffset += kvSeqlen * strideKV;
-                    vBOffset += kvSeqlen * strideKV;
-                }
-                else
-                {
-                    blockBOffset += maxNumBlocksPerBatch;
-                }
-                qSeqlen = reinterpret_cast<int64_t>(gActualQseqlen.GetValue(curBatch));
-                kvSeqlen = reinterpret_cast<int64_t>(gActualKvseqlen.GetValue(curBatch));
-                curQSBlockTile = GetQSBlockTile(kvSeqlen);
-                curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
-                qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
-                curQNBlockNum = qNBlockNumPerGroup * kvHeads;
-                curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
-                curTotalTaskNum += curQNBlockNum * curQSBlockNum;
-            }
-            uint32_t taskIdxCurBatch = taskIdx - preTotalTaskNum;
+            // while (taskIdx >= curTotalTaskNum)
+            // {
+            //     ++curBatch;
+            //     preTotalTaskNum = curTotalTaskNum;
+            //     qBOffset += qSeqlen * strideQO;
+            //     if constexpr (!PAGED_CACHE_FLAG)
+            //     {
+            //         kBOffset += kvSeqlen * strideKV;
+            //         vBOffset += kvSeqlen * strideKV;
+            //     }
+            //     else
+            //     {
+            //         blockBOffset += maxNumBlocksPerBatch;
+            //     }
+            //     qSeqlen = reinterpret_cast<int64_t>(gActualQseqlen.GetValue(curBatch));
+            //     kvSeqlen = reinterpret_cast<int64_t>(gActualKvseqlen.GetValue(curBatch));
+            //     curQSBlockTile = GetQSBlockTile(kvSeqlen);
+            //     curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
+            //     qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
+            //     curQNBlockNum = qNBlockNumPerGroup * kvHeads;
+            //     curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
+            //     curTotalTaskNum += curQNBlockNum * curQSBlockNum;
+            // }
+            // uint32_t taskIdxCurBatch = taskIdx - preTotalTaskNum;
+            uint32_t taskIdxCurBatch = taskIdx;
             uint32_t qSBlockIdx = taskIdxCurBatch / curQNBlockNum;
             uint32_t qNBlockIdx = taskIdxCurBatch - qSBlockIdx * curQNBlockNum;
             uint32_t qNBlockIdxCurGroup = qNBlockIdx % qNBlockNumPerGroup;
@@ -504,9 +522,12 @@ public:
         EpilogueRescaleO epilogueRescaleO(resource);
 
         // uint32_t curTotalTaskNum = 0;
-        uint32_t preTotalTaskNum = 0;
-        uint32_t curBatch = 0;
+        // uint32_t preTotalTaskNum = 0;
+        uint32_t curBatch = params.batchId;
         uint32_t oBatchOffset = 0;
+        for(int i = 0; i < curBatch; i++){
+            oBatchOffset += gActualQseqlen.GetValue(i) * qHeadsTotal * embed;
+        }
         uint32_t qSeqlen = static_cast<uint32_t>(gActualQseqlen.GetValue(curBatch));
         uint32_t kvSeqlen = static_cast<uint32_t>(gActualKvseqlen.GetValue(curBatch));
         uint32_t curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
@@ -514,7 +535,8 @@ public:
         uint32_t curQNBlockNum = qNBlockNumPerGroup * kvHeads;
         uint32_t curQSBlockTile = GetQSBlockTile(kvSeqlen);
         uint32_t curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
-        uint32_t curTotalTaskNum = firstBatchTaskNum;
+        uint32_t curTotalTaskNum = curQNBlockNum * curQSBlockNum;
+        totalTaskNum = curTotalTaskNum;
 
         uint32_t coreIdx = 0;
         uint32_t coreNum = 1;
@@ -522,21 +544,22 @@ public:
         for (uint32_t taskIdx = coreIdx; taskIdx < totalTaskNum; taskIdx += uint32_t(coreNum))
         {
             // Get the offset of each core on the GM.
-            while (taskIdx >= curTotalTaskNum)
-            {
-                curBatch++;
-                oBatchOffset += qSeqlen * qHeadsTotal * embed;
-                preTotalTaskNum = curTotalTaskNum;
-                qSeqlen = static_cast<uint32_t>(gActualQseqlen.GetValue(curBatch));
-                kvSeqlen = static_cast<uint32_t>(gActualKvseqlen.GetValue(curBatch));
-                curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
-                qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
-                curQNBlockNum = qNBlockNumPerGroup * kvHeads;
-                curQSBlockTile = GetQSBlockTile(kvSeqlen);
-                curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
-                curTotalTaskNum += curQNBlockNum * curQSBlockNum;
-            }
-            uint32_t taskIdxCurBatch = taskIdx - preTotalTaskNum;
+            // while (taskIdx >= curTotalTaskNum)
+            // {
+            //     curBatch++;
+            //     oBatchOffset += qSeqlen * qHeadsTotal * embed;
+            //     preTotalTaskNum = curTotalTaskNum;
+            //     qSeqlen = static_cast<uint32_t>(gActualQseqlen.GetValue(curBatch));
+            //     kvSeqlen = static_cast<uint32_t>(gActualKvseqlen.GetValue(curBatch));
+            //     curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
+            //     qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
+            //     curQNBlockNum = qNBlockNumPerGroup * kvHeads;
+            //     curQSBlockTile = GetQSBlockTile(kvSeqlen);
+            //     curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
+            //     curTotalTaskNum += curQNBlockNum * curQSBlockNum;
+            // }
+            // uint32_t taskIdxCurBatch = taskIdx - preTotalTaskNum;
+            uint32_t taskIdxCurBatch = taskIdx;
             uint32_t qSBlockIdx = taskIdxCurBatch / curQNBlockNum;
             uint32_t qNBlockIdx = taskIdxCurBatch % curQNBlockNum;
             uint32_t qNBlockIdxCurGroup = qNBlockIdx % qNBlockNumPerGroup;
@@ -824,7 +847,7 @@ CATLASS_GLOBAL void FAInferFp16(uint64_t fftsAddr,
     // Kernel level
     using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
     typename FAInferKernel::Params params{q, k, v, mask, blockTables,
-                                          actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling};
+                                          actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0}; // just to compile, this function is not called in mk
 
     // call kernel
     FAInferKernel flashAttnInfer;
@@ -898,7 +921,7 @@ CATLASS_GLOBAL void FAInferBf16(uint64_t fftsAddr,
     // Kernel Level
     using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
     typename FAInferKernel::Params params{q, k, v, mask, blockTables,
-                                          actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling};
+                                          actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0}; // just to compile, this function is not called in mk
     // call kernel
     FAInferKernel flashAttnInfer;
     flashAttnInfer(params);

@@ -116,9 +116,12 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     unsigned int totalQOHead = faTilingData->numHeadsTotal;
     unsigned int totalKVHead = faTilingData->kvHeadsTotal;
     unsigned int groupSize = totalQOHead / totalKVHead;
-    unsigned int kvHeadIdx = tileIdx / numHTilePerGroup;
-    unsigned int qoHeadIdx = kvHeadIdx * groupSize + (tileIdx % numHTilePerGroup) * numHeadsInTile;
-    if((tileIdx % numHTilePerGroup) == (numHTilePerGroup - 1)) {
+    int tilePerBatch = totalQOHead / faTilingData->numHeads;
+    int batchId = tileIdx / tilePerBatch;
+    int headTId  = tileIdx % tilePerBatch;
+    unsigned int kvHeadIdx = headTId / numHTilePerGroup;
+    unsigned int qoHeadIdx = kvHeadIdx * groupSize + (headTId % numHTilePerGroup) * numHeadsInTile;
+    if((headTId % numHTilePerGroup) == (numHTilePerGroup - 1)) {
         faTilingData->numHeads = groupSize - (numHTilePerGroup - 1) * numHeadsInTile;
     }
 
@@ -132,7 +135,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     __gm__ uint8_t *oUpdateTile = oUpdate + (tileIdx % 20) * 131072 * sizeof(float) * 3;
 
     FAInfer::Params params{qTile, kTile, vTile, mask, blockTables, actualQseqlen, actualKvseqlen,
-                            oTile, sTile, pTile, oTempTile, oUpdateTile, (__gm__ uint8_t*)faTilingData};
+                            oTile, sTile, pTile, oTempTile, oUpdateTile, (__gm__ uint8_t*)faTilingData, batchId};
 
     FAInfer flashAttnInfer;
 
