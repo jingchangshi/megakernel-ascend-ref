@@ -245,14 +245,6 @@ inline T alignUp(T input, uint32_t align)
     return (T)((((uint64_t)input + align - 1) / align) * align);
 }
 #define TILE_ID_ALIGN 16
-inline int32_t tileIdMap(int32_t in, int32_t total)
-{
-    uint32_t index = (total + TILE_ID_ALIGN - 1 ) / TILE_ID_ALIGN;
-    uint32_t y = in % index;
-    uint32_t x = in / index;
-    return y * TILE_ID_ALIGN + x;
-    //return in * 16;
-}
 struct DepCbCtx {
     uint64_t opNum;
     void* groupList;
@@ -265,7 +257,7 @@ struct DepCbCtx {
     OpRange_* opRanges;
     size_t opRangesSize;
 
-    uint32_t *opTable;
+    uint16_t *opTable;
     size_t opTableSize;
     size_t layerOps;
 
@@ -301,7 +293,8 @@ struct DepCbCtx {
     
     size_t getSerializedSize() const {
         return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 6 +
-               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint64_t) *  opTableSize + sizeof(size_t ) * 1 +sizeof(size_t ) * 1+ 100 +
+               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) * opTableSize + sizeof(size_t) * 1 + sizeof(size_t) * 1 + 
+               100 /* 100 is used for the memory safety */ +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
 #else
@@ -395,7 +388,7 @@ struct DepCbCtx {
             if (((uint64_t)ptr & 0x7) != 0) {
                 ptr = alignUp<char*>(ptr, 8);
             }
-            memcpy(ptr, opTable, sizeof(uint32_t) * opTableSize);
+            memcpy(ptr, opTable, sizeof(uint16_t) * opTableSize);
             ptr += sizeof(uint16_t) * opTableSize;
         }
         
@@ -480,9 +473,9 @@ struct DepCbCtx {
         if (((uint64_t)ptr & 0x7) != 0) {
             ptr = alignUp<char*>(ptr, 8);
         }
-        opTable =  opTableSize > 0 ? (uint32_t *)ptr : nullptr;
+        opTable =  opTableSize > 0 ? (uint16_t *)ptr : nullptr;
 //        p_debug("opTable ptr %d ", ((uint64_t)opTable & 7));
-        ptr += sizeof(uint32_t) * opTableSize;
+        ptr += sizeof(uint16_t) * opTableSize;
     }
     
     // 查找函数

@@ -35,11 +35,10 @@ thread_local uint32_t TaskEleIndex;
 #ifdef ENDLESS
 std::atomic<int> currLastOpTile(0);
 #endif
+DepCbCtx cbCtx;
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
     // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
-    DepCbCtx cbCtx;
-    cbCtx.deserializeInPlace(ctx);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
 
 #ifdef ENDLESS
@@ -47,6 +46,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 #endif
 
     if(opCode == -1) {
+        cbCtx.deserializeInPlace(ctx);
         // 第一次launch，调用所有的ready tile
         for(int i = 0; i < cbCtx.readyTilesSize; i++){
             int tileId = cbCtx.readyTiles[i];
@@ -75,7 +75,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
-            if(atomic_dec(cbCtx.scoreboard + tileIdMap(toTileId, cbCtx.scoreboardSize))){
+            if(atomic_dec(cbCtx.scoreboard + toTileId)){
                 int opId = cbCtx.findOpId(toTileId);
 //                p_debug("find op tileid %d op id %d", toTileId, opId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
@@ -92,7 +92,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                         int col_end_in   = cbCtx.row_ptr[tileIdGlobal_in + 1];
                         for(int col_ptr_in = col_start_in; col_ptr_in < col_end_in; col_ptr_in++){
                             int toTileId_in = cbCtx.col_indices[col_ptr_in];
-                            if(atomic_dec(cbCtx.scoreboard + tileIdMap(toTileId_in, cbCtx.scoreboardSize))){
+                            if(atomic_dec(cbCtx.scoreboard + toTileId_in)){
                                 int opId_in = cbCtx.findOpId(toTileId_in);
                                 auto realTileId_in = toTileId_in - cbCtx.opRanges[opId_in].baseIndex;
                                 auto totalTiles_in = cbCtx.opRanges[opId_in].totalTiles;
