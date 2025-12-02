@@ -28,20 +28,7 @@ file(GLOB_RECURSE SOURCE_FILES
         "${MK_SOURCE_DIR}/examples/qwen3-30B/graph/*.cpp"
 )
 
-# -------------------------- 步骤 2：单独定义 op_fai.cpp 路径，并标记为需要 Python 依赖--------------------------
-set(OP_FAI_DIR "${MK_SOURCE_DIR}/examples/qwen3-30B/op_fai")
-# 2.2 收集 op_fai 目录下的源文件（仅 op_fai.cpp）
-file(GLOB OP_FAI_SOURCES "${OP_FAI_DIR}/*.cpp")
-# 2.3 验证 op_fai 文件是否存在
-if(NOT OP_FAI_SOURCES OR NOT EXISTS "${OP_FAI_DIR}/op_fai.cpp")
-    message(FATAL_ERROR "op_fai 独立目录或文件不存在！请检查路径：${OP_FAI_DIR}")
-endif()
-message(STATUS "已找到 op_fai 独立目录：${OP_FAI_DIR}")
-message(STATUS "op_fai 源文件：${OP_FAI_SOURCES}")
-
-# -------------------------- 步骤 3：创建目标（全局源文件 + op_fai 独立源文件）--------------------------
-add_executable(${TARGET_NAME} ${SOURCE_FILES} ${OP_FAI_SOURCES})
-
+add_executable(${TARGET_NAME} ${SOURCE_FILES})
 
 # 编译选项
 target_compile_options(${TARGET_NAME} PRIVATE
@@ -69,7 +56,6 @@ target_include_directories(${TARGET_NAME} PRIVATE
         "${MK_SOURCE_DIR}/examples/moe_gating_topk_softmax/tiling"
         "${MK_SOURCE_DIR}/examples/moe_init_routing/tiling"
         "${MK_SOURCE_DIR}/examples/swiglu_forward/tiling"
-        "${MK_SOURCE_DIR}/examples/qwen3-30B/op_fai"
         "${MK_SOURCE_DIR}/examples/allreduce_shmem/tiling"
         "${SHMEM_INSTALL_DIR}/shmem/include"
         "${SHMEM_INSTALL_DIR}/shmem/include/host"
@@ -113,43 +99,6 @@ target_link_libraries(${TARGET_NAME} PRIVATE
         mf_hybm_core
         shmem
 )
-# -------------------------- 步骤 5：仅为 op_fai.cpp 追加 Python/Conda 专属配置--------------------------
-# 5.1 手动指定 Conda Python 和 numpy 路径（之前通过终端命令获取的实际路径）
-set(CONDA_PYTHON_EXECUTABLE "/home/deepseek/opt/conda/bin/python3")
-set(CONDA_PYTHON_INCLUDE "/home/deepseek/opt/conda/include/python3.13")  # 步骤 1 获得的 Python 头文件路径
-set(CONDA_PYTHON_LIB_DIR "/home/deepseek/opt/conda/lib")  # 步骤 1 获得的 Python 库路径
-set(CONDA_PYTHON_LIB "/home/deepseek/opt/conda/lib/libpython3.13.so")  # 步骤 1 获得的 Python 库文件
-set(CONDA_NUMPY_INCLUDE "/home/deepseek/opt/conda/lib/python3.13/site-packages/numpy/_core/include")  # 步骤 1 获得的 numpy 头文件路径
-
-# 5.2 为 op_fai.cpp 追加编译选项（如需要传递 Python 路径宏）
-target_compile_options(${TARGET_NAME} PRIVATE
-        -DPYTHONDIR="${CONDA_PYTHON_EXECUTABLE}"
-        -DMK_SOURCE_DIR="${MK_SOURCE_DIR}"
-)
-
-# 5.3 为 op_fai.cpp 追加 Python 和 numpy 头文件路径（仅该文件能找到）
-target_include_directories(${TARGET_NAME} PRIVATE
-        ${CONDA_PYTHON_INCLUDE}
-        ${CONDA_NUMPY_INCLUDE}
-)
-
-# 5.4 追加 Conda Python 库路径（确保链接时能找到 libpython3.13.so）
-target_link_directories(${TARGET_NAME} PRIVATE
-        ${CONDA_PYTHON_LIB_DIR}
-)
-
-# 5.5 链接 Conda Python 库（仅目标依赖，不影响其他文件）
-target_link_libraries(${TARGET_NAME} PRIVATE
-        ${CONDA_PYTHON_LIB}
-)
-
-# 5.6 （可选）Linux 运行时路径配置（避免 op_fai.cpp 运行时找不到 libpython3.13.so）
-if(UNIX AND NOT APPLE)
-    set_target_properties(${TARGET_NAME} PROPERTIES
-        INSTALL_RPATH "${CONDA_PYTHON_LIB_DIR}:${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
-        BUILD_WITH_INSTALL_RPATH ON
-    )
-endif()
 
 set_target_properties(${TARGET_NAME} PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${BUILD_DIR}"

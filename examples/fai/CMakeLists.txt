@@ -9,7 +9,7 @@ install(TARGETS fai_cb
 
 set(FAI_SRC ${MK_SOURCE_DIR}/examples/fai/mega_fai.cpp)
 set(FAI_FLAGS
-        -O2
+        -O0
         -g
         -x cce
         -std=c++17

@@ -276,7 +276,7 @@ if __name__ == "__main__":
     if str_dtype == "half":
         dtype = np.float16
     elif str_dtype == "bf16":
-        dtype = np.float16
+        dtype = bfloat16
     else:
         logging("[ERROR] dtype must be half or bf16")
         sys.exit()
