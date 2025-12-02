@@ -247,6 +247,7 @@ inline T alignUp(T input, uint32_t align)
 #define TILE_ID_ALIGN 16
 struct DepCbCtx {
     uint64_t opNum;
+    uint64_t layerOps;
     void* groupList;
 
     struct OpRange_{
@@ -259,7 +260,6 @@ struct DepCbCtx {
 
     uint16_t *opTable;
     size_t opTableSize;
-    size_t layerOps;
 
     OpType* opTypes;
     size_t opTypesSize;
@@ -281,6 +281,7 @@ struct DepCbCtx {
     size_t readyTilesSize;
     
     DepCbCtx() : opNum(0), groupList(nullptr),
+                 layerOps(0), opTableSize(0), opTable(nullptr),
                  opRanges(nullptr), opRangesSize(0),
                  opTypes(nullptr), opTypesSize(0),
                  row_ptr(nullptr), row_ptrSize(0),
@@ -292,9 +293,8 @@ struct DepCbCtx {
                  readyTiles(nullptr), readyTilesSize(0) {}
     
     size_t getSerializedSize() const {
-        return sizeof(uint64_t) * 1 + sizeof(void*) * 1 + sizeof(size_t) * 6 +
-               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) * opTableSize + sizeof(size_t) * 1 + sizeof(size_t) * 1 + 
-               100 /* 100 is used for the memory safety */ +
+        return sizeof(uint64_t) * 2 + sizeof(void*) * 1 + sizeof(size_t) * 7 +
+               sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) * opTableSize + 100 /* 100 is used for the memory safety */ +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
 #else
@@ -311,6 +311,7 @@ struct DepCbCtx {
         
         // 写入基本数据
         *(uint64_t*)ptr = opNum; ptr += sizeof(uint64_t);
+        *(uint64_t*)ptr = layerOps; ptr += sizeof(uint64_t);
         *(uint64_t*)ptr = (uint64_t)groupList; ptr += sizeof(int32_t*); // to check whether void* is okay
 
         // 写入大小
@@ -320,6 +321,7 @@ struct DepCbCtx {
         *(size_t*)ptr = col_indicesSize; ptr += sizeof(size_t);
         *(size_t*)ptr = scoreboardSize; ptr += sizeof(size_t);
         *(size_t*)ptr = readyTilesSize; ptr += sizeof(size_t);
+        *(size_t*)ptr = opTableSize; ptr += sizeof(size_t);
 
         if (((uint64_t)ptr & 0x7) != 0) {
             ptr = alignUp<char*>(ptr, 8);
@@ -378,16 +380,16 @@ struct DepCbCtx {
             }
         }
         if (opTableSize > 0) {
-            memcpy(ptr, &opTableSize, sizeof(size_t) * 1);
-            ptr += sizeof(size_t) * 1;
-            if (((uint64_t)ptr & 0x7) != 0) {
-                ptr = alignUp<char*>(ptr, 8);
-            }
-            memcpy(ptr, &layerOps, sizeof(size_t) * 1);
-            ptr += sizeof(size_t) * 1;
-            if (((uint64_t)ptr & 0x7) != 0) {
-                ptr = alignUp<char*>(ptr, 8);
-            }
+            // memcpy(ptr, &opTableSize, sizeof(size_t) * 1);
+            // ptr += sizeof(size_t) * 1;
+            // if (((uint64_t)ptr & 0x7) != 0) {
+            //     ptr = alignUp<char*>(ptr, 8);
+            // }
+            // memcpy(ptr, &layerOps, sizeof(size_t) * 1);
+            // ptr += sizeof(size_t) * 1;
+            // if (((uint64_t)ptr & 0x7) != 0) {
+            //     ptr = alignUp<char*>(ptr, 8);
+            // }
             memcpy(ptr, opTable, sizeof(uint16_t) * opTableSize);
             ptr += sizeof(uint16_t) * opTableSize;
         }
@@ -401,8 +403,9 @@ struct DepCbCtx {
         
         // 读取基本数据
         opNum = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
+        layerOps = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
         // groupList = (void*)(*(uint64_t*)ptr); ptr += sizeof(void*);
-        groupList = *(void**)ptr;; ptr += sizeof(void*);
+        groupList = *(void**)ptr; ptr += sizeof(void*);
 
         // 读取大小
         opRangesSize = *(size_t*)ptr; ptr += sizeof(size_t);
@@ -411,6 +414,7 @@ struct DepCbCtx {
         col_indicesSize = *(size_t*)ptr; ptr += sizeof(size_t);
         scoreboardSize = *(size_t*)ptr; ptr += sizeof(size_t);
         readyTilesSize = *(size_t*)ptr; ptr += sizeof(size_t);
+        opTableSize = *(size_t*)ptr; ptr += sizeof(size_t);
         
         // 直接指向内存中的数据（零拷贝）
         if (((uint64_t)ptr & 0x7) != 0) {
@@ -463,16 +467,16 @@ struct DepCbCtx {
         if (((uint64_t)ptr & 0x7) != 0) {
             ptr = alignUp<char*>(ptr, 8);
         }
-        opTableSize = *(size_t *)ptr;
-        ptr += sizeof(size_t) * 1;
-        if (((uint64_t)ptr & 0x7) != 0) {
-            ptr = alignUp<char*>(ptr, 8);
-        }
-        layerOps = *(size_t *)ptr;
-        ptr += sizeof(size_t) * 1;
-        if (((uint64_t)ptr & 0x7) != 0) {
-            ptr = alignUp<char*>(ptr, 8);
-        }
+        // opTableSize = *(size_t *)ptr;
+        // ptr += sizeof(size_t) * 1;
+        // if (((uint64_t)ptr & 0x7) != 0) {
+        //     ptr = alignUp<char*>(ptr, 8);
+        // }
+        // layerOps = *(size_t *)ptr;
+        // ptr += sizeof(size_t) * 1;
+        // if (((uint64_t)ptr & 0x7) != 0) {
+        //     ptr = alignUp<char*>(ptr, 8);
+        // }
         opTable =  opTableSize > 0 ? (uint16_t *)ptr : nullptr;
 //        p_debug("opTable ptr %d ", ((uint64_t)opTable & 7));
         ptr += sizeof(uint16_t) * opTableSize;

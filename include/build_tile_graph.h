@@ -1261,6 +1261,11 @@ private:
         opBaseTileIndex_.erase(std::unique(opBaseTileIndex_.begin(), opBaseTileIndex_.end()), opBaseTileIndex_.end());
         tileCountByOpId_.erase(std::remove(tileCountByOpId_.begin(), tileCountByOpId_.end(), 0), tileCountByOpId_.end());
         opNum_ = (int)tileCountByOpId_.size();
+        if(layerTiles == 0){
+            layerOps = opNum_;
+            layerTiles = totalTiles_;
+            std::cout << "total tiles  " << totalTiles_<< "layer ops " << layerOps << std::endl;
+        }
     }
 
     void buildCSRDependencyGraph() {
