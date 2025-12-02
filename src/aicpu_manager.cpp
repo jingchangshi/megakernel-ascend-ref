@@ -852,7 +852,7 @@ extern "C" int testFunc(void *_args){
             PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
         }
     }
-    PROFILE_END_L(work, LOG_LEVEL_0, curTid)
+    PROFILE_END_L(work, LOG_LEVEL_0, curTid);
     if (tid < (g_lctx.cpuDim / 2) || (totalThread % 2 != 0)) {
         PROFILE_BEGIN_L(quitLoop, LOG_LEVEL_0)
         TaskEle quitEle;
