@@ -94,8 +94,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     //void *tilingHost = nullptr;
     //ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
 
-    uint32_t numHeadsInTile = 4;
     uint32_t group = numHeads / kvHeads;
+    uint32_t numHeadsInTile = batch < 8 ? group : group * 2; // 每个batch切kvhead（4）个 或者 kvhead/2（2）个
     uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
     uint32_t numSeqlenInTile = 128;
@@ -136,7 +136,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
                                             OpOutput_,                                                                // output
         std::vector<void *>{queryOut, keyCacheOut, valueCacheOut},                                   // input
         std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}},          // output shape
-        int((numHeads + numHeadsInTile - 1) / numHeadsInTile),
+        int((numHeads + numHeadsInTile - 1) / numHeadsInTile) * batch,
         // std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})},  // tile info
         "tiled_fai", "tiled_fai_op.o", args, sizeof(fai_args), 2);
 
