@@ -23,15 +23,12 @@ using std::endl;
 
 int main(int argc, char *argv[])
 {
-    if (argc != 3)
+    if (argc != 8)
     {
-        if (argc != 3)
-        {
-            fprintf(stderr, "error, number of arguments is wrong!\n");
-            fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
+        fprintf(stderr, "error, number of arguments is wrong!\n");
+        fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
 
-            return EXIT_FAILURE;
-        }
+        return EXIT_FAILURE;
     }
 
     int ret = 0;
@@ -51,11 +48,11 @@ int main(int argc, char *argv[])
     ACL_CHECK(aclrtCreateStream(&stm));
 
     // prepare input data
-    int32_t batch = 1;
-    int32_t qSeqlen = 177;
-    int32_t kvSeqlen = 512;
-    int32_t numHeads = 32;
-    int32_t kvHeads = 8;
+    int32_t batch = stoi(argv[3]);
+    int32_t qSeqlen = stoi(argv[4]);
+    int32_t kvSeqlen = stoi(argv[5]);
+    int32_t numHeads = stoi(argv[6]);
+    int32_t kvHeads = stoi(argv[7]);
     int32_t embeddingSize = 128;
     int32_t blockSize = 128;
     int32_t maskType = 1;
@@ -157,7 +154,7 @@ int main(int argc, char *argv[])
     void *tilingHost = nullptr;
     ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
 
-    uint32_t numHeadsInTile = 1;
+    uint32_t numHeadsInTile = 8;
     uint32_t group = numHeads / kvHeads;
     assert(group % numHeadsInTile == 0 &&
            "Currently only support evenly division. "
@@ -207,7 +204,7 @@ int main(int argc, char *argv[])
                                             std::vector<void *>{qDevice, kDevice, vDevice},                                     // input
                                             std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}}, // output shape
                                             // std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})}, // tile info
-                                            numHeads / numHeadsInTile,
+                                            (numHeads / numHeadsInTile) * batch,
                                             fn, target_obj.c_str(),
                                             &args, sizeof(fai_args), 2);
 
