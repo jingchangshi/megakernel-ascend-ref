@@ -1292,7 +1292,7 @@ private:
         for (int idx = 0; idx < (int)tileOps_.size(); ++idx) {
             auto& tileOp = tileOps_[idx];
             if (!tileOp) continue;
-            scoreboard_[tileIdMap(idx, totalTiles_)] = (int)tileOp->inputTileIndices.size();
+            scoreboard_[idx] = (int)tileOp->inputTileIndices.size();
         }
     }
 
@@ -1378,7 +1378,7 @@ public:
     std::vector<int> buildReadyList() const {
         std::vector<int> ready;
         for (int idx = 0; idx < totalTiles_; ++idx) {
-            if (scoreboard_[tileIdMap(idx, totalTiles_)] == 0 && tileOps_[idx]) {
+            if (scoreboard_[idx] == 0 && tileOps_[idx]) {
                 ready.push_back(idx);
             }
         }
@@ -1421,7 +1421,7 @@ public:
         ctx.readyTilesSize = readyTiles.size();
         ctx.opTableSize = layerTiles;
         ctx.layerOps = layerOps;
-        ctx.opTable = static_cast<uint32_t *>(malloc(sizeof(uint32_t) * ctx.opTableSize));
+        ctx.opTable = static_cast<uint16_t *>(malloc(sizeof(uint16_t) * ctx.opTableSize));
         uint32_t tileIndex = 0;
         for (uint32_t i = 0; i < layerOps; i++) {
             for (uint32_t j = 0; j < tileCountByOpId_[i]; j++) {
