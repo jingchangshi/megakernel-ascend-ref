@@ -49,8 +49,6 @@ public:
 
     Result GenerateOutput() override;
 
-    Result Check();
-
 private:
     int32_t m_;
     int32_t n_;

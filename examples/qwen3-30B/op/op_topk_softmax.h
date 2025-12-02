@@ -17,8 +17,6 @@ public:
 
     Result GenerateOutput() override;
 
-    Result Check();
-
 private:
     ModelArgs OpArgs;
 };
