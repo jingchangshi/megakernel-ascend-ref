@@ -147,64 +147,6 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     return 0;
 }
 
-// 初始化 Python 解释器并导入模块/函数
-bool OpRunnerFAI::init_python(const char* module_name, const char* func_name) {
-    std::lock_guard<std::mutex> lock(g_python_mutex);  // 加锁，保证线程安全
-
-    // 防止重复初始化
-    if (Py_IsInitialized() && g_python_module && g_python_func) {
-        std::cout << "[OpRunnerFAI] Python 已初始化，无需重复执行！" << std::endl;
-        return true;
-    }
-
-    // 1. 初始化 Python 解释器
-    if (!Py_IsInitialized()) {
-        Py_Initialize();
-        if (!Py_IsInitialized()) {
-            std::cerr << "[OpRunnerFAI 错误] Python 解释器初始化失败！" << std::endl;
-            return false;
-        }
-        import_array();  // 导入 numpy 模块（必需）
-    }
-
-    // 2. 导入 Python 模块（.py 文件需在运行目录）
-    const std::string relative_script_path = "examples/qwen3-30B/op_fai/";
-    // 用工程根目录（MK_SOURCE_DIR）拼接相对路径，生成完整路径
-    const std::string script_path = std::string(MK_SOURCE_DIR) + "/" + relative_script_path;
-    PyObject* sys_module = PyImport_ImportModule("sys");
-    PyObject* sys_path = PyObject_GetAttrString(sys_module, "path");
-    PyList_Append(sys_path, PyUnicode_FromString(script_path.c_str()));
-    Py_DECREF(sys_path);
-    Py_DECREF(sys_module);
-
-    if (!g_python_module) {
-        g_python_module = PyImport_ImportModule(module_name);
-        if (!g_python_module) {
-            std::cerr << "[OpRunnerFAI 错误] 导入 Python 模块 " << module_name << " 失败！" << std::endl;
-            PyErr_Print();
-            Py_Finalize();
-            return false;
-        }
-    }
-
-    // 3. 导入 Python 函数
-    if (!g_python_func) {
-        g_python_func = PyObject_GetAttrString(g_python_module, func_name);
-        if (!g_python_func || !PyCallable_Check(g_python_func)) {
-            std::cerr << "[OpRunnerFAI 错误] 获取 Python 函数 " << func_name << " 失败！" << std::endl;
-            PyErr_Print();
-            Py_DECREF(g_python_module);
-            g_python_module = nullptr;
-            Py_Finalize();
-            return false;
-        }
-    }
-
-    std::cout << "[OpRunnerFAI] Python 模块和函数导入成功！" << std::endl;
-    return true;
-}
-
-
 Mega::Result Mega::OpRunnerFAI::GenerateOutput()
 {
     // void *InputX2_device;
