@@ -463,6 +463,8 @@ private:
     std::vector<int> scoreboard_;
     CSRDependencyGraph dependencyGraph_;
     int totalTiles_ = 0;
+    int layerTiles = 0;
+    int layerOps = 0;
 
     std::tuple<bool, int, int> resolveInput(const std::string& ref) const {
         auto inputIt = inputNameToIndex_.find(ref);
@@ -1242,6 +1244,11 @@ private:
                 }
             }
             processOpOutput(opNode);
+            if(opNode->opType == OpType::FAKE && layerTiles == 0) {
+                layerTiles = totalTiles_;
+                layerOps = opId;
+                std::cout << "total tiles  " << totalTiles_<< "layer ops " << layerOps << std::endl;
+            }
             // update tile count
             opBaseTileIndex_[opId + 1] = opBaseTileIndex_[opId] + tileCountByOpId_[opId];
             // update inplace op dependency
@@ -1281,11 +1288,11 @@ private:
     }
 
     void calculateScoreboard() {
-        scoreboard_.assign(totalTiles_, 0);
+        scoreboard_.assign(alignUp(totalTiles_, TILE_ID_ALIGN), 0);
         for (int idx = 0; idx < (int)tileOps_.size(); ++idx) {
             auto& tileOp = tileOps_[idx];
             if (!tileOp) continue;
-            scoreboard_[idx] = (int)tileOp->inputTileIndices.size();
+            scoreboard_[tileIdMap(idx, totalTiles_)] = (int)tileOp->inputTileIndices.size();
         }
     }
 
@@ -1371,7 +1378,7 @@ public:
     std::vector<int> buildReadyList() const {
         std::vector<int> ready;
         for (int idx = 0; idx < totalTiles_; ++idx) {
-            if (scoreboard_[idx] == 0 && tileOps_[idx]) {
+            if (scoreboard_[tileIdMap(idx, totalTiles_)] == 0 && tileOps_[idx]) {
                 ready.push_back(idx);
             }
         }
@@ -1412,7 +1419,18 @@ public:
         std::copy(readyTiles.begin(), readyTiles.end(), readyTilesPtr);
         ctx.readyTiles = readyTilesPtr;
         ctx.readyTilesSize = readyTiles.size();
-
+        ctx.opTableSize = layerTiles;
+        ctx.layerOps = layerOps;
+        ctx.opTable = static_cast<uint32_t *>(malloc(sizeof(uint32_t) * ctx.opTableSize));
+        uint32_t tileIndex = 0;
+        for (uint32_t i = 0; i < layerOps; i++) {
+            for (uint32_t j = 0; j < tileCountByOpId_[i]; j++) {
+                ctx.opTable[tileIndex++] = i;
+            }
+            if (tileIndex >= layerTiles) {
+                break;
+            }
+        }
         return ctx;
     }
 

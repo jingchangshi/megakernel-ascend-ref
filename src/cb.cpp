@@ -51,6 +51,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         for(int i = 0; i < cbCtx.readyTilesSize; i++){
             int tileId = cbCtx.readyTiles[i];
             int opId = cbCtx.findOpId(tileId);
+//            p_debug("find op tileid %d op id %d", tileId, opId);
             g_tasks[TaskEleIndex].opId = opId;
             g_tasks[TaskEleIndex].tileId = tileId - cbCtx.opRanges[opId].baseIndex;
             g_tasks[TaskEleIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
@@ -74,8 +75,9 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
         for(int col_ptr = col_start; col_ptr < col_end; col_ptr++){
             int toTileId = cbCtx.col_indices[col_ptr];
-            if(atomic_dec(cbCtx.scoreboard + toTileId)){
+            if(atomic_dec(cbCtx.scoreboard + tileIdMap(toTileId, cbCtx.scoreboardSize))){
                 int opId = cbCtx.findOpId(toTileId);
+//                p_debug("find op tileid %d op id %d", toTileId, opId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
                 // tileLaunch(opId, realTileId, totalTiles, nullptr);
@@ -90,7 +92,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                         int col_end_in   = cbCtx.row_ptr[tileIdGlobal_in + 1];
                         for(int col_ptr_in = col_start_in; col_ptr_in < col_end_in; col_ptr_in++){
                             int toTileId_in = cbCtx.col_indices[col_ptr_in];
-                            if(atomic_dec(cbCtx.scoreboard + toTileId_in)){
+                            if(atomic_dec(cbCtx.scoreboard + tileIdMap(toTileId_in, cbCtx.scoreboardSize))){
                                 int opId_in = cbCtx.findOpId(toTileId_in);
                                 auto realTileId_in = toTileId_in - cbCtx.opRanges[opId_in].baseIndex;
                                 auto totalTiles_in = cbCtx.opRanges[opId_in].totalTiles;
