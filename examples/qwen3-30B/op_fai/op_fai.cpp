@@ -124,8 +124,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     //void *tilingHost = nullptr;
     //ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
 
-    uint32_t numHeadsInTile = 4;
     uint32_t group = numHeads / kvHeads;
+    uint32_t numHeadsInTile = batch < 8 ? group : group * 2; // 每个batch切kvhead（4）个 或者 kvhead/2（2）个
     uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
     uint32_t numSeqlenInTile = 128;
