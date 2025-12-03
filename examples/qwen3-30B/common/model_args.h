@@ -22,6 +22,9 @@ struct ModelArgs{
     int layerCount;
     int KVBlockSize;
     int KVNumBlocks;
+    int KVSeqLen;
+    int MaskType;
+    std::map<std::string, std::string> OpPath;
 
 };
 }

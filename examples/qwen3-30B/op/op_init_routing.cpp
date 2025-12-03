@@ -132,6 +132,7 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
 //        std::make_shared<InputNode>(routing_args->rowIdx, std::vector<int>{int(routing_args->n), int(routing_args->k)});
 //    auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
 //                                                          std::vector<int>{int(routing_args->n), int(routing_args->k)});
+    std::string op_path = "moe_init_routing";
     auto InitRoutingNode = std::make_shared<OpNode>(layerId,
                                                     OpOutput_,
         std::vector<void *>{routing_args->x, routing_args->rowIdx, routing_args->expertIdx},
@@ -141,7 +142,7 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
             {int(routing_args->n * routing_args->k)}},
         0,
         // std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
-        "moe_init_routing", "moe_init_routing.o",
+        "moe_init_routing", OpArgs.OpPath[op_path].c_str(),
         routing_args, tilingInfo.size(), 1);
     InitRoutingNode->opType = OpType::MoeInitRouting;
 
