@@ -259,7 +259,11 @@ int main(int argc, char *argv[])
     int warmupNum = std::stoi(argv[9]);
     int testNum = std::stoi(argv[10]);
 
-    ShmemInit(ops_args.rankId, ops_args.ranks);
+    std::string ipPort = "tcp://127.0.0.1:";
+    uint32_t port = 6780 + deviceId;
+    ipPort = ipPort + std::to_string(port);
+    uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
+    ShmemInit(ops_args.rankId, ops_args.ranks, local_mem_size, ipPort.c_str());
 
 
     OpGraphTileConverter Converter;
