@@ -54,7 +54,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
     }
     
     // cb time 
-    unsigned long cbStartTime = rdtsc(); // currentTime();
+    //unsigned long cbStartTime = rdtsc(); // currentTime();
     
     // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
@@ -166,34 +166,34 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             }
             p_debug("sumTime = %lu, rdtsc_get_tsc_freq = %lu", sumTime, rdtsc_get_tsc_freq());
         }
-
-        // cb time
-        unsigned long cbEndTime = rdtsc(); //currentTime();
-        unsigned int tmp = counter.fetch_add(1, std::memory_order_relaxed);
-        cbTimeArray[tmp] = cbEndTime - cbStartTime;
-        
-        if (opCode == cbCtx.opNum - 1 && tileI == tileCnt - 1) {
-            for (int i = 0; i < counter.load(); ++i) {
-                p_debug("1130 costTime[%d] = %llu", i, cbTimeArray[i]);
-            }
-            p_debug("freq %llu, counter = %d", rdtsc_get_tsc_freq(), counter.load());
-            counter.store(0);
-            // int ret = dcmi_init();
-            // if (ret == 0) {
-            //     struct dcmi_aicpu_info  aicpuInfo={0};
-            //     ret = dcmi_get_device_aicpu_info(0, 2, &aicpuInfo);
-            //     if (ret == 0) {
-            //         p_debug("1130 max_freq %d cur_freq %d aicpu_num %d", aicpuInfo.max_freq, aicpuInfo.cur_freq, aicpuInfo.aicpu_num);
-            //         for (int i = 0; i < aicpuInfo.aicpu_num; ++i) {
-            //             p_debug("1130 util_rate = %d", aicpuInfo.util_rate[i]);
-            //         }
-            //     } else {
-            //         p_debug("dcmi_get_device_aicpu_info() failed, ret = %d.", ret);
-            //     }
-            // } else {
-            //     p_debug("dcmi_init() failed, ret = %d.", ret);
-            // }
-        }
+//
+//        // cb time
+//        unsigned long cbEndTime = rdtsc(); //currentTime();
+//        unsigned int tmp = counter.fetch_add(1, std::memory_order_relaxed);
+//        cbTimeArray[tmp] = cbEndTime - cbStartTime;
+//
+//        if (opCode == cbCtx.opNum - 1 && tileI == tileCnt - 1) {
+//            for (int i = 0; i < counter.load(); ++i) {
+//                p_debug("1130 costTime[%d] = %llu", i, cbTimeArray[i]);
+//            }
+//            p_debug("freq %llu, counter = %d", rdtsc_get_tsc_freq(), counter.load());
+//            counter.store(0);
+//            // int ret = dcmi_init();
+//            // if (ret == 0) {
+//            //     struct dcmi_aicpu_info  aicpuInfo={0};
+//            //     ret = dcmi_get_device_aicpu_info(0, 2, &aicpuInfo);
+//            //     if (ret == 0) {
+//            //         p_debug("1130 max_freq %d cur_freq %d aicpu_num %d", aicpuInfo.max_freq, aicpuInfo.cur_freq, aicpuInfo.aicpu_num);
+//            //         for (int i = 0; i < aicpuInfo.aicpu_num; ++i) {
+//            //             p_debug("1130 util_rate = %d", aicpuInfo.util_rate[i]);
+//            //         }
+//            //     } else {
+//            //         p_debug("dcmi_get_device_aicpu_info() failed, ret = %d.", ret);
+//            //     }
+//            // } else {
+//            //     p_debug("dcmi_init() failed, ret = %d.", ret);
+//            // }
+//        }
 
         return 0;
     }
