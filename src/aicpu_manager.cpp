@@ -414,7 +414,7 @@ int doLaunch(int cid, const TaskEle &ele){
     auto &tInfo = g_lctx.tInfo[ci.threadID]; // ci.threadID
 //    p_debug("in doLaunch tid %d unused aic %d unused aiv %d\n", cid, tInfo.unUsedAic, tInfo.unUsedAiv);
     tInfo.threadTileLaunchCnt++;
-    if (ci.runningTaskCnt == 0) {
+    if (ci.runningTaskCnt == 1) {
         if (ci.globalBlockID < g_lctx.blockDim) {
             tInfo.unUsedAic--;
         } else {
@@ -845,7 +845,8 @@ extern "C" int testFunc(void *_args){
             TaskEle* ele;
 //            size_t idx;
             for (uint32_t i = 0; i < 1; i++) {
-                if (ci.unUsedAic == 0 && (ci.runningAic > 1)) {
+                if (ci.unUsedAic == 0 && (ci.runningAic > 10)) {
+//                    p_debug("aic break");
                     break;
                 }
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
@@ -854,7 +855,8 @@ extern "C" int testFunc(void *_args){
                 PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
 
                 if (0 == dequeueRet) {
-                    //p_debug("testFunc dequeue aic tid %d unused aic %d unused aiv %d\n", curTid, ci.unUsedAic, ci.unUsedAiv);
+//                    p_debug("testFunc dequeue aic tid %d unused aic %d unused aiv %d running aiv %d aic %d\n",
+//                            curTid, ci.unUsedAic, ci.unUsedAiv, ci.runningAic, ci.runningAiv);
                     //TaskEle ele = g_tasks[idx];
                     if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
@@ -898,7 +900,8 @@ extern "C" int testFunc(void *_args){
                 }
             }
             for (uint32_t i = 0; i < 1; i++) {
-                if (ci.unUsedAiv == 0 && (ci.runningAiv > 2)) {
+                if (ci.unUsedAiv == 0 && (ci.runningAiv > 20)) {
+//                    p_debug("aiv break");
                     break;
                 }
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
@@ -907,7 +910,8 @@ extern "C" int testFunc(void *_args){
                 PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
 
                 if (0 == dequeueRet) {
-                    //p_debug("testFunc dequeue aiv tid %d unused aiv %d unused aiv %d\n", curTid, ci.unUsedAic, ci.unUsedAiv);
+//                    p_debug("testFunc dequeue aiv tid %d unused aiv %d  unused aiv %d running aiv %d aic %d\n",
+//                            curTid, ci.unUsedAic, ci.unUsedAiv, ci.runningAic, ci.runningAiv);
                     //TaskEle ele = g_tasks[idx];
                     if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
