@@ -746,8 +746,10 @@ extern "C" int testFunc(void *_args){
 //                        x.seed = i * 10000;
                         x.threadTileFinishCnt = 0;
                         x.threadTileLaunchCnt = 0;
-                        x.unUsedAic = 20;
-                        x.unUsedAiv = 40;
+                        x.unUsedAic = x.endBID - x.startBID;
+                        x.unUsedAiv = x.unUsedAic * 2;
+                        x.runningAic = 0;
+                        x.runningAiv = 0;
                         p_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
                     }
                     int tmpStart = totalThread / 2;
@@ -758,8 +760,10 @@ extern "C" int testFunc(void *_args){
 //                        x.seed = i * 10000;
                         x.threadTileFinishCnt = 0;
                         x.threadTileLaunchCnt = 0;
-                        x.unUsedAic = 20;
-                        x.unUsedAiv = 40;
+                        x.unUsedAic = x.endBID - x.startBID;
+                        x.unUsedAiv = x.unUsedAic * 2;
+                        x.runningAic = 0;
+                        x.runningAiv = 0;
                         p_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
                     }
                 } else {
@@ -772,8 +776,10 @@ extern "C" int testFunc(void *_args){
 //                        x.seed = i * 10000;
                         x.threadTileFinishCnt = 0;
                         x.threadTileLaunchCnt = 0;
-                        x.unUsedAic = 20;
-                        x.unUsedAiv = 40;
+                        x.unUsedAic = x.endBID - x.startBID;
+                        x.unUsedAiv = x.unUsedAic * 2;
+                        x.runningAic = 0;
+                        x.runningAiv = 0;
                         p_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
                     }
                 }
@@ -839,7 +845,7 @@ extern "C" int testFunc(void *_args){
             TaskEle* ele;
 //            size_t idx;
             for (uint32_t i = 0; i < 1; i++) {
-                if (ci.unUsedAic == 0 && (ci.runningAic > 14)) {
+                if (ci.unUsedAic == 0 && (ci.runningAic > 1)) {
                     break;
                 }
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
@@ -892,7 +898,7 @@ extern "C" int testFunc(void *_args){
                 }
             }
             for (uint32_t i = 0; i < 1; i++) {
-                if (ci.unUsedAiv == 0 && (ci.runningAiv > 26)) {
+                if (ci.unUsedAiv == 0 && (ci.runningAiv > 2)) {
                     break;
                 }
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
