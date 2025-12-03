@@ -375,30 +375,27 @@ void onceRoutine(){
     }
 }
 int getCIDToLaunch(int tid, uint32_t type){
-    auto doGet = [&] {
-        auto &ti = g_lctx.tInfo[tid];
-        uint64_t r = wyrand(&ti.seed);
-        int aicoreId = ti.startBID + r % (ti.endBID - ti.startBID);
-        switch (type) {
-            case OP_TYPE_CUBE:
-                return aicoreId;
-            case OP_TYPE_VEC:
-                return g_lctx.blockDim + aicoreId * (int)g_lctx.vdc + (int)(wyrand(&ti.seed) % g_lctx.vdc);
-            case OP_TYPE_MIX:
-                return aicoreId;
-            default: p_assert(0);
-                return -1;
-        }
-    };
-    for(;;){
-        int cid = doGet();
-        auto &ci = g_lctx.coreInfo[cid];
-        // maybe dead loop, TODO:fix it
-        if(ci.lastDMB - ci.finishedIdx >= TASK_RING_SIZE)
-            continue;
-        return cid;
+    auto &ti = g_lctx.tInfo[tid];
+    int startId = ti.startBID;
+    int endId = ti.endBID;
+    if (type == OP_TYPE_VEC) {
+        startId = g_lctx.blockDim + ti.startBID * (int)g_lctx.vdc;
+        endId = g_lctx.blockDim + ti.endBID * (int)g_lctx.vdc;
     }
-    p_assert(0);
+    
+    int currId = startId;
+    uint64_t minRunningTaskCnt = g_lctx.coreInfo[currId].runningTaskCnt;
+    for (auto id = startId; id < endId; ++id) {
+        auto &coreinfo = g_lctx.coreInfo[id];
+        if (coreinfo.runningTaskCnt < minRunningTaskCnt) {
+            minRunningTaskCnt = coreinfo.runningTaskCnt;
+            currId = id;
+        }
+        if (minRunningTaskCnt == 0) {   // 空闲核直接选定
+            return currId;
+        }
+    }
+    return currId;
 }
 
 thread_local int curTid = 0;
@@ -804,14 +801,7 @@ extern "C" int testFunc(void *_args){
                     if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele->opId];
-                        int currId;
-                        if (opCtx.type == OP_TYPE_VEC) {
-                            vidTmp = (vidTmp + 1) % ((ci.endBID - ci.startBID) * g_lctx.vdc);
-                            currId = g_lctx.blockDim + ci.startBID * g_lctx.vdc + vidTmp;
-                        } else {
-                            cidTmp = (cidTmp + 1) % (ci.endBID - ci.startBID);
-                            currId = ci.startBID + cidTmp;
-                        }
+                        int currId = getCIDToLaunch(tid, opCtx.type);
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
