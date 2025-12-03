@@ -37,7 +37,25 @@ std::atomic<int> currLastOpTile(0);
 #endif
 DepCbCtx cbCtx;
 
+// single layer time
+unsigned long startTime, endTime;
+unsigned long timeArray[10000];
+
+// cb time
+unsigned long cbTimeArray[10000];
+std::atomic<unsigned int> counter(0);
+
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
+    // layer
+    if(opCode % 17 == 0 && tileI == 0){
+        endTime = rdtsc();
+        timeArray[opCode / 17] = endTime - startTime; // 从timeArray[1]开始记录实际的值
+        startTime = rdtsc();
+    }
+    
+    // cb time 
+    unsigned long cbStartTime = rdtsc(); // currentTime();
+    
     // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
 
@@ -136,6 +154,46 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             }
         }
 #endif
+        
+        // layer time finish
+        unsigned long sumTime = 0;
+        if(opCode == cbCtx.opNum - 1 && tileI == tileCnt - 1){
+            endTime = rdtsc();
+            timeArray[(opCode + 1) / 17] = endTime - startTime; // 从timeArray[1]开始记录实际的值
+            for(int i = 1; i <= cbCtx.opNum / 17; i++){
+                p_debug("per layer execution time: %lu", timeArray[i]);
+                sumTime += timeArray[i];
+            }
+            p_debug("sumTime = %lu, rdtsc_get_tsc_freq = %lu", sumTime, rdtsc_get_tsc_freq());
+        }
+
+        // cb time
+        unsigned long cbEndTime = rdtsc(); //currentTime();
+        unsigned int tmp = counter.fetch_add(1, std::memory_order_relaxed);
+        cbTimeArray[tmp] = cbEndTime - cbStartTime;
+        
+        if (opCode == cbCtx.opNum - 1 && tileI == tileCnt - 1) {
+            for (int i = 0; i < counter.load(); ++i) {
+                p_debug("1130 costTime[%d] = %llu", i, cbTimeArray[i]);
+            }
+            p_debug("freq %llu, counter = %d", rdtsc_get_tsc_freq(), counter.load());
+            counter.store(0);
+            // int ret = dcmi_init();
+            // if (ret == 0) {
+            //     struct dcmi_aicpu_info  aicpuInfo={0};
+            //     ret = dcmi_get_device_aicpu_info(0, 2, &aicpuInfo);
+            //     if (ret == 0) {
+            //         p_debug("1130 max_freq %d cur_freq %d aicpu_num %d", aicpuInfo.max_freq, aicpuInfo.cur_freq, aicpuInfo.aicpu_num);
+            //         for (int i = 0; i < aicpuInfo.aicpu_num; ++i) {
+            //             p_debug("1130 util_rate = %d", aicpuInfo.util_rate[i]);
+            //         }
+            //     } else {
+            //         p_debug("dcmi_get_device_aicpu_info() failed, ret = %d.", ret);
+            //     }
+            // } else {
+            //     p_debug("dcmi_init() failed, ret = %d.", ret);
+            // }
+        }
 
         return 0;
     }
