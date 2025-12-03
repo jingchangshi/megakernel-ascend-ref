@@ -165,6 +165,7 @@ struct AicpuLocal{
     struct __attribute__((aligned(64))) ThreadInfo{
         uint32_t startBID, endBID;
         uint32_t unUsedAic, unUsedAiv;
+        uint32_t runningAic, runningAiv;
 //        uint64_t seed;
         long threadTileLaunchCnt, threadTileFinishCnt;
     };
@@ -413,10 +414,18 @@ int doLaunch(int cid, const TaskEle &ele){
     auto &tInfo = g_lctx.tInfo[ci.threadID]; // ci.threadID
 //    p_debug("in doLaunch tid %d unused aic %d unused aiv %d\n", cid, tInfo.unUsedAic, tInfo.unUsedAiv);
     tInfo.threadTileLaunchCnt++;
+    if (ci.runningTaskCnt == 0) {
+        if (ci.globalBlockID < g_lctx.blockDim) {
+            tInfo.unUsedAic--;
+        } else {
+            tInfo.unUsedAiv--;
+        }
+    }
+
     if (ci.globalBlockID < g_lctx.blockDim) {
-        tInfo.unUsedAic--;
+        tInfo.runningAic ++;
     } else {
-        tInfo.unUsedAiv--;
+        tInfo.runningAiv ++;
     }
 //    p_debug("doLaunch tid %d unused aic %d unused aiv %d\n", cid, tInfo.unUsedAic, tInfo.unUsedAiv);
 
@@ -460,11 +469,7 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
             asm volatile("dc cvau, %[ptr]" : : [ptr] "r" (cl) : "memory"); // ivau
             lastcl = cl;
         }
-        if (cid < g_lctx.blockDim) {
-            tInfo.unUsedAic++;
-        } else {
-            tInfo.unUsedAiv++;
-        }
+
 //        p_debug("checkComplete tid %d unused aic %d unused aiv %d\n", cid, tInfo.unUsedAic, tInfo.unUsedAiv);
         if(likely(g_lctx.opCtx[ci.al->ring[idx].opId].type != OP_TYPE_MIX || cid < g_lctx.blockDim)) {
             PROFILE_BEGIN_L(callback, LOG_LEVEL_3)
@@ -479,6 +484,18 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     tInfo.threadTileFinishCnt += cond - ci.finishedIdx;
 
     ci.runningTaskCnt -= cond - ci.finishedIdx;
+    if (ci.runningTaskCnt == 0) {
+        if (cid < g_lctx.blockDim) {
+            tInfo.unUsedAic++;
+        } else {
+            tInfo.unUsedAiv++;
+        }
+    }
+    if (cid < g_lctx.blockDim) {
+        tInfo.runningAic -= cond - ci.finishedIdx;
+    } else {
+        tInfo.runningAiv -= cond - ci.finishedIdx;
+    }
     ci.finishedIdx = cond;
     PROFILE_END_L(updateCheckCtx, LOG_LEVEL_2, curTid)
 }
@@ -822,7 +839,7 @@ extern "C" int testFunc(void *_args){
             TaskEle* ele;
 //            size_t idx;
             for (uint32_t i = 0; i < 1; i++) {
-                if (ci.unUsedAic <= 13) {
+                if (ci.unUsedAic == 0 && (ci.runningAic > 14)) {
                     break;
                 }
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
@@ -875,7 +892,7 @@ extern "C" int testFunc(void *_args){
                 }
             }
             for (uint32_t i = 0; i < 1; i++) {
-                if (ci.unUsedAiv <= 26) {
+                if (ci.unUsedAiv == 0 && (ci.runningAiv > 26)) {
                     break;
                 }
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)

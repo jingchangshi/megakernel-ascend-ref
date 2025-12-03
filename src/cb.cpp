@@ -73,7 +73,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             g_tasks[TaskEleIndex].opId = opId;
             g_tasks[TaskEleIndex].tileId = tileId - cbCtx.opRanges[opId].baseIndex;
             g_tasks[TaskEleIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
-            // p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[TaskEleIndex].tileId, g_tasks[TaskEleIndex].tileCnt, opCode, tileI, tileCnt);
+             p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[TaskEleIndex].tileId, g_tasks[TaskEleIndex].tileCnt, opCode, tileI, tileCnt);
             tileLaunchEle(&(g_tasks[TaskEleIndex]));
             TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
 //            int tileId = cbCtx.readyTiles[i];
@@ -95,7 +95,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             int toTileId = cbCtx.col_indices[col_ptr];
             if(atomic_dec(cbCtx.scoreboard + toTileId)){
                 int opId = cbCtx.findOpId(toTileId);
-//                p_debug("find op tileid %d op id %d", toTileId, opId);
+                p_debug("find op tileid %d op id %d", toTileId, opId);
                 auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
                 auto totalTiles = cbCtx.opRanges[opId].totalTiles;
                 // tileLaunch(opId, realTileId, totalTiles, nullptr);
