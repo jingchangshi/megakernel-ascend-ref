@@ -2,6 +2,7 @@
 source /usr/local/Ascend/ascend-toolkit/set_env.sh
 readonly CURRENT_PATH=$(cd "$(dirname "$0")"; pwd)
 source ${CURRENT_PATH}/mega_env.sh
+export ASCEND_DRIVER_HOME=/usr/local/Ascend/driver
 
 echo "bash build.sh BUILD_KERNELS"
 echo "BUILD_KERNELS is OFF or ON"
@@ -11,7 +12,7 @@ rm -rf build
 rm -rf output
 mkdir build
 cd build
-cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME}
+cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME} -DASCEND_DRIVER_HOME=${ASCEND_DRIVER_HOME} -Dpybind11_DIR="$(python -c 'import pybind11; print(pybind11.get_cmake_dir())')"
 else
   cd build
   cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME} -DBUILD_KERNELS=OFF
