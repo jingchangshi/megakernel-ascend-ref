@@ -234,6 +234,22 @@ int main(int argc, char *argv[])
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
     int tpSize = std::stoi(argv[12]);
+    std::map<std::string, std::string> OpPathDefault =  {
+        {"add_rms_norm_op", "add_rms_norm_op.o"},
+        {"moe_compute_expert_tokens", "moe_compute_expert_tokens.o"},
+        {"tiled_fai_op", "tiled_fai_op.o"},
+        {   "moe_finalize_routing_demo", "moe_finalize_routing_demo.o"},
+        {  "tiled_grouped_matmul_op", "tiled_grouped_matmul_op.o"},
+        {  "moe_init_routing", "moe_init_routing.o"},
+        {  "tile_up_proj_op", "tile_up_proj_op.o"},
+        {   "reshape_cache", "reshape_cache.o"},
+        {  "norm_rope", "norm_rope.o"},
+        {  "rms_norm_op", "rms_norm_op.o"},
+        {   "swiglu_forward", "swiglu_forward.o"},
+        {  "moe_gating_topk_softmax", "moe_gating_topk_softmax.o"},
+        {"group_matmul", "tiled_grouped_matmul_op.o"  },
+        {"matmul","tile_up_proj_op.o"  },
+    };
     ModelArgs ops_args = {
         .num_token = std::stoi(argv[3]),
         .active_rows = std::stoi(argv[3]),
@@ -250,9 +266,11 @@ int main(int argc, char *argv[])
         .layerCount = std::stoi(argv[14]),
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
+        .KVSeqLen = std::stoi(argv[15]),
+        .MaskType = 1,
         .rankId = std::stoi(argv[11]),
         .ranks = tpSize,
-        .kvSeqLens = std::stoi(argv[15])
+        .OpPath = OpPathDefault,
     };
 
     int aicpuDim = std::stoi(argv[8]);

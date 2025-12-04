@@ -81,6 +81,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
             add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
     auto inputGammaNode = std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(gammaShape.info[0])});
 
+    std::string op_path = "add_rms_norm_op";
     auto AddRmsNormNode = std::make_shared<OpNode>(layerId,
                                                    OpOutput_, OpInput_,
         std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
@@ -90,7 +91,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
         // std::vector<TileInfo>{TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
                             //   TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor), int(xShape.info[1])}),
                             //   TileInfo(std::vector<int>{int(add_rms_norm_args->blockFactor)})},
-        "add_rms_norm", "add_rms_norm_op.o", add_rms_norm_args, sizeof(*add_rms_norm_args), 1);
+        "add_rms_norm", OpArgs.OpPath[op_path].c_str(), add_rms_norm_args, sizeof(*add_rms_norm_args), 1);
 
     Converter.addInputNode(inputGammaNode);
     Converter.addOp(AddRmsNormNode);

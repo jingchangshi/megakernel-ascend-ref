@@ -51,6 +51,8 @@ public:
 
     Result GenerateOutput() override;
 
+    Result Check() override;
+
 private:
     ModelArgs OpArgs;
     std::map<std::string, DataType *> weight_;
@@ -68,5 +70,10 @@ private:
     GroupWorkSpace workSpace_;
 };
 
+    template<typename DataType>
+    Result Qwen3_30B<DataType>::Check()
+    {
+        return 0;
+    }
 }
 #endif  //MEGAKERNEL_QWEN3_30B_H

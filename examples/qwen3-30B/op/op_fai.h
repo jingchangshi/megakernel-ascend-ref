@@ -13,12 +13,16 @@ public:
     OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
-        kvSeqlen = OpArgs.kvSeqLens;
+        kvSeqlen = opArgs.KVSeqLen;
+        maskType = opArgs.MaskType;
+        numBlocks = opArgs.KVNumBlocks;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
 
     Result GenerateOutput() override;
+
+    Result Check() override;
 
 private:
     ModelArgs OpArgs;
