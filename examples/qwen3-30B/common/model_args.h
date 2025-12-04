@@ -22,9 +22,12 @@ struct ModelArgs{
     int layerCount;
     int KVBlockSize;
     int KVNumBlocks;
+    int KVSeqLen;
+    int MaskType;
     int rankId;
     int ranks;
-    int kvSeqLens;
+    std::map<std::string, std::string> OpPath;
+
 };
 }
 #endif //MEGAKERNEL_MODEL_ARGS_H

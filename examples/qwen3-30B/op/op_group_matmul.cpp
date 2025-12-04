@@ -62,7 +62,7 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
         int(mask_ * ((n_ + tn_ - 1) / tn_)),
         // std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}}, 
         "tiled_grouped_matmul",
-        "tiled_grouped_matmul_op.o", group_matmul_args, sizeof(GroupedMatmulArgs), 0);
+        "/mnt/nfs_home/l30037926/sglang/sglang-qwen/output/examples/qwen3-30B/tiled_grouped_matmul_op.o", group_matmul_args, sizeof(GroupedMatmulArgs), 0);
 
 
     Converter.addInputNode(inputExpertWeight1Node);

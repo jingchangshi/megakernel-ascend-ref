@@ -77,6 +77,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
               << std::endl;
 
     // -----------------------swiglu node
+    std::string op_path = "swiglu_forward";
     auto swigluNode = std::make_shared<OpNode>(layerId,
                                                std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
         std::vector<void *>{tilingData_swiglu->inData, OpInput_[1]},
@@ -84,7 +85,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
         OpArgs.num_expert,
         // int((real_row + tilingData_swiglu->rowLenPerTile - 1) / tilingData_swiglu->rowLenPerTile) * int((expert_weight_dim / 2 + tilingData_swiglu->colLenPerTile - 1) / tilingData_swiglu->colLenPerTile),
         // std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
-        "swiglu_forward", "swiglu_forward.o", tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
+        "swiglu_forward", OpArgs.OpPath[op_path].c_str(), tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
 
     Converter.addOp(swigluNode);
 
