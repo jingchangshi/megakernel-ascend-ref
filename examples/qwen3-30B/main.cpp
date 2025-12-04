@@ -261,6 +261,9 @@ int main(int argc, char *argv[])
 
     std::string ipPort = "tcp://127.0.0.1:";
     uint32_t port = 6780 + deviceId;
+    if (tpSize > 1) {
+        port = 6780;
+    }
     ipPort = ipPort + std::to_string(port);
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
     ShmemInit(ops_args.rankId, ops_args.ranks, local_mem_size, ipPort.c_str());
