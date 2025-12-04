@@ -11,7 +11,7 @@ install(TARGETS qwen3-30B_cb
 )
 
 # 生成lib文件给pybind使用
-set(TARGET_NAME "test_qwen3_30B_lib")
+set(TARGET_NAME "qwen3_30B_mk")
 set(BUILD_DIR "${MK_BUILD_DIR}/examples/qwen3-30B")
 set(SHMEM_INSTALL_DIR /usr/local/Ascend/shmem/latest)
 
@@ -118,17 +118,6 @@ set(EXE_NAME "test_qwen3_30B")
 
 file(GLOB_RECURSE EXE_SOURCE_FILES
         "${MK_SOURCE_DIR}/examples/qwen3-30B/main.cpp"
-        "${MK_SOURCE_DIR}/examples/moe_init_routing/tiling/*.cpp"
-        "${MK_SOURCE_DIR}/examples/moe_compute_expert_tokens/tiling/*.cpp"
-        "${MK_SOURCE_DIR}/examples/moe_compute_expert_tokens/tiling/*.cc"
-        "${MK_SOURCE_DIR}/examples/swiglu_forward/tiling/*.cpp"
-        "${MK_SOURCE_DIR}/examples/moe_finalize_routing_v2/tiling/*.cpp"
-        "${MK_SOURCE_DIR}/examples/moe_gating_topk_softmax/tiling/*.cpp"
-        "${MK_SOURCE_DIR}/examples/attn_gqa/tiling/*.cpp"
-        "${MK_SOURCE_DIR}/examples/qwen3-30B/op/*.cpp"
-        "${MK_SOURCE_DIR}/examples/fai/fai_tiling.cpp"
-        "${MK_SOURCE_DIR}/examples/qwen3-30B/common/*.cpp"
-        "${MK_SOURCE_DIR}/examples/qwen3-30B/graph/*.cpp"
 )
 
 add_executable(${EXE_NAME} ${EXE_SOURCE_FILES})
@@ -159,6 +148,23 @@ target_include_directories(${EXE_NAME} PRIVATE
         "${MK_SOURCE_DIR}/examples/moe_gating_topk_softmax/tiling"
         "${MK_SOURCE_DIR}/examples/moe_init_routing/tiling"
         "${MK_SOURCE_DIR}/examples/swiglu_forward/tiling"
+        "${MK_SOURCE_DIR}/examples/allreduce_shmem/tiling"
+        "${SHMEM_INSTALL_DIR}/shmem/include"
+        "${SHMEM_INSTALL_DIR}/shmem/include/host"
+        "${SHMEM_INSTALL_DIR}/shmem/include/host_device"
+        "${SHMEM_INSTALL_DIR}/shmem/include/device"
+        "${SHMEM_INSTALL_DIR}/shmem/include/internal/host"
+        "${SHMEM_INSTALL_DIR}/shmem/include/internal/device"
+        "${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/host/"
+        "${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device/"
+        "${ASCEND_TOOLKIT_HOME}/include"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/runtime"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/msprof"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
+        "${SHMEM_INSTALL_DIR}/3rdparty/memfabric_hybrid/output/smem/include/smem/host/"
+        "${SHMEM_INSTALL_DIR}/3rdparty/memfabric_hybrid/output/smem/include/smem/device/"
 )
 
 target_link_directories(${EXE_NAME} PRIVATE
@@ -179,6 +185,7 @@ target_link_libraries(${EXE_NAME} PRIVATE
         register
         ascendalog
         securec
+        qwen3_30B_mk
 )
 
 set_target_properties(${EXE_NAME} PROPERTIES
@@ -237,7 +244,7 @@ target_link_libraries(mega_pybind PRIVATE
         register
         ascendalog
         securec
-        test_qwen3_30B_lib
+        qwen3_30B_mk
 )
 add_dependencies(mega_pybind build_libmega)
 
