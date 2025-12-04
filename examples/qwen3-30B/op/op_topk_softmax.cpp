@@ -91,4 +91,9 @@ Result OpRunnerTopkSoftmax::GenerateOutput()
     OpOutput_.push_back(rowIdx_);
     return MEGA_OK;
 }
+
+    Result OpRunnerTopkSoftmax::Check()
+    {
+        return 0;
+    }
 }

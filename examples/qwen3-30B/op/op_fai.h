@@ -22,6 +22,8 @@ public:
 
     Result GenerateOutput() override;
 
+    Result Check() override;
+
 private:
     ModelArgs OpArgs;
     int32_t kvSeqlen = 1200;

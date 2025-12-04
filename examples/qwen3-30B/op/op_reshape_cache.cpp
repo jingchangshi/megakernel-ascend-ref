@@ -97,4 +97,9 @@ Result OpRunnerReshapeCache::GenerateOutput()
 {
     return 0;
 }
+
+    Result OpRunnerReshapeCache::Check()
+    {
+        return 0;
+    }
 }

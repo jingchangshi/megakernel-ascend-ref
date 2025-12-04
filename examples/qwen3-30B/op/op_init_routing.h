@@ -18,7 +18,7 @@ public:
 
     Result GenerateOutput() override;
 
-    Result Check();
+    Result Check() override;
 
 private:
     bool prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdxDevice_,

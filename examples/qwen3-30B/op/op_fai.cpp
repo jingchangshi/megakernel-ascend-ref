@@ -208,4 +208,9 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
     }
     return MEGA_OK;
 }
+
+    Result OpRunnerFAI::Check()
+    {
+        return 0;
+    }
 }

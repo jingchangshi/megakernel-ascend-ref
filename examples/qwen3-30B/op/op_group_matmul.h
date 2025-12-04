@@ -50,6 +50,8 @@ public:
 
     Result GenerateOutput() override;
 
+    Result Check() override;
+
 private:
     int32_t m_;
     int32_t n_;
@@ -59,5 +61,11 @@ private:
     DataType* weight_;
     std::string kernelPath_;
 };
+
+    template<typename DataType>
+    Result OpRunnerGroupMatmul<DataType>::Check()
+    {
+        return 0;
+    }
 }
 #endif  //MEGAKERNEL_OP_GROUP_MATMUL_H

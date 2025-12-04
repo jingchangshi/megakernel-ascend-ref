@@ -124,4 +124,9 @@ Result OpRunnerSwiglu::GenerateOutput()
     }
     return MEGA_OK;
 }
+
+    Result OpRunnerSwiglu::Check()
+    {
+        return 0;
+    }
 }

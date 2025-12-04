@@ -151,4 +151,9 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
     }
     return MEGA_OK;
 }
+
+    Result OpRunnerFinalizeRouting::Check()
+    {
+        return 0;
+    }
 }

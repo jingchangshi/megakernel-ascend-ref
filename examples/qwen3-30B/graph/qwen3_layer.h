@@ -60,6 +60,8 @@ public:
 
     Result GenerateOutput() override;
 
+    Result Check() override;
+
 private:
     ModelArgs OpArgs;
     uint32_t layerId_;
@@ -76,5 +78,11 @@ private:
     void *KVBlockTable_;
     LayerWorkSpace *workSpace_;
 };
+
+    template<typename DataType>
+    Result Qwen3Layer<DataType>::Check()
+    {
+        return 0;
+    }
 }
 #endif  //MEGAKERNEL_QWEN3_LAYER_H

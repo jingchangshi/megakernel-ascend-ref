@@ -58,6 +58,8 @@ public:
 
     Result GenerateOutput() override;
 
+    Result Check() override;
+
 private:
     int32_t m;
     int32_t n;
@@ -68,5 +70,11 @@ private:
     bool allocShmem = false;
     std::string kernelPath_;
 };
+
+    template<typename DataType>
+    Result OpRunnerMatmul<DataType>::Check()
+    {
+        return 0;
+    }
 }
 #endif  //MEGAKERNEL_OP_MATMUL_H

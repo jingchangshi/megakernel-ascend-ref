@@ -118,4 +118,9 @@ Result OpRunnerRope::GenerateOutput()
 
     return MEGA_OK;
 }
+
+    Result OpRunnerRope::Check()
+    {
+        return 0;
+    }
 }
