@@ -267,6 +267,7 @@ int main(int argc, char *argv[])
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
         .KVSeqLen = std::stoi(argv[15]),
+        .MaskType = 1,
         .rankId = std::stoi(argv[11]),
         .ranks = tpSize,
         .OpPath = OpPathDefault,
