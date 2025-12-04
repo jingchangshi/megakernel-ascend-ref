@@ -58,7 +58,7 @@ Result OpRunnerMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t
         ((matmul_args->N_ + matmul_args->projTN_ - 1) / matmul_args->projTN_) *
         ((matmul_args->M_ + matmul_args->projTM_ - 1) / matmul_args->projTM_),
         // std::vector<TileInfo>{TileInfo{1, 256}},
-        "tile_up_proj", "/mnt/nfs_home/l30037926/sglang/sglang-qwen/output/examples/qwen3-30B/tile_up_proj_op.o", matmul_args, sizeof(*matmul_args), 0);
+        "tile_up_proj", kernelPath_.c_str(), matmul_args, sizeof(*matmul_args), 0);
 
     // Converter.addInputNode(inputMatNode);
     Converter.addInputNode(inputWeightNode);

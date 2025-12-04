@@ -27,7 +27,6 @@ struct ModelArgs{
     int rankId;
     int ranks;
     std::map<std::string, std::string> OpPath;
-    int kvSeqLens;
 };
 }
 #endif //MEGAKERNEL_MODEL_ARGS_H
