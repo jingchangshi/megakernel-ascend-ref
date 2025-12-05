@@ -26,7 +26,7 @@ namespace Mega {
 
         Result GenerateOutput() override;
 
-        Result Check();
+        Result Check() override;
 
         private:
         ModelArgs OpArgs;

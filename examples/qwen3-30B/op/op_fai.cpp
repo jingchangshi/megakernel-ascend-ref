@@ -132,13 +132,14 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     auto args = (fai_args *)malloc(sizeof(fai_args));
     *args = args_;
 
+    std::string op_path = "tiled_fai_op";
     auto faiNode = std::make_shared<OpNode>(layerId,
                                             OpOutput_,                                                                // output
         std::vector<void *>{queryOut, keyCacheOut, valueCacheOut},                                   // input
         std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}},          // output shape
         int((numHeads + numHeadsInTile - 1) / numHeadsInTile) * batch,
         // std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})},  // tile info
-        "tiled_fai", "tiled_fai_op.o", args, sizeof(fai_args), 2);
+        "tiled_fai", OpArgs.OpPath[op_path].c_str(), args, sizeof(fai_args), 2);
 
     Converter.addOp(faiNode);
 
@@ -207,4 +208,9 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
     }
     return MEGA_OK;
 }
+
+    Result OpRunnerFAI::Check()
+    {
+        return 0;
+    }
 }

@@ -21,6 +21,8 @@ public:
 
     Result GenerateOutput() override;
 
+    Result Check() override;
+
 private:
     ModelArgs OpArgs;
     uint64_t out_hidden_state_size_;

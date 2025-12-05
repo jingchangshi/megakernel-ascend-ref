@@ -23,6 +23,8 @@ public:
     }
 
     virtual Result GenerateOutput() = 0;
+
+    virtual Result Check() = 0;
 protected:
     std::string name_;
     OpsInputAddr OpInput_;

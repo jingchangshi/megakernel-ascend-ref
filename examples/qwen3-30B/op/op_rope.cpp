@@ -72,12 +72,13 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     std::vector<std::vector<int>> outputShapes1 = {{int(numTokens), int(numHeads) * int(headSize)},
                                                    {int(numTokens), int(kvHeads) * int(headSize)}};
 
+    std::string op_path = "norm_rope";
     auto ropeCacheNode = std::make_shared<OpNode>(layerId,
                                                   OpOutput_, OpInput_, outputShapes1,
         tileNum,
         // std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)),
                             //   TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},
-        "rope_with_sin_cos_cache", "norm_rope.o", rope_cache_args, sizeof(*rope_cache_args), 1);
+        "rope_with_sin_cos_cache", OpArgs.OpPath[op_path].c_str(), rope_cache_args, sizeof(*rope_cache_args), 1);
 
 //    Converter.addInputNode(inputPNode);
 //    Converter.addInputNode(inputCosNode);
@@ -117,4 +118,9 @@ Result OpRunnerRope::GenerateOutput()
 
     return MEGA_OK;
 }
+
+    Result OpRunnerRope::Check()
+    {
+        return 0;
+    }
 }
