@@ -161,7 +161,7 @@ struct AicpuLocal{
         void *regBase;
         AicLocal *al;
         uint64_t finishedIdx, lastDMB;//DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
-    } __attribute__((aligned(64))) ;
+    };
     struct __attribute__((aligned(64))) ThreadInfo{
         uint32_t startBID, endBID;
         uint64_t seed;
