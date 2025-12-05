@@ -434,7 +434,7 @@ std::vector<aligned_size_t_64> g_index;
 #define LAZY_ENQUEUE_MIN 4
 
 struct __attribute__((aligned(64))) LazyTileInfo {
-    std::vector<size_t> indexVec;
+    std::vector<uint64_t> indexVec;
     unsigned int mixCnts;
 };
 std::vector<LazyTileInfo> g_lazyTileInfo;
@@ -445,7 +445,7 @@ void lazyTileEnque(uint16_t tid) {
     }
 
     uint32_t freeSpace;
-    p_assert(g_lazyTileInfo[tid].indexVec.size() == rte_ring_enqueue_burst_elem(g_taskQueue, (const void *)(g_lazyTileInfo[tid].indexVec.data()), sizeof(size_t), g_lazyTileInfo[tid].indexVec.size(), &freeSpace));
+    p_assert(g_lazyTileInfo[tid].indexVec.size() == rte_ring_enqueue_burst_elem(g_taskQueue, (const void *)(g_lazyTileInfo[tid].indexVec.data()), sizeof(uint64_t), g_lazyTileInfo[tid].indexVec.size(), &freeSpace));
     g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexVec.size() + g_lazyTileInfo[tid].mixCnts * g_lctx.vdc, std::memory_order_relaxed);
     g_lazyTileInfo[tid].indexVec.clear();
     g_lazyTileInfo[tid].mixCnts = 0;
@@ -505,7 +505,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     g_tasks[index].tileId = tileId;
     g_tasks[index].tileCnt = tileCnt;
     g_tasks[index].data = data;
-    g_lazyTileInfo[*innerId].indexVec.push_back(index);
+    g_lazyTileInfo[*innerId].indexVec.push_back((uint64_t)&(g_tasks[index]));
 
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lazyTileInfo[*innerId].mixCnts++;
@@ -840,15 +840,12 @@ extern "C" int testFunc(void *_args){
         if (tid < (g_lctx.cpuDim / 2) || (totalThread % 2 != 0)) {
             PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
             TaskEle *ele = nullptr;
-            size_t idx;
             for (uint32_t i = 0; i < 1; i++) {
                 PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
-                // int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &ele);
-                int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &idx);
+                int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &ele);
                 PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
 
                 if (0 == dequeueRet) {
-                    ele = &(g_tasks[idx]);
                     if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele->opId];
