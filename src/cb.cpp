@@ -24,13 +24,18 @@ __attribute__((weak)) int tileLaunchBatch(TaskEle *taskEle, uint32_t size){
     return 0;
 }
 
+__attribute__((weak)) int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data){
+    return 0;
+}
+
 static inline bool atomic_dec(int *addr){
     int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_RELAXED);
     return new_val == 0;
 }
-#define TASK_ELE_SIZE 2048
-thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
-thread_local uint32_t TaskEleIndex;
+
+// #define TASK_ELE_SIZE 2048
+// thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
+// thread_local uint32_t TaskEleIndex;
 
 #ifdef ENDLESS
 std::atomic<int> currLastOpTile(0);
@@ -62,22 +67,30 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 
     if(opCode == -1) {
         cbCtx.deserializeInPlace(ctx);
+        int tileId;
+        int opId;
         // 第一次launch，调用所有的ready tile
         for(int i = 0; i < cbCtx.readyTilesSize; i++){
-            int tileId = cbCtx.readyTiles[i];
-            int opId = cbCtx.findOpId(tileId);
-//            p_debug("find op tileid %d op id %d", tileId, opId);
-            g_tasks[TaskEleIndex].opId = opId;
-            g_tasks[TaskEleIndex].tileId = tileId - cbCtx.opRanges[opId].baseIndex;
-            g_tasks[TaskEleIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
-            // p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[TaskEleIndex].tileId, g_tasks[TaskEleIndex].tileCnt, opCode, tileI, tileCnt);
-            tileLaunchEle(&(g_tasks[TaskEleIndex]));
-            TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+//             int tileId = cbCtx.readyTiles[i];
+//             int opId = cbCtx.findOpId(tileId);
+// //            p_debug("find op tileid %d op id %d", tileId, opId);
+//             g_tasks[TaskEleIndex].opId = opId;
+//             g_tasks[TaskEleIndex].tileId = tileId - cbCtx.opRanges[opId].baseIndex;
+//             g_tasks[TaskEleIndex].tileCnt = cbCtx.opRanges[opId].totalTiles;
+//             // p_debug("launch opId:%d realTileId:%d totalTiles:%d from opId:%d tileI:%d tileCnt:%d", opId, g_tasks[TaskEleIndex].tileId, g_tasks[TaskEleIndex].tileCnt, opCode, tileI, tileCnt);
+//             tileLaunchEle(&(g_tasks[TaskEleIndex]));
+//             TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
 //            int tileId = cbCtx.readyTiles[i];
 //            int opId = cbCtx.findOpId(tileId);
 //            auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
 //            auto totalTiles = cbCtx.opRanges[opId].totalTiles;
 //            tileLaunch(opId, realTileId, totalTiles, nullptr);
+
+            tileId = cbCtx.readyTiles[i];
+            opId = cbCtx.findOpId(tileId);
+            auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
+            auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+            lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
         }
         return 0;
     }
@@ -111,29 +124,35 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                                 int opId_in = cbCtx.findOpId(toTileId_in);
                                 auto realTileId_in = toTileId_in - cbCtx.opRanges[opId_in].baseIndex;
                                 auto totalTiles_in = cbCtx.opRanges[opId_in].totalTiles;
-                                g_tasks[TaskEleIndex].opId = opId_in;
-                                g_tasks[TaskEleIndex].tileId = realTileId_in;
-                                g_tasks[TaskEleIndex].tileCnt = totalTiles_in;
-                                tileLaunchEle(&(g_tasks[TaskEleIndex]));
-                                TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+                                // g_tasks[TaskEleIndex].opId = opId_in;
+                                // g_tasks[TaskEleIndex].tileId = realTileId_in;
+                                // g_tasks[TaskEleIndex].tileCnt = totalTiles_in;
+                                // tileLaunchEle(&(g_tasks[TaskEleIndex]));
+                                // TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+
+                                lazyTileLaunch(opId_in, realTileId_in, totalTiles_in, nullptr);
                             }
                         }
                     }
                     else {
                         // p_debug("execute one tile for tileId %d of opId %d\n", realTileId, opId);
-                        g_tasks[TaskEleIndex].opId = opId;
-                        g_tasks[TaskEleIndex].tileId = realTileId;
-                        g_tasks[TaskEleIndex].tileCnt = totalTiles;
-                        tileLaunchEle(&(g_tasks[TaskEleIndex]));
-                        TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+                        // g_tasks[TaskEleIndex].opId = opId;
+                        // g_tasks[TaskEleIndex].tileId = realTileId;
+                        // g_tasks[TaskEleIndex].tileCnt = totalTiles;
+                        // tileLaunchEle(&(g_tasks[TaskEleIndex]));
+                        // TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+
+                        lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
                     }
                 }
                 else{
-                    g_tasks[TaskEleIndex].opId = opId;
-                    g_tasks[TaskEleIndex].tileId = realTileId;
-                    g_tasks[TaskEleIndex].tileCnt = totalTiles;
-                    tileLaunchEle(&(g_tasks[TaskEleIndex]));
-                    TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+                    // g_tasks[TaskEleIndex].opId = opId;
+                    // g_tasks[TaskEleIndex].tileId = realTileId;
+                    // g_tasks[TaskEleIndex].tileCnt = totalTiles;
+                    // tileLaunchEle(&(g_tasks[TaskEleIndex]));
+                    // TaskEleIndex = (TaskEleIndex + 1) % TASK_ELE_SIZE;
+
+                    lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
                 }
             }
         }
