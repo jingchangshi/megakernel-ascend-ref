@@ -28,9 +28,9 @@ __attribute__((weak)) int lazyTileLaunch(int opCode, int tileId, int tileCnt, vo
     return 0;
 }
 
-static inline bool atomic_dec(int *addr){
+static inline int atomic_dec(int *addr){
     int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_RELAXED);
-    return new_val == 0;
+    return new_val;
 }
 
 // #define TASK_ELE_SIZE 2048
@@ -71,12 +71,28 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         int tileIdGlobal = opRange.baseIndex + tileI;
         int col_start = cbCtx.row_ptr[tileIdGlobal];
         int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
+        // p_debug("opCode: %d tileI: %d update:", opCode, tileI);
         for(int col_ptr = col_start; col_ptr < col_end;){
             int toTileId = cbCtx.col_indices[col_ptr];
             int opId = cbCtx.findOpId(toTileId);
+            auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
             auto totalTiles = cbCtx.opRanges[opId].totalTiles;
-            if(atomic_dec(cbCtx.scoreboard + toTileId)){
-                auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
+
+            // p_debug("    opId: %d tileI: %d with scoreboard: %d", opId, realTileId, cbCtx.scoreboard[toTileId]);
+
+            int nullExpert = 0;
+            if(cbCtx.opTypes[opCode] == OpType::GROUPEDMATMUL && cbCtx.opTypes[opId] == OpType::UNKNOWN){
+                // 统计空的数量
+                for(int i = 0; i < tileCnt; i++){ // tileCnt是专家数
+                    int currRow = (i == 0) ? groupList[i] : groupList[i] - groupList[i - 1];
+                    nullExpert += (currRow == 0);
+                }
+            }
+            else{
+                nullExpert = 0;
+            }
+            if(atomic_dec(cbCtx.scoreboard + toTileId) == nullExpert){
+                // p_debug("    and entered opId: %d tileI: %d 's launch workspace", opId, realTileId);
                 if(cbCtx.opTypes[opId] == OpType::UNKNOWN){ // 按照op存储，需要launch所有tile
                     // p_debug("launch in batch op: %d totalTiles: %d", opId, totalTiles);
                     for(int i = 0; i < totalTiles; i++){
@@ -85,39 +101,25 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                 }
                 else{ // 按照tile存储，仅需要launch当前tile
                     // p_debug("launch in single op: %d tileI: %d totalTiles: %d", opId, realTileId, totalTiles);
-                    int currRow = (realTileId == 0) ? groupList[realTileId] : groupList[realTileId] - groupList[realTileId - 1];
-                    if(currRow == 0){
-                        // p_debug("skip one tile for tileId %d of opId %d\n", realTileId, opId);
-                        // 直接解依赖，无需进行launch
-                        DepCbCtx::OpRange_ opRange_in = cbCtx.opRanges[opId];
-                        int tileIdGlobal_in = opRange_in.baseIndex + realTileId;
-                        int col_start_in = cbCtx.row_ptr[tileIdGlobal_in];
-                        int col_end_in   = cbCtx.row_ptr[tileIdGlobal_in + 1];
-                        for(int col_ptr_in = col_start_in; col_ptr_in < col_end_in;){
-                            int toTileId_in = cbCtx.col_indices[col_ptr_in];
-                            int opId_in = cbCtx.findOpId(toTileId_in);
-                            auto totalTiles_in = cbCtx.opRanges[opId_in].totalTiles;
-                            if(atomic_dec(cbCtx.scoreboard + toTileId_in)){
-                                auto realTileId_in = toTileId_in - cbCtx.opRanges[opId_in].baseIndex;
-                                if(cbCtx.opTypes[opId_in] == OpType::UNKNOWN){
-                                    for(int i = 0; i < totalTiles_in; i++){
-                                        lazyTileLaunch(opId_in, i, totalTiles_in, nullptr);
-                                    }
-                                }
-                                else{
-                                    lazyTileLaunch(opId_in, realTileId_in, totalTiles_in, nullptr);
-                                }
-                            }
-                            if(cbCtx.opTypes[opId_in] == OpType::UNKNOWN){
-                                col_ptr_in += totalTiles_in;
-                            }
-                            else{
-                                col_ptr_in += 1;
-                            }
-                        }
-                    }
-                    else{
+                    // 常规的，下发所有应下发的tile
+                    if(cbCtx.opTypes[opId] == OpType::MoeInitRouting){
                         lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
+                    }
+                    // 非常规的，下发非空tile
+                    if(cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL || cbCtx.opTypes[opId] == OpType::SWIGLU){
+                        int currRow = (realTileId == 0) ? groupList[realTileId] : groupList[realTileId] - groupList[realTileId - 1];
+                        if(currRow != 0){
+                            lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
+                        }
+                        else{
+                            // 12 拉起 13 时，会将13有效的launch，无效的直接callback
+                            //   无效13的callback，会催生无效14和无效15的callback
+                            //     但是在碰到16时，会等待有效15的执行完成
+                            //   有效13的tileLaunch，
+                            // p_debug("skip one tile for tileId %d of opId %d\n", realTileId, opId);
+                            // 直接解依赖，无需进行launch
+                            // cbFunc(ctx, opId, realTileId, totalTiles);
+                        }
                     }
                 }
             }
