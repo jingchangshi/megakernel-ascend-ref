@@ -135,3 +135,53 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
 }
 
 template std::map<std::string, bfloat16 *> GenerateQwen30BWeight(Mega::ModelArgs &modelArgs, uint32_t tpSize);
+
+
+/**
+ * @brief 从二进制文件中读取权重数据。
+ *
+ * @tparam T 权重的数据类型 (例如: float, bf16)。
+ * @param filename 要读取的文件名。
+ * @param weights 用于存储读取数据的 vector (会清除原有内容)。
+ * @return true 读取成功, false 读取失败。
+ */
+template <typename T>
+bool read_weights_from_binary(const std::string& filename, std::vector<T>& weights) {
+    std::ifstream infile(filename, std::ios::in | std::ios::binary);
+
+    if (!infile.is_open()) {
+        std::cerr << "Error: Cannot open file for reading: " << filename << std::endl;
+        return false;
+    }
+
+    weights.clear();
+    uint64_t count = 0;
+
+    // 1. 读取元素数量
+    if (!infile.read(reinterpret_cast<char*>(&count), sizeof(count))) {
+        if (infile.eof()) {
+            std::cerr << "Warning: File is empty or too short to read the element count: "
+                      << filename << std::endl;
+        } else {
+            std::cerr << "Error: Failed to read element count from file: " << filename << std::endl;
+        }
+        infile.close();
+        return false;
+    }
+
+    // 2. 准备读取数据
+    weights.resize(count);
+
+    // 3. 读取实际的权重数据
+    if (!infile.read(reinterpret_cast<char*>(weights.data()), count * sizeof(T))) {
+        std::cerr << "Error: Failed to read all data elements from file: " << filename << std::endl;
+        infile.close();
+        return false;
+    }
+
+    infile.close();
+
+    std::cout << "Successfully read " << weights.size() << " elements (Type size: "
+              << sizeof(T) << " bytes) from " << filename << std::endl;
+    return true;
+}
