@@ -673,20 +673,6 @@ private:
                     }
                 }
             }
-            // B is always prepare, but the problem is that we cannot identify each row corresponds to which group,
-            // so cuurently ignore the B overlap
-            // auto requiredBTileRegion = TileRegion(0, k, groupIdx * n + nStart, groupIdx * n + nEnd, k, tileCount * n);
-            // if(!bIsInput){
-            //     int baseIdx = getOpBaseTileIndex(bId);
-            //     for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid) {
-            //         auto &tileOp = tileOps_[baseIdx + tid];
-            //         auto &tileRegion = tileOp->tileRegions[bOutputIdx];
-            //         if(tileRegion.overlaps(requiredBTileRegion)){
-            //             inputIdxs.push_back(tileOp->scoreboardIndex);
-            //             continue;
-            //         }
-            //     }
-            // }
             if(!cIsInput){
                 int baseIdx = getOpBaseTileIndex(cId);
                 for(auto tid = 0; tid < tileCountByOpId_[cId]; ++tid){
@@ -818,36 +804,36 @@ private:
 
         auto tileCount = opNode->tileNum;
 
-        auto expertNum = opNode->tileNum; // 每个专家对应一个tile
+        struct SwiGluForwardTilingData {
+            void *inData;
+            void *outData;
+            void *groupList;
+            uint32_t rowLen; // 行数
+            uint32_t colLen; // 列数, 输入x的一半
+            // uint32_t rowLenPerTile; // 每Tile处理行数
+            uint32_t colLenPerTile; // 每Tile处理列数
+            uint32_t tileNumPerLine; // 用于一行多Tile处理情况，处理每行的核数
+            uint16_t basicRowLen; // 每次计算的行数
+            uint16_t basicColLen; // 每次计算的列数，是32B对齐
+            uint16_t dataType;
+        };
 
-        // struct SwiGluForwardTilingData {
-        //     void *inData;
-        //     void *outData;
-        //     uint32_t rowLen; // 行数
-        //     uint32_t colLen; // 列数, 输入x的一半
-        //     uint32_t rowLenPerTile; // 每Tile处理行数
-        //     uint32_t colLenPerTile; // 每Tile处理列数
-        //     uint32_t tileNumPerLine; // 用于一行多Tile处理情况，处理每行的核数
-        //     uint16_t basicRowLen; // 每次计算的行数
-        //     uint16_t basicColLen; // 每次计算的列数，是32B对齐
-        //     uint16_t dataType;
-        // };
-
-        // SwiGluForwardTilingData *tileInfo = (SwiGluForwardTilingData*)opNode->args;
-
-        // uint32_t rowLen = tileInfo->rowLen;
-        // uint32_t colLen = tileInfo->colLen;
-        // uint32_t rowLenPerTile = tileInfo->rowLenPerTile;
-        // uint32_t colLenPerTile = tileInfo->colLenPerTile;
-        // uint32_t tilePerRow = (rowLen + rowLenPerTile - 1) / rowLenPerTile;
-        // uint32_t tilePerCol = (colLen + colLenPerTile - 1) / colLenPerTile;
+        SwiGluForwardTilingData *tileInfo = (SwiGluForwardTilingData*)opNode->args;
+        int m = tileInfo->rowLen;
+        int n = tileInfo->colLen;
 
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int expertIdx = tileIdx;
+            int rowIdx = tileIdx;
+            int nIdx = 0;
+            int mStart = rowIdx;
+            int mEnd   = rowIdx + 1;
+            int nStart = 0;
+            int nEnd   = n; // 暂不考虑在N维度切分
 
-            // 针对该算子无法判断tile region，所以只能构建全量依赖
-            std::vector<TileRegion> currTileRegion{TileRegion(opNode->outputShapes[0])};
+
+            // 按照行号构建tile region
+            std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, m, n)};
 
             if(!aIsInput){
                 int baseIdx = getOpBaseTileIndex(aId);
@@ -861,33 +847,6 @@ private:
             }
             allocateTile(opNode, {0}, inputIdxs, currTileRegion);
         }
-
-        // for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
-        //     std::vector<int> inputIdxs;
-        //     int rowIdx = tileIdx / tilePerCol;
-        //     int colIdx = tileIdx % tilePerCol;
-        //     int mStart = rowIdx * rowLenPerTile;
-        //     int mEnd   = std::min((rowIdx + 1) * rowLenPerTile, rowLen);
-        //     int nStart = colIdx * colLenPerTile;
-        //     int nEnd   = std::min((colIdx + 1) * colLenPerTile, colLen);
-        //     std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, rowLen, colLen)};
-        //     std::vector<TileRegion> requiredTileRegions = {
-        //         TileRegion(mStart, mEnd, nStart, nEnd, rowLen, colLen * 2),
-        //         TileRegion(mStart, mEnd, nStart + colLen, nEnd + colLen, rowLen, colLen * 2)
-        //     };
-        //     int baseIdx = getOpBaseTileIndex(inputId);
-        //     for(auto tid = 0; tid < tileCountByOpId_[inputId]; tid++){
-        //         auto &tileOp = tileOps_[baseIdx + tid];
-        //         auto tileRegion = tileOp->tileRegions[inputOutputIdx];
-        //         for(auto &requiredTileRegion: requiredTileRegions){
-        //             if(requiredTileRegion.overlaps(tileRegion)){
-        //                 inputIdxs.push_back(tileOp->scoreboardIndex);
-        //                 break;
-        //             }
-        //         }
-        //     }
-        //     allocateTile(opNode, {0}, inputIdxs, currTileRegion);
-        // }
     }
 
     void processMoeInitRoutingOpOutput(const std::shared_ptr<OpNode>& opNode){
