@@ -42,24 +42,9 @@ bool generate_random_weights_to_binary(const std::string& filename, uint64_t cou
     // 创建一个 vector 来存储生成的随机数据
     std::vector<T> weights(count);
 
-    if constexpr (std::is_floating_point_v<T>) {
-        // 对于 float 或 double 类型，使用均匀分布
-        std::uniform_real_distribution<T> dist(-1.0, 1.0); // 生成 -1.0 到 1.0 之间的随机数
-        std::generate(weights.begin(), weights.end(), [&]() { return dist(rng); });
-
-    } else if constexpr (std::is_integral_v<T> && sizeof(T) <= 4) {
-        // 对于 bf16 (通常是 uint16_t) 或其他小整型，使用均匀整型分布
-        // 范围设置为 [0, 65535] 模拟 16-bit 数据
-        std::uniform_int_distribution<T> dist(0, std::numeric_limits<T>::max());
-        std::generate(weights.begin(), weights.end(), [&]() { return dist(rng); });
-
-    } else {
-        // 对于其他类型（如自定义的 bf16 结构体，如果它不是 POD，可能需要特定的生成逻辑）
-        // 这里只是为了演示，我们假设它可以被 `char` 初始化为零
-        // **注意:** 如果你的 bf16 是一个复杂的结构体，你可能需要修改这部分逻辑。
-        std::cerr << "Warning: Using simple initialization for non-standard type T." << std::endl;
-        std::fill(weights.begin(), weights.end(), T{});
-    }
+    // 对于 float 或 double 类型，使用均匀分布
+    std::uniform_real_distribution<float> dist(-0.1, 0.1); // 生成 -1.0 到 1.0 之间的随机数
+    std::generate(weights.begin(), weights.end(), [&]() { return static_cast<bfloat16>(dist(rng)); });
 
     // 3. 文件写入操作
     std::ofstream outfile(filename, std::ios::out | std::ios::binary);
