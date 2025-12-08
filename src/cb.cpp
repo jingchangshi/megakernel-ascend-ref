@@ -41,25 +41,10 @@ static inline int atomic_dec(int *addr){
 std::atomic<int> currLastOpTile(0);
 #endif
 DepCbCtx cbCtx;
-//// single layer time
-//unsigned long startTime, endTime;
-//unsigned long timeArray[10000];
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
     // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
-//
-//    if(opCode % 17 == 0 && tileI == 0){
-//        endTime = rdtsc();
-//        timeArray[opCode / 17] = endTime - startTime; // 从timeArray[1]开始记录实际的值
-//        startTime = rdtsc();
-//    }
-//    if(opCode == 34 && tileI == 0){
-//        for(int i = 1; i <= cbCtx.opNum / 17; i++){
-//            p_debug("per layer execution time: %lu", timeArray[i]);
-//        }
-//        return 0;
-//    }
 
 #ifdef ENDLESS
     int targetLastOpTile = cbCtx.opRanges[cbCtx.opNum - 1].totalTiles; // 最後一個op的tile數量
@@ -159,17 +144,6 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             }
         }
 #endif
-        // layer time finish
-//        unsigned long sumTime = 0;
-//        if(opCode == cbCtx.opNum - 1 && tileI == tileCnt - 1){
-//            endTime = rdtsc();
-//            timeArray[(opCode + 1) / 17] = endTime - startTime; // 从timeArray[1]开始记录实际的值
-//            for(int i = 1; i <= cbCtx.opNum / 17; i++){
-//                p_debug("per layer execution time: %lu", timeArray[i]);
-//                sumTime += timeArray[i];
-//            }
-//            p_debug("sumTime = %lu, rdtsc_get_tsc_freq = %lu", sumTime, rdtsc_get_tsc_freq());
-//        }
         return 0;
     }
     else {

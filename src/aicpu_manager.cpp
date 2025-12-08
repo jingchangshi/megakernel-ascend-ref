@@ -431,7 +431,7 @@ int doLaunch(int cid, const TaskEle &ele){
 typedef size_t aligned_size_t_64 __attribute__((aligned(64)));
 std::vector<aligned_size_t_64> g_index;
 #define LAZY_SIZE_MAX 16
-#define LAZY_ENQUEUE_MIN 4
+#define LAZY_ENQUEUE_MIN 1
 
 struct __attribute__((aligned(64))) LazyTileInfo {
     std::vector<uint64_t> indexVec;
