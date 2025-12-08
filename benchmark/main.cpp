@@ -9,6 +9,7 @@
 #include "include/trace_analyzer.h"
 #include "include/utils.h"
 #include "include/options.h"
+#include "include/host_datatype.h"
 
 int main(int argc, char* argv[])
 {
@@ -81,20 +82,16 @@ int main(int argc, char* argv[])
         auto checkResultFunc = KernelDispatcher::GetCheckResultFunc("mega" + opType, dataType);
 
         for (const auto &shape : shapeCombinations) {
-            std::vector<std::vector<fp16_t>> hostDatas;
+            HostDatasType hostDatas;
             std::vector<void *> devicePtrs;
             allocateSpaceFunc(hostDatas, devicePtrs, shape);
 
             // warmup
-            for (int i = 0; i < warmUpTimes; ++i) {
-                launchFunc(stm, devicePtrs, shape, tileShapeCombinations[0]);
-            }
+            launchFunc(stm, devicePtrs, shape, tileShapeCombinations[0], warmUpTimes);
 
             // 正式测试
             for (const auto &tileShape : tileShapeCombinations) {
-                for (int i = 0; i < testCycleTimes; ++i) {
-                    launchFunc(stm, devicePtrs, shape, tileShape);
-                }
+                launchFunc(stm, devicePtrs, shape, tileShape, testCycleTimes);
                 checkResultFunc(hostDatas, devicePtrs, shape);
             }
 
@@ -123,20 +120,16 @@ int main(int argc, char* argv[])
         auto checkResultFuncForSK = KernelDispatcher::GetCheckResultFunc(opType, dataType);
 
         for (const auto &shape : shapeCombinations) {
-            std::vector<std::vector<fp16_t>> hostDatas;
+            HostDatasType hostDatas;
             std::vector<void *> devicePtrs;
             allocateSpaceFuncForSK(hostDatas, devicePtrs, shape);
 
             // warmup
-            for (int i = 0; i < warmUpTimes; ++i) {
-                launchFuncForSK(stm, devicePtrs, shape, tileShapeCombinations[0]);
-            }
+            launchFuncForSK(stm, devicePtrs, shape, tileShapeCombinations[0], warmUpTimes);
 
             // 正式测试
             for (const auto &tileShape : tileShapeCombinations) {
-                for (int i = 0; i < testCycleTimes; ++i) {
-                    launchFuncForSK(stm, devicePtrs, shape, tileShape);
-                }
+                launchFuncForSK(stm, devicePtrs, shape, tileShape, testCycleTimes);
                 checkResultFuncForSK(hostDatas, devicePtrs, shape);
             }
 

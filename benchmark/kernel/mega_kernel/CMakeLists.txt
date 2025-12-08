@@ -21,6 +21,7 @@ function(add_mega_kernel OP_NAME)
       -I${MK_INCLUDE_DIR}
       -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
       -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+      -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
   )
 
   set(_op_objs)

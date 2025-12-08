@@ -21,6 +21,7 @@ target_include_directories(benchmark PRIVATE
     ${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
     ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
     ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
     ${JSON_TOOL_HOME}/include
     ${CSV_TOOL_HOME}/src
 )

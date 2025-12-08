@@ -1,16 +1,16 @@
 #pragma once
 
 #include <string>
-#include "fp16_t.h"
-using fp16_t = op::fp16_t;
+#include "host_datatype.h"
+
 
 class KernelDispatcher {
 private:
-    using AllocateSpaceFuncPtr = void (*)(std::vector<std::vector<fp16_t>> &, std::vector<void *> &, 
+    using AllocateSpaceFuncPtr = void (*)(HostDatasType &, std::vector<void *> &, 
                                         const std::vector<uint64_t> &);
     using LaunchFuncPtr = void (*)(void *, std::vector<void *> &, 
-                                        const std::vector<uint64_t> &, const std::vector<uint64_t> &);
-    using CheckResultFuncPtr = void (*)(std::vector<std::vector<fp16_t>> &, 
+                                        const std::vector<uint64_t> &, const std::vector<uint64_t> &, uint32_t);
+    using CheckResultFuncPtr = void (*)(HostDatasType &, 
                                         std::vector<void *> &, const std::vector<uint64_t> &);                                    
 
     struct KernelKey {
