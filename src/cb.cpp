@@ -144,7 +144,6 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             }
         }
 #endif
-
         return 0;
     }
     else {
