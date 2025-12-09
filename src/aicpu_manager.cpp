@@ -444,9 +444,10 @@ void lazyTileEnque(uint16_t tid) {
         return;
     }
 
+    g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexVec.size() + g_lazyTileInfo[tid].mixCnts * g_lctx.vdc, std::memory_order_relaxed);
+
     uint32_t freeSpace;
     p_assert(g_lazyTileInfo[tid].indexVec.size() == rte_ring_enqueue_burst_elem(g_taskQueue, (const void *)(g_lazyTileInfo[tid].indexVec.data()), sizeof(uint64_t), g_lazyTileInfo[tid].indexVec.size(), &freeSpace));
-    g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexVec.size() + g_lazyTileInfo[tid].mixCnts * g_lctx.vdc, std::memory_order_relaxed);
     g_lazyTileInfo[tid].indexVec.clear();
     g_lazyTileInfo[tid].mixCnts = 0;
 }
@@ -484,7 +485,7 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     PROFILE_END_L(getTileTask, LOG_LEVEL_2, curTid)
 
     PROFILE_BEGIN_L(updateCheckCtx, LOG_LEVEL_2)
-    g_lctx.tileFinishedCnt.fetch_add(cond - ci.finishedIdx, std::memory_order_relaxed);
+    g_lctx.tileFinishedCnt.fetch_add(cond - ci.finishedIdx, std::memory_order_release);
     auto &tInfo = g_lctx.tInfo[ci.threadID];
     tInfo.threadTileFinishCnt += cond - ci.finishedIdx;
 
@@ -809,10 +810,9 @@ extern "C" int testFunc(void *_args){
     // 调度主逻辑
     PROFILE_BEGIN_L(firstCB, LOG_LEVEL_0)
     if(!tid){
-//        p_debug("cb %llx", (unsigned long long)cb);
-        // cb(cbData, -1, 0, 1);
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             cb(args->cbData, -1, 0, 1);
+            lazyTileEnque(tid);
         } else if (flags == MEGA_KERNEL_LONG_RUN_MODE) {
             // start a thread for long running mode
             std::call_once(aicpu_agent_flag, start_afd_service, cb, args, TILE_OP_TASK, 0, 1);

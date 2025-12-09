@@ -33,10 +33,6 @@ static inline int atomic_dec(int *addr){
     return new_val;
 }
 
-// #define TASK_ELE_SIZE 2048
-// thread_local std::vector<TaskEle> g_tasks(TASK_ELE_SIZE);
-// thread_local uint32_t TaskEleIndex;
-
 #ifdef ENDLESS
 std::atomic<int> currLastOpTile(0);
 #endif
