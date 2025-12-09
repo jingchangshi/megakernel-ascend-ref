@@ -43,7 +43,8 @@ bool generate_random_weights_to_binary(const std::string& filename, uint64_t cou
     std::vector<T> weights(count);
 
     // 对于 float 或 double 类型，使用均匀分布
-    std::uniform_real_distribution<float> dist(-0.1, 0.1); // 生成 -1.0 到 1.0 之间的随机数
+    // std::uniform_real_distribution<float> dist(-0.1, 0.1); // 生成 -1.0 到 1.0 之间的随机数
+    std::uniform_real_distribution<float> dist(0, 0.01); // 生成 -1.0 到 1.0 之间的随机数
     std::generate(weights.begin(), weights.end(), [&]() { return static_cast<bfloat16>(dist(rng)); });
 
     // 3. 文件写入操作

@@ -75,7 +75,7 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         // fill_random<DataType>(input_layernorm_host, 1.0f, 1.0f);
         read_weights_from_binary(prefix + name, input_layernorm_host);
         for(int i = 0; i < 10; i++){
-            std::cout << "value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)input_layernorm_host[i] << "\n";
+            std::cout << "input_layernorm value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)input_layernorm_host[i] << "\n";
         }
 
         DataType *input_layernorm_device;
@@ -100,6 +100,9 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         std::vector<DataType> qkv_proj_weight_mat_host(k * n);
         // fill_random<DataType>(qkv_proj_weight_mat_host, 0.01f, 0.01f);
         read_weights_from_binary(prefix + name, qkv_proj_weight_mat_host);
+        // for(int i = 0; i < 10; i++){
+        //     std::cout << "self_attn.qkv_proj value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)qkv_proj_weight_mat_host[i] << "\n";
+        // }
         CHECK_ACL(aclrtMalloc((void **)&qkv_proj_weight_mat, qkv_proj_weight_size, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMemcpy((void *)qkv_proj_weight_mat, qkv_proj_weight_size, qkv_proj_weight_mat_host.data(),
                               qkv_proj_weight_size, ACL_MEMCPY_HOST_TO_DEVICE));
@@ -113,6 +116,9 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         std::vector<DataType> o_proj_weight_mat_host(k * n);
         // fill_random<DataType>(o_proj_weight_mat_host, 0.01f, 0.01f);
         read_weights_from_binary(prefix + name, o_proj_weight_mat_host);
+        // for(int i = 0; i < 10; i++){
+        //     std::cout << "self_attn.o_proj value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)o_proj_weight_mat_host[i] << "\n";
+        // }
 
         CHECK_ACL(aclrtMalloc((void **)&o_proj_weight_mat, o_proj_weight_size, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMemcpy((void *)o_proj_weight_mat, o_proj_weight_size, o_proj_weight_mat_host.data(),
@@ -127,6 +133,9 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         std::vector<DataType> gate_weight_mat_host(k * n);
         // fill_random<DataType>(gate_weight_mat_host, 0.01f, 0.01f);
         read_weights_from_binary(prefix + name, gate_weight_mat_host);
+        // for(int i = 0; i < 10; i++){
+        //     std::cout << "mlp.gate value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)gate_weight_mat_host[i] << "\n";
+        // }
 
         CHECK_ACL(aclrtMalloc((void **)&gate_weight_mat, gate_weight_size, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMemcpy((void *)gate_weight_mat, gate_weight_size, gate_weight_mat_host.data(), gate_weight_size,
@@ -139,6 +148,9 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         std::vector<DataType> q_norm_host(4096);
         // fill_random<DataType>(q_norm_host, -5.0f, 5.0f);
         read_weights_from_binary(prefix + name, q_norm_host);
+        // for(int i = 0; i < 10; i++){
+        //     std::cout << "self_attn.q_norm value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)q_norm_host[i] << "\n";
+        // }
 
         DataType *q_norm_device;
         CHECK_ACL(aclrtMalloc((void **)&q_norm_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -151,6 +163,9 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         std::vector<DataType> k_norm_host(512);
         // fill_random<DataType>(k_norm_host, -5.0f, 5.0f);
         read_weights_from_binary(prefix + name, k_norm_host);
+        // for(int i = 0; i < 10; i++){
+        //     std::cout << "self_attn.k_norm value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)k_norm_host[i] << "\n";
+        // }
         DataType *k_norm_device;
         CHECK_ACL(aclrtMalloc((void **)&k_norm_device, InputGammaSize, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMemcpy((void *)k_norm_device, InputGammaSize, k_norm_host.data(), InputGammaSize,
@@ -164,6 +179,9 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         // fill matrix with random values
         // fill_random<DataType>(w13_weight_host, 0.01f, 0.01f);
         read_weights_from_binary(prefix + name, w13_weight_host);
+        // for(int i = 0; i < 10; i++){
+        //     std::cout << "mlp.experts.w13 value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)w13_weight_host[i] << "\n";
+        // }
 
         // malloc gm and perform memcpy
 
@@ -182,6 +200,9 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
         // fill matrix with random values
         // fill_random<DataType>(w2_weight_host, 0.01f, 0.01f);
         read_weights_from_binary(prefix + name, w2_weight_host);
+        // for(int i = 0; i < 10; i++){
+        //     std::cout << "mlp.experts.w2 value!!!!!!!!!!!!!!!!!!!!!!!!!!!" << (float)w2_weight_host[i] << "\n";
+        // }
 
         // malloc gm and perform memcpy
 
