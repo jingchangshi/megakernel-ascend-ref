@@ -444,9 +444,10 @@ void lazyTileEnque(uint16_t tid) {
         return;
     }
 
+    g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexVec.size() + g_lazyTileInfo[tid].mixCnts * g_lctx.vdc, std::memory_order_relaxed);
+
     uint32_t freeSpace;
     p_assert(g_lazyTileInfo[tid].indexVec.size() == rte_ring_enqueue_burst_elem(g_taskQueue, (const void *)(g_lazyTileInfo[tid].indexVec.data()), sizeof(uint64_t), g_lazyTileInfo[tid].indexVec.size(), &freeSpace));
-    g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexVec.size() + g_lazyTileInfo[tid].mixCnts * g_lctx.vdc, std::memory_order_relaxed);
     g_lazyTileInfo[tid].indexVec.clear();
     g_lazyTileInfo[tid].mixCnts = 0;
 }
@@ -484,7 +485,7 @@ void checkComplete(int cid, TileCallback cb, void *cbCtx){
     PROFILE_END_L(getTileTask, LOG_LEVEL_2, curTid)
 
     PROFILE_BEGIN_L(updateCheckCtx, LOG_LEVEL_2)
-    g_lctx.tileFinishedCnt.fetch_add(cond - ci.finishedIdx, std::memory_order_relaxed);
+    g_lctx.tileFinishedCnt.fetch_add(cond - ci.finishedIdx, std::memory_order_release);
     auto &tInfo = g_lctx.tInfo[ci.threadID];
     tInfo.threadTileFinishCnt += cond - ci.finishedIdx;
 
@@ -510,7 +511,8 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lazyTileInfo[*innerId].mixCnts++;
     }
-
+    // p_debug("opCode = %d, tileId = %d, tileCnt = %d, g_lazyTileInfo[*innerId].indexVec.size() = %lu", 
+    //     opCode, tileId, tileCnt, g_lazyTileInfo[*innerId].indexVec.size());
     if (g_lazyTileInfo[*innerId].indexVec.size() >= LAZY_ENQUEUE_MIN) {
         lazyTileEnque(*innerId);
     }
@@ -813,6 +815,7 @@ extern "C" int testFunc(void *_args){
         // cb(cbData, -1, 0, 1);
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             cb(args->cbData, -1, 0, 1);
+            lazyTileEnque(tid);
         } else if (flags == MEGA_KERNEL_LONG_RUN_MODE) {
             // start a thread for long running mode
             std::call_once(aicpu_agent_flag, start_afd_service, cb, args, TILE_OP_TASK, 0, 1);
@@ -846,6 +849,7 @@ extern "C" int testFunc(void *_args){
                 PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
 
                 if (0 == dequeueRet) {
+                    // p_debug("dequeueRet = %d", dequeueRet);
                     if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele->opId];
