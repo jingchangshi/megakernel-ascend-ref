@@ -632,7 +632,7 @@ private:
 
     void processGroupedMatmulOpOutput(const std::shared_ptr<OpNode>& opNode) {
         auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]);
-        auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
+        //auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
         std::tuple<bool, int, int> glist;
         if (opNode->inputs.size()  == 3) {
             glist = resolveInput(opNode->inputs[2]); // groupList
@@ -664,7 +664,7 @@ private:
 
             std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, m, n)};
             auto requiredATileRegion = TileRegion(mStart, mEnd, 0, k, m, k);
-            if(!aIsInput){
+            if(!aIsInput && opNode->inputs.size()  == 2){
                 int baseIdx = getOpBaseTileIndex(aId);
                 for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid) {
                     auto &tileOp = tileOps_[baseIdx + tid];
