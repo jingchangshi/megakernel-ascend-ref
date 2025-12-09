@@ -511,8 +511,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void *data) {
     if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
         g_lazyTileInfo[*innerId].mixCnts++;
     }
-    // p_debug("opCode = %d, tileId = %d, tileCnt = %d, g_lazyTileInfo[*innerId].indexVec.size() = %lu", 
-    //     opCode, tileId, tileCnt, g_lazyTileInfo[*innerId].indexVec.size());
+
     if (g_lazyTileInfo[*innerId].indexVec.size() >= LAZY_ENQUEUE_MIN) {
         lazyTileEnque(*innerId);
     }
@@ -811,8 +810,6 @@ extern "C" int testFunc(void *_args){
     // 调度主逻辑
     PROFILE_BEGIN_L(firstCB, LOG_LEVEL_0)
     if(!tid){
-//        p_debug("cb %llx", (unsigned long long)cb);
-        // cb(cbData, -1, 0, 1);
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             cb(args->cbData, -1, 0, 1);
             lazyTileEnque(tid);
@@ -849,7 +846,6 @@ extern "C" int testFunc(void *_args){
                 PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
 
                 if (0 == dequeueRet) {
-                    // p_debug("dequeueRet = %d", dequeueRet);
                     if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele->opId];
