@@ -431,7 +431,7 @@ int doLaunch(int cid, const TaskEle &ele){
 typedef size_t aligned_size_t_64 __attribute__((aligned(64)));
 std::vector<aligned_size_t_64> g_index;
 #define LAZY_SIZE_MAX 16
-#define LAZY_ENQUEUE_MIN 1
+#define LAZY_ENQUEUE_MIN 12
 
 struct __attribute__((aligned(64))) LazyTileInfo {
     std::vector<uint64_t> indexVec;
@@ -443,7 +443,6 @@ void lazyTileEnque(uint16_t tid) {
     if (g_lazyTileInfo[tid].indexVec.empty()) {
         return;
     }
-
     g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexVec.size() + g_lazyTileInfo[tid].mixCnts * g_lctx.vdc, std::memory_order_relaxed);
 
     uint32_t freeSpace;
@@ -674,6 +673,8 @@ void bind_thread_to_core(int core_id) {
     pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset);
 }
 
+#define LAZY_DEQUEUE_MIN 2
+
 extern "C" int testFunc(void *_args){
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
     p_debug("testFunc start");
@@ -825,6 +826,7 @@ extern "C" int testFunc(void *_args){
     PROFILE_BEGIN_L(work, LOG_LEVEL_0)
     int cidTmp = -1;
     int vidTmp = -1;
+    uint32_t available = 0;
     for(; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) || (checkFinish() == false);) {
         if (tid >= (g_lctx.cpuDim / 2) || (totalThread % 2 != 0)) {
             PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
@@ -839,27 +841,26 @@ extern "C" int testFunc(void *_args){
 
         if (tid < (g_lctx.cpuDim / 2) || (totalThread % 2 != 0)) {
             PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
-            TaskEle *ele = nullptr;
-            for (uint32_t i = 0; i < 1; i++) {
-                PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_2)
-                int dequeueRet = rte_ring_dequeue(g_taskQueue, (void**) &ele);
-                PROFILE_END_L(dequeueRte, LOG_LEVEL_2, curTid)
-
-                if (0 == dequeueRet) {
-                    if (likely(ele->taskMode != MEGA_KERNEL_TASK_MODE)) {
+            TaskEle *ele[LAZY_DEQUEUE_MIN] = {nullptr};
+            // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
+            int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueue, (void **)(&ele[0]), sizeof(uint64_t), LAZY_DEQUEUE_MIN, &available);
+            // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
+            if (dequeueRet > 0) {
+                for (uint32_t i = 0; i < dequeueRet; i++) {
+                    if (likely(ele[i]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        auto& opCtx = ctx->opCtx[ele->opId];
+                        auto& opCtx = ctx->opCtx[ele[i]->opId];
                         int currId = getCIDToLaunch(tid, opCtx.type);
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
-                        p_assert(0 == doLaunch(currId, *ele));
+                        p_assert(0 == doLaunch(currId, *ele[i]));
 
                         if (opCtx.type == OP_TYPE_MIX) {
                             int vecId = 0;
                             for (int i = 0; i < g_lctx.vdc; ++i) {
                                 vecId = g_lctx.blockDim + currId * (int) g_lctx.vdc + i;
-                                p_assert(0 == doLaunch(vecId, *ele));
+                                p_assert(0 == doLaunch(vecId, *ele[i]));
                             }
                         }
                         PROFILE_END_L(enqueueAIC, LOG_LEVEL_2, curTid)
@@ -869,13 +870,13 @@ extern "C" int testFunc(void *_args){
                         kernel_launch_barrier_.wait();
                         for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
                             TaskEle e;
-                            e.data = ele->data;
-                            e.opId = ele->opId;
-                            e.tileCnt = ele->tileCnt;
+                            e.data = ele[i]->data;
+                            e.opId = ele[i]->opId;
+                            e.tileCnt = ele[i]->tileCnt;
                             e.tileId = bid;
                             p_assert(0 == doLaunch(bid, e));
                             // mix mode
-                            auto& opCtx = ctx->opCtx[ele->opId];
+                            auto& opCtx = ctx->opCtx[ele[i]->opId];
                             if (opCtx.type == OP_TYPE_MIX) {
                                 int vecId = 0;
                                 for (int i = 0; i < g_lctx.vdc; ++i) {
