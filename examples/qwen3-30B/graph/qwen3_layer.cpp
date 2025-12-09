@@ -205,7 +205,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     GroupedMatmulArgs groupMatmulArgs2(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
                                        OpArgs.hidden_size, OpArgs.expert_weight_dim / 2 / OpArgs.ranks, 2048);
     auto groupMatmulOp2 =
-        std::make_shared<OpRunnerGroupMatmul<DataType>>(opName, InputGroupMatmul2, weight_[weightName], groupMatmulArgs2, OpArgs.num_expert, OpArgs.OpPath["group_matmul"], workSpace_);
+        std::make_shared<OpRunnerGroupMatmul<DataType>>(opName, InputGroupMatmul2, weight_[weightName], groupMatmulArgs2, OpArgs.num_expert, OpArgs.OpPath["group_matmul"], workSpace_, false);
     groupMatmulOp2->Build(Converter, layerId);
     OpRunners_.emplace(opName, groupMatmulOp2);
 

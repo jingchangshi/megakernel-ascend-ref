@@ -633,8 +633,10 @@ private:
     void processGroupedMatmulOpOutput(const std::shared_ptr<OpNode>& opNode) {
         auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]);
         auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]);
-        auto [cIsInput, cId, cOutputIdx] = resolveInput(opNode->inputs[2]); // groupList
-
+        std::tuple<bool, int, int> glist;
+        if (opNode->inputs.size()  == 3) {
+            glist = resolveInput(opNode->inputs[2]); // groupList
+        }
         auto tileCount = opNode->tileNum; // 一行一个tile
 
         struct GroupedMatmulArgs{
@@ -673,11 +675,13 @@ private:
                     }
                 }
             }
-            if(!cIsInput){
-                int baseIdx = getOpBaseTileIndex(cId);
-                for(auto tid = 0; tid < tileCountByOpId_[cId]; ++tid){
-                    // TODO: 细粒度tile构建
-                    inputIdxs.push_back(baseIdx + tid);
+            if (opNode->inputs.size()  == 3) {
+                if (!std::get<0>(glist)) {
+                    int baseIdx = getOpBaseTileIndex(std::get<1>(glist));
+                    for (auto tid = 0; tid < tileCountByOpId_[std::get<1>(glist)]; ++tid) {
+                        // TODO: 细粒度tile构建
+                        inputIdxs.push_back(baseIdx + tid);
+                    }
                 }
             }
             allocateTile(opNode, {0}, inputIdxs, currTileRegion);
@@ -800,7 +804,7 @@ private:
     void processSwiGLUElementwiseOpOutput(const std::shared_ptr<OpNode>& opNode) {
 
         auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]); // activation
-        auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]); // expertId
+        //auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]); // expertId
 
         auto tileCount = opNode->tileNum;
 
@@ -839,12 +843,12 @@ private:
                 int baseIdx = getOpBaseTileIndex(aId);
                 inputIdxs.push_back(baseIdx + tileIdx);
             }
-            if(!bIsInput){
-                int baseIdx = getOpBaseTileIndex(bId);
-                for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid){
-                    inputIdxs.push_back(baseIdx + tid);
-                }
-            }
+//            if(!bIsInput){
+//                int baseIdx = getOpBaseTileIndex(bId);
+//                for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid){
+//                    inputIdxs.push_back(baseIdx + tid);
+//                }
+//            }
             allocateTile(opNode, {0}, inputIdxs, currTileRegion);
         }
     }

@@ -94,32 +94,38 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                     for(int i = 0; i < totalTiles; i++){
                         lazyTileLaunch(opId, i, totalTiles, nullptr);
                     }
-                }
-                else{ // 按照tile存储，仅需要launch当前tile
+                } else if (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
+                    for(int i = 0; i < totalTiles; i++){
+                        int currRow = (i == 0) ? groupList[i] : groupList[i] - groupList[i - 1];
+                        if(currRow != 0){
+                            lazyTileLaunch(opId, i, totalTiles, nullptr);
+                        }
+                    }
+                } else{ // 按照tile存储，仅需要launch当前tile
                     // p_debug("launch in single op: %d tileI: %d totalTiles: %d", opId, realTileId, totalTiles);
                     // 常规的，下发所有应下发的tile
-                    if(cbCtx.opTypes[opId] == OpType::MoeInitRouting){
+//                    if(cbCtx.opTypes[opId] == OpType::MoeInitRouting){
                         lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
-                    }
-                    // 非常规的，下发非空tile
-                    if(cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL || cbCtx.opTypes[opId] == OpType::SWIGLU){
-                        int currRow = (realTileId == 0) ? groupList[realTileId] : groupList[realTileId] - groupList[realTileId - 1];
-                        if(currRow != 0){
-                            lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
-                        }
-                        else{
-                            // 12 拉起 13 时，会将13有效的launch，无效的直接callback
-                            //   无效13的callback，会催生无效14和无效15的callback
-                            //     但是在碰到16时，会等待有效15的执行完成
-                            //   有效13的tileLaunch，
-                            // p_debug("skip one tile for tileId %d of opId %d\n", realTileId, opId);
-                            // 直接解依赖，无需进行launch
-                            // cbFunc(ctx, opId, realTileId, totalTiles);
-                        }
-                    }
+//                    }
+//                    // 非常规的，下发非空tile
+//                    if(cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL || cbCtx.opTypes[opId] == OpType::SWIGLU){
+//                        int currRow = (realTileId == 0) ? groupList[realTileId] : groupList[realTileId] - groupList[realTileId - 1];
+//                        if(currRow != 0){
+//                            lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
+//                        }
+//                        else{
+//                            // 12 拉起 13 时，会将13有效的launch，无效的直接callback
+//                            //   无效13的callback，会催生无效14和无效15的callback
+//                            //     但是在碰到16时，会等待有效15的执行完成
+//                            //   有效13的tileLaunch，
+//                            // p_debug("skip one tile for tileId %d of opId %d\n", realTileId, opId);
+//                            // 直接解依赖，无需进行launch
+//                            // cbFunc(ctx, opId, realTileId, totalTiles);
+//                        }
+//                    }
                 }
             }
-            if(cbCtx.opTypes[opId] == OpType::UNKNOWN){ // 按照op存储，只需要更新第一个tile
+            if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL)) { // 按照op存储，只需要更新第一个tile
                 col_ptr += totalTiles;
             }
             else{ // 按照tile存储，需要更新所有tile
@@ -146,6 +152,6 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         p_info("Error");
         return 0;
     }
-    
+
 }
 }

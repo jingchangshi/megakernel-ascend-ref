@@ -15,10 +15,10 @@ using std::string;
 
 template <typename T>
 inline void fill_random(std::vector<T> &data, float low = 0.0f, float high = 1.0f){
-    // for (auto& v : data) {
-    //     float r = low + (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * (high - low);
-    //     v = static_cast<T>(r);
-    // }
+     for (auto& v : data) {
+         float r = low + (static_cast<float>(std::rand()) / static_cast<float>(RAND_MAX)) * (high - low);
+         v = static_cast<T>(r);
+     }
 }
 
 inline bool readFile(const string &filePath, void *buffer, size_t bufferSize){

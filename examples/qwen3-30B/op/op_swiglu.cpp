@@ -80,7 +80,7 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     std::string op_path = "swiglu_forward";
     auto swigluNode = std::make_shared<OpNode>(layerId,
                                                std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
-        std::vector<void *>{tilingData_swiglu->inData, OpInput_[1]},
+        std::vector<void *>{tilingData_swiglu->inData},
         std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
         OpArgs.num_expert,
         // int((real_row + tilingData_swiglu->rowLenPerTile - 1) / tilingData_swiglu->rowLenPerTile) * int((expert_weight_dim / 2 + tilingData_swiglu->colLenPerTile - 1) / tilingData_swiglu->colLenPerTile),
