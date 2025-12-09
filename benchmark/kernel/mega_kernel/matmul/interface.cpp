@@ -83,7 +83,7 @@ void LaunchMegamatmulfloat16(
     auto matmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
                       std::vector<void*>{A, B},
                       std::vector<std::vector<int>>{{int(m), int(n)}},
-                      m / tm * n / tn,
+                      ((m + tm - 1) / tm) * ((n + tn - 1) / tn),
                       fn, target_obj.c_str(),
                       &args, sizeof(args), 0);
 
