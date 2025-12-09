@@ -109,8 +109,10 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
     std::string op_path = "moe_finalize_routing_demo";
     auto moeFinalizeRoutingNode = std::make_shared<OpNode>(layerId,
         std::vector<void *>{tilingData_finalize->out},
-        std::vector<void *>{tilingData_finalize->expandedPermutedRows, tilingData_finalize->scales,
-                            tilingData_finalize->expandedSrcToDstRow, tilingData_finalize->expertForSourceRow},
+//        std::vector<void *>{tilingData_finalize->expandedPermutedRows, tilingData_finalize->scales,
+//                            tilingData_finalize->expandedSrcToDstRow, tilingData_finalize->expertForSourceRow},
+          /*图优化， 删除非必要代码*/
+        std::vector<void *>{tilingData_finalize->expandedPermutedRows},
         std::vector<std::vector<int>>{std::vector<int>{int(Num_rows), int(Hidden_size)}},
         int((Num_rows + tilingData_finalize->normalCoreHandleNum - 1) / tilingData_finalize->normalCoreHandleNum) *
         int((Hidden_size + tilingData_finalize->normalH - 1) / tilingData_finalize->normalH),
