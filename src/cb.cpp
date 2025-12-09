@@ -94,8 +94,14 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                     for(int i = 0; i < totalTiles; i++){
                         lazyTileLaunch(opId, i, totalTiles, nullptr);
                     }
-                }
-                else{ // 按照tile存储，仅需要launch当前tile
+                } else if (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
+                    for(int i = 0; i < totalTiles; i++){
+                        int currRow = (i == 0) ? groupList[i] : groupList[i] - groupList[i - 1];
+                        if(currRow != 0){
+                            lazyTileLaunch(opId, i, totalTiles, nullptr);
+                        }
+                    }
+                } else{ // 按照tile存储，仅需要launch当前tile
                     // p_debug("launch in single op: %d tileI: %d totalTiles: %d", opId, realTileId, totalTiles);
                     // 常规的，下发所有应下发的tile
                     if(cbCtx.opTypes[opId] == OpType::MoeInitRouting){
@@ -119,7 +125,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                     }
                 }
             }
-            if(cbCtx.opTypes[opId] == OpType::UNKNOWN){ // 按照op存储，只需要更新第一个tile
+            if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL)) { // 按照op存储，只需要更新第一个tile
                 col_ptr += totalTiles;
             }
             else{ // 按照tile存储，需要更新所有tile
@@ -146,6 +152,6 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         p_info("Error");
         return 0;
     }
-    
+
 }
 }
