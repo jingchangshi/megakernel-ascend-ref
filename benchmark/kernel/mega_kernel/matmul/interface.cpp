@@ -8,11 +8,12 @@
 #include "../../../include/acl_check.h"
 #include "../../../include/kernel_dispatcher.h"
 #include "../../../include/utils.h"
+#include "../../../include/host_datatype.h"
 
 using fp16_t = op::fp16_t;
 
 void AllocateSpaceMegamatmulfloat16(
-    std::vector<std::vector<fp16_t>> &hostDatas,
+    HostDatasType &hostDatas,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes
 )
@@ -37,9 +38,9 @@ void AllocateSpaceMegamatmulfloat16(
     CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    hostDatas.push_back(hostA);
-    hostDatas.push_back(hostB);
-    hostDatas.push_back(hostC);
+    hostDatas.emplace_back(std::move(hostA));
+    hostDatas.emplace_back(std::move(hostB));
+    hostDatas.emplace_back(std::move(hostC));
 
     devicePtrs.push_back(A);
     devicePtrs.push_back(B);
@@ -50,7 +51,8 @@ void LaunchMegamatmulfloat16(
     aclrtStream stm,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes,
-    const std::vector<uint64_t> &tileShapes
+    const std::vector<uint64_t> &tileShapes,
+    uint32_t testCycleTimes
 )
 {
     void *A = devicePtrs[0], *B = devicePtrs[1], *C = devicePtrs[2]; 
@@ -100,18 +102,25 @@ void LaunchMegamatmulfloat16(
 
     //--- 测试性能 ---//
     std::string libcb_path = exeDir + "/../examples/matmul/libmatmul_cb.so";
-    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
 
-    CHECK_ACL(aclrtSynchronizeStream(stm));
+    for (uint32_t i = 0; i < testCycleTimes; ++i) {
+        CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
+    }
 }
 
 void CheckResultMegamatmulfloat16(
-    std::vector<std::vector<fp16_t>> &hostDatas,
+    HostDatasType &hostDatas,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes
 )
 {
-    std::vector<fp16_t> &hostA = hostDatas[0], &hostB = hostDatas[1], &hostC = hostDatas[2];
+
+    auto &hostA         = std::get<std::vector<fp16_t>>(hostDatas[0]);
+    auto &hostB         = std::get<std::vector<fp16_t>>(hostDatas[1]);
+    auto &hostC         = std::get<std::vector<fp16_t>>(hostDatas[2]);
+
     void *C = devicePtrs[2];
     uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
 
