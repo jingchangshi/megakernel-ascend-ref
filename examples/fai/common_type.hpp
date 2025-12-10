@@ -6,4 +6,5 @@ struct fai_args{
     void *qSeq, *kvSeq, *s, *p, *oTemp;
     void *oUpdate, *tiling;
     uint64_t numHeadsInTile, kvHeadsInTile, embeddingSize, numSeqlenInTile, numHTilePerGroup;
+    uint64_t batch, numHeadsTotal;
 };

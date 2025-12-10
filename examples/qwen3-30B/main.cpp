@@ -8,7 +8,6 @@
 #include <cmath>
 #include <math.h>
 #include <memory>
-#include <assert.h>
 #include "build_tile_graph.h"
 #include "megakernel.h"
 #include "data_utils.h"
@@ -48,6 +47,8 @@ using namespace Mega;
 using fp16_t = op::fp16_t;
 // using OpsInputAddr = std::vector<void*>;
 // using OpsOutputAddr = std::vector<void*>;
+#define RED_TEXT "\033[31m"
+#define RESET_COLOR "\033[0m"
 
 #ifndef MatrixM
 #define MatrixM 8
@@ -312,7 +313,7 @@ int main(int argc, char *argv[])
     void *cbData = ctx.serialize();
 
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
-//    Converter.printResults();
+    // Converter.printResults();
     //    uint64_t time = 0;
     for (uint32_t i = 0; i < warmupNum; i++) {
         CHECK_ACL(
@@ -345,6 +346,7 @@ int main(int argc, char *argv[])
             qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
     if (addRmsNormPrepareATTNOp->Check()) {
         puts("Prepare Attn check failed!!");
+        std::cout << "\033[1;31m" << "Add_rms_norm op check failed" << RESET_COLOR << std::endl;
     } else {
         puts("Prepare Attn check successful!");
     }

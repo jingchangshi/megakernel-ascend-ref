@@ -37,7 +37,7 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
-    uint32_t tileNum = OpArgs.num_token < 8 ? OpArgs.num_token : 8;
+    uint32_t tileNum = OpArgs.num_token;
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
@@ -74,7 +74,7 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     std::string op_path = "norm_rope";
     auto ropeCacheNode = std::make_shared<OpNode>(layerId,
-                                                  OpOutput_, OpInput_, outputShapes1,
+        OpOutput_, OpType::Rope, OpInput_, outputShapes1,
         tileNum,
         // std::vector<TileInfo>{TileInfo(int(numTokens) / tileNum, int(numHeads) * int(headSize)),
                             //   TileInfo(int(numTokens) / tileNum, int(kvHeads) * int(headSize))},

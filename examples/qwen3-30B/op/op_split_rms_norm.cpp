@@ -49,7 +49,7 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
 
     auto rms_norm_args = (Mega::RmsNormForwardTilingData *)malloc(sizeof(Mega::RmsNormForwardTilingData));
     if (Mega::RmsNormTiling((void *)((DataType *)OpInput_[0] + Offset), OpInput_[1], OpOutput_[0], OpOutput_[1], xShape,
-                            gammaShape, epsilon, rms_norm_args, 2, xShape.info[1])) {
+                            gammaShape, epsilon, rms_norm_args, 2, xShape.info[1], Offset)) {
         p_err("RmsNormTiling Tiling fault!");
         return MEGA_ERROR;
     }
@@ -69,7 +69,7 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
 
     std::string op_path = "rms_norm_op";
     auto RmsNormNode = std::make_shared<OpNode>(layerId,
-                                                OpOutput_, OpInput_,
+                                                OpOutput_, OpType::RMSNorm, OpInput_,
         std::vector<std::vector<int>>{{int(yShape.info[0]), int(yShape.info[1])}, {int(rstdShape.info[0])}},
         int((yShape.info[0] + rms_norm_args->blockFactor - 1) / rms_norm_args->blockFactor),
         // std::vector<TileInfo>{TileInfo(std::vector<int>{int(rms_norm_args->blockFactor), int(yShape.info[1])}),
