@@ -345,9 +345,11 @@ int main(int argc, char *argv[])
             qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
     if (addRmsNormPrepareATTNOp->Check()) {
         puts("Prepare Attn check failed!!");
+        assert(1==0);
     } else {
         puts("Prepare Attn check successful!");
     }
+
     size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(ops_args.num_token * ops_args.hidden_size);
     CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size,
