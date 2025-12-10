@@ -8,7 +8,7 @@
 #include <cmath>
 #include <math.h>
 #include <memory>
-
+#include <assert.h>
 #include "build_tile_graph.h"
 #include "megakernel.h"
 #include "data_utils.h"
