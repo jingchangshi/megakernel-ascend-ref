@@ -42,7 +42,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     weightName = weightHead + "self_attn.q_norm.weight";
     opName = "splitRmsNormQOp";
     auto splitRmsNormQOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(opName, (DataType*)qkvProjMatmulOp->GetOutput()[0], weight_[weightName],
-                                                                            workSpace_, OpArgs, 0, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim ,
+                                                                            workSpace_, OpArgs, OpArgs.kvHeads * OpArgs.head_dim /* offset */, 
+                                                                            (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
                                                                             OpArgs.num_head * OpArgs.head_dim);
     splitRmsNormQOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, splitRmsNormQOp);
@@ -53,7 +54,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     weightName = weightHead + "self_attn.k_norm.weight";
     opName = "splitRmsNormKOp";
     auto splitRmsNormKOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(opName, (DataType*)qkvProjMatmulOp->GetOutput()[0], weight_[weightName],
-                                                                            workSpace_, OpArgs, OpArgs.num_head * OpArgs.head_dim,
+                                                                            workSpace_, OpArgs, 0 /* offse */,
                                                                             (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim ,
                                                                             OpArgs.kvHeads * OpArgs.head_dim);
     splitRmsNormKOp->Build(Converter, layerId);

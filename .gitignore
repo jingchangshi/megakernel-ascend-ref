@@ -8,3 +8,5 @@ build/
 benchmark/perf_output/*
 *.bin
 *.log
+tools/profile/data/*
+examples/qwen3-30B/utils/model.layers*
