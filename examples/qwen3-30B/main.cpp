@@ -313,7 +313,7 @@ int main(int argc, char *argv[])
     void *cbData = ctx.serialize();
 
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
-//    Converter.printResults();
+    // Converter.printResults();
     //    uint64_t time = 0;
     for (uint32_t i = 0; i < warmupNum; i++) {
         CHECK_ACL(

@@ -95,7 +95,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     //ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
 
     uint32_t group = numHeads / kvHeads;
-    uint32_t numHeadsInTile = batch < 8 ? group : group * 2; // 每个batch切kvhead（4）个 或者 kvhead/2（2）个
+    // uint32_t numHeadsInTile = batch < 8 ? group : group * 2; // 每个batch切kvhead（4）个 或者 kvhead/2（2）个
+    uint32_t numHeadsInTile = group;
     uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
     uint32_t numSeqlenInTile = 128;
@@ -126,15 +127,15 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     fai_args args_{queryOut,       keyCacheOut,      valueCacheOut, oDevice,
                    maskDevice,     blockTableDevice, qSeqDevice,    kvSeqDevice,
                    sDevice,        pDevice,          oTempDevice,   oUpdateDevice,
-                   tilingDevice,   numHeadsInTile,   kvHeadsInTile, (uint32_t)embeddingSize,
-                   numSeqlenInTile, numHTilePerGroup};
+                   tilingDevice,   numHeadsInTile,   kvHeadsInTile, (uint64_t)embeddingSize,  numSeqlenInTile, numHTilePerGroup, (uint64_t)batch,
+                   (uint64_t)numHeads};
 
     auto args = (fai_args *)malloc(sizeof(fai_args));
     *args = args_;
 
     std::string op_path = "tiled_fai_op";
     auto faiNode = std::make_shared<OpNode>(layerId,
-                                            OpOutput_,                                                                // output
+        OpOutput_, OpType::FlashAttention,                       // output
         std::vector<void *>{queryOut, keyCacheOut, valueCacheOut},                                   // input
         std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}},          // output shape
         int((numHeads + numHeadsInTile - 1) / numHeadsInTile) * batch,

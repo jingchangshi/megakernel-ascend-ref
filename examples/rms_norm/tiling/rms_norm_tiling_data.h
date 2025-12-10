@@ -21,14 +21,15 @@ struct RmsNormForwardTilingData {
     void* OutputY;
     void* OutputRstd;
     uint32_t numRow;
-    uint32_t numCol;
-    uint32_t stride;
+    uint32_t numCol;    // output stride
+    uint32_t stride;    // input stride
     uint32_t blockFactor;
     uint32_t rowFactor;
     uint32_t ubFactor;
     float epsilon;
     float avgFactor;
     uint32_t tilingkey;
+    uint32_t offset;    // the input offset to distinguish Q and K
 };
 
 using Status = uint32_t;
@@ -77,13 +78,13 @@ inline T CeilDiv(T x, T y)
 
 inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* OutputRstd,
                         TilingTensor xTensor,TilingTensor gammaTensor,
-                        const float epsilon, RmsNormForwardTilingData *tiling_, int dtype, uint32_t stride)
+                        const float epsilon, RmsNormForwardTilingData *tiling_, int dtype, 
+                        uint32_t strideIn /* QKV stride */, uint32_t offset /* input tensor offset */)
 {
     if(tiling_==nullptr)return puts("tiling ptr is null"), WRONG_STATUS;
     auto xShape = xTensor.GetShape();
     auto gammaShape = gammaTensor.GetShape();
     uint32_t ubFactor = UB_FACTOR_B16;
-    uint32_t numCore = 20;
     uint32_t numCol = static_cast<uint32_t>(gammaTensor.GetNumel());
     float avgFactor = (numCol == 0) ? 0 : 1.0 / numCol;
     size_t xDimNum = xTensor.size();
@@ -99,6 +100,7 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
     //     if(xShape[i] != gammaShape[i - startDim])return puts("gamma shape invalid!"), WRONG_STATUS;
     // }
     uint32_t numRow = static_cast<uint32_t>(numRowTmp);
+    uint32_t numCore = numRow;
     uint32_t blockFactor = 1;
     uint32_t tileNum = CeilDiv(numRow, numCore * blockFactor);
     blockFactor *= tileNum;
@@ -118,7 +120,8 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
     uint32_t tilingKey = dtypeKey * DTYPE_KEY_WEIGHT + splitD;
     tiling_->numRow = numRow;
     tiling_->numCol = numCol;
-    tiling_->stride = stride;
+    tiling_->stride = strideIn;
+    tiling_->offset = offset;
     tiling_->blockFactor = blockFactor;
     tiling_->rowFactor = rowFactor;
     tiling_->ubFactor = ubFactor;

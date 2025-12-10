@@ -16,6 +16,10 @@ enum class OpType {
     SWIGLU,
     MoeInitRouting,
     GROUPEDMATMUL,
+    RMSNorm,
+    Rope,
+    Reshape,
+    FlashAttention,
     FAKE,
     UNKNOWN
 };
