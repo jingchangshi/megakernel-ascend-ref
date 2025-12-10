@@ -36,7 +36,12 @@ public:
             }
 
             auto shape = dim["range"];
-            shapeRanges.push_back(generateRange(shape[0], shape[1], shape[2]));
+
+            if (dim.contains("range_type") && dim["range_type"].is_string() && dim["range_type"] == "list") {
+                shapeRanges.push_back(shape);
+            } else { // 默认是stride形式
+                shapeRanges.push_back(generateRange(shape[0], shape[1], shape[2]));
+            }
         }
 
         tileShapeRanges.clear();
@@ -48,7 +53,12 @@ public:
             }
 
             auto shape = dim["range"];
-            tileShapeRanges.push_back(generateRange(shape[0], shape[1], shape[2]));
+
+            if (dim.contains("range_type") && dim["range_type"].is_string() && dim["range_type"] == "list") {
+                tileShapeRanges.push_back(shape);
+            } else { // 默认是stride形式
+                tileShapeRanges.push_back(generateRange(shape[0], shape[1], shape[2]));
+            }
         }
 
         std::vector<uint64_t> currentShapeCombination(shapeRanges.size());
