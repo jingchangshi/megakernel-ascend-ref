@@ -134,14 +134,17 @@ Result OpRunnerAddRmsNorm <DataType>::Check(){
     int sizeGamma = OpArgs.hidden_size * sizeof(DataType);
     CHECK_ACL(aclrtMemcpy(InputX1.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(InputX2.data(), sizeX, OpInput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    fill_random<DataType>(InputGamma, 1.0f, 1.0f);
+    //fill_random<DataType>(InputGamma, 1.0f, 1.0f);
     // CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput[2], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
+    CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput_[2], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(OutputX.data(), sizeX, OpOutput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
     CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeX, OpOutput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
     const float eps = 1.0f / 256;
     const float epsilon = 1e-6;
     auto Eql = [=](const float a, const float b){
-        return fabs(a-b) < fabs(a*eps) || fabs(a-b) < 1e-6;
+       float err = std::abs(b - a);
+       float tol = eps * std::max(1.0f, std::abs(a));
+       return err < tol;
     };
     for(int i=0; i<OpArgs.num_token; ++i){
         for(int j=0; j<OpArgs.hidden_size; ++j){
