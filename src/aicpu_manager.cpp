@@ -767,7 +767,7 @@ void bind_thread_to_core(int core_id)
     pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset);
 }
 
-#define LAZY_DEQUEUE_MIN 2U
+#define DEQUEUE_MAX 2U
 
 extern "C" int testFunc(void* _args)
 {
@@ -885,6 +885,8 @@ extern "C" int testFunc(void* _args)
     };
     //TRACE_END(startup)
     auto& ci = g_lctx.tInfo[tid];
+    uint32_t aicCount = ci.endBID - ci.startBID;
+    uint32_t aivCount = (ci.endBID - ci.startBID) * g_lctx.vdc;
     // 调度主逻辑
     PROFILE_BEGIN_L(firstCB, LOG_LEVEL_0)
     if (!tid) {
@@ -915,14 +917,14 @@ extern "C" int testFunc(void* _args)
         }
         PROFILE_END_L(checkComplete, LOG_LEVEL_1, curTid)
         PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
-        TaskEle* ele[LAZY_DEQUEUE_MIN] = {nullptr};
+        TaskEle* ele[DEQUEUE_MAX] = {nullptr};
         // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
-        if (!(ci.unUsedAic == 0 && (ci.runningAic > (ci.endBID - ci.startBID) * 2))) {
+        if (!(ci.unUsedAic == 0 && (ci.runningAic > aicCount * 2))) {
             //                    p_debug("aic break");
-
+            p_debug("aic dequeue, ci.unUsedAic %d", ci.unUsedAic);
             int dequeueRet = rte_ring_dequeue_burst_elem(
                 g_taskQueueAic, (void**)(&ele[0]), sizeof(uint64_t),
-                std::min(LAZY_DEQUEUE_MIN, ((ci.endBID - ci.startBID) * 2) - ci.runningAic), &available);
+                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t i = 0; i < dequeueRet; i++) {
@@ -969,10 +971,11 @@ extern "C" int testFunc(void* _args)
                 PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
             }
         }
-        if (!(ci.unUsedAiv == 0 && (ci.runningAiv > (ci.endBID - ci.startBID) * 2 * g_lctx.vdc))) {
+        if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivCount * 2))) {
+            p_debug("aiv dequeue, ci.unUsedAiv %d", ci.unUsedAiv);
             int dequeueRet = rte_ring_dequeue_burst_elem(
                 g_taskQueueAiv, (void**)(&ele[0]), sizeof(uint64_t),
-                std::min(LAZY_DEQUEUE_MIN, ((ci.endBID - ci.startBID) * 2 * g_lctx.vdc) - ci.runningAiv), &available);
+                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t i = 0; i < dequeueRet; i++) {
