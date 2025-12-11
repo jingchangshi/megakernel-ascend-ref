@@ -964,9 +964,22 @@ extern "C" int testFunc(void* _args)
     //quit all aicore
     uninitialed();
     //p_debug("uninitialed tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
+#ifdef ENABLE_PLATFORM_A3
+    // todo A3 PROFILING BUG
+    if(g_devId % 2 == 0) {
+#endif
     PROFILE_DUMP(curTid)
+#ifdef ENABLE_PLATFORM_A3
+    }
+#endif
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-    DumpAicoreProf(ctx, curTid);
+    #ifdef ENABLE_PLATFORM_A3
+    if(g_devId %2 == 0) {
+    #endif
+        DumpAicoreProf(ctx, curTid);
+    #ifdef ENABLE_PLATFORM_A3
+    }
+    #endif
     //p_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
 #endif
     if (!tid) {
