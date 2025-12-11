@@ -338,7 +338,7 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 auto& ci = g_lctx.coreInfo[x.globalBlockID];
                 ci.threadID = getThreadIDByBlockId(x.globalBlockID, totalDim, vdc, totalThread);
                 ci.blockID = x.blockID;
-                ci.coreID = x.coreID;
+                ci.coreID = x.coreID & 0xFF;
                 ci.subBlockID = x.subBlockID;
                 ci.globalBlockID = x.globalBlockID;
                 ci.runningTaskCnt = 0;
