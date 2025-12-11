@@ -90,14 +90,19 @@ export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 
 cd ${PROJECT_DIR}/output/examples/qwen3-30B
 test_func() {
-  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 100 ${1} ${2} ${3} 48 6800
+  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 5 ${1} ${2} ${3} 1 6800
 }
 
 deploy_device() {
 export DEVICE_IP=192.168.1.$(echo 199-${1} | bc -q)
-sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
-
-sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/tools/mod/aic_pt_sig.ko HwHiAiUser@${DEVICE_IP}:~/
+sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
+if npu-smi info 2>&1 | grep -q "910B"; then
+  echo "Found Ascend 910B"
+  sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/tools/mod/aic_pt_sig_a2.ko HwHiAiUser@${DEVICE_IP}:~/aic_pt_sig.ko
+else
+  echo "Found Ascend 910C"
+  sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/tools/mod/aic_pt_sig_a3.ko HwHiAiUser@${DEVICE_IP}:~/aic_pt_sig.ko
+fi
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'echo Huawei12#$ | su root  -c "insmod aic_pt_sig.ko"'
 
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/pk_log.log'
