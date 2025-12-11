@@ -12,7 +12,7 @@ rm -rf build
 rm -rf output
 mkdir build
 cd build
-cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME} -DASCEND_DRIVER_HOME=${ASCEND_DRIVER_HOME} -Dpybind11_DIR="$(python -c 'import pybind11; print(pybind11.get_cmake_dir())')"
+cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME} -DASCEND_DRIVER_HOME=${ASCEND_DRIVER_HOME} -Dpybind11_DIR="$(python3 -c 'import pybind11; print(pybind11.get_cmake_dir())')"
 else
   cd build
   cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME} -DBUILD_KERNELS=OFF
