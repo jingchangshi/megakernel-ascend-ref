@@ -568,28 +568,49 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
 {
     // PROFILE_BEGIN_L(lazyTileLaunch, LOG_LEVEL_0)
     const int* innerId = &curTid;
-    size_t offset = MEGA_KERNEL_TASK_SIZE * (*innerId);
-    size_t index = offset + ((g_index[(*innerId)]++) & (MEGA_KERNEL_TASK_SIZE - 1));
-    g_tasks[index].opId = opCode;
-    g_tasks[index].tileId = tileId;
-    g_tasks[index].tileCnt = tileCnt;
-    g_tasks[index].data = data;
-    if (g_lctx.opCtx[opCode].type == OP_TYPE_VEC) {
-        g_lazyTileInfo[*innerId].indexAiv.push_back((uint64_t) & (g_tasks[index]));
+    auto& ci = g_lctx.tInfo[*innerId];
+    uint32_t opCodeType = g_lctx.opCtx[opCode].type;
+    if ((opCodeType == OP_TYPE_VEC && ci.unUsedAiv > 0) || 
+        (opCodeType == OP_TYPE_MIX && ci.unUsedAic > 0)) {
+        TaskEle ele(opCode, tileId, tileCnt);
+        ele.data = data;
+        // p_debug("opCode = %d, tileId = %d, tileCnt = %d", ele.opId, ele.tileId, ele.tileCnt);
+        int currId = getCIDToLaunch(*innerId, g_lctx.opCtx[opCode].type);
+        p_assert(0 == doLaunch(currId, ele));
+        if (opCodeType == OP_TYPE_MIX) {
+            int vecId = 0;
+            for (int i = 0; i < g_lctx.vdc; ++i) {
+                vecId = g_lctx.blockDim + (currId) * (int)g_lctx.vdc + i;
+                p_assert(0 == doLaunch(vecId, ele));
+            }
+            g_lctx.tileLaunchedCnt.fetch_add(1 + g_lctx.vdc, std::memory_order_relaxed);
+        } else {
+            g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
+        }
     } else {
-        g_lazyTileInfo[*innerId].indexAic.push_back((uint64_t) & (g_tasks[index]));
-    }
+        size_t offset = MEGA_KERNEL_TASK_SIZE * (*innerId);
+        size_t index = offset + ((g_index[(*innerId)]++) & (MEGA_KERNEL_TASK_SIZE - 1));
+        g_tasks[index].opId = opCode;
+        g_tasks[index].tileId = tileId;
+        g_tasks[index].tileCnt = tileCnt;
+        g_tasks[index].data = data;
+        if (g_lctx.opCtx[opCode].type == OP_TYPE_VEC) {
+            g_lazyTileInfo[*innerId].indexAiv.push_back((uint64_t) & (g_tasks[index]));
+        } else {
+            g_lazyTileInfo[*innerId].indexAic.push_back((uint64_t) & (g_tasks[index]));
+        }
 
-    if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
-        g_lazyTileInfo[*innerId].mixCnts++;
-    }
+        if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
+            g_lazyTileInfo[*innerId].mixCnts++;
+        }
 
-    if (g_lazyTileInfo[*innerId].indexAiv.size() >= LAZY_ENQUEUE_MIN) {
-        lazyTileEnque(*innerId, true);
-    }
+        if (g_lazyTileInfo[*innerId].indexAiv.size() >= LAZY_ENQUEUE_MIN) {
+            lazyTileEnque(*innerId, true);
+        }
 
-    if (g_lazyTileInfo[*innerId].indexAic.size() >= LAZY_ENQUEUE_MIN) {
-        lazyTileEnque(*innerId, false);
+        if (g_lazyTileInfo[*innerId].indexAic.size() >= LAZY_ENQUEUE_MIN) {
+            lazyTileEnque(*innerId, false);
+        }
     }
     // PROFILE_END_L(lazyTileLaunch, LOG_LEVEL_0, curTid)
     return 0;
@@ -854,9 +875,8 @@ extern "C" int testFunc(void* _args)
         PROFILE_END_L(checkComplete, LOG_LEVEL_1, curTid)
         PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
         TaskEle* ele[DEQUEUE_MAX] = {nullptr};
-        // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
         if (!(ci.unUsedAic == 0 && (ci.runningAic > aicCount * 2))) {
-            //                    p_debug("aic break");
+            // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(
                 g_taskQueueAic, (void**)(&ele[0]), sizeof(uint64_t),
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
@@ -907,6 +927,7 @@ extern "C" int testFunc(void* _args)
             }
         }
         if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivCount * 2))) {
+            // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(
                 g_taskQueueAiv, (void**)(&ele[0]), sizeof(uint64_t),
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
