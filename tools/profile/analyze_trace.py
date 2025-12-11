@@ -10,6 +10,7 @@ import json
 import numpy as np
 from collections import defaultdict
 from typing import List, Dict, Tuple
+import os
 
 
 def parse_json_file(file_path: str) -> List[Dict]:
@@ -337,8 +338,11 @@ def determine_aicpu_tid_from_op(op_tid: int, cat: str,
     # 确定AIC的编号
     # AIV: tid范围是20-59，每个AIC配2个AIV
     # AIV tid -> AIC id: (tid - 20) // 2
-    if op_tid >= 20:
-        aic_id = (op_tid - 20) // 2
+    aicCount = 20
+    if (os.environ.get('ENABLE_PLATFORM_A3') == "ON"):
+        aicCount = 24
+    if op_tid >= aicCount:
+        aic_id = (op_tid - aicCount) // 2
     else:
         aic_id = op_tid
     
@@ -417,7 +421,10 @@ def match_ops_with_callbacks(aic_entries: List[Dict], callbacks: List[Dict],
             for op_name, op_list in ops_by_name.items():
                 if len(op_list) >= 3:
                     # 有3个或更多相同name的op，只保留tid<20的（AIC op）
-                    aic_ops = [op for op in op_list if op['op_tid'] < 20]
+                    aicCount = 20
+                    if (os.environ.get('ENABLE_PLATFORM_A3') == "ON"):
+                        aicCount = 24
+                    aic_ops = [op for op in op_list if op['op_tid'] < aicCount]
                     if aic_ops:
                         filtered_ops.extend(aic_ops)
                     else:

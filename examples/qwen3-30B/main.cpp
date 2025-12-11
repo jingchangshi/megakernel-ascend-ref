@@ -315,9 +315,14 @@ int main(int argc, char *argv[])
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
     // Converter.printResults();
     //    uint64_t time = 0;
+#ifdef ENABLE_PLATFORM_A3
+    uint32_t aiCoreCount = 24;
+#else
+    uint32_t aiCoreCount = 20;
+#endif
     for (uint32_t i = 0; i < warmupNum; i++) {
         CHECK_ACL(
-            aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+            aclrtLaunchMega(op.data(), op.size(), aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "warmup" << i << " done " << std::endl;
     }
@@ -328,7 +333,7 @@ int main(int argc, char *argv[])
         //        uint64_t start = GetTimeNs();
         //        TRACE_BEGIN(aclrtLaunchMega);
         CHECK_ACL(
-            aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+            aclrtLaunchMega(op.data(), op.size(), aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "test " << i << " done " << std::endl;
         //        uint64_t end = GetTimeNs() - time;
