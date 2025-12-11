@@ -570,12 +570,11 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
     const int* innerId = &curTid;
     auto& ci = g_lctx.tInfo[*innerId];
     uint32_t opCodeType = g_lctx.opCtx[opCode].type;
-    if ((opCodeType == OP_TYPE_VEC && ci.unUsedAiv > 0) || 
-        (opCodeType == OP_TYPE_MIX && ci.unUsedAic > 0)) {
+    if ((ci.unUsedAiv > 0 && opCodeType == OP_TYPE_VEC) || (ci.unUsedAic > 0 && opCodeType == OP_TYPE_MIX)) {
         TaskEle ele(opCode, tileId, tileCnt);
         ele.data = data;
         // p_debug("opCode = %d, tileId = %d, tileCnt = %d", ele.opId, ele.tileId, ele.tileCnt);
-        int currId = getCIDToLaunch(*innerId, g_lctx.opCtx[opCode].type);
+        int currId = getCIDToLaunch(*innerId, opCodeType);
         p_assert(0 == doLaunch(currId, ele));
         if (opCodeType == OP_TYPE_MIX) {
             int vecId = 0;
@@ -611,7 +610,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
         if (g_lazyTileInfo[*innerId].indexAic.size() >= LAZY_ENQUEUE_MIN) {
             lazyTileEnque(*innerId, false);
         }
-    }
+    } 
     // PROFILE_END_L(lazyTileLaunch, LOG_LEVEL_0, curTid)
     return 0;
 }
