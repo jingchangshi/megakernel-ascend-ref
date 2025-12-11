@@ -17,7 +17,7 @@ mkdir -p ${BENCHMARK_DIR}/perf_output/data
 
 # 复制profile原始数据到host侧
 sshpass -p Huawei2012# \
-    scp -o StrictHostKeyChecking=no HwHiAiUser@${DEVICE_IP}:/tmp/raw_profile* ${BENCHMARK_DIR}/perf_output/data/
+    scp -O -o StrictHostKeyChecking=no HwHiAiUser@${DEVICE_IP}:/tmp/raw_profile* ${BENCHMARK_DIR}/perf_output/data/
 
 # 原始数据转换为json文件，可用mindstudio打开进行泳道图分析
 op_names=""
