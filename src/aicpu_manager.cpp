@@ -515,7 +515,6 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
         int doCnt = std::min<size_t>((size_t)ci.unUsedAic, g_lazyTileInfo[tid].indexAic.size());
         for (int i = 0; i < doCnt; ++i) {
             int currId = getCIDToLaunch(tid, OP_TYPE_CUBE); // OP_TYPE_CUBE和 OP_TYPE_MIX
-
             doLaunch(currId, *g_lazyTileInfo[tid].indexAic[i]);
             if (g_lctx.opCtx[g_lazyTileInfo[tid].indexAic[i]->opId].type == OP_TYPE_MIX) {
                 for (int j = 0; j < g_lctx.vdc; ++j) {
