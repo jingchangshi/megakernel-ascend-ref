@@ -73,6 +73,7 @@ namespace Mega {
 
 
         // alltoall
+        std::string op_path = "allreduce";
         auto *argsPtr = (AllGatherTilingData *)malloc(sizeof(AllGatherTilingData));
         argsPtr->inData = (uint64_t *)OpInput_[0];
         argsPtr->outData = (uint64_t *)output_ptr;
@@ -84,7 +85,7 @@ namespace Mega {
                                                    std::vector<void*>{(void*)argsPtr->inData},
                                                    std::vector<std::vector<int>>{std::vector<int>{2, int(argsPtr->len)}},
                                                    2,
-                                                   "reduce_scatter_kernel", "allreduce.o", argsPtr, sizeof(struct AllGatherTilingData),
+                                                   "reduce_scatter_kernel", OpArgs.OpPath[op_path].c_str(), argsPtr, sizeof(struct AllGatherTilingData),
                                                    1);
 
         Converter.addOp(reduceScatterNode);

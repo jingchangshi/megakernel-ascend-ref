@@ -39,6 +39,7 @@ namespace Mega {
     {
         GenerateOutput();
         // alltoall
+        std::string op_path = "allreduce";
         auto *argsPtr = (AllGatherTilingData *)malloc(sizeof(AllGatherTilingData));
         argsPtr->inData = (uint64_t *)OpInput_[0];
         argsPtr->outData = (uint64_t *)OpOutput_[0];
@@ -49,7 +50,7 @@ namespace Mega {
         auto reduceScatterNode = std::make_shared<OpNode>(layerId, OpOutput_, OpInput_,
                                                    std::vector<std::vector<int>>{std::vector<int>{2, int(argsPtr->len)}},
                                                    argsPtr->rankSize,
-                                                   "allreduce_kernel", "allreduce.o", argsPtr, sizeof(struct AllGatherTilingData),
+                                                   "allreduce_kernel", OpArgs.OpPath[op_path].c_str(), argsPtr, sizeof(struct AllGatherTilingData),
                                                    1);
 
         Converter.addOp(reduceScatterNode);

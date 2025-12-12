@@ -224,6 +224,22 @@ target_include_directories(mega_pybind PRIVATE
     "${MK_SOURCE_DIR}/examples/moe_gating_topk_softmax/tiling"
     "${MK_SOURCE_DIR}/examples/moe_init_routing/tiling"
     "${MK_SOURCE_DIR}/examples/swiglu_forward/tiling"
+    "${SHMEM_INSTALL_DIR}/shmem/include"
+    "${SHMEM_INSTALL_DIR}/shmem/include/host"
+    "${SHMEM_INSTALL_DIR}/shmem/include/host_device"
+    "${SHMEM_INSTALL_DIR}/shmem/include/device"
+    "${SHMEM_INSTALL_DIR}/shmem/include/internal/host"
+    "${SHMEM_INSTALL_DIR}/shmem/include/internal/device"
+    "${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/host/"
+    "${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device/"
+    "${ASCEND_TOOLKIT_HOME}/include"
+    "${ASCEND_TOOLKIT_HOME}/include/experiment/runtime"
+    "${ASCEND_TOOLKIT_HOME}/include/experiment/msprof"
+    "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
+    "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
+    "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
+    "${SHMEM_INSTALL_DIR}/3rdparty/memfabric_hybrid/output/smem/include/smem/host/"
+    "${SHMEM_INSTALL_DIR}/3rdparty/memfabric_hybrid/output/smem/include/smem/device/"
 )
 
 target_link_directories(mega_pybind PRIVATE
