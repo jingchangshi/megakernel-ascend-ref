@@ -484,11 +484,6 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
         g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexAiv.size(), std::memory_order_relaxed);
 
         uint32_t freeSpace;
-        // p_assert((g_lazyTileInfo[tid].indexAiv.size()) ==
-        //             rte_ring_enqueue_burst_elem(g_taskQueueAiv, (const void*)(g_lazyTileInfo[tid].indexAiv.data()),
-        //                                         sizeof(TaskEle *), g_lazyTileInfo[tid].indexAiv.size(), &freeSpace));
-
-        // p_debug("tid = %d, unUsedAiv = %d g_lazyTileInfo[tid].indexAiv.size() = %d", tid, ci.unUsedAiv, g_lazyTileInfo[tid].indexAiv.size());
         if (ci.unUsedAiv < g_lazyTileInfo[tid].indexAiv.size()) {
             p_assert((g_lazyTileInfo[tid].indexAiv.size()  - ci.unUsedAiv) ==
                     rte_ring_enqueue_burst_elem(g_taskQueueAiv, (const void*)(g_lazyTileInfo[tid].indexAiv.data() + ci.unUsedAiv),
@@ -510,11 +505,6 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
                                          std::memory_order_relaxed);
                                          
         uint32_t freeSpace;
-        // p_assert(g_lazyTileInfo[tid].indexAic.size()==
-        //             rte_ring_enqueue_burst_elem(g_taskQueueAic, (const void*)(g_lazyTileInfo[tid].indexAic.data()),
-        //                                         sizeof(TaskEle *), g_lazyTileInfo[tid].indexAic.size(), &freeSpace));
-
-        // p_debug("tid = %d, unUsedAic = %d g_lazyTileInfo[tid].indexAic.size() = %d", tid, ci.unUsedAic, g_lazyTileInfo[tid].indexAic.size());
         if (ci.unUsedAic < g_lazyTileInfo[tid].indexAic.size()) {
             p_assert((g_lazyTileInfo[tid].indexAic.size() - ci.unUsedAic)==
                     rte_ring_enqueue_burst_elem(g_taskQueueAic, (const void*)(g_lazyTileInfo[tid].indexAic.data() + ci.unUsedAic),
@@ -898,9 +888,7 @@ extern "C" int testFunc(void* _args)
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
-                // p_debug("aic tid = %d dequeueRet = %d", tid, dequeueRet);
                 for (uint32_t j = 0; j < dequeueRet; j++) {
-                    // p_debug("aic opid = %d", ele[j]->opId);
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele[j]->opId];
@@ -951,9 +939,7 @@ extern "C" int testFunc(void* _args)
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
-                // p_debug("aiv tid = %d, dequeueRet = %d", tid, dequeueRet);
                 for (uint32_t j = 0; j < dequeueRet; j++) {
-                    // p_debug("aiv opid = %d", ele[j]->opId);
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele[j]->opId];
