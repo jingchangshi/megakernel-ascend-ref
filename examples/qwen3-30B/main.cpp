@@ -250,6 +250,7 @@ int main(int argc, char *argv[])
         {  "moe_gating_topk_softmax", "moe_gating_topk_softmax.o"},
         {"group_matmul", "tiled_grouped_matmul_op.o"  },
         {"matmul","tile_up_proj_op.o"  },
+        {"allreduce", "allreduce.o"},
     };
     ModelArgs ops_args = {
         .num_token = std::stoi(argv[3]),
@@ -281,7 +282,7 @@ int main(int argc, char *argv[])
     std::string ipPort = "tcp://127.0.0.1:";
     uint32_t port = 6780 + deviceId;
     if (tpSize > 1) {
-        port = 6780;
+        port = 6770;
     }
     ipPort = ipPort + std::to_string(port);
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
