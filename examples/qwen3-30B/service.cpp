@@ -46,6 +46,7 @@
 #include "prof_utils.h"
 #include "bfloat16.h"
 #include "common.h"
+#include "communication.h"
 using namespace Mega;
 namespace py = pybind11;
 using fp16_t = op::fp16_t;
@@ -224,13 +225,14 @@ std::string DataPath;
 std::map<std::string, std::string> OpPath;
 std::map<std::string, bfloat16 *> weight;
 
-void megaInit(std::string lib_cb_path, std::string data_path, std::map<std::string, std::string> op_path)
+void megaInit(std::string lib_cb_path, std::string data_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size, int32_t rank_id)
 {
-    const char *devIdEnv = std::getenv("DEVICE_ID");
-    deviceId = std::stoi(devIdEnv);
+//    const char *devIdEnv = std::getenv("DEVICE_ID");
+//    deviceId = std::stoi(devIdEnv);
     // 初始化
     // printf("start init %ld\n", (long)getpid());
     // CHECK_ACL(aclInit(nullptr));
+    deviceId = deviceID;
     printf("set device %d\n", deviceId);
     CHECK_ACL(aclrtSetDevice(deviceId));
     printf("create stream \n");
@@ -238,16 +240,29 @@ void megaInit(std::string lib_cb_path, std::string data_path, std::map<std::stri
     libcb_path = lib_cb_path;
     DataPath = data_path;
     OpPath = op_path;
+
+    std::string ipPort = "tcp://127.0.0.1:";
+    uint32_t port = 6780 + deviceId;
+    if (tp_size > 1) {
+        port = 6780;
+    }
+    ipPort = ipPort + std::to_string(port);
+    uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
+    ShmemInit(rank_id, tp_size, local_mem_size, ipPort.c_str());
 }
 
 void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
                  uint64_t hidden_state_ptr, uint64_t residual_ptr,
                  uint64_t position_ptr, uint64_t sin_cos_ptr, std::map<std::string, int64_t> weights,
                  std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache, uint64_t block_tables,
-                 uint64_t slot_mapping, int32_t kv_seq_len, int32_t num_blocks, int32_t mask_type)
+                 uint64_t slot_mapping, int32_t kv_seq_len, int32_t num_blocks, int32_t mask_type,
+                 int32_t tp_size, int rank_id)
 {
+//    printf("tp_size = %d\n", tp_size);
+//    printf("rank_id = %d\n", rank_id);
+
     int hidden_size = 2048;
-    
+
     ModelArgs ops_args = {
         .num_token = batch_size,
         .active_rows = batch_size,
@@ -255,7 +270,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         .hidden_size = hidden_size,
         .num_expert = 128,
         .expert_weight_dim = 1536,
-        .head_dim = 128,
+        .head_dim = 128 / tp_size,
         .num_head = 32,
         .kvHeads = 4,
         .intermediate_size = 1536,
@@ -266,6 +281,8 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         .KVNumBlocks = num_blocks,
         .KVSeqLen = kv_seq_len,
         .MaskType = mask_type,
+        .rankId = rank_id,
+        .ranks = tp_size,
         .OpPath = OpPath,
     };
 
@@ -333,12 +350,13 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     uint32_t layerId = 0;
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
-    qwen3_30B.GenerateOutput();                              
+    qwen3_30B.GenerateOutput();
     qwen3_30B.Build(Converter, 0);
     Converter.process();
 
     std::vector<OpHandle> op = Converter.generateOpHandles();
     auto ctx = Converter.buildDepCbCtx();
+    ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
     void *cbData = ctx.serialize();
 
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
@@ -404,7 +422,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         std::cout << "idx#" << i << ": " << (float)OutputX_host[i] << " ";
     }
 
-    //Matmul check
+    Matmul check
 
     std::cout << std::endl << "------------ Matmul0_host output " << std::endl;
 
@@ -770,7 +788,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
 
     for (int i = 0; i < 100; ++i)
         std::cout << i << ' ' << (float)Final_Output[i] << " ";
-    
+
     std::cout << std::endl;
 
     float rtol = 1.0f / 256.0f;
@@ -801,6 +819,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
 }
 
 void megaFinalize() {
+    ShmemUninit();
     // CHECK_ACL(shmem_finalize());
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
@@ -813,7 +832,10 @@ PYBIND11_MODULE(mega_pybind, m) {
     m.def("init", &megaInit, "init for megakernel mq",
         py::arg("lib_cb_path"),
         py::arg("data_path"),
-        py::arg("op_path"));
+        py::arg("op_path"),
+        py::arg("deviceID"),
+        py::arg("tp_size"),
+        py::arg("rank_id"));
 
     m.def("forward", &megaForward, "forward for megakernel mq",
         py::arg("batch_size"),
@@ -830,7 +852,9 @@ PYBIND11_MODULE(mega_pybind, m) {
         py::arg("slot_mapping"),
         py::arg("kv_seq_len"),
         py::arg("num_blocks"),
-        py::arg("mask_type"));
+        py::arg("mask_type"),
+        py::arg("tp_size"),
+        py::arg("rankId"));
 
     m.def("finalize", &megaFinalize, "finalize shmem");
 }
