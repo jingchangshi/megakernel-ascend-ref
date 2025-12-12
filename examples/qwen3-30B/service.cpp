@@ -422,7 +422,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         std::cout << "idx#" << i << ": " << (float)OutputX_host[i] << " ";
     }
 
-    Matmul check
+//    Matmul check
 
     std::cout << std::endl << "------------ Matmul0_host output " << std::endl;
 
