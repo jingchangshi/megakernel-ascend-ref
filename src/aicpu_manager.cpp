@@ -468,14 +468,15 @@ std::vector<aligned_size_t_64> g_index;
 #define LAZY_ENQUEUE_MIN 10
 
 struct __attribute__((aligned(64))) LazyTileInfo {
-    std::vector<uint64_t> indexAic;
-    std::vector<uint64_t> indexAiv;
+    std::vector<TaskEle *> indexAic;
+    std::vector<TaskEle *> indexAiv;
     unsigned int mixCnts;
 };
 std::vector<LazyTileInfo> g_lazyTileInfo;
 
 void lazyTileEnque(uint16_t tid, bool isAiv)
 {
+    auto& ci = g_lctx.tInfo[tid];
     if (isAiv) {
         if (g_lazyTileInfo[tid].indexAiv.empty()) {
             return;
@@ -483,9 +484,18 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
         g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexAiv.size(), std::memory_order_relaxed);
 
         uint32_t freeSpace;
-        p_assert(g_lazyTileInfo[tid].indexAiv.size() ==
-                 rte_ring_enqueue_burst_elem(g_taskQueueAiv, (const void*)(g_lazyTileInfo[tid].indexAiv.data()),
-                                             sizeof(uint64_t), g_lazyTileInfo[tid].indexAiv.size(), &freeSpace));
+        if (ci.unUsedAiv < g_lazyTileInfo[tid].indexAiv.size()) {
+            p_assert((g_lazyTileInfo[tid].indexAiv.size()  - ci.unUsedAiv) ==
+                    rte_ring_enqueue_burst_elem(g_taskQueueAiv, (const void*)(g_lazyTileInfo[tid].indexAiv.data() + ci.unUsedAiv),
+                                                sizeof(uint64_t), g_lazyTileInfo[tid].indexAiv.size() - ci.unUsedAiv, &freeSpace));
+        }
+
+        int currId = getCIDToLaunch(tid, OP_TYPE_VEC);
+        int doCnt = std::min<size_t>((size_t)ci.unUsedAiv, g_lazyTileInfo[tid].indexAiv.size());
+        for (int i = 0; i < doCnt; ++i) {
+            doLaunch(currId, *g_lazyTileInfo[tid].indexAiv[i]);
+        }
+
         g_lazyTileInfo[tid].indexAiv.clear();
     } else {
         if (g_lazyTileInfo[tid].indexAic.empty()) {
@@ -493,11 +503,27 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
         }
         g_lctx.tileLaunchedCnt.fetch_add(g_lazyTileInfo[tid].indexAic.size() + g_lazyTileInfo[tid].mixCnts * g_lctx.vdc,
                                          std::memory_order_relaxed);
-
+                                         
         uint32_t freeSpace;
-        p_assert(g_lazyTileInfo[tid].indexAic.size() ==
-                 rte_ring_enqueue_burst_elem(g_taskQueueAic, (const void*)(g_lazyTileInfo[tid].indexAic.data()),
-                                             sizeof(uint64_t), g_lazyTileInfo[tid].indexAic.size(), &freeSpace));
+        if (ci.unUsedAic < g_lazyTileInfo[tid].indexAic.size()) {
+            p_assert((g_lazyTileInfo[tid].indexAic.size() - ci.unUsedAic)==
+                    rte_ring_enqueue_burst_elem(g_taskQueueAic, (const void*)(g_lazyTileInfo[tid].indexAic.data() + ci.unUsedAic),
+                                                sizeof(uint64_t), g_lazyTileInfo[tid].indexAic.size() - ci.unUsedAic, &freeSpace));
+        }
+
+        int vecId;
+        int currId = getCIDToLaunch(tid, OP_TYPE_CUBE); // OP_TYPE_CUBE和 OP_TYPE_MIX
+        int doCnt = std::min<size_t>((size_t)ci.unUsedAic, g_lazyTileInfo[tid].indexAic.size());
+        for (int i = 0; i < doCnt; ++i) {
+            doLaunch(currId, *g_lazyTileInfo[tid].indexAic[i]);
+            if (g_lctx.opCtx[g_lazyTileInfo[tid].indexAic[i]->opId].type == OP_TYPE_MIX) {
+                for (int j = 0; j < g_lctx.vdc; ++j) {
+                    vecId = g_lctx.blockDim + (currId) * (int)g_lctx.vdc + j;
+                    p_assert(0 == doLaunch(vecId, *g_lazyTileInfo[tid].indexAic[i]));
+                }
+            }
+        }
+
         g_lazyTileInfo[tid].indexAic.clear();
         g_lazyTileInfo[tid].mixCnts = 0;
     }
@@ -568,49 +594,29 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
 {
     // PROFILE_BEGIN_L(lazyTileLaunch, LOG_LEVEL_0)
     const int* innerId = &curTid;
-    auto& ci = g_lctx.tInfo[*innerId];
-    uint32_t opCodeType = g_lctx.opCtx[opCode].type;
-    if ((ci.unUsedAiv > 0 && opCodeType == OP_TYPE_VEC) || (ci.unUsedAic > 0 && opCodeType == OP_TYPE_MIX)) {
-        TaskEle ele(opCode, tileId, tileCnt);
-        ele.data = data;
-        // p_debug("opCode = %d, tileId = %d, tileCnt = %d", ele.opId, ele.tileId, ele.tileCnt);
-        int currId = getCIDToLaunch(*innerId, opCodeType);
-        p_assert(0 == doLaunch(currId, ele));
-        if (opCodeType == OP_TYPE_MIX) {
-            int vecId = 0;
-            for (int i = 0; i < g_lctx.vdc; ++i) {
-                vecId = g_lctx.blockDim + (currId) * (int)g_lctx.vdc + i;
-                p_assert(0 == doLaunch(vecId, ele));
-            }
-            g_lctx.tileLaunchedCnt.fetch_add(1 + g_lctx.vdc, std::memory_order_relaxed);
-        } else {
-            g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
-        }
+    size_t offset = MEGA_KERNEL_TASK_SIZE * (*innerId);
+    size_t index = offset + ((g_index[(*innerId)]++) & (MEGA_KERNEL_TASK_SIZE - 1));
+    g_tasks[index].opId = opCode;
+    g_tasks[index].tileId = tileId;
+    g_tasks[index].tileCnt = tileCnt;
+    g_tasks[index].data = data;
+    if (g_lctx.opCtx[opCode].type == OP_TYPE_VEC) {
+        g_lazyTileInfo[*innerId].indexAiv.push_back(&(g_tasks[index]));
     } else {
-        size_t offset = MEGA_KERNEL_TASK_SIZE * (*innerId);
-        size_t index = offset + ((g_index[(*innerId)]++) & (MEGA_KERNEL_TASK_SIZE - 1));
-        g_tasks[index].opId = opCode;
-        g_tasks[index].tileId = tileId;
-        g_tasks[index].tileCnt = tileCnt;
-        g_tasks[index].data = data;
-        if (g_lctx.opCtx[opCode].type == OP_TYPE_VEC) {
-            g_lazyTileInfo[*innerId].indexAiv.push_back((uint64_t) & (g_tasks[index]));
-        } else {
-            g_lazyTileInfo[*innerId].indexAic.push_back((uint64_t) & (g_tasks[index]));
-        }
+        g_lazyTileInfo[*innerId].indexAic.push_back(&(g_tasks[index]));
+    }
 
-        if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
-            g_lazyTileInfo[*innerId].mixCnts++;
-        }
+    if (g_lctx.opCtx[opCode].type == OP_TYPE_MIX) {
+        g_lazyTileInfo[*innerId].mixCnts++;
+    }
 
-        if (g_lazyTileInfo[*innerId].indexAiv.size() >= LAZY_ENQUEUE_MIN) {
-            lazyTileEnque(*innerId, true);
-        }
+    if (g_lazyTileInfo[*innerId].indexAiv.size() >= LAZY_ENQUEUE_MIN) {
+        lazyTileEnque(*innerId, true);
+    }
 
-        if (g_lazyTileInfo[*innerId].indexAic.size() >= LAZY_ENQUEUE_MIN) {
-            lazyTileEnque(*innerId, false);
-        }
-    } 
+    if (g_lazyTileInfo[*innerId].indexAic.size() >= LAZY_ENQUEUE_MIN) {
+        lazyTileEnque(*innerId, false);
+    }
     // PROFILE_END_L(lazyTileLaunch, LOG_LEVEL_0, curTid)
     return 0;
 }
@@ -877,11 +883,12 @@ extern "C" int testFunc(void* _args)
         if (!(ci.unUsedAic == 0 && (ci.runningAic > aicCount * 2))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(
-                g_taskQueueAic, (void**)(&ele[0]), sizeof(uint64_t),
+                g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle *),
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
+                    // p_debug("aic opid = %d", ele[j]->opId);
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele[j]->opId];
@@ -928,7 +935,7 @@ extern "C" int testFunc(void* _args)
         if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivCount * 2))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(
-                g_taskQueueAiv, (void**)(&ele[0]), sizeof(uint64_t),
+                g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle *),
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
