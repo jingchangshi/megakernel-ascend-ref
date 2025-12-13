@@ -5,6 +5,7 @@ add_library(qwen3-30B_cb SHARED ${MOE_CB_SRC})
 target_compile_options(qwen3-30B_cb PRIVATE
         -O2
         -DENABLE_PROFILE
+        ${LIBMEGA_EXTRA_FLAGS}
 )
 install(TARGETS qwen3-30B_cb
     LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/qwen3-30B
@@ -38,6 +39,7 @@ target_compile_options(${TARGET_NAME} PRIVATE
         -O2
         -std=c++17
         -g
+        ${LIBMEGA_EXTRA_FLAGS}
 )
 
 target_include_directories(${TARGET_NAME} PRIVATE
