@@ -373,7 +373,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     CHECK_ACL(
         aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
     CHECK_ACL(aclrtSynchronizeStream(stm));
-    // std::cout << "test " << i << " done " << std::endl;
+    std::cout << "test  done " << std::endl;
     //        uint64_t end = GetTimeNs() - time;
     //        TRACE_END_PRINT(aclrtLaunchMega);
     //        TRACE_RECORD_TICK(aclrtLaunchMega_sync, end);
