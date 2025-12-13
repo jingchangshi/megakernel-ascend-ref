@@ -1,4 +1,16 @@
 #!/bin/bash
+if gcc --version | grep -q "10.3."; then
+  echo "Found gcc 10.3."
+else
+  export PATH=/home/cmake-3.22.0-home/bin:$PATH
+  export PATH=/home/gcc-10.3.0-home/bin:$PATH
+  export LD_LIBRARY_PATH=/home/gcc-10.3.0-home/lib64:$LD_LIBRARY_PATH
+  if gcc --version | grep -q "10.3."; then
+    echo "Found gcc 10.3."
+    else
+      echo "No gcc 10.3., build failed"
+  fi
+fi
 source /usr/local/Ascend/ascend-toolkit/set_env.sh
 readonly CURRENT_PATH=$(cd "$(dirname "$0")"; pwd)
 source ${CURRENT_PATH}/mega_env.sh
