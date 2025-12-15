@@ -1602,12 +1602,7 @@ public:
         std::vector<OpHandle> opHandles;
         for (const auto& op: opGraphById_) {
             if(op->opType == OpType::FAKE) continue;
-            OpHandle handle;
-            handle.kernel_name = op->kernel_name;
-            handle.obj_name    = op->obj_name;
-            handle.args        = op->args;
-            handle.args_size   = op->args_size;
-            handle.type        = op->ktype;
+            OpHandle handle(op->kernel_name, op->obj_name, op->args, op->args_size, op->ktype);
             opHandles.push_back(handle);
         }
         *opHandlesPtr = (OpHandle *)malloc(sizeof(OpHandle) * opHandles.size());
