@@ -1,16 +1,21 @@
 #pragma once
 #include <acl/acl.h>
 #include <string>
+#include <cstring>
 #ifdef __cplusplus
 extern "C"{
 #endif
 
 struct OpHandle{
-    const char *kernel_name;
-    const char *obj_name;
+    char kernel_name[256];
+    char obj_name[256];
     void *args;
     size_t args_size;
     int type; //0:cube, 1:vec, 2:mix
+    OpHandle(std::string kName, std::string oName, void *argPtr, size_t arg_size, int typeIn) : args(argPtr), args_size(arg_size), type(typeIn) {
+        memcpy(kernel_name, kName.c_str(),  kName.length() + 1);
+        memcpy(obj_name, oName.c_str(),  oName.length() + 1);
+    }
 };
 typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 
