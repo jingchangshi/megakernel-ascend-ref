@@ -34,7 +34,7 @@ DepCbCtx cbCtx;
 extern thread_local int curTid;
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+//    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
 
 #ifdef ENDLESS
