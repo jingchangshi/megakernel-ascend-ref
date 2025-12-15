@@ -123,7 +123,7 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
 
     auto routing_args = (MoeInitRoutingTilingData *)malloc(sizeof(MoeInitRoutingTilingData));
     memcpy(routing_args, tilingInfo.data(), tilingInfo.size());
-    print_tiling(routing_args);
+//    print_tiling(routing_args);
 
     //----------------------- moe_init_routing node
 //    auto inputXNode =

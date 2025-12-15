@@ -159,7 +159,7 @@ TilingStatus MoeInitRoutingTilingBase::GetShapeAttrsInfo(const char* OpNodeName,
   const MoeInitRoutingTensorShape expertIdxShape = InputShape[2];
 
   activateNum = active_rows;
-  printf("activateNum is: %ld\n", activateNum);
+//  printf("activateNum is: %ld\n", activateNum);
   
   // auto attrs = context_->GetAttrs();
   // OPS_LOG_E_IF_NULL(context_, attrs, return ge::GRAPH_FAILED);
@@ -477,11 +477,11 @@ void MoeInitRoutingTilingBase::Tiling4GatherOutComputeSplitK() {
       (static_cast<int64_t>(aicoreParams_.ubSize) / NUM_TWO - kFactor * ONE_BLOCK_BYTE) /
       (static_cast<int64_t>(sizeof(int32_t)) * kFactor + (maxColsOneLoop * inuptXDtypeSize_ + ONE_BLOCK_BYTE));
   puts(opName);
-  printf("perLoopMaxRows is %ld", perLoopMaxRows);
+//  printf("perLoopMaxRows is %ld", perLoopMaxRows);
 //   OPS_LOG_D(opName, "perLoopMaxRows is %ld", perLoopMaxRows);
   while (perLoopMaxRows <= 0) {
     puts(opName);
-    printf("perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
+//    printf("perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     // OPS_LOG_W(opName, "perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     kFactor = kFactor / NUM_TWO;
     perLoopMaxRows =

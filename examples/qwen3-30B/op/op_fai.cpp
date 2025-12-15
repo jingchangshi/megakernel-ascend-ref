@@ -60,12 +60,13 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     void *qSeqDevice = OpWorkSpace_[0];
     void *kvSeqDevice = OpWorkSpace_[1];
-    allocateTensor(host_q_seq, qSeqDevice, batch);
-    allocateTensor(host_kv_seq, kvSeqDevice, batch);
-    ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
-                          ACL_MEMCPY_HOST_TO_DEVICE));
-    ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
-                          ACL_MEMCPY_HOST_TO_DEVICE));
+//    allocateTensor(host_q_seq, qSeqDevice, batch);
+//    allocateTensor(host_kv_seq, kvSeqDevice, batch);
+/*todo*/
+//    ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
+//                          ACL_MEMCPY_HOST_TO_DEVICE));
+//    ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
+//                          ACL_MEMCPY_HOST_TO_DEVICE));
 
     // prepare attn args
 //    uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;

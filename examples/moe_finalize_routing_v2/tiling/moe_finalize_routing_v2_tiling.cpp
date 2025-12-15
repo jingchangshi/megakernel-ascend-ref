@@ -255,7 +255,7 @@ GraphStatus MoeFinalizeRoutingTilingV2::CheckParamsShape(MoeFinalizeRoutingV2Inp
     }
 
     // printf(context_->GetNodeName(), "keys debug... n:%ld, k:%ld, e:%ld,h:%ld", n, k_, e, h_);
-    printf("keys debug... n:%ld, k:%ld, e:%ld,h:%ld", n, k_, e, h_);
+//    printf("keys debug... n:%ld, k:%ld, e:%ld,h:%ld", n, k_, e, h_);
 
     // [O] check x1
     if (!x1Shape.empty()) {
@@ -856,7 +856,7 @@ GraphStatus Tiling4MoeFinalizeRoutingV2(MoeFinalizeRoutingV2InputShapes inputs,
 //        return GraphStatus::GRAPH_FAILED);
     tilingData.workSpaceSize = WORKSPACE_SIZE_V2;
 
-    PrintTilingData(tilingData);
+//    PrintTilingData(tilingData);
     return GraphStatus::GRAPH_SUCCESS;
 }
 

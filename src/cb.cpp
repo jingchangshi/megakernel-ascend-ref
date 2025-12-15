@@ -34,7 +34,7 @@ DepCbCtx cbCtx;
 extern thread_local int curTid;
 
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-    // p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+//    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
 
 #ifdef ENDLESS
@@ -74,8 +74,10 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             int nullExpert = 0;
             if(cbCtx.opTypes[opCode] == OpType::GROUPEDMATMUL && cbCtx.opTypes[opId] == OpType::UNKNOWN){
                 // 统计空的数量
+                int tmp = 0;
                 for(int i = 0; i < tileCnt; i++){ // tileCnt是专家数
-                    int currRow = (i == 0) ? groupList[i] : groupList[i] - groupList[i - 1];
+                    int currRow = groupList[i] - tmp;
+                    tmp = groupList[i];
                     nullExpert += (currRow == 0);
                 }
             }
@@ -90,8 +92,10 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
                         lazyTileLaunch(opId, i, totalTiles, nullptr);
                     }
                 } else if (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
+                    int tmp = 0;
                     for(int i = 0; i < totalTiles; i++){
-                        int currRow = (i == 0) ? groupList[i] : groupList[i] - groupList[i - 1];
+                        int currRow = groupList[i] - tmp;
+                        tmp = groupList[i];
                         if(currRow != 0){
                             lazyTileLaunch(opId, i, totalTiles, nullptr);
                         }

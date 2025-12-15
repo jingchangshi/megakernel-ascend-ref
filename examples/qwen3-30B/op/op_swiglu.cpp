@@ -64,17 +64,17 @@ Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     SwiGluForwardTilingData *tilingData_swiglu = (SwiGluForwardTilingData *)malloc(sizeof(SwiGluForwardTilingData));
     *tilingData_swiglu = tilingData_swiglu_;
 
-    std::cout << " in addr " << tilingData_swiglu->inData << "\n"
-              << " out addr " << tilingData_swiglu->outData << "\n"
-              << "tilingData_swiglu.rowLen " << tilingData_swiglu->rowLen << "\n"
-              << "tilingData_swiglu.colLen " << tilingData_swiglu->colLen << "\n"
-            //   << "tilingData_swiglu.rowLenPerTile " << tilingData_swiglu->rowLenPerTile << "\n"
-              << "tilingData_swiglu.colLenPerTile " << tilingData_swiglu->colLenPerTile << "\n"
-              << "tilingData_swiglu.tileNumPerLine " << tilingData_swiglu->tileNumPerLine << "\n"
-              << "tilingData_swiglu.basicRowLen " << tilingData_swiglu->basicRowLen << "\n"
-              << "tilingData_swiglu.basicColLen " << tilingData_swiglu->basicColLen << "\n"
-              << "tilingData_swiglu.dataType " << tilingData_swiglu->dataType << "\n"
-              << std::endl;
+//    std::cout << " in addr " << tilingData_swiglu->inData << "\n"
+//              << " out addr " << tilingData_swiglu->outData << "\n"
+//              << "tilingData_swiglu.rowLen " << tilingData_swiglu->rowLen << "\n"
+//              << "tilingData_swiglu.colLen " << tilingData_swiglu->colLen << "\n"
+//            //   << "tilingData_swiglu.rowLenPerTile " << tilingData_swiglu->rowLenPerTile << "\n"
+//              << "tilingData_swiglu.colLenPerTile " << tilingData_swiglu->colLenPerTile << "\n"
+//              << "tilingData_swiglu.tileNumPerLine " << tilingData_swiglu->tileNumPerLine << "\n"
+//              << "tilingData_swiglu.basicRowLen " << tilingData_swiglu->basicRowLen << "\n"
+//              << "tilingData_swiglu.basicColLen " << tilingData_swiglu->basicColLen << "\n"
+//              << "tilingData_swiglu.dataType " << tilingData_swiglu->dataType << "\n"
+//              << std::endl;
 
     // -----------------------swiglu node
     std::string op_path = "swiglu_forward";

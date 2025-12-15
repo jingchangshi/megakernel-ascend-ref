@@ -32,32 +32,32 @@ namespace {
 
 void PrintTiling(const RopeWithSinCosCacheTilingData tilingData)
 {
-    std::cout << " position addr " << tilingData.position << "\n"
-              << " query addr " << tilingData.query << "\n"
-              << " queryOut addr " << tilingData.queryOut << "\n"
-              << "tilingData.dataType " << tilingData.dataType << "\n"
-              << "tilingData.core_num_use " << tilingData.core_num_use << "\n"
-              << "tilingData.num_tokens " << tilingData.num_tokens << "\n"
-              << "tilingData.num_q_heads " <<tilingData.num_q_heads << "\n"
-              << "tilingData.num_kv_heads " <<tilingData.num_kv_heads << "\n"
-              << "tilingData.head_size " <<tilingData.head_size << "\n"
-              << "tilingData.rotary_dim " <<tilingData.rotary_dim << "\n"
-              << "tilingData.mrope_section0 " <<tilingData.mrope_section0 << "\n"
-              << "tilingData.mrope_section1 " <<tilingData.mrope_section1 << "\n"
-              << "tilingData.mrope_section2 " <<tilingData.mrope_section2 << "\n"
-              << "tilingData.q_leading_dimension " <<tilingData.q_leading_dimension << "\n"
-              << "tilingData.k_leading_dimension " <<tilingData.k_leading_dimension << "\n"
-              << "tilingData.isNeoxStyle " <<tilingData.isNeoxStyle << "\n"
-              << "tilingData.front_core " <<tilingData.front_core << "\n"
-              << "tilingData.tail_core " <<tilingData.tail_core << "\n"
-              << "tilingData.num_tokens_front_core_each_loop " <<tilingData.num_tokens_front_core_each_loop << "\n"
-              << "tilingData.num_tokens_tail_core_each_loop " <<tilingData.num_tokens_tail_core_each_loop << "\n"
-              << "tilingData.num_tokens_each_front_core " <<tilingData.num_tokens_each_front_core << "\n"
-              << "tilingData.num_tokens_each_tail_core " <<tilingData.num_tokens_each_tail_core << "\n"
-              << "tilingData.loop_time_each_front_core " <<tilingData.loop_time_each_front_core << "\n"
-              << "tilingData.loop_time_each_tail_core " <<tilingData.loop_time_each_tail_core << "\n"
-              << "tilingData.num_tokens_front_core_last_loop " <<tilingData.num_tokens_front_core_last_loop << "\n"
-              << "tilingData.num_tokens_tail_core_last_loop " <<tilingData.num_tokens_tail_core_last_loop << "\n"
+    std::cout << "rope position addr " << tilingData.position << "\n"
+              << "rope query addr " << tilingData.query << "\n"
+              << "rope queryOut addr " << tilingData.queryOut << "\n"
+              << "rope tilingData.dataType " << tilingData.dataType << "\n"
+              << "rope tilingData.core_num_use " << tilingData.core_num_use << "\n"
+              << "rope tilingData.num_tokens " << tilingData.num_tokens << "\n"
+              << "rope tilingData.num_q_heads " <<tilingData.num_q_heads << "\n"
+              << "rope tilingData.num_kv_heads " <<tilingData.num_kv_heads << "\n"
+              << "rope tilingData.head_size " <<tilingData.head_size << "\n"
+              << "rope tilingData.rotary_dim " <<tilingData.rotary_dim << "\n"
+              << "rope tilingData.mrope_section0 " <<tilingData.mrope_section0 << "\n"
+              << "rope tilingData.mrope_section1 " <<tilingData.mrope_section1 << "\n"
+              << "rope tilingData.mrope_section2 " <<tilingData.mrope_section2 << "\n"
+              << "rope tilingData.q_leading_dimension " <<tilingData.q_leading_dimension << "\n"
+              << "rope tilingData.k_leading_dimension " <<tilingData.k_leading_dimension << "\n"
+              << "rope tilingData.isNeoxStyle " <<tilingData.isNeoxStyle << "\n"
+              << "rope tilingData.front_core " <<tilingData.front_core << "\n"
+              << "rope tilingData.tail_core " <<tilingData.tail_core << "\n"
+              << "rope tilingData.num_tokens_front_core_each_loop " <<tilingData.num_tokens_front_core_each_loop << "\n"
+              << "rope tilingData.num_tokens_tail_core_each_loop " <<tilingData.num_tokens_tail_core_each_loop << "\n"
+              << "rope tilingData.num_tokens_each_front_core " <<tilingData.num_tokens_each_front_core << "\n"
+              << "rope tilingData.num_tokens_each_tail_core " <<tilingData.num_tokens_each_tail_core << "\n"
+              << "rope tilingData.loop_time_each_front_core " <<tilingData.loop_time_each_front_core << "\n"
+              << "rope tilingData.loop_time_each_tail_core " <<tilingData.loop_time_each_tail_core << "\n"
+              << "rope tilingData.num_tokens_front_core_last_loop " <<tilingData.num_tokens_front_core_last_loop << "\n"
+              << "rope tilingData.num_tokens_tail_core_last_loop " <<tilingData.num_tokens_tail_core_last_loop << "\n"
               << std::endl;
 }
 
@@ -133,7 +133,7 @@ uint32_t TilingRopeWithSinCosCache(void *position, void *query, void *key, void 
     tilingData.keyOut = keyOut;
     tilingData.dataType = dataType;
 
-    PrintTiling(tilingData);
+//    PrintTiling(tilingData);
     // size_t sysWorkspaceSize = ascendcPlatform.GetLibApiWorkSpaceSize();
     // size_t* workspaces = context->GetWorkspaceSizes(1);
 
