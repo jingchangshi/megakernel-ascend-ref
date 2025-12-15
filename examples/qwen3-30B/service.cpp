@@ -147,7 +147,21 @@ void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_pat
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
     ShmemInit(rank_id, tp_size, local_mem_size, ipPort.c_str());
 }
-
+struct megaLaunchData {
+    OpHandle* opHandlerPtr;
+    uint64_t opHandlerSize;
+    void* cbDataPtr;
+    uint64_t cbDataSize;
+    megaLaunchData(OpHandle* opHandlerPtrIn, uint64_t opHandlerSizeIn, void* cbDataPtrIn, uint64_t cbDataSizeIn)
+        : opHandlerPtr(opHandlerPtrIn),
+          opHandlerSize(opHandlerSizeIn),
+          cbDataPtr(cbDataPtrIn),
+          cbDataSize(cbDataSizeIn)
+    {
+    }
+    megaLaunchData(){}
+};
+static std::map<uint32_t, megaLaunchData> tilingCache;
 void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
                  uint64_t hidden_state_ptr, uint64_t residual_ptr,
                  uint64_t position_ptr, uint64_t sin_cos_ptr, std::map<std::string, int64_t> weights,
@@ -217,6 +231,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     // std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
     // std::map<std::string, bfloat16 *> weight; //= LoadQwen30BWeight<bfloat16>(ops_args, weights);
     if (weight.empty()){
+        std::cout << "format weight " << std::endl;
         for (map<string, int64_t>::iterator it = weights.begin(); it != weights.end(); ++it) {
             if(it->first.find("self_attn.q_norm.weight") != string::npos){
                 bfloat16 *q_norm_device;
@@ -243,31 +258,38 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
             }
         }
     }
-    uint32_t layerId = 0;
-    Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
-                                  &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
-    qwen3_30B.GenerateOutput();
-    qwen3_30B.Build(Converter, 0);
-    Converter.process();
+    if (tilingCache.find(batch_size) == tilingCache.end()) {
+        Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) HiddenState, (bfloat16 *) Residual, positionId, cosSinCache,
+                                       &KCache,
+                                       &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
+        qwen3_30B.GenerateOutput();
+        qwen3_30B.Build(Converter, 0);
+        Converter.process();
+        OpHandle* opDataPtr = nullptr;
+        uint32_t opSize = Converter.generateOpHandles(&opDataPtr);
+        auto ctx = Converter.buildDepCbCtx();
+        ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
+        void *cbData = ctx.serialize();
 
-    std::vector<OpHandle> op = Converter.generateOpHandles();
-    auto ctx = Converter.buildDepCbCtx();
-    ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
-    void *cbData = ctx.serialize();
+        std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
+        //    Converter.printResults();
 
-    std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
-//    Converter.printResults();
+        //    for(auto e : op){
+        //        std::cout << e.kernel_name << "  " << e.obj_name << std::endl;
+        //    }
 
-//    for(auto e : op){
-//        std::cout << e.kernel_name << "  " << e.obj_name << std::endl;
-//    }
+        //    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
 
-    //    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
-
-    //        uint64_t start = GetTimeNs();
-    //        TRACE_BEGIN(aclrtLaunchMega);
+        //        uint64_t start = GetTimeNs();
+        //        TRACE_BEGIN(aclrtLaunchMega);
+        megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
+        tilingCache[batch_size] = megaData;
+    }
+    megaLaunchData megaData = tilingCache[batch_size];
     CHECK_ACL(
-        aclrtLaunchMega(op.data(), op.size(), 20, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+
+        aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, 20, aicpuDim, stm, libcb_path,
+                        megaData.cbDataPtr,  megaData.cbDataSize, 0));
     CHECK_ACL(aclrtSynchronizeStream(stm));
     std::cout << "test  done " << std::endl;
     //        uint64_t end = GetTimeNs() - time;
@@ -280,436 +302,13 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     // std::cout << "mega sync done" << std::endl;
 
     // get output
-    std::vector<void*> output = qwen3_30B.GetOutput();
-
-    CHECK_ACL(aclrtMemcpy((uint8_t *)hidden_state_ptr, batch_size * hidden_size * sizeof(bfloat16),
-                output[0], batch_size * hidden_size * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy((uint8_t *)residual_ptr, batch_size * hidden_size * sizeof(bfloat16),
-                output[1], batch_size * hidden_size * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
-    // todo:改变出参类型
-
-    return;
-
-
-
-    // add_rms_norm check
-    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareATTNOp =
-        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(
-            qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
-    if (addRmsNormPrepareATTNOp->Check()) {
-        puts("Prepare Attn check failed!!");
-    } else {
-        puts("Prepare Attn check successful!");
-    }
-    size_t add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    std::vector<bfloat16> OutputY_host(ops_args.num_token * ops_args.hidden_size), OutputX_host(ops_args.num_token * ops_args.hidden_size);
-    CHECK_ACL(aclrtMemcpy(OutputY_host.data(), add_rms_norm_size,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]->GetOutput()[0],
-                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX_host.data(), add_rms_norm_size,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]->GetOutput()[1],
-                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    std::cout << std::endl << "------------ OutputY_host output " << std::endl;
-    for (int i = 0; i < 100; ++i) {
-        std::cout << "idx#" << i << ": " << (float)OutputY_host[i] << " ";
-    }
-    std::cout << std::endl << "------------ OutputX_host output " << std::endl;
-    for (int i = 0; i < 100; ++i) {
-        std::cout << "idx#" << i << ": " << (float)OutputX_host[i] << " ";
-    }
-
-//    Matmul check
-
-    std::cout << std::endl << "------------ Matmul0_host output " << std::endl;
-
-    size_t total_element = ops_args.num_token * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim);
-    std::vector<bfloat16> OutputMatmul0_host(total_element);
-    copyTensorD2H(OutputMatmul0_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["qkvProjMatmulOp"]->GetOutput()[0],
-                  total_element);
-
-    for (int i = 0; i < ops_args.num_token; ++i) {
-        for (int j = 0; j < 100; ++j) {
-            std::cout
-                << "idx#" << i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j << ' '
-                << (float)OutputMatmul0_host[i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j]
-                << " ";
-        }
-        std::cout << std::endl;
-        for (int j = 4096 + 512; j < 4096 + 512 + 100; ++j) {
-            std::cout
-                << "idx#" << i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j << ' '
-                << (float)OutputMatmul0_host[i * ((ops_args.num_head + ops_args.kvHeads * 2) * ops_args.head_dim) + j]
-                << " ";
-        }
-        std::cout << std::endl;
-    }
-
-    std::cout << std::endl << "------------ RmsNormQ_host output " << std::endl;
-    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormQOp =
-        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormQOp"]);
-    if (splitRmsNormQOp->Check()) {
-        puts("split rms norm Q check failed!");
-    } else {
-        puts("split rms norm Q check successful!");
-    }
-    std::vector<bfloat16> OutputQ_host(2 * 4096);
-    CHECK_ACL(aclrtMemcpy(OutputQ_host.data(), 2 * 4096 * sizeof(bfloat16),
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormQOp"]->GetOutput()[0],
-                          2 * 4096 * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
-
-    for (int i = 0; i < 100; ++i) {
-        std::cout << "idx#" << i << ": " << (float)OutputQ_host[i] << " ";
-    }
-
-    std::cout << std::endl << "------------ RmsNormK_host output " << std::endl;
-    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormKOp =
-        static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormKOp"]);
-    if (splitRmsNormKOp->Check()) {
-        puts("split rms norm K check failed!");
-    } else {
-        puts("split rms norm K check successful!");
-    }
-    std::vector<bfloat16> OutputK_host(2 * 512);
-    CHECK_ACL(aclrtMemcpy(OutputK_host.data(), 2 * 512 * sizeof(bfloat16),
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["splitRmsNormKOp"]->GetOutput()[0],
-                          2 * 512 * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
-
-    for (int i = 0; i < 100; ++i) {
-        std::cout << "idx#" << i << ": " << (float)OutputK_host[i] << " ";
-    }
-
-    // Attn check
-
-    std::cout << std::endl << "------------ Attn_host output " << std::endl;
-    total_element = 2 * 32 * 128;
-    std::vector<bfloat16> OutputAttn_host(total_element);
-    copyTensorD2H(OutputAttn_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetOutput()[0], total_element);
-
-    for (int i = 0; i < ops_args.num_token; ++i) {
-        for (int j = 0; j < 100; ++j) {
-            std::cout << "idx#" << i * 4096 + j << ' ' << (float)OutputAttn_host[i * 4096 + j] << " ";
-        }
-    }
-
-    std::cout << std::endl;
-
-    // total_element = ops_args.num_token * 32 * 128;
-    // std::vector<bfloat16> queryOut_host(total_element);
-    // copyTensorD2H(queryOut_host, OutputAttn[1], total_element);
-    // for(int i=0; i<100; ++i){
-    //     std::cout<<"idx#"<<i<<' '<<(float)queryOut_host[i]<<std::endl;
-    // }
-
-    // std::cout<<std::endl;
-
-    // total_element = 128 * 128 * 8 * 128;
-    // std::vector<bfloat16> keycacheOut_host(total_element);
-    // copyTensorD2H(keycacheOut_host, OutputAttn[2], total_element);
-    // for(int i=0; i<100; ++i){
-    //     std::cout<<"idx#"<<i<<' '<<(float)keycacheOut_host[i]<<std::endl;
-    // }
-
-    // std::cout<<std::endl;
-
-    // total_element = 128 * 128 * 8 * 128;
-    // std::vector<bfloat16> valuecacheOut_host(total_element);
-    // copyTensorD2H(valuecacheOut_host, OutputAttn[3], total_element);
-    // for(int i=0; i<100; ++i){
-    //     std::cout<<"idx#"<<i<<' '<<(float)valuecacheOut_host[i]<<std::endl;
-    // }
-
-    // std::cout<<std::endl;
-
-    //Matmul check
-
-    std::cout << std::endl << "------------ Matmul1_host output " << std::endl;
-
-    total_element = ops_args.num_token * ops_args.hidden_size;
-    std::vector<bfloat16> OutputMatmul_host(total_element);
-    copyTensorD2H(OutputMatmul_host, qwen3_30B.GetLayers(0)->GetOpOutputs()["matmulOp"]->GetOutput()[0], total_element);
-
-    for (int i = 0; i < ops_args.num_token; ++i) {
-        float res = 0;
-        for (int j = 0; j < 4096; ++j) {
-            res = res + (float)OutputAttn_host[i * 4096 + j] * 0.01f;
-        }
-        std::cout << "result = " << (float)res << std::endl;
-        for (int j = 0; j < 100; ++j) {
-            if (fabs((float)OutputMatmul_host[i * ops_args.hidden_size + j] - res) > fabs(res / 256.0f)) {
-                std::cout << "idx#" << i * ops_args.hidden_size + j << ' '
-                          << (float)OutputMatmul_host[i * ops_args.hidden_size + j] - res << " ";
-            }
-        }
-        std::cout << std::endl;
-    }
-
-    // add_rms_norm check
-    std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareMLPOp =
-        static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(
-            qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareMLPOp"]);
-    if (addRmsNormPrepareMLPOp->Check()) {
-        puts("Prepare MLP check failed!!");
-    } else {
-        puts("Prepare MLP check successful!");
-    }
-    add_rms_norm_size = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    std::vector<bfloat16> OutputY1_host(ops_args.num_token * ops_args.hidden_size),
-        OutputX1_host(ops_args.num_token * ops_args.hidden_size);
-    CHECK_ACL(aclrtMemcpy(OutputY1_host.data(), add_rms_norm_size,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareMLPOp"]->GetOutput()[0],
-                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX1_host.data(), add_rms_norm_size,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["addRmsNormPrepareMLPOp"]->GetOutput()[1],
-                          add_rms_norm_size, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    std::cout << std::endl << "------------ OutputY1_host output " << std::endl;
-    for (int i = 0; i < 100; ++i) {
-        std::cout << "idx#" << i << ": " << (float)OutputY1_host[i] << " ";
-    }
-    std::cout << std::endl << "------------ OutputX1_host output " << " ";
-    for (int i = 0; i < 100; ++i) {
-        std::cout << "idx#" << i << ": " << (float)OutputX1_host[i] << " ";
-    }
-
-    // // gate out check
-    std::cout << "\n-------------------- gate output\n" << std::endl;
-    uint32_t gate_out_num = ops_args.num_token * ops_args.num_expert;
-    std::vector<bfloat16> host_gate_out(gate_out_num);
-    CHECK_ACL(aclrtMemcpy(host_gate_out.data(), gate_out_num * sizeof(bfloat16),
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["gateMatmulOp"]->GetOutput()[0],
-                          gate_out_num * sizeof(bfloat16), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    float gate_result = 0;
-    for (int i = 0; i < ops_args.hidden_size; ++i) {
-        gate_result += 0.01f * (float)OutputY1_host[i];
-    }
-    std::cout << "gate result = " << gate_result << std::endl;
-    for (int i = 0; i < ops_args.num_token; ++i) {
-        for (int j = 0; j < ops_args.num_expert; ++j) {
-            int Off = i * ops_args.num_expert + j;
-            std::cout << "row#" << i << ", expert#" << j << ":  " << host_gate_out[Off] << " ";
-        }
-    }
-
-    // moe_gating_topk_softmax check
-    std::cout << "\n-------------------- Topk output\n" << std::endl;
-
-    int Num_rows = ops_args.num_token;
-    int Hidden_size = ops_args.hidden_size;
-    int Topk = ops_args.topk;
-
-    std::vector<bfloat16> topk_weight_host(Num_rows * Topk);
-    std::vector<int32_t> expertIdx_host(Num_rows * Topk), rowIdx_host(Num_rows * Topk);
-    int topk_weights_size_ = Num_rows * Topk * sizeof(bfloat16);
-    int expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
-    int rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
-
-    CHECK_ACL(aclrtMemcpy(topk_weight_host.data(), topk_weights_size_,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["topkOp"]->GetOutput()[0], topk_weights_size_,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(expertIdx_host.data(), expertIdx_Size_,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["topkOp"]->GetOutput()[1], expertIdx_Size_,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(rowIdx_host.data(), rowIdx_Size_,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["topkOp"]->GetOutput()[2], rowIdx_Size_,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-    for (int i = 0; i < Num_rows; ++i) {
-        std::cout << "topk_weight: [";
-        for (int j = 0; j < Topk; ++j) {
-            int Off = i * Topk + j;
-            std::cout << (float)topk_weight_host[Off] << ',';
-        }
-        std::cout << ']' << std::endl;
-    }
-    for (int i = 0; i < Num_rows; ++i) {
-        std::cout << "expertIdx: [";
-        for (int j = 0; j < Topk; ++j) {
-            int Off = i * Topk + j;
-            std::cout << expertIdx_host[Off] << ',';
-        }
-        std::cout << ']' << std::endl;
-    }
-    for (int i = 0; i < Num_rows; ++i) {
-        std::cout << "rowIdx: [";
-        for (int j = 0; j < Topk; ++j) {
-            int Off = i * Topk + j;
-            std::cout << rowIdx_host[Off] << ',';
-        }
-        std::cout << ']' << std::endl;
-    }
-    std::cout << std::endl;
-
-// ------------------------------------ Init Routing Check
-    std::cout << "----------moe_init_routing check" << std::endl;
-    std::shared_ptr<OpRunnerInitRouting> initRoutingOp =
-        static_pointer_cast<OpRunnerInitRouting>(qwen3_30B.GetLayers(0)->GetOpOutputs()["initRoutingOp"]);
-    if (initRoutingOp->Check()) {
-        puts("init routing check failed!");
-    } else {
-        puts("init routing check successful!");
-    }
-    // // copy result to host
-    // auto tilingPtr = (const MoeInitRoutingTilingData *)tilingInfo.data();
-    // size_t out_row = ops_args.num_token > ops_args.active_rows ? ops_args.active_rows : ops_args.num_token;
-    // size_t expandedXSize = out_row * ops_args.topk * ops_args.hidden_size * sizeof(bfloat16);
-    // std::vector<uint8_t> xOut(expandedXSize);
-    // CHECK_ACL(aclrtMemcpy(xOut.data(), expandedXSize, initRoutingOp.GetOutput()[0], expandedXSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-    // for(int i=0; i<16; ++i){
-    //     std::cout<<(float)(*(xOut.data()+i))<<", ";
-    // }
-    // std::cout<<std::endl;
-
-    // size_t expandedRowIdxSize = ops_args.num_token * ops_args.topk * sizeof(int32_t);
-    // std::vector<uint8_t> expandedRowIdxOut(expandedRowIdxSize);
-    // CHECK_ACL(aclrtMemcpy(expandedRowIdxOut.data(), expandedRowIdxSize, initRoutingOp.GetOutput()[1], expandedRowIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-    // size_t expandedExpertIdxSize = ops_args.num_token * ops_args.topk * sizeof(int32_t);
-    // void *expandedExpertIdxOut;
-    // CHECK_ACL(aclrtMallocHost((void **)(&expandedExpertIdxOut), expandedExpertIdxSize));
-    // // printf(" moe_init_routing_args[5] %p\n",  moe_init_routing_args[5]);
-    // CHECK_ACL(aclrtMemcpy(expandedExpertIdxOut, expandedExpertIdxSize, initRoutingOp.GetOutput()[2], expandedExpertIdxSize, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-    // auto rowIdx = (const float *)expandedExpertIdxOut;
-    // std::cout << "\033[32;1mexpandedExpertIdxOut float: \033[0m" << std::endl;
-    // for (auto i = 0; i < Num_rows * Topk; ++i) {
-    //     std::cout << *(rowIdx+i) << ", ";
-    // }
-    // std::cout << std::endl;
-
-    // auto rowIdxint = reinterpret_cast<const int32_t *>(expandedExpertIdxOut);
-    // std::cout << "\033[32;1mexpandedExpertIdxOut 555: \033[0m" << std::endl;
-    // for (auto i = 0; i < Num_rows * Topk; ++i) {
-    //     std::cout << (int32_t)(*(rowIdxint+i)) << ", ";
-    // }
-    // std::cout << std::endl;
-
-    // char * path_ = get_current_dir_name();
-    // string path(path_);
-    // WriteFile(path+"/golden/xOut.bin", xOut.data(), expandedXSize);
-    // WriteFile(path+"/golden/expandedRowIdxOut.bin", expandedRowIdxOut.data(), expandedRowIdxSize);
-    // WriteFile(path+"/golden/expandedExpertIdxOut.bin", expandedExpertIdxOut, expandedExpertIdxSize);
-
-    // // system("cd ./golden/ && python3 compare_data.py golden_expandedX.bin xOut.bin bfloat16");
-    // system("cd ./golden/ && python3 compare_data.py golden_expandedRowIdx.bin expandedRowIdxOut.bin int32");
-    // system("cd ./golden/ && python3 compare_data.py golden_expandedExpertIdx.bin expandedExpertIdxOut.bin int32");
-
-    // //--------------------MoeComputeExpertToken check
-
-    std::cout << "----------moe_compute_expert_tokens check" << std::endl;
-    std::shared_ptr<OpRunnerComputeExpertTokens> computeTokensOp =
-        static_pointer_cast<OpRunnerComputeExpertTokens>(qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]);
-    if (computeTokensOp->Check()) {
-        puts("compute tokens check failed!");
-    } else {
-        puts("compute tokens check successful!");
-    }
-    int inputExpertNum = ops_args.num_expert;
-    std::vector<uint32_t> hostC(inputExpertNum);
-    CHECK_ACL(aclrtMemcpy(hostC.data(), inputExpertNum * sizeof(uint32_t),
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0],
-                          inputExpertNum * sizeof(uint32_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    for (int i = 0; i < inputExpertNum; ++i) {
-        std::cout << "index " << i << " data " << hostC[i] << " ";
-    }
-
-    // //--------------------group matmul1 check
-    std::cout << std::endl << "----------group matmul1 check" << std::endl;
-    int real_row = std::min(ops_args.num_token, ops_args.active_rows) * ops_args.topk;
-    int expert_weight_dim = ops_args.expert_weight_dim;
-    std::vector<bfloat16> upProject_host(real_row * expert_weight_dim);
-    CHECK_ACL(aclrtMemcpy(upProject_host.data(), real_row * expert_weight_dim * sizeof(uint16_t),
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["groupMatmulOp1"]->GetOutput()[0],
-                          real_row * expert_weight_dim * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    for (int i = 0; i < 100; ++i)
-        std::cout << i << ' ' << (float)upProject_host[i] << " ";
-
-    // float rtol = 1.0f/256.0f;
-    // int reported = 0;
-    // int max_report = 100;
-    // for(int i=0; i<real_row * expert_weight_dim; ++i){
-    //     float got = upProject_host[i];
-    //     float err = std::abs(got - 2.048f);
-    //     float tol = rtol * std::abs(2.048f);
-    //     if (err > tol) {
-    //         if (reported < max_report) {
-    //             std::cout<<"index "<<i<<": "<<got<<std::endl;
-    //         }
-    //         ++reported;
-    //     }
-    // }
-
-    // //---------------- swiglu check
-    // // copy result to host
-    std::vector<bfloat16> swigluOut_host(real_row * expert_weight_dim / 2);
-    CHECK_ACL(aclrtMemcpy(swigluOut_host.data(), real_row * expert_weight_dim * sizeof(uint16_t) / 2,
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["swigluOp"]->GetOutput()[0],
-                          real_row * expert_weight_dim * sizeof(uint16_t) / 2,
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    std::cout << std::endl << "----------swiglu output" << std::endl;
-    for (int i = 0; i < 100; ++i)
-        std::cout << i << ' ' << (float)swigluOut_host[i] << " ";
-    // check result with a stride of 16
-    swiglu_forward<bfloat16>(upProject_host, swigluOut_host, real_row, expert_weight_dim);
-
-    // //-----------------group matmul2 check
-
-    std::cout << std::endl << "----------group matmul2 check" << std::endl;
-    std::vector<bfloat16> downProject_host(real_row * ops_args.hidden_size);
-    CHECK_ACL(aclrtMemcpy(downProject_host.data(), real_row * Hidden_size * sizeof(uint16_t),
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["groupMatmulOp2"]->GetOutput()[0],
-                          real_row * Hidden_size * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-    for (int i = 0; i < 100; ++i)
-        std::cout << i << ' ' << (float)downProject_host[i] << " ";
-
-    // for(int i=0; i<real_row * Hidden_size; ++i){
-    //     float got = downProject_host[i];
-    //     float err = std::abs(got - 284.0f);
-    //     float tol = rtol * std::abs(284.0f);
-    //     if (err > tol) {
-    //         if (reported < max_report) {
-    //             std::cout<<"index "<<i<<": "<<got<<std::endl;
-    //         }
-    //         ++reported;
-    //     }
-    // }
-
-    //-----------------Moe_Finalize_Routing_v2 check
-
-    std::cout << std::endl << "----------moe_finalize_routing_v2 check" << std::endl;
-    std::vector<bfloat16> Final_Output(ops_args.num_token * ops_args.hidden_size);
-    CHECK_ACL(aclrtMemcpy(Final_Output.data(), ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t),
-                          qwen3_30B.GetLayers(0)->GetOpOutputs()["finalizeOp"]->GetOutput()[0],
-                          ops_args.num_token * ops_args.hidden_size * sizeof(uint16_t),
-                          aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-    for (int i = 0; i < 100; ++i)
-        std::cout << i << ' ' << (float)Final_Output[i] << " ";
-
-    std::cout << std::endl;
-
-    float rtol = 1.0f / 256.0f;
-    int reported = 0;
-    int max_report = 100;
-
-    for (int i = 0; i < ops_args.num_token * ops_args.hidden_size; ++i) {
-        float got = Final_Output[i];
-        float err = std::abs(got - 284.0f);
-        float tol = rtol * std::abs(284.0f);
-        if (err > tol) {
-            if (reported < max_report) {
-                std::cout << "Index " << i << ": " << got << "; ";
-            }
-            ++reported;
-        }
-    }
-    std::cout << std::endl;
-
-    // CHECK_ACL(aclrtFree(moe_init_routing_args[0]));
-    // CHECK_ACL(aclrtFree(moe_init_routing_args[1]));
-    // CHECK_ACL(aclrtFreeHost(expandedExpertIdxOut));
-    CHECK_ACL(aclrtDestroyStream(stm));
-    CHECK_ACL(aclrtResetDevice(deviceId));
-    CHECK_ACL(aclFinalize());
+//    std::vector<void*> output = qwen3_30B.GetOutput();
+/*todo*/
+//    CHECK_ACL(aclrtMemcpy((uint8_t *)hidden_state_ptr, batch_size * hidden_size * sizeof(bfloat16),
+//                output[0], batch_size * hidden_size * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
+//    CHECK_ACL(aclrtMemcpy((uint8_t *)residual_ptr, batch_size * hidden_size * sizeof(bfloat16),
+//                output[1], batch_size * hidden_size * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
+//    // todo:改变出参类型
 
     return;
 }

@@ -1598,7 +1598,7 @@ public:
     const std::vector<int>& getTileCountByOp() const { return tileCountByOpId_; }
     const std::vector<int>& getOpBaseTileIndex() const { return opBaseTileIndex_; }
 
-    std::vector<OpHandle> generateOpHandles(){
+    uint32_t generateOpHandles(OpHandle **opHandlesPtr){
         std::vector<OpHandle> opHandles;
         for (const auto& op: opGraphById_) {
             if(op->opType == OpType::FAKE) continue;
@@ -1610,7 +1610,9 @@ public:
             handle.type        = op->ktype;
             opHandles.push_back(handle);
         }
-        return opHandles;
+        *opHandlesPtr = (OpHandle *)malloc(sizeof(OpHandle) * opHandles.size());
+        memcpy((void *)(*opHandlesPtr), opHandles.data(), sizeof(OpHandle) * opHandles.size());
+        return opHandles.size();
     }
 
     std::vector<int> buildReadyList() const {

@@ -302,7 +302,8 @@ int main(int argc, char *argv[])
     qwen3_30B.Build(Converter, 0);
     Converter.process();
 
-    std::vector<OpHandle> op = Converter.generateOpHandles();
+    OpHandle *opDataPtr = nullptr;
+    uint32_t opSize = Converter.generateOpHandles(&opDataPtr);
     auto ctx = Converter.buildDepCbCtx();
     ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
     for (uint32_t i = 0; i < ctx.readyTilesSize; i++) {
@@ -320,7 +321,7 @@ int main(int argc, char *argv[])
 #endif
     for (uint32_t i = 0; i < warmupNum; i++) {
         CHECK_ACL(
-            aclrtLaunchMega(op.data(), op.size(), aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+            aclrtLaunchMega(opDataPtr, opSize, aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "warmup" << i << " done " << std::endl;
     }
@@ -331,7 +332,7 @@ int main(int argc, char *argv[])
         //        uint64_t start = GetTimeNs();
         //        TRACE_BEGIN(aclrtLaunchMega);
         CHECK_ACL(
-            aclrtLaunchMega(op.data(), op.size(), aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+            aclrtLaunchMega(opDataPtr, opSize, aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "test " << i << " done " << std::endl;
         //        uint64_t end = GetTimeNs() - time;
