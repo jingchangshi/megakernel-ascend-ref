@@ -71,15 +71,23 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 
             // p_debug("    opId: %d tileI: %d with scoreboard: %d", opId, realTileId, cbCtx.scoreboard[toTileId]);
 
+            int nullExpert1 = 0;
+            int nullExpert2 = 0;
             int nullExpert = 0;
             if(cbCtx.opTypes[opCode] == OpType::GROUPEDMATMUL && cbCtx.opTypes[opId] == OpType::UNKNOWN){
                 // 统计空的数量
-                int tmp = 0;
-                for(int i = 0; i < tileCnt; i++){ // tileCnt是专家数
-                    int currRow = groupList[i] - tmp;
-                    tmp = groupList[i];
-                    nullExpert += (currRow == 0);
+                int tmp1 = 0;
+                int tmp2 = groupList[0];
+
+                for(int i = 0; i < tileCnt; i+= 2){ // tileCnt是专家数
+                    int currRow1 = tmp2 - tmp1;
+                    tmp1 = groupList[i + 1];
+                    int currRow2 = tmp1 - tmp2;
+                    tmp2 = groupList[i + 2];
+                    nullExpert1 += (currRow1 == 0);
+                    nullExpert2 += (currRow2 == 0);
                 }
+                nullExpert = nullExpert1 + nullExpert2;
             }
             else{
                 nullExpert = 0;
