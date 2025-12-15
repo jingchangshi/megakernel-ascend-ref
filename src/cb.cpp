@@ -77,13 +77,13 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             if(cbCtx.opTypes[opCode] == OpType::GROUPEDMATMUL && cbCtx.opTypes[opId] == OpType::UNKNOWN){
                 // 统计空的数量
                 int tmp1 = 0;
-                int tmp2 = 0;
+                int tmp2 = groupList[0];
 
                 for(int i = 0; i < tileCnt; i+= 2){ // tileCnt是专家数
-                    int currRow1 = groupList[i] - tmp1;
-                    int currRow2 = groupList[i + 1] - tmp2;
-                    tmp1 = groupList[i];
-                    tmp2 = groupList[i + 1];
+                    int currRow1 = tmp2 - tmp1;
+                    tmp1 = groupList[i + 1];
+                    int currRow2 = tmp1 - tmp2;
+                    tmp2 = groupList[i + 2];
                     nullExpert1 += (currRow1 == 0);
                     nullExpert2 += (currRow2 == 0);
                 }
