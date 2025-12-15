@@ -33,6 +33,8 @@ struct TileShapeStats {
     double last_first_tile_span_avg = 0.0;
     // 在每个 repeat 的 workloop 窗口内每个op的平均持续时间
     std::unordered_map<int, double> op_durs;
+    // 每个 op 的 tile dur 平均值和中位数（跨所有线程，统计范围=该 tileshape 的“正式 Work 窗口并集”）
+    std::unordered_map<int, std::pair<double,double>> op_tile_dur_avg_median; // {opId -> {avgTileDur, medianTileDur}}
 };
 
 struct ShapeStats {
@@ -162,11 +164,18 @@ public:
                     }
                 }
 
-                // 扫描 aic_op tiles：落在 windows 内的，按 op 统计 min/max
+                // 扫描 aic_op tiles
+                // 1. 落在windows内的，按op统计min/max
+                // 2. 收集落在windows内的tile
+                std::unordered_map<int, std::vector<double>> tiles_in_windows_all_ops; 
                 for (const auto& tile : tiles_) {
                     if (!inAnyWindow(tile.ts, windows)) continue;
                     int opId;
                     if (!parseOpId(tile.name, opId)) continue;
+
+                    // 收集在windows里的所有tile
+                    tiles_in_windows_all_ops[opId].push_back(tile.dur);
+
                     auto& mm = ts.op_tile_dur_extremes[opId];
                     if (mm.first == 0.0 && mm.second == 0.0) {
                         mm.first = tile.dur;
@@ -175,6 +184,26 @@ public:
                         if (tile.dur < mm.first)  mm.first  = tile.dur;
                         if (tile.dur > mm.second) mm.second = tile.dur;
                     }
+                }
+
+                // 落在windows内的，按op统计dur平均值和中位数
+                for (auto &tiles_in_windows : tiles_in_windows_all_ops) {
+                    // 为收集到的在windows里的所有tile在opId内部升序排序，为中位数计算做准备
+                    std::sort(tiles_in_windows.second.begin(), tiles_in_windows.second.end());
+
+                    auto tile_count = tiles_in_windows.second.size();
+
+                    // 求平均值
+                    ts.op_tile_dur_avg_median[tiles_in_windows.first].first = std::accumulate(
+                        tiles_in_windows.second.begin(), tiles_in_windows.second.end(), 0.0
+                    ) / tile_count;
+
+                    // 求中位数
+                    ts.op_tile_dur_avg_median[tiles_in_windows.first].second = (
+                        (tiles_in_windows.second.size() % 2 == 0) ?
+                        (tiles_in_windows.second[tile_count / 2 - 1] + tiles_in_windows.second[tile_count / 2]) / 2.0 :
+                        tiles_in_windows.second[tile_count / 2]
+                    );
                 }
 
                 // 计算 last_first_tile_span_avg：
@@ -295,6 +324,10 @@ public:
             ofs << ",longest tile(us) op" << opId
                 << ",shortest tile(us) op" << opId;
         }
+        for (int opId : opIds) {
+            ofs << ",avg tile(us) op" << opId
+                << ",median tile(us) op" << opId;
+        }
         ofs << ",last tile - first tile(us)\n";
 
         for (size_t s = 0; s < results_.size(); ++s) {
@@ -346,6 +379,18 @@ public:
                         const auto& mm = it->second; // {min, max}
                         ofs << "," << mm.second      // 最长（max）
                             << "," << mm.first;      // 最短（min）
+                    }
+                }
+                
+                // 每个op的dur平均值和中位数
+                for (int opId : opIds) {
+                    auto it = ts.op_tile_dur_avg_median.find(opId);
+                    if (it == ts.op_tile_dur_avg_median.end()) {
+                        ofs << ",0,0";
+                    } else {
+                        const auto& avg_median_dur = it->second; // {avg, median}
+                        ofs << "," << avg_median_dur.first      // 平均值（avg）
+                            << "," << avg_median_dur.second;      // 中位数（median）
                     }
                 }
 
