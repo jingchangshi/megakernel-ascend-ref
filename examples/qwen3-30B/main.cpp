@@ -112,7 +112,7 @@ void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
     }
 }
 
-void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, void **position_id, void **cosSinCache)
+void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, void **position_id, void **cosSinCache, std::string &dataPath)
 {
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
@@ -135,9 +135,9 @@ void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, voi
     std::vector<fp16_t> host_cos_sin_cache(ops_args.num_token * rotaryDim);
     allocateTensor(host_position, *position_id, ops_args.num_token);
     allocateTensor(host_cos_sin_cache, *cosSinCache, ops_args.num_token * rotaryDim);
-    readFile(ops_args.DataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
+    readFile(dataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
     copyTensorH2D(host_position, *position_id);
-    readFile(ops_args.DataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
+    readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
              host_cos_sin_cache.size() * sizeof(fp16_t));
     for (int i = 0; i < host_cos_sin_cache.size(); ++i) {
         fp16_t *ptr = host_cos_sin_cache.data();
@@ -148,7 +148,7 @@ void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, voi
 }
 
 void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vector<void *> *VCache, void **SlotMapping,
-                     void **FAMask, void **KVBlockTable)
+                     void **FAMask, void **KVBlockTable, std::string &dataPath)
 {
     int32_t kvHeads = ops_args.kvHeads;
     int32_t embeddingSize = ops_args.head_dim;
@@ -157,8 +157,6 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
     int32_t numTokens = ops_args.num_token;
 
     int32_t headSize = embeddingSize;
-
-    std::string dataPath = ops_args.DataPath;
 
     // reshape cache input & output
 
@@ -264,7 +262,6 @@ int main(int argc, char *argv[])
         .kvHeads = 4,
         .intermediate_size = 1536,
         .rotaryDim = 32,
-        .DataPath = argv[7],
         .layerCount = std::stoi(argv[14]),
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
@@ -278,7 +275,7 @@ int main(int argc, char *argv[])
     int aicpuDim = std::stoi(argv[8]);
     int warmupNum = std::stoi(argv[9]);
     int testNum = std::stoi(argv[10]);
-
+    std::string dataPath = argv[7];
     std::string ipPort = "tcp://127.0.0.1:";
     uint32_t port = 6780 + deviceId;
     if (tpSize > 1) {
@@ -295,8 +292,8 @@ int main(int argc, char *argv[])
 
     void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable;
     std::vector<void *> KCache, VCache;
-    GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
-    GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable);
+    GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache, dataPath);
+    GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable, dataPath);
 
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;

@@ -48,8 +48,6 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
     uint32_t tilingSize = sizeof(FAInferTiling::FATilingData);
 
-    std::string dataPath = OpArgs.DataPath;
-
     // fai input & output
     std::vector<int64_t> host_q_seq (batch, (int64_t)1);  // batch为1的场景 24
     std::vector<int64_t> host_kv_seq (batch, (int64_t)kvSeqlen);  // batch为1的场景 512

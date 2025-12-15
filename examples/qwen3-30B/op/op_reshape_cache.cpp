@@ -47,8 +47,6 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t lay
 
     int32_t headSize = embeddingSize;
 
-    std::string dataPath = OpArgs.DataPath;
-
     // reshape cache input & output
     void *keyOut = OpInput_[0], *value = OpInput_[1];
     void *keyCache = OpInput_[2], *valueCache = OpInput_[3], *slotMapping = OpInput_[4];
