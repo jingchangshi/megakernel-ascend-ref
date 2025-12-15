@@ -96,7 +96,6 @@ Result OpRunnerGroupMatmul<DataType>::GenerateOutput()
         OpOutput_.push_back(upProject_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerGroupMatmul GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

@@ -396,7 +396,7 @@ uint32_t Tiling4MoeComputeExpertTokens(std::vector<int64_t> inShape,
 //    context->SetBlockDim(tilingData.totalCoreNum());
 //    context->SetTilingKey(tilingData.tilingKey());
 
-    PrintTilingData(tilingData);
+//    PrintTilingData(tilingData);
 
     return 0;
 }

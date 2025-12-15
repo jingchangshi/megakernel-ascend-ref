@@ -241,11 +241,9 @@ public:
     template<typename T>
     InputNode(int layerId, const T&name_, const std::vector<int>& shape_)
         : shape(shape_), data_ptr(nullptr){
-        std::cout << "Constructing ";
         std::ostringstream oss;
         oss << name_;
         name = oss.str() + "_" + std::to_string(layerId);
-        std::cout << name << std::endl;
     }
 
     template<typename T>
@@ -297,22 +295,16 @@ public:
            const char* kernel_name_, const char* obj_name_,
            void* args_, size_t args_size_, int ktype_)
         : opId(-1), opType(type), outputShapes(shapes), tileNum(tileNum_){
-
-        std::cout << "Constructing output ";
         for(auto &o : outputs_){
             std::ostringstream oss;
             oss << o;
             outputs.push_back(oss.str() + "_" + std::to_string(layerId));
-            std::cout << outputs.back() << " ";
         }
-        std::cout << std:: endl << "Constructing input ";
         for(auto &i : inputs_){
             std::ostringstream oss;
             oss << i;
             inputs.push_back(oss.str() + "_" + std::to_string(layerId));
-            std::cout << inputs.back() << " ";
         }
-        std::cout << std::endl;
         kernel_name = kernel_name_;
         obj_name = obj_name_;
         args = args_;
@@ -769,8 +761,6 @@ private:
 
         for(auto &outputName: opNode->outputs){
             auto realName = outputName + "_" + std::to_string(opNode->layerId1);
-            printf("realName %s\n", realName.c_str());
-            std::cout << "realName " << realName << std::endl;
             auto [isInput, opId, outputIdx] = resolveInput(realName); // 找到这个变量是由哪个op输出的
             assert(isInput == false && "Error, should not be input");
             auto &node = opGraphById_[opId];
