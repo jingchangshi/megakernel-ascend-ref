@@ -18,7 +18,6 @@ struct ModelArgs{
     int kvHeads;
     int intermediate_size;
     int rotaryDim;
-    std::string DataPath;
     int layerCount;
     int KVBlockSize;
     int KVNumBlocks;

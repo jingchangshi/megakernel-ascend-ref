@@ -117,115 +117,13 @@ void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
     }
 }
 
-void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, void **position_id, void **cosSinCache)
-{
-    size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-
-    std::vector<bfloat16> InputHiddenState_host(ops_args.num_token * ops_args.hidden_size);
-    std::vector<bfloat16> InputResidual_host(ops_args.num_token * ops_args.hidden_size);
-
-    fill_random<bfloat16>(InputHiddenState_host, -2.0f, 2.0f);
-    fill_random<bfloat16>(InputResidual_host, 0.0f, 0.0f);
-
-    CHECK_ACL(aclrtMalloc((void **)HiddenState, HiddenStateSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)Residual, ResidualSize, ACL_MEM_MALLOC_HUGE_FIRST));
-
-    CHECK_ACL(aclrtMemcpy(*HiddenState, HiddenStateSize, InputHiddenState_host.data(), HiddenStateSize,
-                          ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(*Residual, ResidualSize, InputResidual_host.data(), ResidualSize, ACL_MEMCPY_HOST_TO_DEVICE));
-
-    std::vector<int64_t> host_position(ops_args.num_token);
-    int32_t rotaryDim = 32;
-    std::vector<fp16_t> host_cos_sin_cache(ops_args.num_token * rotaryDim);
-    allocateTensor(host_position, *position_id, ops_args.num_token);
-    allocateTensor(host_cos_sin_cache, *cosSinCache, ops_args.num_token * rotaryDim);
-    readFile(ops_args.DataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
-    copyTensorH2D(host_position, *position_id);
-    readFile(ops_args.DataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
-             host_cos_sin_cache.size() * sizeof(fp16_t));
-    for (int i = 0; i < host_cos_sin_cache.size(); ++i) {
-        fp16_t *ptr = host_cos_sin_cache.data();
-        bfloat16 tmp = (bfloat16)host_cos_sin_cache[i];
-        ((bfloat16 *)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_cos_sin_cache, *cosSinCache);
-}
-
-void GenerateKVCache(ModelArgs &ops_args, void **SlotMapping, void **FAMask)
-{
-    int32_t kvHeads = ops_args.kvHeads;
-    int32_t embeddingSize = ops_args.head_dim;
-    int32_t blockSize = ops_args.KVBlockSize;
-    int32_t numBlocks = ops_args.KVNumBlocks;
-    int32_t numTokens = ops_args.num_token;
-
-    int32_t headSize = embeddingSize;
-
-    std::string dataPath = ops_args.DataPath;
-
-    // reshape cache input & output
-
-    /*
-    for (uint32_t i = 0; i < ops_args.layerCount; i++) {
-        std::vector<fp16_t> host_key_cache(numBlocks * blockSize * kvHeads * headSize);
-        std::vector<fp16_t> host_value_cache(numBlocks * blockSize * kvHeads * headSize);
-        void *keyCache, *valueCache;
-        allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
-        allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
-        (*KCache).push_back(keyCache);
-        (*VCache).push_back(valueCache);
-        readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
-        for (int i = 0; i < host_key_cache.size(); ++i) {
-            fp16_t *ptr = host_key_cache.data();
-            bfloat16 tmp = (bfloat16)host_key_cache[i];
-            ((bfloat16 *)ptr)[i] = tmp;
-        }
-        copyTensorH2D(host_key_cache, keyCache);
-        readFile(dataPath + "/value_cache.bin", host_value_cache.data(), host_value_cache.size() * sizeof(fp16_t));
-        for (int i = 0; i < host_value_cache.size(); ++i) {
-            fp16_t *ptr = host_value_cache.data();
-            bfloat16 tmp = (bfloat16)host_value_cache[i];
-            ((bfloat16 *)ptr)[i] = tmp;
-        }
-        copyTensorH2D(host_value_cache, valueCache);
-    }
-    */
-    void *slotMapping;
-    std::vector<int32_t> host_slot_mapping(numTokens);
-    allocateTensor(host_slot_mapping, slotMapping, numTokens);
-    readFile(dataPath + "/slot_mapping.bin", host_slot_mapping.data(), host_slot_mapping.size() * sizeof(int32_t));
-    copyTensorH2D(host_slot_mapping, slotMapping);
-    *SlotMapping = slotMapping;
-
-    void *maskDevice;//, *blockTableDevice;
-    std::vector<fp16_t> host_mask(1024 * 1024);
-    // std::vector<int32_t> host_block_table(numBlocks);  // 128
-    allocateTensor(host_mask, maskDevice, 1024 * 1024);
-    // allocateTensor(host_block_table, blockTableDevice, numBlocks);
-    readFile(dataPath + "/mask.bin", host_mask.data(), host_mask.size() * sizeof(fp16_t));
-    for (int i = 0; i < host_mask.size(); ++i) {
-        fp16_t *ptr = host_mask.data();
-        bfloat16 tmp = (bfloat16)host_mask[i];
-        ((bfloat16 *)ptr)[i] = tmp;
-    }
-    copyTensorH2D(host_mask, maskDevice);
-    /*
-    readFile(dataPath + "/block_table.bin", host_block_table.data(), host_block_table.size() * sizeof(int32_t));
-    copyTensorH2D(host_block_table, blockTableDevice);
-    *FAMask = maskDevice;
-    *KVBlockTable = blockTableDevice;
-    */
-}
-
 int32_t deviceId = 0;
 aclrtStream stm = nullptr;
 std::string libcb_path;
-std::string DataPath;
 std::map<std::string, std::string> OpPath;
 std::map<std::string, bfloat16 *> weight;
 
-void megaInit(std::string lib_cb_path, std::string data_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size, int32_t rank_id)
+void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size, int32_t rank_id)
 {
 //    const char *devIdEnv = std::getenv("DEVICE_ID");
 //    deviceId = std::stoi(devIdEnv);
@@ -238,7 +136,6 @@ void megaInit(std::string lib_cb_path, std::string data_path, std::map<std::stri
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
     libcb_path = lib_cb_path;
-    DataPath = data_path;
     OpPath = op_path;
 
     std::string ipPort = "tcp://127.0.0.1:";
@@ -275,7 +172,6 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         .kvHeads = 4,
         .intermediate_size = 1536,
         .rotaryDim = 32,
-        .DataPath = DataPath,
         .layerCount = 48,
         .KVBlockSize = 128,
         .KVNumBlocks = num_blocks,
@@ -831,7 +727,6 @@ PYBIND11_MODULE(mega_pybind, m) {
 
     m.def("init", &megaInit, "init for megakernel mq",
         py::arg("lib_cb_path"),
-        py::arg("data_path"),
         py::arg("op_path"),
         py::arg("deviceID"),
         py::arg("tp_size"),
