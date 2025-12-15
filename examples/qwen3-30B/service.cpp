@@ -256,11 +256,11 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     void *cbData = ctx.serialize();
 
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
-    Converter.printResults();
+//    Converter.printResults();
 
-    for(auto e : op){
-        std::cout << e.kernel_name << "  " << e.obj_name << std::endl;
-    }
+//    for(auto e : op){
+//        std::cout << e.kernel_name << "  " << e.obj_name << std::endl;
+//    }
 
     //    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
 

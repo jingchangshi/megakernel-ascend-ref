@@ -154,7 +154,7 @@ inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, v
     tiling_->OutputX = OutputX;
     tiling_->OutputY = OutputY;
     tiling_->OutputRstd = OutputRstd;
-    return puts("Tiling success!"),OK_STATUS;
+    return puts("AddRmsNorm Tiling success!"),OK_STATUS;
 }
 
 }  // namespace optiling
