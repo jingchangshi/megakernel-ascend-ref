@@ -161,15 +161,15 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
         int32_t embeddingSize = OpArgs.head_dim;
         uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
 
-        std::vector<int64_t> host_q_seq = {(int64_t)numTokens};  // batch为1的场景 24
-        std::vector<int64_t> host_kv_seq = {(int64_t)kvSeqlen};  // batch为1的场景 512
+        std::vector<int64_t> host_q_seq (batch, (int64_t)1);  // batch为1的场景 24
+        std::vector<int64_t> host_kv_seq (batch, (int64_t)kvSeqlen);  // batch为1的场景 512
         void *qSeqDevice, *kvSeqDevice;
         allocateTensor(host_q_seq, qSeqDevice, batch);
         allocateTensor(host_kv_seq, kvSeqDevice, batch);
-//        ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
-//                              ACL_MEMCPY_HOST_TO_DEVICE));
-//        ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
-//                              ACL_MEMCPY_HOST_TO_DEVICE));
+        ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
+                              ACL_MEMCPY_HOST_TO_DEVICE));
+        ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
+                              ACL_MEMCPY_HOST_TO_DEVICE));
 
         // prepare attn args
         uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
