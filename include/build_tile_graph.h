@@ -101,6 +101,9 @@ struct TileRegion {
         size_t total_size2 = std::accumulate(other.dims.begin(), other.dims.end(),
                                              1ULL, std::multiplies<size_t>());
         if (total_size1 != total_size2) {
+            std::cout << "Error case:\n";
+            std::cout << dims[0] << " " << dims[1] << "\n";
+            std::cout << other.dims[0] << " " << other.dims[1] << "\n";
             std::cout << "should never happen" << std::endl;
             exit(1);
         }
@@ -1093,7 +1096,6 @@ private:
                 auto &tileOp = tileOps_[QbaseIdx + tid];
                 auto &tileRegion = tileOp->tileRegions[aOutputIdx];
                 if(tileRegion.overlaps(requiredQTileRegion)){
-                    // std::cout << aId << "-" << tid << " ";
                     inputIdxs.push_back(tileOp->scoreboardIndex);
                 }
             }

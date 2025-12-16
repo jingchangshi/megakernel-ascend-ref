@@ -117,6 +117,46 @@ void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
     }
 }
 
+struct QwenInput
+    {
+        void *HiddenState;
+        void *Residual;
+        void *positionId;
+        void *slotMapping;
+        QwenInput(void *HiddenStateIn, void *ResidualIn, void *positionIdIn, void *slotMappingIn) :
+        HiddenState(HiddenStateIn),
+        Residual{ResidualIn},
+        positionId(positionIdIn),
+        slotMapping(slotMappingIn){};
+        QwenInput(){};
+    };
+
+struct QwenInput allocInput(ModelArgs &ops_args)
+{
+    QwenInput input;
+    size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    CHECK_ACL(aclrtMalloc((void **)&(input.HiddenState), HiddenStateSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&(input.Residual), ResidualSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&(input.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&(input.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    std::cout << "allocInput " << input.Residual << " "
+    << input.HiddenState  << " "<< input.slotMapping  << " "<< input.slotMapping << std::endl;
+    return input;
+}
+
+Result updateInput(ModelArgs &ops_args, QwenInput &input, QwenInput forwardInput)
+{
+    std::cout << "updateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
+    size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.HiddenState), HiddenStateSize, (uint8_t *)(forwardInput.HiddenState), HiddenStateSize, ACL_MEMCPY_DEVICE_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.Residual), ResidualSize, (uint8_t *)(forwardInput.Residual), ResidualSize, ACL_MEMCPY_DEVICE_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.positionId), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.slotMapping), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
+    return 1;
+}
+
 int32_t deviceId = 0;
 aclrtStream stm = nullptr;
 std::string libcb_path;
@@ -148,6 +188,7 @@ void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_pat
     ShmemInit(rank_id, tp_size, local_mem_size, ipPort.c_str());
 }
 struct megaLaunchData {
+    QwenInput input;
     OpHandle* opHandlerPtr;
     uint64_t opHandlerSize;
     void* cbDataPtr;
@@ -259,9 +300,10 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         }
     }
     if (tilingCache.find(batch_size) == tilingCache.end()) {
-        Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) HiddenState, (bfloat16 *) Residual, positionId, cosSinCache,
+        QwenInput input = allocInput(ops_args);
+        Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) input.HiddenState, (bfloat16 *) input.Residual, (void*)input.positionId, cosSinCache,
                                        &KCache,
-                                       &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
+                                       &VCache, (void*)input.slotMapping, FAMask, KVBlockTable, weight, ops_args);
         qwen3_30B.GenerateOutput();
         qwen3_30B.Build(Converter, 0);
         Converter.process();
@@ -283,9 +325,11 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         //        uint64_t start = GetTimeNs();
         //        TRACE_BEGIN(aclrtLaunchMega);
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
+        megaData.input = input;
         tilingCache[batch_size] = megaData;
     }
     megaLaunchData megaData = tilingCache[batch_size];
+    updateInput(ops_args, megaData.input, {(void*)hidden_state_ptr, (void*)residual_ptr, (void*)position_ptr, (void*)slot_mapping});
     CHECK_ACL(
 
         aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, 20, aicpuDim, stm, libcb_path,

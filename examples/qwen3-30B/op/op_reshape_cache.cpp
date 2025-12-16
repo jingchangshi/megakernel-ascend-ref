@@ -41,11 +41,11 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t lay
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
-    int32_t blockSize = 128;
-    int32_t numBlocks = 128;
+    int32_t blockSize = OpArgs.KVBlockSize;
+    int32_t numBlocks = OpArgs.KVNumBlocks;
     int32_t numTokens = OpArgs.num_token;
 
-    int32_t headSize = embeddingSize;
+    int32_t headDim = embeddingSize;
 
     // reshape cache input & output
     void *keyOut = OpInput_[0], *value = OpInput_[1];
@@ -53,25 +53,25 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t lay
 
     // prepare reshape args
     ReshapeAndCacheTilingData reshape_cache_args_;
-    std::vector<uint64_t> kShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
-    std::vector<uint64_t> vShape{(uint64_t)numTokens, (uint64_t)headSize, (uint64_t)kvHeads};
+    std::vector<uint64_t> kShape{(uint64_t)numTokens, (uint64_t)kvHeads, (uint64_t)headDim};
+    std::vector<uint64_t> vShape{(uint64_t)numTokens, (uint64_t)kvHeads, (uint64_t)headDim};
     ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCache, valueCache, kShape, vShape,
-                            dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headSize,
-                            headSize * kvHeads, (numHeads + kvHeads * 2) * headSize);
+                            dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headDim,
+                            headDim * kvHeads, (numHeads + kvHeads * 2) * headDim);
 
     auto reshape_cache_args = (ReshapeAndCacheTilingData *)malloc(sizeof(ReshapeAndCacheTilingData));
     *reshape_cache_args = reshape_cache_args_;
 
     auto inputKCacheNode = std::make_shared<InputNode>(layerId,
-        keyCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
+        keyCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headDim), int(kvHeads)});
 
     auto inputVCacheNode = std::make_shared<InputNode>(layerId,
-        valueCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)});
+        valueCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headDim), int(kvHeads)});
 
     auto inputSlotNode = std::make_shared<InputNode>(layerId, slotMapping, std::vector<int>{int(numTokens)});
 
-    std::vector<std::vector<int>> outputShapes2 = {{int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)},
-                                                   {int(numBlocks) * int(blockSize) * int(headSize), int(kvHeads)}};
+    std::vector<std::vector<int>> outputShapes2 = {{int(numBlocks) * int(blockSize) * int(headDim), int(kvHeads)},
+                                                   {int(numBlocks) * int(blockSize) * int(headDim), int(kvHeads)}};
     OpOutput_.push_back(keyCache);
     OpOutput_.push_back(valueCache);
     std::string op_path = "reshape_cache";
@@ -79,8 +79,8 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t lay
         OpOutput_, OpType::Reshape,
         OpInput_, outputShapes2,
         tileNum,
-        // std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads)),
-                            //   TileInfo(int(numBlocks) * int(blockSize) * int(headSize) / tileNum, int(kvHeads))},
+        // std::vector<TileInfo>{TileInfo(int(numBlocks) * int(blockSize) * int(headDim) / tileNum, int(kvHeads)),
+                            //   TileInfo(int(numBlocks) * int(blockSize) * int(headDim) / tileNum, int(kvHeads))},
         "reshape_and_cache_nd", OpArgs.OpPath[op_path].c_str(), reshape_cache_args, sizeof(*reshape_cache_args), 1);
 
     Converter.addInputNode(inputKCacheNode);
