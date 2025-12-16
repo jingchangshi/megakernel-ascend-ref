@@ -97,7 +97,8 @@ void LaunchMegamatmulfloat16(
 
     converter.process();
 
-    std::vector<OpHandle> op = converter.generateOpHandles();
+    OpHandle *opDataPtr = nullptr;
+    uint32_t opSize = converter.generateOpHandles(&opDataPtr);
     auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
@@ -106,7 +107,7 @@ void LaunchMegamatmulfloat16(
 
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
         CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
 }
@@ -218,7 +219,8 @@ void LaunchMegamatmulbfloat16(
 
     converter.process();
 
-    std::vector<OpHandle> op = converter.generateOpHandles();
+    OpHandle *opDataPtr = nullptr;
+    uint32_t opSize = converter.generateOpHandles(&opDataPtr);
     auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
@@ -227,7 +229,7 @@ void LaunchMegamatmulbfloat16(
 
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
         CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 20, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
 }
