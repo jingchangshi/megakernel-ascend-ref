@@ -148,7 +148,7 @@ void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, voi
 }
 
 void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vector<void *> *VCache, void **SlotMapping,
-                     void **FAMask, void **KVBlockTable, std::string &dataPath)
+                     void **FAMask, void **KVBlockTable, void **KVSeqsLens, uint64_t seqLens, std::string &dataPath)
 {
     int32_t kvHeads = ops_args.kvHeads;
     int32_t embeddingSize = ops_args.head_dim;
@@ -206,6 +206,13 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
     copyTensorH2D(host_block_table, blockTableDevice);
     *FAMask = maskDevice;
     *KVBlockTable = blockTableDevice;
+
+    std::vector<int32_t> host_kv_seq (numTokens, (int32_t)seqLens);  // batch为1的场景 512
+    void *kvSeqDevice;
+    allocateTensor(host_kv_seq, kvSeqDevice, numTokens);
+    aclrtMemcpy(kvSeqDevice, numTokens * sizeof(int32_t), host_kv_seq.data(), numTokens * sizeof(int32_t),
+                          ACL_MEMCPY_HOST_TO_DEVICE);
+    *KVSeqsLens = kvSeqDevice;
 }
 
 int main(int argc, char *argv[])
@@ -265,7 +272,6 @@ int main(int argc, char *argv[])
         .layerCount = std::stoi(argv[14]),
         .KVBlockSize = 128,
         .KVNumBlocks = 128,
-        .KVSeqLen = std::stoi(argv[15]),
         .MaskType = 1,
         .rankId = std::stoi(argv[11]),
         .ranks = tpSize,
@@ -290,15 +296,15 @@ int main(int argc, char *argv[])
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
     OpsInputAddr InputRmsNorm;
 
-    void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable;
+    void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqsLens;
     std::vector<void *> KCache, VCache;
     GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache, dataPath);
-    GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable, dataPath);
+    GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable, &KVSeqsLens, std::stoi(argv[15]), dataPath);
 
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
-                                  &VCache, KVSlotMapping, FAMask, KVBlockTable, weight, ops_args);
+                                  &VCache, KVSlotMapping, FAMask, KVBlockTable, KVSeqsLens, 8192, weight, ops_args);
     qwen3_30B.Build(Converter, 0);
     Converter.process();
 

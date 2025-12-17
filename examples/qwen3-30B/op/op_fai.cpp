@@ -50,16 +50,17 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     // fai input & output
     std::vector<int64_t> host_q_seq (batch, (int64_t)1);  // batch为1的场景 24
-    std::vector<int64_t> host_kv_seq (batch, (int64_t)kvSeqlen);  // batch为1的场景 512
+    //std::vector<int64_t> host_kv_seq (batch, (int64_t)kvSeqlen);  // batch为1的场景 512
+
     void *queryOut = OpInput_[0], *keyCacheOut = OpInput_[1], *valueCacheOut = OpInput_[2];
     void *maskDevice = OpInput_[3], *blockTableDevice = OpInput_[4];
+    void *kvSeqDevice = OpInput_[5];
     GenerateOutput();
     void *oDevice = OpOutput_[0];
     // ACL_CHECK(aclrtMalloc((void **)(&oDevice), qoSize * 2, ACL_MEM_MALLOC_HUGE_FIRST));
 
 
     void *qSeqDevice = OpWorkSpace_[0];
-    void *kvSeqDevice = OpWorkSpace_[1];
 //    allocateTensor(host_q_seq, qSeqDevice, batch);
 //    allocateTensor(host_kv_seq, kvSeqDevice, batch);
 /*todo*/
@@ -77,16 +78,16 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
 
 
-    void *sDevice = OpWorkSpace_[2];
+    void *sDevice = OpWorkSpace_[1];
     //ACL_CHECK(aclrtMalloc((void **)(&sDevice), mm1OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    void *pDevice = OpWorkSpace_[3];
+    void *pDevice = OpWorkSpace_[2];
     //ACL_CHECK(aclrtMalloc((void **)(&pDevice), smOnlineOutSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    void *oTempDevice = OpWorkSpace_[4];
+    void *oTempDevice = OpWorkSpace_[3];
     //ACL_CHECK(aclrtMalloc((void **)(&oTempDevice), mm2OutSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    void *oUpdateDevice = OpWorkSpace_[5];
+    void *oUpdateDevice = OpWorkSpace_[4];
     //ACL_CHECK(aclrtMalloc((void **)(&oUpdateDevice), UpdateSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    void *tilingDevice = OpWorkSpace_[6];
+    void *tilingDevice = OpWorkSpace_[5];
     //ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), tilingSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
     // get tiling
@@ -112,12 +113,12 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     faInfo.kvHeadsTotal = kvHeads;
     faInfo.batch = batch;
     faInfo.maskType = static_cast<FAInferTiling::MaskType>(maskType);
-    faInfo.qSeqlenList = reinterpret_cast<int64_t *>(host_q_seq.data());
-    faInfo.kvSeqlenList = reinterpret_cast<int64_t *>(host_kv_seq.data());
+//    faInfo.qSeqlenList = reinterpret_cast<int64_t *>(host_q_seq.data());
+//    faInfo.kvSeqlenList = reinterpret_cast<int64_t *>(host_kv_seq.data());
 
     FAInferTiling::FATilingData faTilingData;
 
-    FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData);
+    FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData, max_seq_len_);
 
     void *tilingHost = reinterpret_cast<void *>(&faTilingData);
 
@@ -161,16 +162,11 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
         int32_t embeddingSize = OpArgs.head_dim;
         uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
 
-        std::vector<int64_t> host_q_seq (batch, (int64_t)1);  // batch为1的场景 24
-        std::vector<int64_t> host_kv_seq (batch, (int64_t)kvSeqlen);  // batch为1的场景 512
-        void *qSeqDevice, *kvSeqDevice;
+        std::vector<int32_t> host_q_seq (batch, (int32_t)1);  // batch为1的场景 24
+        void *qSeqDevice;
         allocateTensor(host_q_seq, qSeqDevice, batch);
-        allocateTensor(host_kv_seq, kvSeqDevice, batch);
-        ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int64_t), host_q_seq.data(), batch * sizeof(int64_t),
+        ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int32_t), host_q_seq.data(), batch * sizeof(int32_t),
                               ACL_MEMCPY_HOST_TO_DEVICE));
-        ACL_CHECK(aclrtMemcpy(kvSeqDevice, batch * sizeof(int64_t), host_kv_seq.data(), batch * sizeof(int64_t),
-                              ACL_MEMCPY_HOST_TO_DEVICE));
-
         // prepare attn args
         uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
         uint64_t smOnlineOutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
@@ -194,7 +190,6 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
         ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), sizeof(FAInferTiling::FATilingData), ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(oDevice);
         OpWorkSpace_.push_back(qSeqDevice);
-        OpWorkSpace_.push_back(kvSeqDevice);
         OpWorkSpace_.push_back(sDevice);
         OpWorkSpace_.push_back(pDevice);
         OpWorkSpace_.push_back(oTempDevice);

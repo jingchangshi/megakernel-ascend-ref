@@ -123,11 +123,15 @@ struct QwenInput
         void *Residual;
         void *positionId;
         void *slotMapping;
-        QwenInput(void *HiddenStateIn, void *ResidualIn, void *positionIdIn, void *slotMappingIn) :
+        void *blockTables;
+        void *KVSeqLen;
+        QwenInput(void *HiddenStateIn, void *ResidualIn, void *positionIdIn, void *slotMappingIn, void *blockTablesIn, void *KVSeqLenIn) :
         HiddenState(HiddenStateIn),
         Residual{ResidualIn},
         positionId(positionIdIn),
-        slotMapping(slotMappingIn){};
+        slotMapping(slotMappingIn),
+        blockTables(blockTablesIn),
+        KVSeqLen(KVSeqLenIn){};
         QwenInput(){};
     };
 
@@ -140,6 +144,8 @@ struct QwenInput allocInput(ModelArgs &ops_args)
     CHECK_ACL(aclrtMalloc((void **)&(input.Residual), ResidualSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&(input.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&(input.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     std::cout << "allocInput " << input.Residual << " "
     << input.HiddenState  << " "<< input.slotMapping  << " "<< input.slotMapping << std::endl;
     return input;
@@ -154,6 +160,8 @@ Result updateInput(ModelArgs &ops_args, QwenInput &input, QwenInput forwardInput
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.Residual), ResidualSize, (uint8_t *)(forwardInput.Residual), ResidualSize, ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.positionId), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.slotMapping), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, (uint8_t *)(forwardInput.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEMCPY_DEVICE_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     return 1;
 }
 
@@ -207,7 +215,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
                  uint64_t hidden_state_ptr, uint64_t residual_ptr,
                  uint64_t position_ptr, uint64_t sin_cos_ptr, std::map<std::string, int64_t> weights,
                  std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache, uint64_t block_tables,
-                 uint64_t slot_mapping, int32_t kv_seq_len, int32_t num_blocks, int32_t mask_type,
+                 uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_seq_len, int32_t num_blocks, int32_t mask_type,
                  int32_t tp_size, int rank_id)
 {
 //    printf("tp_size = %d\n", tp_size);
@@ -230,7 +238,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         .layerCount = 48,
         .KVBlockSize = 128,
         .KVNumBlocks = num_blocks,
-        .KVSeqLen = kv_seq_len,
+//        .KVSeqLen = kv_seq_len,
         .MaskType = mask_type,
         .rankId = rank_id,
         .ranks = tp_size,
@@ -246,7 +254,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     OpsInputAddr InputRmsNorm;
 
     // TODO:增加输入读入
-    void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable;
+    void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqLen;
 
     HiddenState = (void*)hidden_state_ptr;
     Residual = (void*)residual_ptr;
@@ -303,7 +311,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         QwenInput input = allocInput(ops_args);
         Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) input.HiddenState, (bfloat16 *) input.Residual, (void*)input.positionId, cosSinCache,
                                        &KCache,
-                                       &VCache, (void*)input.slotMapping, FAMask, KVBlockTable, weight, ops_args);
+                                       &VCache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_seq_len, weight, ops_args);
         qwen3_30B.GenerateOutput();
         qwen3_30B.Build(Converter, 0);
         Converter.process();
@@ -312,24 +320,13 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         auto ctx = Converter.buildDepCbCtx();
         ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
         void *cbData = ctx.serialize();
-
         std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
-        //    Converter.printResults();
-
-        //    for(auto e : op){
-        //        std::cout << e.kernel_name << "  " << e.obj_name << std::endl;
-        //    }
-
-        //    TRACE_RECORD_BEGIN(aclrtLaunchMega_sync);
-
-        //        uint64_t start = GetTimeNs();
-        //        TRACE_BEGIN(aclrtLaunchMega);
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
         tilingCache[batch_size] = megaData;
     }
     megaLaunchData megaData = tilingCache[batch_size];
-    updateInput(ops_args, megaData.input, {(void*)hidden_state_ptr, (void*)residual_ptr, (void*)position_ptr, (void*)slot_mapping});
+    updateInput(ops_args, megaData.input, {(void*)hidden_state_ptr, (void*)residual_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*) kv_seq_len});
     CHECK_ACL(
 
         aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, 20, aicpuDim, stm, libcb_path,
@@ -389,6 +386,7 @@ PYBIND11_MODULE(mega_pybind, m) {
         py::arg("block_tables"),
         py::arg("slot_mapping"),
         py::arg("kv_seq_len"),
+        py::arg("max_seq_len"),
         py::arg("num_blocks"),
         py::arg("mask_type"),
         py::arg("tp_size"),

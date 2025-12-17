@@ -10,10 +10,9 @@
 namespace Mega {
 class OpRunnerFAI : public OpRunner {
 public:
-    OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs, uint64_t max_seq_len) : OpRunner(name), OpArgs(opArgs), max_seq_len_(max_seq_len){
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
-        kvSeqlen = opArgs.KVSeqLen;
         maskType = opArgs.MaskType;
         numBlocks = opArgs.KVNumBlocks;
     }
@@ -31,6 +30,7 @@ private:
     int32_t blockSize = 128;
     int32_t maskType = 1;
     int32_t numBlocks = 128;
+    uint64_t max_seq_len_;
 };
 }
 #endif  //MEGAKERNEL_OP_FAI_H
