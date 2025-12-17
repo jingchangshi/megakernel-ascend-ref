@@ -10,10 +10,10 @@ install(TARGETS matmul_cb
 set(MATMUL_SRC ${MK_SOURCE_DIR}/examples/matmul/mega_tiled_matmul.cpp)
 set(MATMUL_FLAGS
     -O2
-    -g
-    -x cce
+#     -g
+#     -x cce
     -std=c++17
-    --cce-aicore-arch=dav-c220-vec
+#     --cce-aicore-arch=dav-c220-vec
 )
 
 set(MATMUL_INCLUDE_DIR
@@ -53,7 +53,7 @@ set(MATMUL_KERNEL_SRC ${MK_SOURCE_DIR}/examples/matmul/tiled_matmul_op.cpp)
 set(MATMUL_KERNEL_FLAGS
         -c
         -O2
-        -g
+        # -g
         -x cce
         -std=c++17
         --cce-aicore-only
