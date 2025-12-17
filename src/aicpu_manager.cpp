@@ -464,8 +464,16 @@ int doLaunch(int cid, const TaskEle& ele)
 
 typedef size_t aligned_size_t_64 __attribute__((aligned(64)));
 std::vector<aligned_size_t_64> g_index;
+
 #define LAZY_SIZE_MAX 16
-#define LAZY_ENQUEUE_MIN 10
+
+#ifdef ENABLE_PLATFORM_A3
+#define LAZY_AIC_ENQUEUE_MIN 10
+#define LAZY_AIV_ENQUEUE_MIN 12
+#else
+#define LAZY_AIC_ENQUEUE_MIN 10
+#define LAZY_AIV_ENQUEUE_MIN 10
+#endif
 
 struct __attribute__((aligned(64))) LazyTileInfo {
     std::vector<TaskEle *> indexAic;
@@ -610,13 +618,14 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
         g_lazyTileInfo[*innerId].mixCnts++;
     }
 
-    if (g_lazyTileInfo[*innerId].indexAiv.size() >= LAZY_ENQUEUE_MIN) {
+    if (g_lazyTileInfo[*innerId].indexAiv.size() >= LAZY_AIV_ENQUEUE_MIN) {
         lazyTileEnque(*innerId, true);
     }
 
-    if (g_lazyTileInfo[*innerId].indexAic.size() >= LAZY_ENQUEUE_MIN) {
+    if (g_lazyTileInfo[*innerId].indexAic.size() >= LAZY_AIC_ENQUEUE_MIN) {
         lazyTileEnque(*innerId, false);
     }
+
     // PROFILE_END_L(lazyTileLaunch, LOG_LEVEL_0, curTid)
     return 0;
 }

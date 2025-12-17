@@ -129,6 +129,7 @@ target_compile_options(${EXE_NAME} PRIVATE
         -O2
         -std=c++17
         -g
+        ${LIBMEGA_EXTRA_FLAGS}
 )
 
 target_include_directories(${EXE_NAME} PRIVATE
