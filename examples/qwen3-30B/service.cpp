@@ -153,7 +153,7 @@ struct QwenInput allocInput(ModelArgs &ops_args)
 
 Result updateInput(ModelArgs &ops_args, QwenInput &input, QwenInput forwardInput)
 {
-    std::cout << "updateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
+//    std::cout << "updateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.HiddenState), HiddenStateSize, (uint8_t *)(forwardInput.HiddenState), HiddenStateSize, ACL_MEMCPY_DEVICE_TO_DEVICE));
@@ -332,7 +332,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, 20, aicpuDim, stm, libcb_path,
                         megaData.cbDataPtr,  megaData.cbDataSize, 0));
     CHECK_ACL(aclrtSynchronizeStream(stm));
-    std::cout << "test  done " << std::endl;
+//    std::cout << "test  done " << std::endl;
     //        uint64_t end = GetTimeNs() - time;
     //        TRACE_END_PRINT(aclrtLaunchMega);
     //        TRACE_RECORD_TICK(aclrtLaunchMega_sync, end);

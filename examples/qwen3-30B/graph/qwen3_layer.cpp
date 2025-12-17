@@ -32,7 +32,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     weightName = weightHead + "self_attn.qkv_proj.weight";
     opName = "qkvProjMatmulOp";
     auto qkvProjMatmulOp =
-        std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareATTNOp->GetOutput()[0], weight_[weightName], workSpace_, qkvProjMatmulArgs, OpArgs.OpPath["matmul"]);
+        std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareATTNOp->GetOutput()[0],
+            weight_[weightName], workSpace_, qkvProjMatmulArgs, OpArgs.OpPath["matmul"], false, false);
     qkvProjMatmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, qkvProjMatmulOp);
 
@@ -102,7 +103,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "matmulOp";
     weightName = weightHead + "self_attn.o_proj.weight";
     MatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim, 16, 256);
-    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0], weight_[weightName], workSpace_, matmulArgs, OpArgs.OpPath["matmul"], OpArgs.ranks > 1);
+    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0],
+        weight_[weightName], workSpace_, matmulArgs, OpArgs.OpPath["matmul"], OpArgs.ranks > 1, true);
     matmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, matmulOp);
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
@@ -140,7 +142,9 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "gateMatmulOp";
     MatmulArgs gateMatmulArgs(OpArgs.num_token, OpArgs.num_expert, OpArgs.hidden_size, 16, OpArgs.num_expert);
     weightName = weightHead + "mlp.gate.weight";
-    auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareMLPOp->GetOutput()[0], weight_[weightName], workSpace_, gateMatmulArgs, OpArgs.OpPath["matmul"]);
+    auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName,
+        (DataType*)addRmsNormPrepareMLPOp->GetOutput()[0], weight_[weightName],
+        workSpace_, gateMatmulArgs, OpArgs.OpPath["matmul"], false, false);
     gateMatmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, gateMatmulOp);
 
