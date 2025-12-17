@@ -87,8 +87,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /**************************************************************************/
     opName = "faiOp";
     OpsInputAddr InputFai{ropeOp->GetOutput()[0], reshapeOp->GetOutput()[0], reshapeOp->GetOutput()[1], FAMask_,
-                          KVBlockTable_};
-    auto faiOp = std::make_shared<OpRunnerFAI>(opName, InputFai, workSpace_, OpArgs);
+                          KVBlockTable_, KVSeqsLens_};
+    auto faiOp = std::make_shared<OpRunnerFAI>(opName, InputFai, workSpace_, OpArgs, max_seq_len_);
     faiOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, faiOp);
 

@@ -48,8 +48,8 @@ namespace FAInferTiling{
         int32_t kvHeads = 0;
         int32_t kvHeadsTotal = 0;
         int32_t batch = 0;
-        int64_t* qSeqlenList{nullptr};
-        int64_t* kvSeqlenList{nullptr};
+//        int64_t* qSeqlenList{nullptr};
+//        int64_t* kvSeqlenList{nullptr};
         int64_t* qSeqlen{nullptr};
         MaskType maskType = MaskType::MASK_SPEC;
     };
@@ -63,8 +63,8 @@ namespace FAInferTiling{
         uint32_t kvHeads = 0;
         uint32_t batch = 0;
         uint32_t maxNumBlocksPerBatch = 0;
-        uint32_t firstBatchTaskNum = 0;
-        uint32_t totalTaskNum = 0;
+//        uint32_t firstBatchTaskNum = 0;
+//        uint32_t totalTaskNum = 0;
         uint32_t maskType = 0;
         uint64_t mm1OutSize = 0;
         uint64_t smOnlineOutSize = 0;
@@ -76,7 +76,8 @@ namespace FAInferTiling{
         uint32_t kvHeadsTotal = 0;
         uint32_t numSeqlenTilesTotal = 0;
     };
-    void FillBasicTilingData(const FAInfo &faInfo, FATilingData &faTilingData, int64_t maxKvSeqlen);
+
+    void FillBasicTilingData(const FAInfo &faInfo, FATilingData &faTilingData, int64_t maxSeqlen);
 
     uint32_t GetQNBlockTile(int64_t qSeqlen, uint32_t groupSize);
 
@@ -88,6 +89,6 @@ namespace FAInferTiling{
     void FillWorkSpaceTilingData(uint32_t blockDim, FATilingData &faTilingData);
 
 
-    int32_t GetFATilingParam(const FAInfo &faInfo, uint32_t blockDim, FATilingData &faTilingData);
+    int32_t GetFATilingParam(const FAInfo &faInfo, uint32_t blockDim, FATilingData &faTilingData, int64_t maxSeqlens);
 }
 #endif //MEGAKERNEL_FAI_TILING_H

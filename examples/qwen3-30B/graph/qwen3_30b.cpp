@@ -31,7 +31,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
         workSpace_[i] = {};
         auto layer = std::make_shared<Qwen3Layer<bfloat16>>(hiddenState, residual, positionId_, cosSinCache_,
                                                             (*KCache_)[i], (*VCache_)[i], KVSlotMapping_, FAMask_,
-                                                            KVBlockTable_, i, weight_, OpArgs, &(workSpace_[0]));
+                                                            KVBlockTable_, KVSeqsLens_, max_seq_len_, i, weight_, OpArgs, &(workSpace_[0]));
         layersPtr_.push_back(layer);
         layer->Build(Converter, i);
         // vnode

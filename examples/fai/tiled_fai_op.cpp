@@ -97,8 +97,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
         uint32_t kvHeads = 0;
         uint32_t batch = 0;
         uint32_t maxNumBlocksPerBatch = 0;
-        uint32_t firstBatchTaskNum = 0;
-        uint32_t totalTaskNum = 0;
+//        uint32_t firstBatchTaskNum = 0;
+//        uint32_t totalTaskNum = 0;
         uint32_t maskType = 0;
         uint64_t mm1OutSize = 0;
         uint64_t smOnlineOutSize = 0;
@@ -109,7 +109,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
         uint32_t numHeadsTotal = 0; 
         uint32_t kvHeadsTotal = 0;
         uint32_t numSeqlenTilesTotal = 0;
-        uint32_t numHTilePerGroup = 0;
+//        uint32_t numHTilePerGroup = 0;
     };
 
     __gm__ FATilingData* faTilingData = (__gm__ FATilingData*)(tiling);

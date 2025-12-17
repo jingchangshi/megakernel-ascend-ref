@@ -25,7 +25,7 @@ template <typename DataType>
 class Qwen3Layer : public OpRunner {
 public:
     Qwen3Layer(DataType *HiddenState, DataType *Residual, void *positionId, void *cosSinCache, void *KCache, void *VCache,
-               void *KVSlotMapping, void *FAMask, void *KVBlockTable, uint32_t layerId,
+               void *KVSlotMapping, void *FAMask, void *KVBlockTable, void *KVSeqsLens, uint64_t max_seq_len, uint32_t layerId,
                std::map<std::string, bfloat16 *> &weight, ModelArgs &opArgs, LayerWorkSpace *workSpace)
         : HiddenState_(HiddenState),
           Residual_(Residual),
@@ -36,6 +36,8 @@ public:
           KVSlotMapping_(KVSlotMapping),
           FAMask_(FAMask),
           KVBlockTable_(KVBlockTable),
+          KVSeqsLens_(KVSeqsLens),
+          max_seq_len_(max_seq_len),
           layerId_(layerId),
           weight_(weight),
           OpArgs(opArgs),
@@ -76,6 +78,8 @@ private:
     void *KVSlotMapping_;
     void *FAMask_;
     void *KVBlockTable_;
+    void *KVSeqsLens_;
+    uint64_t max_seq_len_;
     LayerWorkSpace *workSpace_;
 };
 

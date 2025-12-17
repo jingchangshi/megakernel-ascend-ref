@@ -21,7 +21,6 @@ struct ModelArgs{
     int layerCount;
     int KVBlockSize;
     int KVNumBlocks;
-    int KVSeqLen;
     int MaskType;
     int rankId;
     int ranks;

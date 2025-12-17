@@ -13,7 +13,7 @@ class Qwen3_30B : public OpRunner {
 public:
     Qwen3_30B(DataType *HiddenState, DataType *Residual, void *positionId, void *cosSinCache,
               std::vector<void *> *KCache, std::vector<void *> *VCache, void *KVSlotMapping, void *FAMask,
-              void *KVBlockTable, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
+              void *KVBlockTable, void *KVSeqsLens, uint64_t max_seq_len, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
         : HiddenState_(HiddenState),
           Residual_(Residual),
           positionId_(positionId),
@@ -23,6 +23,8 @@ public:
           KVSlotMapping_(KVSlotMapping),
           FAMask_(FAMask),
           KVBlockTable_(KVBlockTable),
+          KVSeqsLens_(KVSeqsLens),
+          max_seq_len_(max_seq_len),
           weight_(weight),
           OpArgs(opArgs)
     {
@@ -66,6 +68,8 @@ private:
     void *KVSlotMapping_;
     void *FAMask_;
     void *KVBlockTable_;
+    void *KVSeqsLens_;
+    uint64_t max_seq_len_;
     std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr_;
     GroupWorkSpace workSpace_;
 };

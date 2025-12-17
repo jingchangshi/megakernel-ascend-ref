@@ -21,9 +21,9 @@
  using namespace std;
  namespace FAInferTiling {
 
- void FillBasicTilingData(const FAInfo &faInfo, FATilingData &faTilingData, int64_t maxKvSeqlen)
+ void FillBasicTilingData(const FAInfo &faInfo, FATilingData &faTilingData, int64_t maxSeqlen)
  {
-     uint32_t maxNumBlocksPerBatch = (maxKvSeqlen + faInfo.blockSize - 1) / faInfo.blockSize;
+     uint32_t maxNumBlocksPerBatch = (maxSeqlen + faInfo.blockSize - 1) / faInfo.blockSize;
      float scaleValue = static_cast<float>(1.0 / std::sqrt(1.0 * faInfo.embeddingSize));
      faTilingData.numSeqlenTilesTotal = static_cast<uint32_t>(faInfo.numSeqlenTilesTotal);
      faTilingData.batch = static_cast<uint32_t>(faInfo.batch);
@@ -34,7 +34,7 @@
      faTilingData.embeddingSize = static_cast<uint32_t>(faInfo.embeddingSize);
      faTilingData.numBlocks = static_cast<uint32_t>(faInfo.numBlocks);
      faTilingData.blockSize = static_cast<uint32_t>(faInfo.blockSize);
-     faTilingData.maxKvSeqlen = static_cast<uint32_t>(maxKvSeqlen);
+//     faTilingData.maxKvSeqlen = static_cast<uint32_t>(maxSeqlen);
      faTilingData.maxNumBlocksPerBatch = maxNumBlocksPerBatch;
      faTilingData.maskType = static_cast<uint32_t>(faInfo.maskType);
      faTilingData.scaleValue = scaleValue;
@@ -63,21 +63,21 @@
  {
      uint32_t totalTaskNum = 0;
      uint32_t groupSize = faInfo.numHeads / faInfo.kvHeads;
-     for (int32_t batchIdx = 0; batchIdx < faInfo.batch; batchIdx++) {
-         int64_t qSeqlen = *(faInfo.qSeqlenList + batchIdx);
-         int64_t kvSeqlen = *(faInfo.kvSeqlenList + batchIdx);
-         uint32_t curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
-         uint32_t qNBlockNumPerGroup = (groupSize + curQNBlockTile - 1) / curQNBlockTile;
-         uint32_t curQNBlockNum = qNBlockNumPerGroup * faInfo.kvHeads;
-         uint32_t curQSBlockTile = GetQSBlockTile(kvSeqlen);
-         uint32_t curQSBlockNum = (qSeqlen + curQSBlockTile - 1) / curQSBlockTile;
-         uint32_t curTaskNum = curQNBlockNum * curQSBlockNum;
-         if (batchIdx == 0) {
-             faTilingData.firstBatchTaskNum = curTaskNum;
-         }
-         totalTaskNum += curTaskNum;
-     }
-     faTilingData.totalTaskNum = totalTaskNum;
+//     for (int32_t batchIdx = 0; batchIdx < faInfo.batch; batchIdx++) {
+//         int64_t qSeqlen = *(faInfo.qSeqlenList + batchIdx);
+//         int64_t kvSeqlen = *(faInfo.kvSeqlenList + batchIdx);
+//         uint32_t curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
+//         uint32_t qNBlockNumPerGroup = (groupSize + curQNBlockTile - 1) / curQNBlockTile;
+//         uint32_t curQNBlockNum = qNBlockNumPerGroup * faInfo.kvHeads;
+//         uint32_t curQSBlockTile = GetQSBlockTile(kvSeqlen);
+//         uint32_t curQSBlockNum = (qSeqlen + curQSBlockTile - 1) / curQSBlockTile;
+//         uint32_t curTaskNum = curQNBlockNum * curQSBlockNum;
+//         if (batchIdx == 0) {
+//             faTilingData.firstBatchTaskNum = curTaskNum;
+//         }
+//         totalTaskNum += curTaskNum;
+//     }
+//     faTilingData.totalTaskNum = totalTaskNum;
  }
  
  void FillWorkSpaceTilingData(uint32_t blockDim, FATilingData &faTilingData)
@@ -94,23 +94,23 @@
      faTilingData.workSpaceSize = workSpaceSize;
  }
  
- int32_t GetFATilingParam(const FAInfo &faInfo, uint32_t blockDim, FATilingData &faTilingData)
+ int32_t GetFATilingParam(const FAInfo &faInfo, uint32_t blockDim, FATilingData &faTilingData, int64_t maxSeqlen)
  {
-     if (faInfo.qSeqlenList == nullptr || faInfo.kvSeqlenList == nullptr) {
-         cerr << "[ERROR] pointer tilingData or seq is nullptr." << endl;
-         return -1;
-     }
+//     if (faInfo.qSeqlenList == nullptr || faInfo.kvSeqlenList == nullptr) {
+//         cerr << "[ERROR] pointer tilingData or seq is nullptr." << endl;
+//         return -1;
+//     }
      if (faInfo.blockSize != NUM128) {
          cerr << "[ERROR] blockSize != 128 is not supported." << endl;
          return -1;
      }
-     int64_t maxKvSeqlen = 0;
-     for (int32_t batchIdx = 0; batchIdx < faInfo.batch; batchIdx++) {
-         int64_t qSeqlen = *(faInfo.qSeqlenList + batchIdx);
-         int64_t kvSeqlen = *(faInfo.kvSeqlenList + batchIdx);
-         maxKvSeqlen = std::max(maxKvSeqlen, kvSeqlen);
-     }
-     FillBasicTilingData(faInfo, faTilingData, maxKvSeqlen);
+//     int64_t maxKvSeqlen = 0;
+//     for (int32_t batchIdx = 0; batchIdx < faInfo.batch; batchIdx++) {
+//         int64_t qSeqlen = *(faInfo.qSeqlenList + batchIdx);
+//         int64_t kvSeqlen = *(faInfo.kvSeqlenList + batchIdx);
+//         maxKvSeqlen = std::max(maxKvSeqlen, kvSeqlen);
+//     }
+     FillBasicTilingData(faInfo, faTilingData, maxSeqlen);
      FillSplitCoreTilingData(faInfo, faTilingData);
      FillWorkSpaceTilingData(blockDim, faTilingData);
      return 0;
