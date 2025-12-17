@@ -10,9 +10,7 @@ function(add_mega_kernel OP_NAME)
   set(MEGA_KERNEL_FLAGS
       -O2
       # -g
-      -x cce
       -std=c++17
-      --cce-aicore-arch=dav-c220-vec
   )
 
   set(MEGA_KERNEL_INCLUDE_DIR
@@ -21,6 +19,7 @@ function(add_mega_kernel OP_NAME)
       -I${MK_INCLUDE_DIR}
       -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
       -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+      -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
   )
 
   set(_op_objs)
@@ -37,7 +36,7 @@ function(add_mega_kernel OP_NAME)
               ${_src} -o ${_obj}
       DEPENDS ${_src}
       VERBATIM
-      COMMENT "ccec compiling ${OP_NAME}: ${_rel}"
+      COMMENT "Compiling ${OP_NAME}: ${_rel} in benchmark"
     )
     list(APPEND _op_objs ${_obj})
   endforeach()
@@ -90,7 +89,7 @@ add_custom_command(
   WORKING_DIRECTORY ${KERNEL_BUILD_DIR}
   DEPENDS ${_mega_objs}
   VERBATIM
-  COMMENT "Linking with ccec: libmegakernel.so"
+  COMMENT "Linking libmegakernel.so in benchmark"
 )
 
 add_custom_target(build_megakernel ALL
