@@ -249,9 +249,9 @@ class TestFlashAttentionInfer():
         key_cache.tofile(os.path.join(WORKSPACE, "data", "k.bin"))
         value_cache.tofile(os.path.join(WORKSPACE, "data", "v.bin"))
         np.array(block_tables).astype(np.int32).tofile(os.path.join(WORKSPACE, "data", "block_table.bin"))
-        np.array(gen_data_params.q_seqlen_list).astype(np.int64).tofile(
+        np.array(gen_data_params.q_seqlen_list).astype(np.int32).tofile(
             os.path.join(WORKSPACE, "data", "q_seqlen.bin"))
-        np.array(gen_data_params.k_seqlen_list).astype(np.int64).tofile(
+        np.array(gen_data_params.k_seqlen_list).astype(np.int32).tofile(
             os.path.join(WORKSPACE, "data", "kv_seqlen.bin"))
         if mask is not None:
             actual_input_mask_triu = np.triu(np.ones((1024, 1024)), 1).astype(gen_data_params.dtype)

@@ -88,29 +88,29 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     unsigned int numSeqlenInTile   = (unsigned int)(args_ptr[16]);
     unsigned int numHTilePerGroup  = (unsigned int)(args_ptr[17]);
 
-    struct FATilingData {
-        uint32_t numHeads = 0;
-        uint32_t embeddingSize = 0;
-        uint32_t numBlocks = 0;
-        uint32_t blockSize = 0;
-        uint32_t maxKvSeqlen = 0;
-        uint32_t kvHeads = 0;
-        uint32_t batch = 0;
-        uint32_t maxNumBlocksPerBatch = 0;
-//        uint32_t firstBatchTaskNum = 0;
-//        uint32_t totalTaskNum = 0;
-        uint32_t maskType = 0;
-        uint64_t mm1OutSize = 0;
-        uint64_t smOnlineOutSize = 0;
-        uint64_t mm2OutSize = 0;
-        uint64_t UpdateSize = 0;
-        uint64_t workSpaceSize = 0;
-        float scaleValue = 0.0;
-        uint32_t numHeadsTotal = 0; 
-        uint32_t kvHeadsTotal = 0;
-        uint32_t numSeqlenTilesTotal = 0;
-//        uint32_t numHTilePerGroup = 0;
-    };
+//     struct FATilingData {
+//         uint32_t numHeads = 0;
+//         uint32_t embeddingSize = 0;
+//         uint32_t numBlocks = 0;
+//         uint32_t blockSize = 0;
+//         uint32_t maxKvSeqlen = 0;
+//         uint32_t kvHeads = 0;
+//         uint32_t batch = 0;
+//         uint32_t maxNumBlocksPerBatch = 0;
+// //        uint32_t firstBatchTaskNum = 0;
+// //        uint32_t totalTaskNum = 0;
+//         uint32_t maskType = 0;
+//         uint64_t mm1OutSize = 0;
+//         uint64_t smOnlineOutSize = 0;
+//         uint64_t mm2OutSize = 0;
+//         uint64_t UpdateSize = 0;
+//         uint64_t workSpaceSize = 0;
+//         float scaleValue = 0.0;
+//         uint32_t numHeadsTotal = 0; 
+//         uint32_t kvHeadsTotal = 0;
+//         uint32_t numSeqlenTilesTotal = 0;
+// //        uint32_t numHTilePerGroup = 0;
+//     };
 
     __gm__ FATilingData* faTilingData = (__gm__ FATilingData*)(tiling);
     unsigned int totalQOHead = faTilingData->numHeadsTotal;
