@@ -88,9 +88,14 @@ source /usr/local/Ascend/ascend-toolkit/set_env.sh
 source /usr/local/Ascend/shmem/latest/set_env.sh
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 
+kv_seqlen=6800
+
+# python script.py batch q_seqlen(默认1) kv_seqlen num_head kv_heads embedding_size is_varied_len(默认用0) mask_type(默认1) data_type kvdtype(默认用1)
+python ${PROJECT_DIR}/examples/qwen3-30B/utils/gen_kv_cache.py ${params[batchsize]} 1 ${kv_seqlen} 32 4 128 0 1 half 1
+
 cd ${PROJECT_DIR}/output/examples/qwen3-30B
 test_func() {
-  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 100 ${1} ${2} ${3} 48 6800
+  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 100 ${1} ${2} ${3} 48 ${kv_seqlen}
 }
 
 deploy_device() {

@@ -46,7 +46,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     int32_t headSize = embeddingSize;
 
     uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
-    uint32_t tilingSize = sizeof(FAInferTiling::FATilingData);
+    uint32_t tilingSize = sizeof(FATilingData);
 
     // fai input & output
     std::vector<int64_t> host_q_seq (batch, (int64_t)1);  // batch为1的场景 24
@@ -101,7 +101,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
     uint32_t numSeqlenInTile = 128;
     uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
-    FAInferTiling::FAInfo faInfo;
+    FAInfo faInfo;
     faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
     faInfo.numTokens = numTokens;
     faInfo.numHeads = numHeadsInTile;
@@ -112,11 +112,11 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     faInfo.kvHeads = kvHeadsInTile;
     faInfo.kvHeadsTotal = kvHeads;
     faInfo.batch = batch;
-    faInfo.maskType = static_cast<FAInferTiling::MaskType>(maskType);
+    faInfo.maskType = static_cast<MaskType>(maskType);
 //    faInfo.qSeqlenList = reinterpret_cast<int64_t *>(host_q_seq.data());
 //    faInfo.kvSeqlenList = reinterpret_cast<int64_t *>(host_kv_seq.data());
 
-    FAInferTiling::FATilingData faTilingData;
+    FATilingData faTilingData;
 
     FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData, max_seq_len_);
 
@@ -187,7 +187,7 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
         ACL_CHECK(aclrtMalloc((void **)(&oDevice), qoSize * 2, ACL_MEM_MALLOC_HUGE_FIRST));
 
         uint8_t *tilingDevice;
-        ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), sizeof(FAInferTiling::FATilingData), ACL_MEM_MALLOC_HUGE_FIRST));
+        ACL_CHECK(aclrtMalloc((void **)(&tilingDevice), sizeof(FATilingData), ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(oDevice);
         OpWorkSpace_.push_back(qSeqDevice);
         OpWorkSpace_.push_back(sDevice);

@@ -45,6 +45,7 @@ public:
                    LayerWorkSpace *workSpace,
                    MatmulArgs &opArgs,
                    std::string &kernelPath,
+                   const std::string &kernelName,
                    bool isShmem = false,
                    bool isTile = false)
         : OpRunner(name),
@@ -55,6 +56,7 @@ public:
           tm(opArgs.projTM_),
           tn(opArgs.projTN_),
           kernelPath_(kernelPath),
+          kernelName_(kernelName),
           allocShmem(isShmem),
           isTileGraph(isTile)
     {
@@ -78,6 +80,7 @@ private:
     bool allocShmem = false;
     bool isTileGraph = false;
     std::string kernelPath_;
+    std::string kernelName_;
 };
 
     template<typename DataType>

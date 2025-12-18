@@ -34,7 +34,7 @@ int main(int argc, char *argv[])
     int ret = 0;
     std::string target_obj(argv[1]);
     std::string libcb_path(argv[2]);
-    const char *fn = "tiled_fai";
+    std::string fn = "tiled_fai";
     const char *devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
 
@@ -66,14 +66,14 @@ int main(int argc, char *argv[])
     ReadFile(dataPath + "/q_ntokens.bin", qNtokens, 1 * sizeof(int32_t));
     int32_t numTokens = static_cast<int32_t *>(qNtokens)[0];
 
-    uint64_t seqArraySize = batch * sizeof(int64_t);
+    uint64_t seqArraySize = batch * sizeof(int32_t);
     uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
     uint64_t kvSize = (uint64_t)numBlocks * (uint64_t)blockSize *
                       (uint64_t)kvHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
     uint64_t maskSize = 1024 * 1024 * sizeof(fp16_t);
     uint64_t blockTableSize =
         static_cast<uint64_t>(batch * ((maxKvSeqlen + blockSize - 1) / blockSize) * sizeof(int32_t));
-    uint32_t tilingSize = sizeof(FAInferTiling::FATilingData);
+    uint32_t tilingSize = sizeof(FATilingData);
 
     // 存储每个batch的Q seqlen信息
     uint8_t *qSeqHost;
@@ -125,6 +125,10 @@ int main(int argc, char *argv[])
     uint8_t *blockTableDevice;
     AllocMem(&blockTableHost, &blockTableDevice, blockTableSize);
     ReadFile(dataPath + "/block_table.bin", blockTableHost, blockTableSize);
+    std::cout << "block_table\n";
+    for(int i = 0; i < batch * (maxKvSeqlen + 127) / 128; i++){
+        std::cout << i << ", " << ((int32_t*)blockTableHost)[i] << "\n";
+    }
     ACL_CHECK(aclrtMemcpy(blockTableDevice, blockTableSize, blockTableHost, blockTableSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     // maybe should change 20 to tlie num
@@ -163,7 +167,7 @@ int main(int argc, char *argv[])
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
     uint32_t numSeqlenInTile = 128;
     uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
-    FAInferTiling::FAInfo faInfo;
+    FAInfo faInfo;
     faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
     faInfo.numTokens = numTokens;
     faInfo.numHeads = numHeadsInTile;
@@ -174,13 +178,13 @@ int main(int argc, char *argv[])
     faInfo.kvHeads = kvHeadsInTile;
     faInfo.kvHeadsTotal = kvHeads;
     faInfo.batch = batch;
-    faInfo.maskType = static_cast<FAInferTiling::MaskType>(maskType);
-    faInfo.qSeqlenList = reinterpret_cast<int64_t *>(qSeqHost);
-    faInfo.kvSeqlenList = reinterpret_cast<int64_t *>(kvSeqHost);
+    faInfo.maskType = static_cast<MaskType>(maskType);
+    // faInfo.qSeqlenList = reinterpret_cast<int64_t *>(qSeqHost);
+    // faInfo.kvSeqlenList = reinterpret_cast<int64_t *>(kvSeqHost);
 
-    FAInferTiling::FATilingData faTilingData;
+    FATilingData faTilingData;
 
-    FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData);
+    FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData, maxKvSeqlen);
 
     tilingHost = reinterpret_cast<void *>(&faTilingData);
 
@@ -205,7 +209,7 @@ int main(int argc, char *argv[])
                                             std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}}, // output shape
                                             // std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})}, // tile info
                                             (numHeads / numHeadsInTile) * batch,
-                                            fn, target_obj.c_str(),
+                                            fn.c_str(), target_obj.c_str(),
                                             &args, sizeof(fai_args), 2);
 
     OpGraphTileConverter faiConverter;
@@ -218,7 +222,9 @@ int main(int argc, char *argv[])
 
     faiConverter.process();
 
-    std::vector<OpHandle> op = faiConverter.generateOpHandles();
+    // std::vector<OpHandle> op = faiConverter.generateOpHandles();
+    std::vector<OpHandle> op;
+    op.push_back(OpHandle(fn, target_obj, &args, sizeof(fai_args), 2));
     auto ctx = faiConverter.buildDepCbCtx();
     void *cbData = ctx.serialize();
 
