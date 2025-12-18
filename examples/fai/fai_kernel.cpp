@@ -175,12 +175,13 @@ public:
         uint32_t kvHeadsTotal = fATilingData->kvHeadsTotal;
         uint32_t embed = fATilingData->embeddingSize;
         uint32_t pagedBlockSize = fATilingData->blockSize;
-        uint32_t maxNumBlocksPerBatch; // = fATilingData->maxNumBlocksPerBatch;
 //        uint32_t firstBatchTaskNum = fATilingData->firstBatchTaskNum;
         uint32_t totalTaskNum;// = fATilingData->totalTaskNum;
         uint32_t blockSize = fATilingData->blockSize;
         uint32_t maskType = fATilingData->maskType;
         float scaleValue = fATilingData->scaleValue;
+        uint32_t maxNumBlocksPerBatch = 
+        (fATilingData->maxKvSeqlen + blockSize - 1) / blockSize;
 
         AscendC::GlobalTensor<ElementQ> gQ;
         gQ.SetGlobalBuffer((__gm__ ElementQ *)params.q);
@@ -202,11 +203,11 @@ public:
         AscendC::GlobalTensor<ElementOTmp> gOTmp;
         gOTmp.SetGlobalBuffer((__gm__ ElementOTmp *)params.oTemp);
 
-        int maxKvSeqLen = -1;
-        for(int i = 0; i < batch; i++){
-            maxKvSeqLen = maxKvSeqLen > gActualKvseqlen.GetValue(i) ? maxKvSeqLen : gActualKvseqlen.GetValue(i);
-        }
-        maxNumBlocksPerBatch = (maxKvSeqLen + blockSize - 1) / blockSize;
+        // int maxKvSeqLen = -1;
+        // for(int i = 0; i < batch; i++){
+        //     maxKvSeqLen = maxKvSeqLen > gActualKvseqlen.GetValue(i) ? maxKvSeqLen : gActualKvseqlen.GetValue(i);
+        // }
+        // maxNumBlocksPerBatch = (maxKvSeqLen + blockSize - 1) / blockSize;
 
         uint64_t strideQO = qHeadsTotal * embed;  // ** tile后stride不能变 ** //
         uint64_t strideKV = kvHeadsTotal * embed; // ** tile后stride不能变 ** //

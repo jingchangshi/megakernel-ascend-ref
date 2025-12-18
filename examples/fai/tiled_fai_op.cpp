@@ -87,6 +87,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     unsigned int embeddingSize     = (unsigned int)(args_ptr[15]);
     unsigned int numSeqlenInTile   = (unsigned int)(args_ptr[16]);
     unsigned int numHTilePerGroup  = (unsigned int)(args_ptr[17]);
+    // unsigned int maxNumBlocksPerBatch = (unsigned int)(args_ptr[18]);
 
 //     struct FATilingData {
 //         uint32_t numHeads = 0;
@@ -123,6 +124,18 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     unsigned int qoHeadIdx = kvHeadIdx * groupSize + (headTId % numHTilePerGroup) * numHeadsInTile;
     if((headTId % numHTilePerGroup) == (numHTilePerGroup - 1)) {
         faTilingData->numHeads = groupSize - (numHTilePerGroup - 1) * numHeadsInTile;
+    }
+
+    unsigned int batch = faTilingData->batch;
+    int curMaxKvLen = -1;
+    AscendC::GlobalTensor<int32_t> gActualKvseqlen;
+    gActualKvseqlen.SetGlobalBuffer((__gm__ int32_t *)actualKvseqlen);
+    if(faTilingData->maxKvSeqlen == 0){
+        for(int i = 0; i < batch; i++){
+            int val = gActualKvseqlen.GetValue(i);
+            curMaxKvLen = curMaxKvLen > val ? curMaxKvLen : val;
+        }
+        faTilingData->maxKvSeqlen = curMaxKvLen; // curMaxKvLen;
     }
 
     __gm__ uint8_t *qTile = q + qoHeadIdx * embeddingSize * sizeof(uint16_t);
