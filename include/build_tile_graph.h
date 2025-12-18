@@ -1482,7 +1482,7 @@ private:
             if(opNode->opType == OpType::FAKE && layerTiles == 0) {
                 layerTiles = totalTiles_;
                 layerOps = opId;
-                std::cout << "total tiles  " << totalTiles_<< "layer ops " << layerOps << std::endl;
+                // std::cout << "total tiles  " << totalTiles_<< " layer ops " << layerOps << std::endl;
             }
             // update tile count
             opBaseTileIndex_[opId + 1] = opBaseTileIndex_[opId] + tileCountByOpId_[opId];
@@ -1499,7 +1499,7 @@ private:
         if(layerTiles == 0){
             layerOps = opNum_;
             layerTiles = totalTiles_;
-            std::cout << "total tiles  " << totalTiles_<< "layer ops " << layerOps << std::endl;
+            // std::cout << "total tiles  " << totalTiles_<< " layer ops " << layerOps << std::endl;
         }
     }
 
@@ -1625,8 +1625,8 @@ public:
     DepCbCtx buildDepCbCtx() {
         DepCbCtx ctx;
         ctx.opNum = opNum_;
-        std::cout << "OpGraph number: " << opGraphById_.size() << std::endl;
-        std::cout << "opNum: " << opNum_ << std::endl;
+        // std::cout << "OpGraph number: " << opGraphById_.size() << std::endl;
+        // std::cout << "opNum: " << opNum_ << std::endl;
         ctx.opRangesSize = ctx.opNum;
         ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opNum);
         for(int i = 0; i < ctx.opNum; ++i){
