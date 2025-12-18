@@ -47,6 +47,7 @@
 #include "bfloat16.h"
 #include "common.h"
 #include "communication.h"
+#include "tracer.h"
 using namespace Mega;
 namespace py = pybind11;
 using fp16_t = op::fp16_t;
@@ -193,7 +194,9 @@ void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_pat
     }
     ipPort = ipPort + std::to_string(port);
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
+    std::cout <<"ShmemInit rank_id " << rank_id << " tp_size " << tp_size << " ipPort.c_str() " << ipPort.c_str() <<std::endl;
     ShmemInit(rank_id, tp_size, local_mem_size, ipPort.c_str());
+    rdtsc_init();
 }
 struct megaLaunchData {
     QwenInput input;
@@ -218,9 +221,6 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
                  uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_seq_len, int32_t num_blocks, int32_t mask_type,
                  int32_t tp_size, int rank_id)
 {
-//    printf("tp_size = %d\n", tp_size);
-//    printf("rank_id = %d\n", rank_id);
-
     int hidden_size = 2048;
 
     ModelArgs ops_args = {
@@ -245,10 +245,8 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         .OpPath = OpPath,
     };
 
-    // int aicpuDim = aicpuDim;
-    ///int warmupNum = std::stoi(argv[9]);
-    ///int testNum = std::stoi(argv[10]);
-
+//    TRACE_BEGIN_HOST(forward)
+//    TRACE_BEGIN_HOST(beforeUpdate)
     OpGraphTileConverter Converter;
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
     OpsInputAddr InputRmsNorm;
@@ -264,13 +262,13 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     KVSlotMapping = (void*)slot_mapping;
 
     std::vector<void *> KCache, VCache;
-    std::cout << "kcache.size: " << k_cache.size() << std::endl;
-    std::cout << "vcache.size: " << v_cache.size() << std::endl;
+//    std::cout << "kcache.size: " << k_cache.size() << std::endl;
+//    std::cout << "vcache.size: " << v_cache.size() << std::endl;
     for (int i = 0; i < k_cache.size(); ++i){
         KCache.push_back((void*)k_cache[i]);
         VCache.push_back((void*)v_cache[i]);
     }
-    std::cout << "after load kvcache" << std::endl;
+//    std::cout << "after load kvcache" << std::endl;
 
     //void *HiddenState1, *Residual1, *positionId1;
     // GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
@@ -326,17 +324,32 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         tilingCache[batch_size] = megaData;
     }
     megaLaunchData megaData = tilingCache[batch_size];
+//    TRACE_END_HOST(beforeUpdate)
+//    TRACE_BEGIN_HOST(Update)
     updateInput(ops_args, megaData.input, {(void*)hidden_state_ptr, (void*)residual_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*) kv_seq_len});
+//    TRACE_END_HOST(Update)
+#ifdef ENABLE_PLATFORM_A3
+    uint32_t aiCoreCount = 24;
+#else
+    uint32_t aiCoreCount = 20;
+#endif
+//    TRACE_BEGIN_HOST(aclrtLaunchMega)
     CHECK_ACL(
 
-        aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, 20, aicpuDim, stm, libcb_path,
+        aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, aiCoreCount, aicpuDim, stm, libcb_path,
                         megaData.cbDataPtr,  megaData.cbDataSize, 0));
+//    TRACE_END_HOST(aclrtLaunchMega)
+//    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
     CHECK_ACL(aclrtSynchronizeStream(stm));
+//    TRACE_END_HOST(aclrtSynchronizeStream)
+//    TRACE_END_HOST(forward)
 //    std::cout << "test  done " << std::endl;
-    //        uint64_t end = GetTimeNs() - time;
-    //        TRACE_END_PRINT(aclrtLaunchMega);
-    //        TRACE_RECORD_TICK(aclrtLaunchMega_sync, end);
-    //        std::cout<<"aclrtLaunchMega TIME "<< end <<std::endl;
+//    TRACE_PRINT(forward);
+//    TRACE_PRINT(beforeUpdate);
+//    TRACE_PRINT(Update);
+//    TRACE_PRINT(aclrtLaunchMega);
+//    TRACE_PRINT(aclrtSynchronizeStream);
+
 
     // std::cout<<"mega done"<<std::endl;
     //    TRACE_RECORD_PRINT(aclrtLaunchMega_sync);
