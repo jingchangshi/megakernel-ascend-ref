@@ -1524,7 +1524,7 @@ private:
             dependencyGraph_.row_ptr[i + 1] = dependencyGraph_.row_ptr[i] + (int)v.size();
             for (int nb : v) dependencyGraph_.col_indices.push_back(nb);
         }
-        dependencyGraph_.row_ptr.erase(std::unique(dependencyGraph_.row_ptr.begin(), dependencyGraph_.row_ptr.end()), dependencyGraph_.row_ptr.end());
+        // dependencyGraph_.row_ptr.erase(std::unique(dependencyGraph_.row_ptr.begin(), dependencyGraph_.row_ptr.end()), dependencyGraph_.row_ptr.end());
     }
 
     void calculateScoreboard() {
