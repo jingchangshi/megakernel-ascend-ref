@@ -135,7 +135,7 @@ int mega_launch_aicpu(
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
-    printf("mega launch aicpu done\n");
+//    printf("mega launch aicpu done\n");
     if(ret){
         printf("%s aicpu launch error\n", __func__);
         return ret;

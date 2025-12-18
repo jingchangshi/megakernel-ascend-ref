@@ -39,7 +39,15 @@ struct MatmulArgs {
 template <typename DataType>
 class OpRunnerMatmul : public OpRunner {
 public:
-    OpRunnerMatmul(std::string &name, DataType *OpInput, DataType *weight, LayerWorkSpace *workSpace, MatmulArgs &opArgs, std::string &kernelPath, const std::string &kernelName, bool isShmem = false)
+    OpRunnerMatmul(std::string &name,
+                   DataType *OpInput,
+                   DataType *weight,
+                   LayerWorkSpace *workSpace,
+                   MatmulArgs &opArgs,
+                   std::string &kernelPath,
+                   const std::string &kernelName,
+                   bool isShmem = false,
+                   bool isTile = false)
         : OpRunner(name),
           weight_(weight),
           m(opArgs.M_),
@@ -49,7 +57,8 @@ public:
           tn(opArgs.projTN_),
           kernelPath_(kernelPath),
           kernelName_(kernelName),
-          allocShmem(isShmem)
+          allocShmem(isShmem),
+          isTileGraph(isTile)
     {
         OpInput_.push_back(OpInput);
         OpInput_.push_back(weight);
@@ -69,6 +78,7 @@ private:
     int32_t tn;
     DataType *weight_;
     bool allocShmem = false;
+    bool isTileGraph = false;
     std::string kernelPath_;
     std::string kernelName_;
 };

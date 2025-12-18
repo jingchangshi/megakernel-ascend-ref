@@ -251,6 +251,13 @@ target_link_directories(mega_pybind PRIVATE
     "/usr/local/Ascend/driver/lib64/common/"
 )
 
+target_compile_options(mega_pybind PRIVATE
+        -O2
+        -std=c++17
+#        -g
+        ${LIBMEGA_EXTRA_FLAGS}
+)
+
 target_link_libraries(mega_pybind PRIVATE
         ascendcl
         runtime
