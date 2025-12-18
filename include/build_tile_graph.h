@@ -1040,7 +1040,6 @@ private:
 
     void processFlashAttentionOpOutput(const std::shared_ptr<OpNode>& opNode){
 
-        auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]); // query
         auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]); // keyCache
         auto [cIsInput, cId, cOutputIdx] = resolveInput(opNode->inputs[2]); // valueCache
 
@@ -1091,14 +1090,6 @@ private:
             //                      << "[" << mStart << ", " << mEnd << ", " << headTileIdx * headDim << ", " << (headTileIdx + 1) * headDim << "]\n"
             //                      << "[" << mStart << ", " << mEnd << ", " << headTileIdx * headDim << ", " << (headTileIdx + 1) * headDim << "]\n"
             //                      << " dependent on ";
-            int QbaseIdx = getOpBaseTileIndex(aId);
-            for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid){
-                auto &tileOp = tileOps_[QbaseIdx + tid];
-                auto &tileRegion = tileOp->tileRegions[aOutputIdx];
-                if(tileRegion.overlaps(requiredQTileRegion)){
-                    inputIdxs.push_back(tileOp->scoreboardIndex);
-                }
-            }
 
             int KbaseIdx = getOpBaseTileIndex(bId);
             for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid){
