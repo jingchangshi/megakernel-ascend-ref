@@ -126,11 +126,11 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
         faTilingData->numHeads = groupSize - (numHTilePerGroup - 1) * numHeadsInTile;
     }
 
-    unsigned int batch = faTilingData->batch;
+    if(faTilingData->maxKvSeqlen == 0){
+        unsigned int batch = faTilingData->batch;
     int curMaxKvLen = -1;
     AscendC::GlobalTensor<int32_t> gActualKvseqlen;
     gActualKvseqlen.SetGlobalBuffer((__gm__ int32_t *)actualKvseqlen);
-    if(faTilingData->maxKvSeqlen == 0){
         for(int i = 0; i < batch; i++){
             int val = gActualKvseqlen.GetValue(i);
             curMaxKvLen = curMaxKvLen > val ? curMaxKvLen : val;
