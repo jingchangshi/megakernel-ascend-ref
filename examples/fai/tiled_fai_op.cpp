@@ -15,11 +15,11 @@
 using namespace Catlass;
 
 using ArchTag = Arch::AtlasA2;
-using ElementQ = half;
+using ElementQ = bfloat16_t;
 using LayoutQ = layout::RowMajor;
-using ElementK = half;
+using ElementK = bfloat16_t;
 using LayoutK = layout::ColumnMajor;
-using ElementV = half;
+using ElementV = bfloat16_t;
 using LayoutV = layout::RowMajor;
 using ElementS = float;
 using LayoutS = layout::RowMajor;
