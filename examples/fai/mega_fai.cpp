@@ -125,10 +125,10 @@ int main(int argc, char *argv[])
     uint8_t *blockTableDevice;
     AllocMem(&blockTableHost, &blockTableDevice, blockTableSize);
     ReadFile(dataPath + "/block_table.bin", blockTableHost, blockTableSize);
-    std::cout << "block_table\n";
-    for(int i = 0; i < batch * (maxKvSeqlen + 127) / 128; i++){
-        std::cout << i << ", " << ((int32_t*)blockTableHost)[i] << "\n";
-    }
+    // std::cout << "block_table\n";
+    // for(int i = 0; i < batch * (maxKvSeqlen + 127) / 128; i++){
+    //     std::cout << i << ", " << ((int32_t*)blockTableHost)[i] << "\n";
+    // }
     ACL_CHECK(aclrtMemcpy(blockTableDevice, blockTableSize, blockTableHost, blockTableSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     // maybe should change 20 to tlie num
@@ -194,8 +194,8 @@ int main(int argc, char *argv[])
                   maskDevice, blockTableDevice,
                   qSeqDevice, kvSeqDevice, sDevice, pDevice, oTempDevice,
                   oUpdateDevice, tilingDevice,
-                  numHeadsInTile, kvHeadsInTile, (uint32_t)embeddingSize, numSeqlenInTile,
-                  numHTilePerGroup};
+                  numHeadsInTile, kvHeadsInTile, (uint32_t)embeddingSize,
+                  numSeqlenInTile, numHTilePerGroup};
 
     auto inputQNode = std::make_shared<InputNode>((void *)qDevice,
                                                   std::vector<int>{int(numTokens), int(numHeads), int(embeddingSize)});
@@ -233,6 +233,19 @@ int main(int argc, char *argv[])
     std::cout << "mega done" << std::endl;
     ACL_CHECK(aclrtSynchronizeStream(stm));
     std::cout << "mega sync done" << std::endl;
+
+    FATilingData faTilingDataHost;
+
+    ACL_CHECK(aclrtMemcpy(&faTilingDataHost, tilingSize, tilingDevice, tilingSize, ACL_MEMCPY_DEVICE_TO_HOST));
+
+    std::cout << "faTilingData " << faTilingData.maxKvSeqlen << "\n";
+    std::cout << "faTilingDataHost " << faTilingDataHost.maxKvSeqlen << "\n";
+
+    std::cout << "faTilingData " << faTilingData.numHeads << "\n";
+    std::cout << "faTilingDataHost " << faTilingDataHost.numHeads << "\n";
+
+    std::cout << "faTilingData " << faTilingData.batch << "\n";
+    std::cout << "faTilingDataHost " << faTilingDataHost.batch << "\n";
 
     std::vector<fp16_t> oHostHalf(qoSize / sizeof(fp16_t));
     ACL_CHECK(aclrtMemcpy(oHostHalf.data(), qoSize, oDevice, qoSize, ACL_MEMCPY_DEVICE_TO_HOST));
