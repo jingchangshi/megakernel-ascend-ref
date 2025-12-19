@@ -13,6 +13,7 @@ public:
     OpRunner(name), OpArgs(opArgs) {
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
+        tilingData_ = nullptr;
     }
 
     Result Build(OpGraphTileConverter& Converter, uint32_t layerId) override;
@@ -25,6 +26,7 @@ private:
     ModelArgs OpArgs;
     int32_t inputExpertNum_;
     int64_t userWorkspaceSize_;
+    void *tilingData_;
 };
 }
 #endif  //MEGAKERNEL_OP_COMPUTE_EXPERT_TOKENS_H

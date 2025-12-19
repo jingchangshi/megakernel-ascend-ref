@@ -63,47 +63,45 @@ Result OpRunnerFinalizeRouting::Build(OpGraphTileConverter &Converter, uint32_t 
 //    fill_random<bfloat16>(out_host_hidden_state, 0.0f, 0.0f);
 
     // malloc gm and perform memcpy
-    TileOps::MoeFinalizeRoutingV2TilingData tilingData_finalize_;
-    tilingData_finalize_.expandedPermutedRows = downProject;
+    if (tilingData_ == nullptr) {
+        TileOps::MoeFinalizeRoutingV2TilingData tilingData_finalize_;
+        tilingData_finalize_.expandedPermutedRows = downProject;
 
-    tilingData_finalize_.scales = topk_weight_;
+        tilingData_finalize_.scales = topk_weight_;
 
-    tilingData_finalize_.expandedSrcToDstRow = expandedRowIdx;
-    tilingData_finalize_.expertForSourceRow = expertIdx;
+        tilingData_finalize_.expandedSrcToDstRow = expandedRowIdx;
+        tilingData_finalize_.expertForSourceRow = expertIdx;
 
-//    CHECK_ACL(aclrtMalloc(&(tilingData_finalize_.out), out_hidden_state_size, ACL_MEM_MALLOC_HUGE_FIRST));
-//    CHECK_ACL(aclrtMemcpy(tilingData_finalize_.out, out_hidden_state_size, out_host_hidden_state.data(),
-//                          out_hidden_state_size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        TileOps::MoeFinalizeRoutingV2InputShapes inputs_MoeFinalize;
+        inputs_MoeFinalize.expandedXShape = {
+            int(Topk * Num_rows),
+            int(Hidden_size)};  // Input, MoeF的FN输出，2D tensor; 数据类型是 FLOAT16、BFLOAT16、FLOAT32
+        inputs_MoeFinalize.expandedRowIdxShape = {int(Topk * Num_rows)};         // Input, 1D tensor
+        inputs_MoeFinalize.x1OptionalShape = {};                                 // Input, 2D tensor
+        inputs_MoeFinalize.x2OptionalShape = {};                                 // Input, 2D tensor
+        inputs_MoeFinalize.biasOptionalShape = {};                               // Input, 2D tensor
+        inputs_MoeFinalize.scalesOptionalShape = {int(Num_rows), int(Topk)};     // Input, 2D tensor
+        inputs_MoeFinalize.expertIdxOptionalShape = {int(Num_rows), int(Topk)};  // Input, 2D tensor
+        inputs_MoeFinalize.outShape = {int(Num_rows), int(Hidden_size)};         // Output, out, 2D tensor
+        inputs_MoeFinalize.workspaceSizeShape = {0};  // Output, 需要在Device侧申请的workspace大小
+        inputs_MoeFinalize.dropPadModeOptional = 0;  //  Input, int64数据类型，表示是否支持丢弃模式，取值范围为0，默认值为0
 
-    TileOps::MoeFinalizeRoutingV2InputShapes inputs_MoeFinalize;
-    inputs_MoeFinalize.expandedXShape = {
-        int(Topk * Num_rows),
-        int(Hidden_size)};  // Input, MoeF的FN输出，2D tensor; 数据类型是 FLOAT16、BFLOAT16、FLOAT32
-    inputs_MoeFinalize.expandedRowIdxShape = {int(Topk * Num_rows)};         // Input, 1D tensor
-    inputs_MoeFinalize.x1OptionalShape = {};                                 // Input, 2D tensor
-    inputs_MoeFinalize.x2OptionalShape = {};                                 // Input, 2D tensor
-    inputs_MoeFinalize.biasOptionalShape = {};                               // Input, 2D tensor
-    inputs_MoeFinalize.scalesOptionalShape = {int(Num_rows), int(Topk)};     // Input, 2D tensor
-    inputs_MoeFinalize.expertIdxOptionalShape = {int(Num_rows), int(Topk)};  // Input, 2D tensor
-    inputs_MoeFinalize.outShape = {int(Num_rows), int(Hidden_size)};         // Output, out, 2D tensor
-    inputs_MoeFinalize.workspaceSizeShape = {0};  // Output, 需要在Device侧申请的workspace大小
-    inputs_MoeFinalize.dropPadModeOptional = 0;  //  Input, int64数据类型，表示是否支持丢弃模式，取值范围为0，默认值为0
+        int64_t tileNums_MoeFinalize = 20;
+        int64_t ubSize_MoeFinalize = 16 * 1024;
+        TileOps::DataType dataType_MoeFinalize = TileOps::DataType::BF16;
+        TileOps::Tiling4MoeFinalizeRoutingV2(inputs_MoeFinalize, tilingData_finalize_, tileNums_MoeFinalize,
+                                             ubSize_MoeFinalize, dataType_MoeFinalize);
+        workSpaceSize_ = tilingData_finalize_.workSpaceSize;
+        GenerateOutput();
+        tilingData_finalize_.out = OpOutput_[0];
+        tilingData_finalize_.userWS = OpWorkSpace_[0];
 
-    int64_t tileNums_MoeFinalize = 20;
-    int64_t ubSize_MoeFinalize = 16 * 1024;
-    TileOps::DataType dataType_MoeFinalize = TileOps::DataType::BF16;
-    TileOps::Tiling4MoeFinalizeRoutingV2(inputs_MoeFinalize, tilingData_finalize_, tileNums_MoeFinalize,
-                                         ubSize_MoeFinalize, dataType_MoeFinalize);
-    workSpaceSize_ = tilingData_finalize_.workSpaceSize;
-    GenerateOutput();
-    tilingData_finalize_.out = OpOutput_[0];
-    tilingData_finalize_.userWS = OpWorkSpace_[0];
-
-
-    MoeFinalizeRoutingV2TilingData *tilingData_finalize =
-        (MoeFinalizeRoutingV2TilingData *)malloc(sizeof(MoeFinalizeRoutingV2TilingData));
-    *tilingData_finalize = tilingData_finalize_;
-
+        MoeFinalizeRoutingV2TilingData *tilingData_finalize =
+            (MoeFinalizeRoutingV2TilingData *) malloc(sizeof(MoeFinalizeRoutingV2TilingData));
+        *tilingData_finalize = tilingData_finalize_;
+        tilingData_ = tilingData_finalize;
+    }
+    MoeFinalizeRoutingV2TilingData *tilingData_finalize = (MoeFinalizeRoutingV2TilingData *)tilingData_;
     // -----------------------moe_finalize_routing node
 
     std::string op_path = "moe_finalize_routing_demo";

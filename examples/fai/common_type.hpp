@@ -9,7 +9,7 @@ struct fai_args{
     void *oUpdate, *tiling;
     uint64_t numHeadsInTile, kvHeadsInTile, embeddingSize;
     uint64_t numSeqlenInTile, numHTilePerGroup;
-    // uint64_t batch, numHeadsTotal;
+    uint64_t batch, numHeadsTotal;
 };
  
 struct FAInfo {

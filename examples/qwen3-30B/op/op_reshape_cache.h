@@ -11,6 +11,7 @@ class OpRunnerReshapeCache : public OpRunner {
 public:
     OpRunnerReshapeCache(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
         OpInput_ = OpInput;
+        tilingData_ = nullptr;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -21,6 +22,7 @@ public:
 
 private:
     ModelArgs OpArgs;
+    void *tilingData_;
 };
 }
 #endif  //MEGAKERNEL_OP_RESHAPE_CACHE_H
