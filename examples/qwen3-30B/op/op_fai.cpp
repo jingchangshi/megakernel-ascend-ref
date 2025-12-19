@@ -23,7 +23,6 @@
 #include "rope_tiling.h"
 #include "reshape_and_cache_tiling_data.h"
 #include "reshape_and_cache_tiling.h"
-#include "fai_tiling.h"
 
 #include "helper_funcs.hpp"
 #include "prof_utils.h"

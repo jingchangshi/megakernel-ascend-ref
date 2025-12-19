@@ -22,6 +22,11 @@ public:
         return OpOutput_;
     }
 
+    inline OpsInputAddr &GetWorkspace()
+    {
+        return OpWorkSpace_;
+    }
+
     virtual Result GenerateOutput() = 0;
 
     virtual Result Check() = 0;

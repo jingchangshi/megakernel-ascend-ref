@@ -253,6 +253,7 @@ struct DepCbCtx {
     uint64_t opNum;
     uint64_t layerOps;
     void* groupList;
+    void* maxKvSeqlen;
 
     struct OpRange_{
         uint64_t baseIndex;
@@ -284,7 +285,7 @@ struct DepCbCtx {
     int* readyTiles;
     size_t readyTilesSize;
     
-    DepCbCtx() : opNum(0), groupList(nullptr),
+    DepCbCtx() : opNum(0), groupList(nullptr), maxKvSeqlen(nullptr),
                  layerOps(0), opTableSize(0), opTable(nullptr),
                  opRanges(nullptr), opRangesSize(0),
                  opTypes(nullptr), opTypesSize(0),
@@ -297,7 +298,7 @@ struct DepCbCtx {
                  readyTiles(nullptr), readyTilesSize(0) {}
     
     size_t getSerializedSize() const {
-        return sizeof(uint64_t) * 2 + sizeof(void*) * 1 + sizeof(size_t) * 7 +
+        return sizeof(uint64_t) * 2 + sizeof(void*) * 2 + sizeof(size_t) * 7 +
                sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) * opTableSize + 100 /* 100 is used for the memory safety */ +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
@@ -317,6 +318,7 @@ struct DepCbCtx {
         *(uint64_t*)ptr = opNum; ptr += sizeof(uint64_t);
         *(uint64_t*)ptr = layerOps; ptr += sizeof(uint64_t);
         *(uint64_t*)ptr = (uint64_t)groupList; ptr += sizeof(int32_t*); // to check whether void* is okay
+        *(uint64_t*)ptr = (uint64_t)maxKvSeqlen; ptr += sizeof(int32_t*);
 
         // 写入大小
         *(size_t*)ptr = opRangesSize; ptr += sizeof(size_t);
@@ -410,6 +412,7 @@ struct DepCbCtx {
         layerOps = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
         // groupList = (void*)(*(uint64_t*)ptr); ptr += sizeof(void*);
         groupList = *(void**)ptr; ptr += sizeof(void*);
+        maxKvSeqlen = *(void**)ptr; ptr += sizeof(void*);
 
         // 读取大小
         opRangesSize = *(size_t*)ptr; ptr += sizeof(size_t);
