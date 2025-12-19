@@ -6,6 +6,7 @@
 #define MEGAKERNEL_OP_FAI_H
 #include "common.h"
 #include "op_runner.h"
+#include "fai_tiling.h"
 
 namespace Mega {
 class OpRunnerFAI : public OpRunner {

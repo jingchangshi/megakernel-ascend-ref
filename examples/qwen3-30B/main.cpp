@@ -304,7 +304,7 @@ int main(int argc, char *argv[])
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
     Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
-                                  &VCache, KVSlotMapping, FAMask, KVBlockTable, KVSeqsLens, 8192, weight, ops_args);
+                                  &VCache, KVSlotMapping, FAMask, KVBlockTable, KVSeqsLens, std::stoi(argv[15]), weight, ops_args);
     qwen3_30B.Build(Converter, 0);
     Converter.process();
 
@@ -312,6 +312,7 @@ int main(int argc, char *argv[])
     uint32_t opSize = Converter.generateOpHandles(&opDataPtr);
     auto ctx = Converter.buildDepCbCtx();
     ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
+    ctx.maxKvSeqlen = qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen);
     for (uint32_t i = 0; i < ctx.readyTilesSize; i++) {
         std::cout << "ctx  readyTile " << ctx.readyTiles[i] << std::endl;
     }

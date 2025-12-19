@@ -60,6 +60,12 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
     int targetLastOpTile = cbCtx.opRanges[cbCtx.opNum - 1].totalTiles; // 最後一個op的tile數量
 #endif
 
+    if(opCode % cbCtx.layerOps == cbCtx.layerOps - 1 && tileI == 0 && opCode / cbCtx.layerOps == cbCtx.opNum / cbCtx.layerOps - 1){
+        uint32_t *maxKvSeqlen = (uint32_t*)cbCtx.maxKvSeqlen;
+        *maxKvSeqlen = maxKvSeqlen[0] + 1;
+        // p_debug("update maxKvSeqlen from %u to %u", *maxKvSeqlen - 1, *maxKvSeqlen);
+    }
+
     if(opCode == -1) {
         cbCtx.deserializeInPlace(ctx);
         int tileId;
