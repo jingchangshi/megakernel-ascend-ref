@@ -16,6 +16,7 @@ public:
         LayerWorkSpace_ = workSpace;
         maskType = opArgs.MaskType;
         numBlocks = opArgs.KVNumBlocks;
+        tilingData_ = nullptr;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -32,6 +33,7 @@ private:
     int32_t maskType = 1;
     int32_t numBlocks = 128;
     uint64_t max_seq_len_;
+    void *tilingData_;
 };
 }
 #endif  //MEGAKERNEL_OP_FAI_H

@@ -55,12 +55,16 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t lay
     ReshapeAndCacheTilingData reshape_cache_args_;
     std::vector<uint64_t> kShape{(uint64_t)numTokens, (uint64_t)kvHeads, (uint64_t)headDim};
     std::vector<uint64_t> vShape{(uint64_t)numTokens, (uint64_t)kvHeads, (uint64_t)headDim};
-    ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCache, valueCache, kShape, vShape,
-                            dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headDim,
-                            headDim * kvHeads, (numHeads + kvHeads * 2) * headDim);
+    if (tilingData_ == nullptr) {
+        ReshapeAndCacheTilingND(keyOut, value, keyCache, valueCache, slotMapping, keyCache, valueCache, kShape, vShape,
+                                dataType, tileNum, reshape_cache_args_, 0, (numHeads + kvHeads) * headDim,
+                                headDim * kvHeads, (numHeads + kvHeads * 2) * headDim);
 
-    auto reshape_cache_args = (ReshapeAndCacheTilingData *)malloc(sizeof(ReshapeAndCacheTilingData));
-    *reshape_cache_args = reshape_cache_args_;
+        auto reshape_cache_args = (ReshapeAndCacheTilingData *) malloc(sizeof(ReshapeAndCacheTilingData));
+        *reshape_cache_args = reshape_cache_args_;
+        tilingData_ = reshape_cache_args;
+    }
+    ReshapeAndCacheTilingData *reshape_cache_args = (ReshapeAndCacheTilingData *)tilingData_;
 
     auto inputKCacheNode = std::make_shared<InputNode>(layerId,
         keyCache, std::vector<int>{int(numBlocks) * int(blockSize) * int(headDim), int(kvHeads)});

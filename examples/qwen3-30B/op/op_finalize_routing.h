@@ -15,6 +15,7 @@ public:
     {
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
+        tilingData_ = nullptr;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -28,6 +29,7 @@ private:
     uint64_t out_hidden_state_size_;
     int64_t workSpaceSize_;
     bool allocShmem;
+    void *tilingData_;
 };
 }
 #endif  //MEGAKERNEL_OP_FINALIZE_ROUTING_H

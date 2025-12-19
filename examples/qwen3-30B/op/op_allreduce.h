@@ -20,6 +20,7 @@ namespace Mega {
         {
             OpInput_.push_back(inData);
             LayerWorkSpace_ = workSpace;
+            tilingData_ = nullptr;
         }
 
         Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -34,7 +35,7 @@ namespace Mega {
         uint32_t n_ranks;
         std::string ipport = "tcp://127.0.0.1:8766";
         uint32_t trans_size_;
-
+        void *tilingData_;
     };
 }
 #endif //MEGAKERNEL_OP_ALLREDUCE_H

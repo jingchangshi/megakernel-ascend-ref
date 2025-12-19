@@ -118,11 +118,15 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
     void *rowIdx_ = OpInput_[1];
     void *expertIdx_ = OpInput_[2];
 
-    std::vector<uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
-    prepare_data(tilingInfo, hidden_states, rowIdx_, expertIdx_);
+    if (tilingData_ == nullptr) {
+        std::vector <uint8_t> tilingInfo(sizeof(MoeInitRoutingTilingData));
+        prepare_data(tilingInfo, hidden_states, rowIdx_, expertIdx_);
 
-    auto routing_args = (MoeInitRoutingTilingData *)malloc(sizeof(MoeInitRoutingTilingData));
-    memcpy(routing_args, tilingInfo.data(), tilingInfo.size());
+        auto routing_args = (MoeInitRoutingTilingData *) malloc(sizeof(MoeInitRoutingTilingData));
+        memcpy(routing_args, tilingInfo.data(), tilingInfo.size());
+        tilingData_ = routing_args;
+    }
+    MoeInitRoutingTilingData *routing_args = (MoeInitRoutingTilingData *)tilingData_;
 //    print_tiling(routing_args);
 
     //----------------------- moe_init_routing node
@@ -143,7 +147,7 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
         0,
         // std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
         "moe_init_routing", OpArgs.OpPath[op_path].c_str(),
-        routing_args, tilingInfo.size(), 1);
+        routing_args, sizeof(MoeInitRoutingTilingData), 1);
     InitRoutingNode->opType = OpType::MoeInitRouting;
 
     Converter.addOp(InitRoutingNode);
