@@ -12,6 +12,7 @@ public:
     OpRunnerInitRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
         LayerWorkSpace_ = workSpace;
         OpInput_ = OpInput;
+        tilingData_ = nullptr;
     }
 
     Result Build(OpGraphTileConverter &Converter, uint32_t layerId) override;
@@ -29,6 +30,7 @@ private:
     size_t expandedRowIdx_FileSize;
     size_t expandedExpertIdx_FileSize;
     size_t workspace_FileSize;
+    void *tilingData_;
 };
 }
 #endif  //MEGAKERNEL_OP_INIT_ROUTING_H

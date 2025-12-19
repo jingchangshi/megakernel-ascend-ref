@@ -969,7 +969,7 @@ private:
 
     void processReshapeOpOutput(const std::shared_ptr<OpNode>& opNode){
         auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]); // key
-        auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]); // value
+//        auto [bIsInput, bId, bOutputIdx] = resolveInput(opNode->inputs[1]); // value
         auto [cIsInput, cId, cOutputIdx] = resolveInput(opNode->inputs[2]); // keyCache, useless
         auto [dIsInput, dId, dOutputIdx] = resolveInput(opNode->inputs[3]); // valueCache, useless
         auto [eIsInput, eId, eOutputIdx] = resolveInput(opNode->inputs[4]); // slotMapping, useless
@@ -1025,14 +1025,14 @@ private:
                 }
             }
 
-            int VbaseIdx = getOpBaseTileIndex(bId);
-            for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid){
-                auto &tileOp = tileOps_[VbaseIdx + tid];
-                auto &tileRegion = tileOp->tileRegions[bOutputIdx];
-                if(tileRegion.overlaps(requiredVTileRegion)){
-                    inputIdxs.push_back(tileOp->scoreboardIndex);
-                }
-            }
+//            int VbaseIdx = getOpBaseTileIndex(bId);
+//            for(auto tid = 0; tid < tileCountByOpId_[bId]; ++tid){
+//                auto &tileOp = tileOps_[VbaseIdx + tid];
+//                auto &tileRegion = tileOp->tileRegions[bOutputIdx];
+//                if(tileRegion.overlaps(requiredVTileRegion)){
+//                    inputIdxs.push_back(tileOp->scoreboardIndex);
+//                }
+//            }
 
             allocateTile(opNode, {0, 1}, inputIdxs, currTileRegions);
         }

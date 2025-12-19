@@ -49,22 +49,29 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint3
 
     //CHECK_ACL(aclrtMalloc(&output, inputExpertNum * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     // prepare args for op and pass to opHandle
-
-    MoeComputeExpertTokensTilingData tilingData_computeToken_;
-    std::vector<int64_t> inShape_computeToken{M};
-
-    Tiling4MoeComputeExpertTokens(inShape_computeToken, inputExpertNum_, tilingData_computeToken_, 20);
-    userWorkspaceSize_ = tilingData_computeToken_.userWorkspaceSize;
-    GenerateOutput();
-    tilingData_computeToken_.outData = OpOutput_[0];
+    if(tilingData_ == nullptr) {
+        MoeComputeExpertTokensTilingData tilingData_computeToken_;
+        std::vector <int64_t> inShape_computeToken{M};
+#ifdef ENABLE_PLATFORM_A3
+        uint32_t aiCoreCount = 24;
+#else
+        uint32_t aiCoreCount = 20;
+#endif
+        Tiling4MoeComputeExpertTokens(inShape_computeToken, inputExpertNum_, tilingData_computeToken_, aiCoreCount);
+        userWorkspaceSize_ = tilingData_computeToken_.userWorkspaceSize;
+        GenerateOutput();
+        tilingData_computeToken_.outData = OpOutput_[0];
 //    CHECK_ACL(aclrtMalloc(&workSpace,  * sizeof(uint32_t),
 //                          ACL_MEM_MALLOC_HUGE_FIRST));
-    tilingData_computeToken_.ws = OpWorkSpace_[0];
-    tilingData_computeToken_.inData = OpInput_[0];
+        tilingData_computeToken_.ws = OpWorkSpace_[0];
+        tilingData_computeToken_.inData = OpInput_[0];
 
-    MoeComputeExpertTokensTilingData *tilingData_computeToken =
-        (MoeComputeExpertTokensTilingData *)malloc(sizeof(MoeComputeExpertTokensTilingData));
-    *tilingData_computeToken = tilingData_computeToken_;
+        MoeComputeExpertTokensTilingData *tilingData_computeToken =
+            (MoeComputeExpertTokensTilingData *) malloc(sizeof(MoeComputeExpertTokensTilingData));
+        *tilingData_computeToken = tilingData_computeToken_;
+        tilingData_ = tilingData_computeToken;
+    }
+    MoeComputeExpertTokensTilingData *tilingData_computeToken = (MoeComputeExpertTokensTilingData *)tilingData_;
 
     //----------------------- moe_compute_expert_tokens node
 

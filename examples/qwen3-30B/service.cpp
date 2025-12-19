@@ -162,7 +162,7 @@ Result updateInput(ModelArgs &ops_args, QwenInput &input, QwenInput forwardInput
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.positionId), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.slotMapping), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, (uint8_t *)(forwardInput.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEMCPY_DEVICE_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_HOST_TO_DEVICE));
     return 1;
 }
 
@@ -218,7 +218,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
                  uint64_t hidden_state_ptr, uint64_t residual_ptr,
                  uint64_t position_ptr, uint64_t sin_cos_ptr, std::map<std::string, int64_t> weights,
                  std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache, uint64_t block_tables,
-                 uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_seq_len, int32_t num_blocks, int32_t mask_type,
+                 uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_kv_seq_len, uint64_t max_seq_len, int32_t num_blocks, int32_t mask_type,
                  int32_t tp_size, int rank_id)
 {
     int hidden_size = 2048;
@@ -306,6 +306,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         }
     }
     if (tilingCache.find(batch_size) == tilingCache.end()) {
+        TRACE_BEGIN_HOST(tiling)
         QwenInput input = allocInput(ops_args);
         Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) input.HiddenState, (bfloat16 *) input.Residual, (void*)input.positionId, cosSinCache,
                                        &KCache,
@@ -322,6 +323,9 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
         tilingCache[batch_size] = megaData;
+        TRACE_END_HOST(tiling)
+        TRACE_PRINT(tiling);
+
     }
     megaLaunchData megaData = tilingCache[batch_size];
 //    TRACE_END_HOST(beforeUpdate)
@@ -399,6 +403,7 @@ PYBIND11_MODULE(mega_pybind, m) {
         py::arg("block_tables"),
         py::arg("slot_mapping"),
         py::arg("kv_seq_len"),
+        py::arg("max_kv_seq_len"),
         py::arg("max_seq_len"),
         py::arg("num_blocks"),
         py::arg("mask_type"),
