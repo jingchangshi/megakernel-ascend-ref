@@ -98,7 +98,7 @@ Result OpRunnerSwiglu::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerSwiglu GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerSwiglu GenerateOutput" << std::endl;
         size_t Num_rows = OpArgs.num_token;
         size_t Topk = OpArgs.topk;
         uint64_t expert_weight_dim = OpArgs.expert_weight_dim;
@@ -118,7 +118,7 @@ Result OpRunnerSwiglu::GenerateOutput()
         OpOutput_.push_back(swigluOut_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerSwiglu GetOutput" << std::endl;
+//        std::cout << "OpRunnerSwiglu GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

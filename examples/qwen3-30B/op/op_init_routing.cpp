@@ -163,7 +163,7 @@ Result OpRunnerInitRouting::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerInitRouting GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerInitRouting GenerateOutput" << std::endl;
         void *expandedXDevice;
         CHECK_ACL(aclrtMalloc(&expandedXDevice, expandedX_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
@@ -190,7 +190,7 @@ Result OpRunnerInitRouting::GenerateOutput()
         OpWorkSpace_.push_back(assistDevice);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerInitRouting GetOutput" << std::endl;
+//        std::cout << "OpRunnerInitRouting GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

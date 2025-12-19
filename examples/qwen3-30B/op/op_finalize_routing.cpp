@@ -127,7 +127,7 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerFinalizeRouting GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerFinalizeRouting GenerateOutput" << std::endl;
         void* Output_device;
         void* ws_device;
         std::vector<bfloat16> out_host_hidden_state(out_hidden_state_size_ / sizeof(bfloat16));
@@ -145,7 +145,7 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
         OpWorkSpace_.push_back(ws_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerFinalizeRouting GetOutput" << std::endl;
+//        std::cout << "OpRunnerFinalizeRouting GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

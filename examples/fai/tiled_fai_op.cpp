@@ -126,17 +126,18 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
         faTilingData->numHeads = groupSize - (numHTilePerGroup - 1) * numHeadsInTile;
     }
 
-    if(faTilingData->maxKvSeqlen == 0){
-        unsigned int batch = faTilingData->batch;
-    int curMaxKvLen = -1;
-    AscendC::GlobalTensor<int32_t> gActualKvseqlen;
-    gActualKvseqlen.SetGlobalBuffer((__gm__ int32_t *)actualKvseqlen);
-        for(int i = 0; i < batch; i++){
-            int val = gActualKvseqlen.GetValue(i);
-            curMaxKvLen = curMaxKvLen > val ? curMaxKvLen : val;
-        }
-        faTilingData->maxKvSeqlen = curMaxKvLen; // curMaxKvLen;
-    }
+//    if(faTilingData->maxKvSeqlen == 0){
+//        unsigned int batch = faTilingData->batch;
+//    int curMaxKvLen = -1;
+//    AscendC::GlobalTensor<int32_t> gActualKvseqlen;
+//    gActualKvseqlen.SetGlobalBuffer((__gm__ int32_t *)actualKvseqlen);
+//        for(int i = 0; i < batch; i++){
+//            int val = gActualKvseqlen.GetValue(i);
+//            curMaxKvLen = curMaxKvLen > val ? curMaxKvLen : val;
+//        }
+//        faTilingData->maxKvSeqlen = curMaxKvLen; // curMaxKvLen;
+//    }
+//faTilingData->maxKvSeqlen = 54;
 
     __gm__ uint8_t *qTile = q + qoHeadIdx * embeddingSize * sizeof(uint16_t);
     __gm__ uint8_t *oTile = o + qoHeadIdx * embeddingSize * sizeof(uint16_t);

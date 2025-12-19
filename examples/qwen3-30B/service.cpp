@@ -126,13 +126,15 @@ struct QwenInput
         void *slotMapping;
         void *blockTables;
         void *KVSeqLen;
-        QwenInput(void *HiddenStateIn, void *ResidualIn, void *positionIdIn, void *slotMappingIn, void *blockTablesIn, void *KVSeqLenIn) :
+        void* maxSeqLen;
+        QwenInput(void *HiddenStateIn, void *ResidualIn, void *positionIdIn, void *slotMappingIn, void *blockTablesIn, void *KVSeqLenIn, void *maxSeqLenIn) :
         HiddenState(HiddenStateIn),
         Residual{ResidualIn},
         positionId(positionIdIn),
         slotMapping(slotMappingIn),
         blockTables(blockTablesIn),
-        KVSeqLen(KVSeqLenIn){};
+        KVSeqLen(KVSeqLenIn),
+        maxSeqLen(maxSeqLenIn){};
         QwenInput(){};
     };
 
@@ -163,6 +165,9 @@ Result updateInput(ModelArgs &ops_args, QwenInput &input, QwenInput forwardInput
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.slotMapping), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, (uint8_t *)(forwardInput.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_HOST_TO_DEVICE));
+
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.maxSeqLen), sizeof(int32_t), (uint8_t *)(forwardInput.maxSeqLen), sizeof(int32_t), ACL_MEMCPY_HOST_TO_DEVICE));
+
     return 1;
 }
 
@@ -218,7 +223,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
                  uint64_t hidden_state_ptr, uint64_t residual_ptr,
                  uint64_t position_ptr, uint64_t sin_cos_ptr, std::map<std::string, int64_t> weights,
                  std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache, uint64_t block_tables,
-                 uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_kv_seq_len, uint64_t max_seq_len, int32_t num_blocks, int32_t mask_type,
+                 uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_kv_seq_len, int32_t num_blocks, int32_t mask_type,
                  int32_t tp_size, int rank_id)
 {
     int hidden_size = 2048;
@@ -238,7 +243,6 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         .layerCount = 48,
         .KVBlockSize = 128,
         .KVNumBlocks = num_blocks,
-//        .KVSeqLen = kv_seq_len,
         .MaskType = mask_type,
         .rankId = rank_id,
         .ranks = tp_size,
@@ -310,7 +314,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         QwenInput input = allocInput(ops_args);
         Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) input.HiddenState, (bfloat16 *) input.Residual, (void*)input.positionId, cosSinCache,
                                        &KCache,
-                                       &VCache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_seq_len, weight, ops_args);
+                                       &VCache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight, ops_args);
         qwen3_30B.GenerateOutput();
         qwen3_30B.Build(Converter, 0);
         Converter.process();
@@ -318,8 +322,10 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         uint32_t opSize = Converter.generateOpHandles(&opDataPtr);
         auto ctx = Converter.buildDepCbCtx();
         ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
+        ctx.maxKvSeqlen = qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen);
         void *cbData = ctx.serialize();
         std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
+        input.maxSeqLen = ctx.maxKvSeqlen;
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
         tilingCache[batch_size] = megaData;
@@ -330,7 +336,8 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     megaLaunchData megaData = tilingCache[batch_size];
 //    TRACE_END_HOST(beforeUpdate)
 //    TRACE_BEGIN_HOST(Update)
-    updateInput(ops_args, megaData.input, {(void*)hidden_state_ptr, (void*)residual_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*) kv_seq_len});
+uint32_t max_kv_seq_len_tmp = max_kv_seq_len;
+    updateInput(ops_args, megaData.input, {(void*)hidden_state_ptr, (void*)residual_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*) kv_seq_len, (void *)&max_kv_seq_len_tmp});
 //    TRACE_END_HOST(Update)
 #ifdef ENABLE_PLATFORM_A3
     uint32_t aiCoreCount = 24;
@@ -404,7 +411,6 @@ PYBIND11_MODULE(mega_pybind, m) {
         py::arg("slot_mapping"),
         py::arg("kv_seq_len"),
         py::arg("max_kv_seq_len"),
-        py::arg("max_seq_len"),
         py::arg("num_blocks"),
         py::arg("mask_type"),
         py::arg("tp_size"),

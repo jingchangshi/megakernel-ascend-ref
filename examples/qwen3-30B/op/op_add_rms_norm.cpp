@@ -68,17 +68,17 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
         p_err("Tiling fault!");
         return MEGA_ERROR;
     }
-    p_debug("[tile info add_rms_norm] numRow %d\n"
-            "[tile info add_rms_norm] numCol %d\n"
-            "[tile info add_rms_norm] blockFactor %d\n"
-            "[tile info add_rms_norm] rowFactor %d\n"
-            "[tile info add_rms_norm] ubFactor %d\n"
-            "[tile info add_rms_norm] epsilon %.4f\n"
-            "[tile info add_rms_norm] avgFactor %.4f\n"
-            "[tile info add_rms_norm] tilingkey %d\n",
-            add_rms_norm_args->numRow, add_rms_norm_args->numCol, add_rms_norm_args->blockFactor,
-            add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor, add_rms_norm_args->epsilon,
-            add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
+//    p_debug("[tile info add_rms_norm] numRow %d\n"
+//            "[tile info add_rms_norm] numCol %d\n"
+//            "[tile info add_rms_norm] blockFactor %d\n"
+//            "[tile info add_rms_norm] rowFactor %d\n"
+//            "[tile info add_rms_norm] ubFactor %d\n"
+//            "[tile info add_rms_norm] epsilon %.4f\n"
+//            "[tile info add_rms_norm] avgFactor %.4f\n"
+//            "[tile info add_rms_norm] tilingkey %d\n",
+//            add_rms_norm_args->numRow, add_rms_norm_args->numCol, add_rms_norm_args->blockFactor,
+//            add_rms_norm_args->rowFactor, add_rms_norm_args->ubFactor, add_rms_norm_args->epsilon,
+//            add_rms_norm_args->avgFactor, add_rms_norm_args->tilingkey);
     auto inputGammaNode = std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(gammaShape.info[0])});
 
     std::string op_path = "add_rms_norm_op";
@@ -104,7 +104,7 @@ Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
         DataType* OutputX_device;
         DataType* OutputY_device;
         float* OutputRstd_device;
@@ -117,7 +117,7 @@ Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
         OpOutput_.push_back(OutputRstd_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
+//        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

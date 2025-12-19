@@ -132,7 +132,8 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
     tiling_->InputGamma = InputGamma;
     tiling_->OutputY = OutputY;
     tiling_->OutputRstd = OutputRstd;
-    return puts("Tiling success!"),OK_STATUS;
+//    return puts("Tiling success!"),OK_STATUS;
+    return OK_STATUS;
 }
 
 }  // namespace AsdOps

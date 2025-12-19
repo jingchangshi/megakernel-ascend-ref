@@ -83,7 +83,7 @@ Result OpRunnerGroupMatmul<DataType>::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerGroupMatmul GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerGroupMatmul GenerateOutput" << std::endl;
         void *upProject_device;
         std::vector<bfloat16> upProject_host(m_ * n_);
         // fill matrix with random values

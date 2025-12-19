@@ -73,7 +73,7 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerMatmul GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerMatmul GenerateOutput" << std::endl;
         int output_size = m * n * sizeof(DataType);
         void *matmul_output = nullptr;
         if (allocShmem) {
@@ -84,7 +84,7 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
         OpOutput_.push_back(matmul_output);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerMatmul GetOutput" << std::endl;
+//        std::cout << "OpRunnerMatmul GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

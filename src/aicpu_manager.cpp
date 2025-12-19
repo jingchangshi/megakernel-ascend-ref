@@ -743,7 +743,7 @@ void bind_thread_to_core(int core_id)
 extern "C" int testFunc(void* _args)
 {
     // BUILD_BUG_ON(sizeof(TaskEle) != sizeof(uint64_t));
-    p_debug("testFunc start");
+//    p_debug("testFunc start");
     auto args = (AicpuCtxArgs*)_args;
     INIT_PROFILE(args->aicpuDim)
     PROFILE_BEGIN_L(prepare, LOG_LEVEL_0)
