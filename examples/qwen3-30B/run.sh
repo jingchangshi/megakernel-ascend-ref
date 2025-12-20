@@ -91,7 +91,7 @@ export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
 kv_seqlen=6800
 
 # python script.py batch q_seqlen(默认1) kv_seqlen num_head kv_heads embedding_size is_varied_len(默认用0) mask_type(默认1) data_type kvdtype(默认用1)
-python ${PROJECT_DIR}/examples/qwen3-30B/utils/gen_kv_cache.py ${params[batchsize]} 1 ${kv_seqlen} 32 4 128 0 1 half 1
+python3 ${PROJECT_DIR}/examples/qwen3-30B/utils/gen_kv_cache.py ${params[batchsize]} 1 ${kv_seqlen} 32 4 128 0 1 half 1
 
 cd ${PROJECT_DIR}/output/examples/qwen3-30B
 test_func() {
