@@ -119,7 +119,7 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
             }
             if(atomic_dec(cbCtx.scoreboard + toTileId) == nullExpert){
                 // p_debug("    and entered opId: %d tileI: %d 's launch workspace", opId, realTileId);
-                if(cbCtx.opTypes[opId] == OpType::UNKNOWN){ // 按照op存储，需要launch所有tile
+                if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::MATMUL)){ // 按照op存储，需要launch所有tile
                     // p_debug("launch in batch op: %d totalTiles: %d", opId, totalTiles);
                     for(int i = 0; i < totalTiles; i++){
                         lazyTileLaunch(opId, i, totalTiles, nullptr);
@@ -157,7 +157,9 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 //                    }
                 }
             }
-            if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL)) { // 按照op存储，只需要更新第一个tile
+            if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN &&
+            cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL) || cbCtx.opTypes[opId] == OpType::UNKNOWN ||
+            (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::MATMUL)) { // 按照op存储，只需要更新第一个tile
                 col_ptr += totalTiles;
             }
             else{ // 按照tile存储，需要更新所有tile
