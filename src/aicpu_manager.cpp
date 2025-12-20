@@ -572,20 +572,19 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx)
     PROFILE_BEGIN_L(getTileTask, LOG_LEVEL_2)
     for (int i = ci.finishedIdx; i < cond; ++i) {
         int idx = i & (TASK_RING_SIZE - 1);
-        uint64_t cl = ALIGN_DOWN((uint64_t)&ci.al->ring[idx], 64);
-        if (cl != lastcl) {
-            asm volatile("dc cvau, %[ptr]" : : [ptr] "r"(cl) : "memory");  // ivau
-            lastcl = cl;
-        }
+        // uint64_t cl = ALIGN_DOWN((uint64_t)&ci.al->ring[idx], 64);
+        // if (cl != lastcl) {
+        //     asm volatile("dc cvau, %[ptr]" : : [ptr] "r"(cl) : "memory");  // ivau
+        //     lastcl = cl;
+        // }
 
         if (likely(g_lctx.opCtx[ci.al->ring[idx].opId].type != OP_TYPE_MIX || cid < g_lctx.blockDim)) {
-            PROFILE_BEGIN_L(callback, LOG_LEVEL_3)
             cb(cbCtx, ci.al->ring[idx].opId, ci.al->ring[idx].tileId, ci.al->ring[idx].tileCnt);
             lazyTileEnque(ci.threadID, true);
             lazyTileEnque(ci.threadID, false);
-            PROFILE_END_L(callback, LOG_LEVEL_3, curTid)
         }
     }
+
     PROFILE_END_L(getTileTask, LOG_LEVEL_2, curTid)
 
     PROFILE_BEGIN_L(updateCheckCtx, LOG_LEVEL_2)
@@ -856,8 +855,8 @@ extern "C" int testFunc(void* _args)
     };
     //TRACE_END(startup)
     auto& ci = g_lctx.tInfo[tid];
-    uint32_t aicCount = (ci.endBID - ci.startBID) * 2;
-    uint32_t aivCount = (ci.endBID - ci.startBID) * g_lctx.vdc * 2;
+    uint32_t aicThresh = (ci.endBID - ci.startBID) * 2;
+    uint32_t aivThresh = (ci.endBID - ci.startBID) * g_lctx.vdc * 2;
     // 调度主逻辑
     PROFILE_BEGIN_L(firstCB, LOG_LEVEL_0)
     if (!tid) {
@@ -895,7 +894,7 @@ extern "C" int testFunc(void* _args)
         PROFILE_END_L(checkComplete, LOG_LEVEL_1, curTid)
         PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
         TaskEle* ele[DEQUEUE_MAX] = {nullptr};
-        if (!(ci.unUsedAic == 0 && (ci.runningAic > aicCount))) {
+        if (!(ci.unUsedAic == 0 && (ci.runningAic > aicThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(
                 g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle *),
@@ -946,7 +945,7 @@ extern "C" int testFunc(void* _args)
                 PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
             }
         }
-        if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivCount))) {
+        if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(
                 g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle *),
