@@ -91,7 +91,7 @@ Result OpRunnerRope::GenerateOutput()
 {
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerRope GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerRope GenerateOutput" << std::endl;
         int32_t numHeads = OpArgs.num_head;
         int32_t kvHeads = OpArgs.kvHeads;
         int32_t embeddingSize = OpArgs.head_dim;
@@ -110,7 +110,7 @@ Result OpRunnerRope::GenerateOutput()
         OpOutput_.push_back(keyOut);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
+//        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

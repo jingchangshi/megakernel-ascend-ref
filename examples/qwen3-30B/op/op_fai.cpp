@@ -66,7 +66,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     uint32_t group = numHeads / kvHeads;
     // uint32_t numHeadsInTile = batch < 8 ? group : group * 2; // 每个batch切kvhead（4）个 或者 kvhead/2（2）个
-    uint32_t numHeadsInTile = group;
+    uint32_t numHeadsInTile = group * 2;
 
     if (tilingData_ == nullptr) {
         uint32_t tilingSize = sizeof(FATilingData);
@@ -127,7 +127,7 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerFAI GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerFAI GenerateOutput" << std::endl;
         int32_t batch = OpArgs.num_token;
         int32_t numTokens = OpArgs.num_token;
         int32_t numHeads = OpArgs.num_head;
@@ -170,7 +170,7 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
         OpWorkSpace_.push_back(tilingDevice);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerFAI GetOutput" << std::endl;
+//        std::cout << "OpRunnerFAI GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

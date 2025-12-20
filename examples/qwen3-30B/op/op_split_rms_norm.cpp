@@ -87,7 +87,7 @@ Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
 {
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerSplitRmsNorm GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerSplitRmsNorm GenerateOutput" << std::endl;
         DataType *OutputY_device;
         float *OutputRstd_device;
         CHECK_ACL(aclrtMalloc((void **)&OutputY_device, InputYSize_, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -96,7 +96,7 @@ Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
         OpOutput_.push_back(OutputRstd_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerSplitRmsNorm GetOutput" << std::endl;
+//        std::cout << "OpRunnerSplitRmsNorm GetOutput" << std::endl;
         OpOutput_ = iter->second.outputAddr_;
         OpWorkSpace_ = iter->second.workSpace_;
     }

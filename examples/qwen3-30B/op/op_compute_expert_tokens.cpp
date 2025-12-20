@@ -95,7 +95,7 @@ Result OpRunnerComputeExpertTokens::GenerateOutput()
 {
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        std::cout << "OpRunnerComputeExpertTokens GenerateOutput" << std::endl;
+//        std::cout << "OpRunnerComputeExpertTokens GenerateOutput" << std::endl;
         void *workSpace;
         void *output;
         CHECK_ACL(aclrtMalloc(&output, inputExpertNum_ * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -104,7 +104,7 @@ Result OpRunnerComputeExpertTokens::GenerateOutput()
         OpWorkSpace_.push_back(workSpace);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-        std::cout << "OpRunnerComputeExpertTokens GetOutput" << std::endl;
+//        std::cout << "OpRunnerComputeExpertTokens GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }

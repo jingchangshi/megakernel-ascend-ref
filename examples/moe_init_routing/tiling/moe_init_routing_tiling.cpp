@@ -476,11 +476,11 @@ void MoeInitRoutingTilingBase::Tiling4GatherOutComputeSplitK() {
   int64_t perLoopMaxRows =
       (static_cast<int64_t>(aicoreParams_.ubSize) / NUM_TWO - kFactor * ONE_BLOCK_BYTE) /
       (static_cast<int64_t>(sizeof(int32_t)) * kFactor + (maxColsOneLoop * inuptXDtypeSize_ + ONE_BLOCK_BYTE));
-  puts(opName);
+//  puts(opName);
 //  printf("perLoopMaxRows is %ld", perLoopMaxRows);
 //   OPS_LOG_D(opName, "perLoopMaxRows is %ld", perLoopMaxRows);
   while (perLoopMaxRows <= 0) {
-    puts(opName);
+//    puts(opName);
 //    printf("perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     // OPS_LOG_W(opName, "perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     kFactor = kFactor / NUM_TWO;
@@ -548,12 +548,12 @@ void MoeInitRoutingTilingBase::Tiling4GatherOutComputeSplitN() {
       (static_cast<int64_t>(aicoreParams_.ubSize) / NUM_TWO - kFactor * ONE_BLOCK_BYTE) /
       (static_cast<int64_t>(sizeof(int32_t)) * kFactor + (maxColsOneLoop * inuptXDtypeSize_ + ONE_BLOCK_BYTE));
 
-  puts(opName);
-  printf("perLoopMaxRows is %ld", perLoopMaxRows);
+//  puts(opName);
+//  printf("perLoopMaxRows is %ld", perLoopMaxRows);
 //   OPS_LOG_D(opName, "perLoopMaxRows is %ld", perLoopMaxRows);
   while (perLoopMaxRows <= 0) {
-    puts(opName);
-    printf("perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
+//    puts(opName);
+//    printf("perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     // OPS_LOG_W(opName, "perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     kFactor = kFactor / NUM_TWO;
     perLoopMaxRows =
@@ -634,12 +634,12 @@ void MoeInitRoutingTilingBase::Tiling4GatherOutComputeRow() {
   int64_t xUbSize = (maxColsOneLoop * inuptXDtypeSize_ + ONE_BLOCK_BYTE - 1) / ONE_BLOCK_BYTE * ONE_BLOCK_BYTE;
   int64_t perLoopMaxRows = (static_cast<int64_t>(aicoreParams_.ubSize) / NUM_TWO - xUbSize) /
                            static_cast<int64_t>(sizeof(int32_t)) / ONE_BLOCK_BYTE * ONE_BLOCK_BYTE;
-  puts(opName);
-  printf("perLoopMaxRows is %ld", perLoopMaxRows);
+//  puts(opName);
+//  printf("perLoopMaxRows is %ld", perLoopMaxRows);
 //   OPS_LOG_D(opName, "perLoopMaxRows is %ld", perLoopMaxRows);
   while (perLoopMaxRows <= 0) {
-    puts(opName);
-    printf("perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
+//    puts(opName);
+//    printf("perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     // OPS_LOG_W(opName, "perLoopMaxRows is %ld, less than 0", perLoopMaxRows);
     maxColsOneLoop = maxColsOneLoop / NUM_TWO;
     xUbSize = (maxColsOneLoop * inuptXDtypeSize_ + ONE_BLOCK_BYTE - 1) / ONE_BLOCK_BYTE * ONE_BLOCK_BYTE;

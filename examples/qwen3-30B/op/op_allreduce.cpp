@@ -71,7 +71,7 @@ namespace Mega {
     {
         auto iter = LayerWorkSpace_->find(name_);
         if (iter == LayerWorkSpace_->end()) {
-            std::cout << "OpAllReduce GenerateOutput rank " << rank_id << std::endl;
+//            std::cout << "OpAllReduce GenerateOutput rank " << rank_id << std::endl;
             void *output_ptr;
             // todo why * 2
             size_t output_size = trans_size_ * n_ranks * sizeof(DataType) * 2;
@@ -79,7 +79,7 @@ namespace Mega {
             OpOutput_.push_back(output_ptr);
             LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
         } else {
-            std::cout << "OpAllReduce GetOutput rank " << rank_id << std::endl;
+//            std::cout << "OpAllReduce GetOutput rank " << rank_id << std::endl;
             OpWorkSpace_ = iter->second.workSpace_;
             OpOutput_ = iter->second.outputAddr_;
         }

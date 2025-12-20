@@ -34,7 +34,7 @@
      faTilingData.embeddingSize = static_cast<uint32_t>(faInfo.embeddingSize);
      faTilingData.numBlocks = static_cast<uint32_t>(faInfo.numBlocks);
      faTilingData.blockSize = static_cast<uint32_t>(faInfo.blockSize);
-//     faTilingData.maxKvSeqlen = static_cast<uint32_t>(maxSeqlen);
+     faTilingData.maxKvSeqlen = static_cast<uint32_t>(maxSeqlen);
      faTilingData.maxNumBlocksPerBatch = maxNumBlocksPerBatch;
      faTilingData.maskType = static_cast<uint32_t>(faInfo.maskType);
      faTilingData.scaleValue = scaleValue;
