@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.Date: 2025-12-22 15:42:10
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.LastEditTime: 2025-12-22 16:07:22
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.FilePath: \megakernel\examples\qwen3-30B\graph\qwen3_30b.cpp
+ */
 //
 // Created by x00464572 on 2025/11/6.
 //
@@ -6,16 +11,29 @@ namespace Mega {
 template <typename DataType>
 Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
-    bfloat16 *hiddenState = (bfloat16 *)HiddenState_;
-    bfloat16 *residual = (bfloat16 *)Residual_;
-    // prepare_attn
-    auto inputHiddenStateNode =
-        std::make_shared<InputNode>(0, hiddenState, std::vector<int>{int(OpArgs.num_token), int(OpArgs.hidden_size)});
+    // embedding -- start
+    bfloat16 *inputIds = (bfloat16 *)InputIds_;
+    bfloat16 *vocab_weight = (bfloat16 *)weight_["embedding.weight"];
+    
+    auto inputTokensNode = std::make_shared<InputNode>(inputIds, 
+                           std::vector<int>{int(OpArgs.num_token), int(OpArgs.seq_len)});
+    auto inputEmbWeightNode = std::make_shared<InputNode>(vocab_weight,
+                              std::vector<int>{int(OpArgs.vocab_size), int(OpArgs.hidden_size)});
+    
+    Converter.addInputNode(inputEmbWeightNode);
+    Converter.addInputNode(inputTokensNode);
+    std::string opName = "OpRunnerGatherV2Op";
+    // 这里不用workspace
+    auto embeddingOp = std::make_shared<OpRunnerGatherV2<DataType>>(opName, vocab_weight, inputIds,  OpArgs);
+    embeddingOp->Build(Converter, 0);
+    OpRunners_.emplace(opName, embeddingOp);
+    bfloat16 *hiddenState = (bfloat16 *)(embeddingOp->GetOutput()[0]);
+    embeddingPtr_ = embeddingOp;
+    // embedding -- end
 
+    bfloat16 *residual = (bfloat16 *)Residual_;
     auto inputResidualNode =
         std::make_shared<InputNode>(0, residual, std::vector<int>{int(OpArgs.num_token), int(OpArgs.hidden_size)});
-
-    Converter.addInputNode(inputHiddenStateNode);
     Converter.addInputNode(inputResidualNode);
 
     for (uint32_t i = 0; i < OpArgs.layerCount; i++) {

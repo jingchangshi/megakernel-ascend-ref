@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.Date: 2025-12-22 15:42:10
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.LastEditTime: 2025-12-22 16:15:25
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.FilePath: \megakernel\include\data_pack.h
+ */
 #pragma once
 
 #include <vector>
@@ -492,23 +497,23 @@ struct DepCbCtx {
     
     // 查找函数
     int findOpId(int tileId) const {
-//        if (!opRanges || opRangesSize == 0) return -1;
-//
-//        auto it = std::upper_bound(
-//            opRanges, opRanges + opRangesSize, tileId,
-//            [](int x, const OpRange_& r){ return x < r.baseIndex; }
-//        );
-//        int left = int(it - opRanges) - 1;
-//        if (left < 0) return -1;
-//
-//        const auto& R = opRanges[left];
-//        const int cnt = R.totalTiles;
-//        return (tileId < R.baseIndex + cnt) ? left : -1;
-        uint32_t index = tileId / opTableSize;
-        uint32_t tileTmp = tileId % opTableSize;
-//        if (tileId >= scoreboardSize) {
-//            return -1;
-//        }
-        return opTable[tileTmp] + (layerOps * index);
+        if (!opRanges || opRangesSize == 0)
+            return -1;
+
+        auto it = std::upper_bound(opRanges, opRanges + opRangesSize, tileId,
+                                   [](int x, const OpRange_ &r) { return x < r.baseIndex; });
+        int left = int(it - opRanges) - 1;
+        if (left < 0)
+            return -1;
+
+        const auto &R = opRanges[left];
+        const int cnt = R.totalTiles;
+        return (tileId < R.baseIndex + cnt) ? left : -1;
+        //         uint32_t index = tileId / opTableSize;
+        //         uint32_t tileTmp = tileId % opTableSize;
+        // //        if (tileId >= scoreboardSize) {
+        // //            return -1;
+        // //        }
+        //         return opTable[tileTmp] + (layerOps * index);
     }
 };
