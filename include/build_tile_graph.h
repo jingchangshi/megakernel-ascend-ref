@@ -578,6 +578,9 @@ private:
             case OpType::FlashAttention:
                 processFlashAttentionOpOutput(opNode);
                 break;
+            case OpType::AddRMSNorm:
+                processAddRMSNormOpOutput(opNode);
+                break;
             case OpType::FAKE:
                 processFakeOpOutput(opNode);
                 break;
@@ -824,6 +827,62 @@ private:
 //                }
 //            }
             allocateTile(opNode, {0}, inputIdxs, currTileRegion);
+        }
+    }
+
+    void processAddRMSNormOpOutput(const std::shared_ptr<OpNode>& opNode){
+        auto [aIsInput, aId, aOutputIdx] = resolveInput(opNode->inputs[0]); // hidden states
+
+        auto tileCount = opNode->tileNum;
+
+        struct AddRmsNormForwardTilingData {
+            void* InputX1;
+            void* InputX2;
+            void* InputGamma;
+            void* OutputY;
+            void* OutputRstd;
+            void* OutputX;
+            uint32_t numRow;
+            uint32_t numCol;
+            uint32_t blockFactor;
+            uint32_t rowFactor;
+            uint32_t ubFactor;
+            float epsilon;
+            float avgFactor;
+            uint32_t tilingkey;
+        };
+
+        AddRmsNormForwardTilingData *tileInfo = (AddRmsNormForwardTilingData*)opNode->args;
+
+        int m = tileInfo->numRow;
+        int n = tileInfo->numCol;
+        // std::cout << "In addrmsnorm " << "aId: " << aId << " aOutputIdx: " << aOutputIdx << " m: " << m << " n: " << n << std::endl;
+
+        for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
+            std::vector<int> inputIdxs;
+            int rowIdx = tileIdx;
+            int mStart = rowIdx;
+            int mEnd = mStart + 1;
+
+            std::vector<TileRegion> currTileRegions;
+            currTileRegions.push_back(TileRegion(mStart, mEnd, 0, n, m, n));
+            currTileRegions.push_back(TileRegion(mStart, mEnd, 0, n, m, n));
+            currTileRegions.push_back(TileRegion(mStart, mEnd, 0, 1, m, 1));
+
+            auto requiredATileRegion = TileRegion(mStart, mEnd, 0, n, m, n);
+
+            if(!aIsInput){
+                int baseIdx = getOpBaseTileIndex(aId);
+                for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid){
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[aOutputIdx];
+                    if(tileRegion.overlaps(requiredATileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                    }
+                }
+            }
+            
+            allocateTile(opNode, {0, 1, 2}, inputIdxs, currTileRegions);
         }
     }
 

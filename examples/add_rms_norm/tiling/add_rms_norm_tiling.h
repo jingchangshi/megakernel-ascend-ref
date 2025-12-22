@@ -98,7 +98,7 @@ inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, v
     auto xShape = xTensor.GetShape();
     auto gammaShape = gammaTensor.GetShape();
     uint32_t ubFactor = UB_FACTOR_B16;
-    uint32_t numCore = 20;
+    // uint32_t numCore = 20;
     uint32_t numCol = static_cast<uint32_t>(gammaTensor.GetNumel());
     float avgFactor = (numCol == 0) ? 0 : 1.0 / numCol;
     size_t xDimNum = xTensor.size();
@@ -114,6 +114,7 @@ inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, v
         if(xShape[i] != gammaShape[i - startDim])return puts("gamma shape invalid!"), WRONG_STATUS;
     }
     uint32_t numRow = static_cast<uint32_t>(numRowTmp);
+    uint32_t numCore = numRow;
     uint32_t blockFactor = 1;
     uint32_t tileNum = CeilDiv(numRow, numCore * blockFactor);
     blockFactor *= tileNum;
