@@ -52,7 +52,7 @@ namespace Mega {
         }
         AllGatherTilingData *argsPtr = (AllGatherTilingData *)tilingData_;
         auto reduceScatterNode = std::make_shared<OpNode>(layerId, OpOutput_, OpInput_,
-                                                   std::vector<std::vector<int>>{std::vector<int>{2, int(argsPtr->len)}},
+                                                   std::vector<std::vector<int>>{std::vector<int>{OpArgs.num_token, OpArgs.hidden_size}},
                                                    argsPtr->rankSize,
                                                    "allreduce_kernel", OpArgs.OpPath[op_path].c_str(), argsPtr, sizeof(struct AllGatherTilingData),
                                                    1);

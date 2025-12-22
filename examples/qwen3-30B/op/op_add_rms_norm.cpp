@@ -83,7 +83,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
 
     std::string op_path = "add_rms_norm_op";
     auto AddRmsNormNode = std::make_shared<OpNode>(layerId,
-                                                   OpOutput_, std::vector<void *>{OpInput_[0]},
+        OpOutput_, OpType::UNKNOWN, std::vector<void *>{OpInput_[0]},
         std::vector<std::vector<int>>{{int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0]), int(xShape.info[1])},
                                       {int(xShape.info[0])}},

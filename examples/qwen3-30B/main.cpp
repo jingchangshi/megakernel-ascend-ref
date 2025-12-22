@@ -135,10 +135,10 @@ void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, voi
     std::vector<fp16_t> host_cos_sin_cache(ops_args.num_token * rotaryDim);
     allocateTensor(host_position, *position_id, ops_args.num_token);
     allocateTensor(host_cos_sin_cache, *cosSinCache, ops_args.num_token * rotaryDim);
-    readFile(dataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
+    // readFile(dataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
     copyTensorH2D(host_position, *position_id);
-    readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
-             host_cos_sin_cache.size() * sizeof(fp16_t));
+    // readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
+    //          host_cos_sin_cache.size() * sizeof(fp16_t));
     for (int i = 0; i < host_cos_sin_cache.size(); ++i) {
         fp16_t *ptr = host_cos_sin_cache.data();
         bfloat16 tmp = (bfloat16)host_cos_sin_cache[i];
@@ -186,7 +186,7 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
     void *slotMapping;
     std::vector<int32_t> host_slot_mapping(numTokens);
     allocateTensor(host_slot_mapping, slotMapping, numTokens);
-    readFile(dataPath + "/slot_mapping.bin", host_slot_mapping.data(), host_slot_mapping.size() * sizeof(int32_t));
+    // readFile(dataPath + "/slot_mapping.bin", host_slot_mapping.data(), host_slot_mapping.size() * sizeof(int32_t));
     copyTensorH2D(host_slot_mapping, slotMapping);
     *SlotMapping = slotMapping;
 
@@ -271,7 +271,7 @@ int main(int argc, char *argv[])
         .rotaryDim = 32,
         .layerCount = std::stoi(argv[14]),
         .KVBlockSize = 128,
-        .KVNumBlocks = 128,
+        .KVNumBlocks = (std::stoi(argv[14]) + 127) / 128,
         .MaskType = 1,
         .rankId = std::stoi(argv[11]),
         .ranks = tpSize,

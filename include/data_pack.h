@@ -20,6 +20,7 @@ enum class OpType {
     Rope,
     Reshape,
     FlashAttention,
+    AddRMSNorm,
     FAKE,
     UNKNOWN
 };
