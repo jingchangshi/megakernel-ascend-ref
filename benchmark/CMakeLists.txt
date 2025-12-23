@@ -43,6 +43,7 @@ set(BENCHMARK_LINK_LIBS
     -lmegakernel
     -lstdc++
     -lm
+    ${ALL_LIB_TARGETS}
 )
 
 add_custom_command(

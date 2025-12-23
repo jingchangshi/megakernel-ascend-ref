@@ -13,7 +13,7 @@ source ${PROJECT_DIR}/mega_env.sh
 
 # 设置性能测试用变量
 export WARM_UP_TIMES=10
-export TEST_CYCLE_TIMES=3
+export TEST_CYCLE_TIMES=100
 
 sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
 
@@ -40,4 +40,4 @@ OUTPUT_PATH=${PROJECT_DIR}/benchmark/perf_output/standard_kernel_data
 mkdir -p ${OUTPUT_PATH}
 APP="${EXE_DIR}/benchmark 1 ${PROJECT_DIR}/benchmark/kernel.json"
 msprof --application="${APP}" --output="${OUTPUT_PATH}"
-python ${PROJECT_DIR}/benchmark/utils/process_data.py
+python3 ${PROJECT_DIR}/benchmark/utils/process_data.py

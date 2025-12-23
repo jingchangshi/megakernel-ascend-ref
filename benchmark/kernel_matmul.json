@@ -1,28 +1,43 @@
 {
     "operator": "matmul",
-    "dtype": "float16",
+    "dtype": "bfloat16",
     "shape": [
         {
             "name": "m",
-            "range": [1024, 6148, 1024]
+            "range_type": "list",
+            "range": [2]
         },
         {
             "name": "n",
-            "range": [1024, 6148, 1024]
+            "range_type": "list",
+            "range": [75968]
         },
         {
             "name": "k",
-            "range": [1024, 6148, 1024]
+            "range_type": "list",
+            "range": [2048]
+        },
+        {
+            "name": "l1m",
+            "range_type": "list",
+            "range": [16]
+        },
+        {
+            "name": "l1n",
+            "range_type": "list",
+            "range": [128,256]
         }
     ],
     "tile_shape": [
         {
             "name": "tm",
-            "range": [128, 128, 128]
+            "range_type": "list",
+            "range": [2]
         },
         {
             "name": "tn",
-            "range": [256, 256, 256]
+            "range_type": "list",
+            "range": [128,256]
         }
     ]
 }

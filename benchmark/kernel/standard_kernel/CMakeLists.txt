@@ -87,11 +87,13 @@ function(add_standard_kernel_host KERNEL_NAME KERNEL_SRC)
           -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
           -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/mmpa
           -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+          -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
           -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
           -I${ASCEND_TOOLKIT_HOME}/acllib/include
           -I${ASCEND_TOOLKIT_HOME}/
           -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
           -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+          -I${MK_INCLUDE_DIR}
   )
 
   set(STANDARD_KERNEL_LINK_DIR
@@ -113,7 +115,7 @@ function(add_standard_kernel_host KERNEL_NAME KERNEL_SRC)
 
   # 汇总到全局属性，供顶层汇总/依赖
   set_property(GLOBAL APPEND PROPERTY STANDARDKERNEL_BUILD_TARGETS build_standardkernel${KERNEL_NAME})
-  set_property(GLOBAL APPEND PROPERTY STANDARDKERNEL_LIB_TARGETS   standardkernel${KERNEL_NAME})
+  set_property(GLOBAL APPEND PROPERTY STANDARDKERNEL_LIB_TARGETS   -lstandardkernel${KERNEL_NAME})
 
   install(PROGRAMS ${KERNEL_BUILD_DIR}/libstandardkernel${KERNEL_NAME}.so
           DESTINATION ${MK_OUTPUT_DIR}/benchmark/
