@@ -12,9 +12,9 @@ sshpass -p Huawei2012# scp -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/too
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'echo Huawei12#$ | su root  -c "insmod aic_pt_sig.ko"'
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm /tmp/pk_log.log'
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
-python ../../../examples/embedding/gen_data.py 1 1 2048 151936 ../../../data
+python ../../../examples/embedding/gen_data.py 16 1 151936 2048 ../../../data
 # gdb --args 
-./emb_exe 1 1 2048 151936
+./emb_exe 16 1 2048 151936
 cd -
 # uint64_t batch_size = std::stoi(argv[1]);
 # uint64_t seq_len = std::stoi(argv[2]);

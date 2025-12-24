@@ -270,9 +270,9 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::SplitColProcess(int64_t colsAlig
 template <typename INDICES_T>
 __aicore__ inline void Gatherv2Simd<INDICES_T>::Process(uint16_t i, uint16_t j)
 {
-    // if (blockIdx_ >= tilingData_->needCoreNum) {
-    //    return;
-    // }
+//     if (i >= tilingData_->needCoreNum) {
+//        return;
+//     }
     if (i < tilingData_->lastCoreElements) {
         yOffsetBase_ = (tilingData_->perCoreElements + 1) * i;
         currentCoreElements_ = tilingData_->perCoreElements + 1;

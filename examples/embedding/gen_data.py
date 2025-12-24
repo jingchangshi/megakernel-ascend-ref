@@ -25,7 +25,7 @@ def main():
 
     emb_out_np = np.array(emb_out).astype(np.float32)
    
-    indices.astype(np.int64).flatten().tofile(os.path.join(out_dir, "indices.bin"))
+    indices.astype(np.int32).flatten().tofile(os.path.join(out_dir, "indices.bin"))
     emb_weight.astype(np.float32).flatten().tofile(os.path.join(out_dir, "emb_weight.bin"))
     emb_out_np.flatten().tofile(os.path.join(out_dir, "emb_out.bin"))
     print("--------------emb_out_np-------------------------------")

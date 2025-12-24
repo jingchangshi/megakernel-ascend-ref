@@ -58,15 +58,15 @@ int main(int argc, char* argv[]){
     std::vector<float> host_hidden_out;
 
     // 初始化数据
-    readFile("../../../data/indices.bin", host_tokens.data(), host_tokens.size() * sizeof(int64_t));
+    readFile("../../../data/indices.bin", host_tokens.data(), host_tokens.size() * sizeof(int32_t));
     readFile("../../../data/emb_weight.bin", host_vocab_weight.data(), host_vocab_weight.size() * sizeof(int32_t));
 
     // 分配显存，并搬移数据
     void* hidden_out, *axis, *vocab_weight, *tokens, *workspace;
     int64_t indices_size = batch_size * seq_len;
 
-    CHECK_ACL(aclrtMalloc(&tokens, batch_size * seq_len * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(tokens, batch_size * seq_len * sizeof(int64_t), host_tokens.data(), batch_size * seq_len * sizeof(int64_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&tokens, batch_size * seq_len * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(tokens, batch_size * seq_len * sizeof(int32_t), host_tokens.data(), batch_size * seq_len * sizeof(int32_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
     
     CHECK_ACL(aclrtMalloc(&vocab_weight, batch_size * vocab_size * hidden_size * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(vocab_weight, batch_size * vocab_size * hidden_size * sizeof(int32_t), host_vocab_weight.data(), batch_size * vocab_size * hidden_size * sizeof(int32_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
@@ -84,7 +84,7 @@ int main(int argc, char* argv[]){
 
     const uint32_t dataType = TENSOR_DTYPE_FLOAT16;
     // coreNum == tileCount
-    GatherV2Tiling(inShape, vocab_weight, tokens, axis, hidden_out,workspace, dataType, gather_args, 2, -1);
+    GatherV2Tiling(inShape, vocab_weight, tokens, axis, hidden_out,workspace, dataType, gather_args, 16, -1);
 
     // 准备callback的数据
     auto inputANode = std::make_shared<InputNode>(vocab_weight,
@@ -96,7 +96,7 @@ int main(int argc, char* argv[]){
                       std::vector<void *>{hidden_out},
                       std::vector<void*>{vocab_weight, tokens},
                       std::vector<std::vector<int>>{std::vector<int>{int(batch_size * seq_len), int(hidden_size)}}, 
-                      2,
+                      16,
                       "gather_v2", 
                       "gather_v2.o", 
                       &gather_args,
@@ -109,12 +109,12 @@ int main(int argc, char* argv[]){
     embedConverter.addInputNode(inputBNode);
     embedConverter.addOp(gatherNode);
     embedConverter.process();
-
-    std::vector<OpHandle> op = embedConverter.generateOpHandles();
+    OpHandle* opDataPtr = nullptr;
+    uint32_t opSize = embedConverter.generateOpHandles(&opDataPtr);
     auto ctx = embedConverter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+    CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 20, 1, stm, libcb_path,
                                   cbData, ctx.getSerializedSize(), 0));
 
     std::cout<<"mega done"<<std::endl;

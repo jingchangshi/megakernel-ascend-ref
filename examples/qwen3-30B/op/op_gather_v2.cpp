@@ -38,14 +38,14 @@ namespace Mega {
         GenerateOutput();
 
         // ----- 模型参数
-        int64_t batchSize_ = OpArgs.num_token;
-        int64_t seqLen_ = OpArgs.seq_len;
-        int64_t indicesSize_ = batchSize_ * seqLen_; // 1
-        int64_t vocabSize_ = OpArgs.vocab_size; //129280;
-        int64_t hiddenSize_ = OpArgs.hidden_size;
+        batchSize_ = OpArgs.num_token;
+        seqLen_ = OpArgs.seq_len;
+        indicesSize_ = batchSize_ * seqLen_; // 1
+        vocabSize_ = OpArgs.vocab_size; //129280;
+        hiddenSize_ = OpArgs.hidden_size;
         // const uint32_t dataType = TENSOR_DTYPE_BF16; //TENSOR_DTYPE_FLOAT16
         int64_t outerSize = 1;
-        uint32_t totalCore = 2;
+        uint32_t totalCore = 16;
         std::cout << "OpRunnerGatherV2 batchSize_: "<< batchSize_ << " seqLen_: "<< seqLen_ << " hiddenSize_: "<<  hiddenSize_ << " sizeof(DataType): " << sizeof(DataType) << std::endl;
 
         // TODO   uint32_t ubSize = PlatformInfo::Instance().GetUbSize();  // A2: 192K
@@ -54,8 +54,10 @@ namespace Mega {
         int64_t blockFactor = batchSize_ * outerSize * gatherSize / totalCore; // 1 * 1 * 1 /1 = 1
         int64_t tailBlockFactor = batchSize_ * outerSize * gatherSize - blockFactor * totalCore; // 1 * 1 * 32 - 1 * 32 = 0
         int64_t ySize = batchSize_ * outerSize * gatherSize * hiddenSize_; // 1 * 1 * 32 * 512 = 16384
-        
-        int64_t ubBlockSize = 32 / sizeof(DataType); //32;
+        std::cout << " blockFactor " << blockFactor << " tailBlockFactor "  << tailBlockFactor <<std::endl;
+
+//        int64_t ubBlockSize = 32 / sizeof(DataType); //32;
+        int64_t ubBlockSize = 32; //32;
         int64_t improveDtypeSize = sizeof(DataType); // 4;
         std::cout << "OpRunnerGatherV2 ubBlockSize " << ubBlockSize << " OpRunnerGatherV2 improveDtypeSize " << improveDtypeSize <<std::endl;
         int64_t ubAviable = (ubSize - INDICES_SIZE) / ubBlockSize * ubBlockSize / improveDtypeSize / BUFFER_NUM;
@@ -87,7 +89,7 @@ namespace Mega {
         argsPtr->lastCoreElements = tailBlockFactor;
         argsPtr->maxElement = ubAviable; // 23Kb
         argsPtr->indiceUbSize = INDICES_SIZE;
-        argsPtr->dtypeSize = sizeof(DataType); // 4;
+        argsPtr->dtypeSize = improveDtypeSize; // 4;
         argsPtr->supportOutOfBoundIndex = 0;
         std::cout << "OpRunnerGatherV2 OpOutput_ " << OpOutput_[0] <<std::endl;
         std::cout << "OpRunnerGatherV2 OpInput_0 " << OpInput_[0] <<std::endl;
@@ -115,13 +117,14 @@ namespace Mega {
         std::cout << "OpRunnerGatherV2 argsPtr->supportOutOfBoundIndex " << argsPtr->supportOutOfBoundIndex <<std::endl;
 
         std::cout << "----------sizeof(TileOps::GatherV2TilingData)---- " << sizeof(TileOps::GatherV2TilingData) << std::endl;
+        std::string op_path = "embed";
         auto gatherNode = std::make_shared<OpNode>(
                                                 OpOutput_,
                                                 OpInput_,
-                                                std::vector<std::vector<int>>{std::vector<int>{int(indicesSize_), int(hiddenSize_)}}, 
+                                                std::vector<std::vector<int>>{std::vector<int>{int(indicesSize_), int(hiddenSize_)}},
                                                 totalCore,
-                                                "gather_v2", 
-                                                "gather_v2.o", 
+                                                "gather_v2",
+                                                OpArgs.OpPath[op_path].c_str(),
                                                 argsPtr,
                                                 sizeof(TileOps::GatherV2TilingData), 
                                                 1);
@@ -139,7 +142,7 @@ namespace Mega {
         
         // TODO 参考allreduce。这里也*2
         void *output_ptr;
-        size_t output_size = OpArgs.num_token * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType);
+        size_t output_size = OpArgs.num_token * OpArgs.hidden_size * sizeof(DataType);
         
         CHECK_ACL(aclrtMalloc(&output_ptr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
         std::cout <<"out put size: "<< output_size << "output_ptr: " << output_ptr << std::endl;
