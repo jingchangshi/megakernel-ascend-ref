@@ -726,7 +726,7 @@ void afd_service(TileCallback cb, AicpuCtxArgs* args, int opCode, int tileId, in
         cv1_ready = false;
         args->cbData = pullTask();
         p_info("==============afd_service call cb with opCode 2");
-        cb(args->cbData, TILE_OP_TASK, 0, 1);  // data, opCode, tileId, tileCnt
+        cb(args->cbData, TILE_OP_TASK, {0}, 1);  // data, opCode, tileId, tileCnt
     }
 }
 
@@ -871,7 +871,7 @@ extern "C" int testFunc(void* _args)
     PROFILE_BEGIN_L(firstCB, LOG_LEVEL_0)
     if (!tid) {
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
-            cb(args->cbData, -1, 0, 1);
+            cb(args->cbData, -1, {0}, 1);
             lazyTileEnque(tid, true);
             lazyTileEnque(tid, false);
         } else if (flags == MEGA_KERNEL_LONG_RUN_MODE) {
@@ -895,7 +895,7 @@ extern "C" int testFunc(void* _args)
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
         finishCnt = 0;
         std::get<2>(lastCb).clear();
-        std::get<0>(lastCb) = -2; //为什么是-2，防止被cb识别为opcode -1
+        std::get<0>(lastCb) = -10086; //为什么是-10086，防止被cb识别为opcode -1
         for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
             finishCnt += checkComplete(bid, cb, cbData, lastCb);
             for (int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
@@ -903,7 +903,7 @@ extern "C" int testFunc(void* _args)
             }
         }
         if (finishCnt > 0) {
-            cbb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
+            cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
             lazyTileEnque(tid, true);
             lazyTileEnque(tid, false);
             g_lctx.tileFinishedCnt.fetch_add(finishCnt, std::memory_order_release);
