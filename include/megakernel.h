@@ -17,7 +17,7 @@ struct OpHandle{
         memcpy(obj_name, oName.c_str(),  oName.length() + 1);
     }
 };
-typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
+typedef int (*TileCallback)(void* cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt);
 
 /*
  * oh[opLen]：tile op数组
