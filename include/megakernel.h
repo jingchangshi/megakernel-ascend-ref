@@ -2,6 +2,10 @@
 #include <acl/acl.h>
 #include <string>
 #include <cstring>
+#include <vector>
+
+typedef int (*TileCallback)(void* cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt);
+
 #ifdef __cplusplus
 extern "C"{
 #endif
@@ -17,7 +21,6 @@ struct OpHandle{
         memcpy(obj_name, oName.c_str(),  oName.length() + 1);
     }
 };
-typedef int (*TileCallback)(void *cbCtx, int opCode, int tileId, int tileCnt);
 
 /*
  * oh[opLen]：tile op数组

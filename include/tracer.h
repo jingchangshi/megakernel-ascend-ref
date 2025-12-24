@@ -161,9 +161,9 @@ STATIC_INLINE uint64_t rdtsc_elapsed_unit(uint64_t before, uint64_t after, uint6
     if (after < before)
         return 0;
 
-    return (static_cast(double, after - before) *
-            static_cast(double, multiplier)) /
-           static_cast(double, hz);
+    return (static_cast(uint64_t, after - before) *
+            static_cast(uint64_t, multiplier / 1000000)) /
+           static_cast(uint64_t, hz / 1000000);
 #undef static_cast
 }
 

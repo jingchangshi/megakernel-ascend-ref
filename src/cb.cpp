@@ -40,6 +40,26 @@ static inline int atomic_dec(int* ptr) {
     return ret - 1;
 }
 
+static inline int atomic_sub(int* ptr, int cnt) {
+    int ret;
+    int tmp_result; // 替代 w0
+    int tmp_status; // 替代 w1
+
+    __asm__ __volatile__(
+        "1: ldxr %w[ret], [%[ptr]]\n"      // 读取值到 ret
+        "   sub %w[res], %w[ret], %w[cnt]\n"    // 减1，存入 tmp_result
+        "   stxr %w[stat], %w[res], [%[ptr]]\n" // 尝试存回
+        "   cbnz %w[stat], 1b\n"           // 如果失败(status!=0)，重试
+        : [ret] "=&r" (ret),               // 输出: ret
+          [res] "=&r" (tmp_result),        // 输出: 中间结果 (对应 w0)
+          [stat] "=&r" (tmp_status)        // 输出: 状态位 (对应 w1)
+        : [ptr] "r" (ptr),                  // 输入: 指针
+          [cnt] "r" (cnt)
+        : "memory"
+    );
+    return ret - cnt;
+}
+
 // static inline int atomic_dec(int *addr){
 //     int new_val = __atomic_sub_fetch(addr, 1, __ATOMIC_RELAXED);
 //     return new_val;
@@ -52,6 +72,124 @@ DepCbCtx cbCtx;
 
 extern thread_local int curTid;
 
+struct MapVal{
+    int toTileId;
+    int opId, totTiles;
+};
+
+std::vector<MapVal> g_subVec[MAX_CPU_DIM];
+int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
+    int32_t *groupList = (int32_t*)cbCtx.groupList;
+	
+	if(opCode == -1) {
+        cbCtx.deserializeInPlace(ctx);
+        int tileId;
+        int opId;
+        // 第一次launch，调用所有的ready tile
+        for(int i = 0; i < cbCtx.readyTilesSize; i++){
+            tileId = cbCtx.readyTiles[i];
+            opId = cbCtx.findOpId(tileId);
+            auto realTileId = tileId - cbCtx.opRanges[opId].baseIndex;
+            auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+            lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
+        }
+        return 0;
+    }
+    if(tileIds.empty())return 0;
+
+    if(opCode >= 0 && opCode < cbCtx.opNum){
+        DepCbCtx::OpRange_ opRange = cbCtx.opRanges[opCode];
+        auto &subVec = g_subVec[curTid];
+        subVec.clear();
+        int lastOpId = 0;
+        for(const auto &tileI : tileIds){
+            int tileIdGlobal = opRange.baseIndex + tileI;
+            int col_start = cbCtx.row_ptr[tileIdGlobal];
+            int col_end   = cbCtx.row_ptr[tileIdGlobal + 1];
+            for(int col_ptr = col_start; col_ptr < col_end;){
+                int toTileId = cbCtx.col_indices[col_ptr];
+                //p_debug("HHHH");
+                int opId = lastOpId;
+                if(cbCtx.opRanges[lastOpId].baseIndex > toTileId ||
+                    toTileId >= (cbCtx.opRanges[lastOpId].baseIndex + cbCtx.opRanges[lastOpId].totalTiles)){
+                    lastOpId = opId = cbCtx.findOpId(toTileId);
+                }
+                /*if(opId != cbCtx.findOpId(toTileId)){
+                    p_debug("bad %d opId %d righ %d", toTileId, opId, cbCtx.findOpId(toTileId));
+                }else {
+                    p_debug("good %d opId %d righ %d", toTileId, opId, cbCtx.findOpId(toTileId));
+                }*/
+                auto totalTiles = cbCtx.opRanges[opId].totalTiles;
+                subVec.push_back(MapVal{.toTileId = toTileId, .opId = opId, .totTiles = totalTiles});
+                if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN &&
+                    cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL) || cbCtx.opTypes[opId] == OpType::UNKNOWN ||
+                    (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::MATMUL)) { // 按照op存储，只需要更新第一个tile
+                    col_ptr += totalTiles;
+                }
+                else{ // 按照tile存储，需要更新所有tile
+                    col_ptr += 1;
+                }
+            }
+        }
+        
+        //PROFILE_BEGIN_L(final_cb2, LOG_LEVEL_0)
+        for(const auto &x : subVec){
+            int opId = x.opId;
+            int totalTiles = x.totTiles;
+            int toTileId = x.toTileId;
+            auto realTileId = toTileId - cbCtx.opRanges[opId].baseIndex;
+            int nullExpert1 = 0;
+            int nullExpert2 = 0;
+            int nullExpert = 0;
+            if(cbCtx.opTypes[opCode] == OpType::GROUPEDMATMUL && cbCtx.opTypes[opId] == OpType::UNKNOWN){
+                // 统计空的数量
+                int tmp1 = 0;
+                int tmp2 = groupList[0];
+                for(int i = 0; i < tileCnt; i+= 2){ // tileCnt是专家数
+                    int currRow1 = tmp2 - tmp1;
+                    tmp1 = groupList[i + 1];
+                    int currRow2 = tmp1 - tmp2;
+                    tmp2 = groupList[i + 2];
+                    nullExpert1 += (currRow1 == 0);
+                    nullExpert2 += (currRow2 == 0);
+                }
+                nullExpert = nullExpert1 + nullExpert2;
+            }
+            else{
+                nullExpert = 0;
+            }
+            if(atomic_sub(cbCtx.scoreboard + toTileId, 1) == nullExpert){
+                // p_debug("    and entered opId: %d tileI: %d 's launch workspace", opId, realTileId);
+                if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::MATMUL)){ // 按照op存储，需要launch所有tile
+                    // p_debug("launch in batch op: %d totalTiles: %d", opId, totalTiles);
+                    for(int i = 0; i < totalTiles; i++){
+                        lazyTileLaunch(opId, i, totalTiles, nullptr);
+                    }
+                } else if (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
+                    int tmp = 0;
+                    for(int i = 0; i < totalTiles; i++){
+                        int currRow = groupList[i] - tmp;
+                        tmp = groupList[i];
+                        if(currRow != 0){
+                            lazyTileLaunch(opId, i, totalTiles, nullptr);
+                        }
+                    }
+                } else{
+                        lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
+                }
+            }
+        }
+        //PROFILE_END_L(final_cb2, LOG_LEVEL_0, curTid)
+
+        return 0;
+    }
+    else {
+        p_info("Error");
+        return 0;
+    }
+
+}
+/*
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
 //    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
@@ -187,5 +325,5 @@ int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
         return 0;
     }
 
-}
+}*/
 }
