@@ -37,15 +37,35 @@ def load_primary_keys_from_json(json_path: Path) -> list[str]:
 
 def parse_primary_kv_from_dirname(dirname: str, primary_keys: list[str]) -> dict:
     """
-    只解析 JSON 中声明为 primary 的字段
+    只解析 JSON 中声明为 primary 的字段。
+    支持：
+      - 数值型： _l1m16
+      - 布尔型： _unitflagtrue / _unitflagfalse
+        true  -> 1
+        false -> 0
     """
     kv = {}
+
     for key in primary_keys:
-        # 匹配 _key123 或 _key-123
-        m = re.search(rf"_{key}(-?\d+)(?=_|$)", dirname)
-        if not m:
-            raise RuntimeError(f"Directory '{dirname}' missing primary key '{key}'")
-        kv[key] = int(m.group(1))
+        # 先尝试匹配布尔型：_keytrue / _keyfalse
+        m_bool = re.search(rf"_{key}(true|false)(?=_|$)", dirname, re.IGNORECASE)
+        if m_bool:
+            val_str = m_bool.group(1).lower()
+            kv[key] = 1 if val_str == "true" else 0
+            continue
+
+        # 再匹配数值型：_key123 或 _key-123
+        m_num = re.search(rf"_{key}(-?\d+)(?=_|$)", dirname)
+        if m_num:
+            kv[key] = int(m_num.group(1))
+            continue
+
+        # 两种都没命中，直接失败（强约束）
+        raise RuntimeError(
+            f"Directory '{dirname}' missing primary key '{key}' "
+            f"(expected _{key}<num> or _{key}true/false)"
+        )
+
     return kv
 
 
