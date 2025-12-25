@@ -1042,6 +1042,12 @@ extern "C" int testFunc(void* _args)
 #endif
     if (!tid) {
         pthread_barrier_destroy(&g_barrier);
+        if (g_taskQueueAic != nullptr) {
+            free(g_taskQueueAic);
+        }
+        if (g_taskQueueAiv != nullptr) {
+            free(g_taskQueueAiv);
+        }
     }
     return 0;
 }
