@@ -113,6 +113,13 @@ int main(int argc, char* argv[])
     
 
     //--- 通过kernel_dispatcher选择执行常规算子，收集性能数据并分析 ---//
+
+    std::string csvPath = projectPath + "/benchmark/perf_output/result.csv";
+    std::ofstream csvOut(csvPath, std::ios::out | std::ios::trunc);
+    if (!csvOut.is_open()) {
+        throw std::runtime_error("无法打开 CSV 文件: " + csvPath);
+    }
+
     if (kernelType == 1) {
         // 收集性能数据
         auto allocateSpaceFuncForSK = KernelDispatcher::GetAllocateSpaceFunc(opType, dataType);
@@ -124,12 +131,26 @@ int main(int argc, char* argv[])
             std::vector<void *> devicePtrs;
             allocateSpaceFuncForSK(hostDatas, devicePtrs, shape);
 
-            // warmup
-            launchFuncForSK(stm, devicePtrs, shape, tileShapeCombinations[0], warmUpTimes);
+            // 适配msprof
+            // // warmup
+            // launchFuncForSK(stm, devicePtrs, shape, tileShapeCombinations[0], warmUpTimes);
 
-            // 正式测试
+            // // 正式测试
+            // for (const auto &tileShape : tileShapeCombinations) {
+            //     launchFuncForSK(stm, devicePtrs, shape, tileShape, testCycleTimes);
+            //     checkResultFuncForSK(hostDatas, devicePtrs, shape);
+            // }
+
+            // 适配msprof op
             for (const auto &tileShape : tileShapeCombinations) {
-                launchFuncForSK(stm, devicePtrs, shape, tileShape, testCycleTimes);
+                
+                // 限制条件
+                if (tileShape[2] == tileShape[4]) continue;
+
+                // 写入 header + row
+                parser.writeShapeTileCsvRow(csvOut, shape, tileShape);
+
+                launchFuncForSK(stm, devicePtrs, shape, tileShape, 1);
                 checkResultFuncForSK(hostDatas, devicePtrs, shape);
             }
 

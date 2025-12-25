@@ -33,11 +33,17 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm
 
 EXE_DIR=${PROJECT_DIR}/output/benchmark
 # 执行megakernel性能测试
-${EXE_DIR}/benchmark 0 ${PROJECT_DIR}/benchmark/kernel.json
+# ${EXE_DIR}/benchmark 0 ${PROJECT_DIR}/benchmark/kernel.json
 
 # 执行常规算子性能测试
 OUTPUT_PATH=${PROJECT_DIR}/benchmark/perf_output/standard_kernel_data
 mkdir -p ${OUTPUT_PATH}
 APP="${EXE_DIR}/benchmark 1 ${PROJECT_DIR}/benchmark/kernel.json"
-msprof --application="${APP}" --output="${OUTPUT_PATH}"
-python3 ${PROJECT_DIR}/benchmark/utils/process_data.py
+# 使用msprof收集性能
+# msprof --application="${APP}" --output="${OUTPUT_PATH}"
+# 使用msprof op收集性能
+msprof op --kernel-name="standard" --launch-count=5000 --output="${OUTPUT_PATH}" "${APP}"
+python3 ${PROJECT_DIR}/benchmark/utils/process_data_for_msprof_op.py \
+                                            --root ${PROJECT_DIR}/benchmark/perf_output/standard_kernel_data/  \
+                                            --runlist ${PROJECT_DIR}/benchmark/perf_output/result.csv \
+                                            --json ${PROJECT_DIR}/benchmark/kernel.json

@@ -5,39 +5,47 @@
         {
             "name": "m",
             "range_type": "list",
-            "range": [2]
+            "range": [16]
         },
         {
             "name": "n",
             "range_type": "list",
-            "range": [75968]
+            "range": [128,2560]
         },
         {
             "name": "k",
             "range_type": "list",
             "range": [2048]
-        },
+        }
+    ],
+    "tile_shape": [
         {
             "name": "l1m",
+            "type": "primary",
             "range_type": "list",
             "range": [16]
         },
         {
             "name": "l1n",
+            "type": "primary",
             "range_type": "list",
-            "range": [128,256]
-        }
-    ],
-    "tile_shape": [
+            "range": [128]
+        },
+        {
+            "name": "l1k",
+            "type": "primary",
+            "range_type": "list",
+            "range": [256,512]
+        },
         {
             "name": "tm",
             "range_type": "list",
-            "range": [2]
+            "range": [16]
         },
         {
             "name": "tn",
             "range_type": "list",
-            "range": [128,256]
+            "range": [256,512]
         }
     ]
 }
