@@ -310,7 +310,7 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         }
     }
     if (tilingCache.find(batch_size) == tilingCache.end()) {
-        TRACE_BEGIN_HOST(tiling)
+        // TRACE_BEGIN_HOST(tiling)
         QwenInput input = allocInput(ops_args);
         Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) input.HiddenState, (bfloat16 *) input.Residual, (void*)input.positionId, cosSinCache,
                                        &KCache,
@@ -329,8 +329,8 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
         tilingCache[batch_size] = megaData;
-        TRACE_END_HOST(tiling)
-        TRACE_PRINT(tiling);
+        // TRACE_END_HOST(tiling)
+        // TRACE_PRINT(tiling);
 
     }
     megaLaunchData megaData = tilingCache[batch_size];
