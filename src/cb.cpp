@@ -80,7 +80,9 @@ struct MapVal{
 std::vector<MapVal> g_subVec[MAX_CPU_DIM];
 int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
     int32_t *groupList = (int32_t*)cbCtx.groupList;
-	
+//    for(uint64_t i = 0; i < tileIds.size(); i++) {
+//        p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileIds[i], tileCnt);
+//    }
 	if(opCode == -1) {
         cbCtx.deserializeInPlace(ctx);
         int tileId;
