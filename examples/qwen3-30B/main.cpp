@@ -356,6 +356,12 @@ int main(int argc, char *argv[])
     //    TRACE_RECORD_PRINT(aclrtLaunchMega_sync);
     std::cout << "mega sync done" << std::endl;
 
+    // Embedding Check
+    void* emb_out = qwen3_30B.GetEmbeding()->GetOutput()[0];
+    std::shared_ptr<OpRunnerGatherV2<bfloat16>> opRunnerGatherV2 =
+        static_pointer_cast<OpRunnerGatherV2<bfloat16>>(qwen3_30B.GetEmbeding());
+    opRunnerGatherV2->Check();
+
     // add_rms_norm check
     std::shared_ptr<OpRunnerAddRmsNorm<bfloat16>> addRmsNormPrepareATTNOp =
         static_pointer_cast<OpRunnerAddRmsNorm<bfloat16>>(

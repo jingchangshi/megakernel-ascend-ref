@@ -206,7 +206,7 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::NoSplitColProcess(int64_t colsAl
             if (negativeIndexSupport_) {
                 index = index < 0 ? index + gatherDimSize_ : index;
             }
-            int64_t xIndex = ((batchI * outerSize_ + outerI) * gatherDimSize_ + index) * innerSize_;
+            int64_t xIndex =index * innerSize_; // index is vocab row number
             int64_t offset = xIndex * tilingData_->dtypeSize;
             if (index >= 0 && index < gatherDimSize_) {
                 CopyIn(xLocal[j * colsAlign], xGm_, offset, 1, tilingData_->innerSize * tilingData_->dtypeSize);
