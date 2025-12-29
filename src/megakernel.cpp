@@ -270,6 +270,9 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
         printf("cannot get addr by fun for %s\n", handle.kernel_name);
         abort();
     }
+    if (buf != nullptr) {
+        free(buf);
+    }
 //    printf("kernel %s stub %lx addr %lx \n", handle.kernel_name, stubFunc, (unsigned long)baseAddr);
     return 0;
 }
@@ -441,6 +444,9 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega launch aicpu error\n");
         return ret;
     }
+
+    p_assert(0 == aclrtRecordEvent(env.ev, aicpuStream));
+    p_assert(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 //    TRACE_END_HOST(mega_launch_aicpu);
 //
 //    TRACE_PRINT(aclrtLaunchMega);

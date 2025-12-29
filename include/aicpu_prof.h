@@ -14,6 +14,7 @@ extern "C"{
 #define PROFILE_SPACE (100UL<<20)     // 每个AICPU申请10M空间存储profile数据
 #define MAX_EVENT_NUMS 100000         // 每核最多纪录10000个profile数据
 #define MAX_CPU_DIM 6                // 最多配置6个aicpu
+#define LONG_STRIPE 8
 
 struct trace_event {
     char phase;
@@ -49,7 +50,7 @@ typedef enum{
 // };
 
 extern void *g_profile_base;
-extern unsigned long int g_cur_event_id[MAX_CPU_DIM];
+extern unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE];
 extern int g_cpu_dim;
 
 int profile_init(int cpu_dim);
@@ -92,10 +93,10 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     uint64_t tpEnd##EVENT_ID; \
     if (LEVEL <= PROFILE_FILTER_LEVEL) { \
         TRACE_END(EVENT_ID) \
-        profile_record((PROFILE_SPACE * cpuid) + (g_cur_event_id[cpuid] * sizeof(struct trace_event)), \
+        profile_record((PROFILE_SPACE * cpuid) + (g_cur_event_id[cpuid * LONG_STRIPE] * sizeof(struct trace_event)), \
             'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
             rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
-        g_cur_event_id[cpuid]++; \
+        g_cur_event_id[cpuid * LONG_STRIPE]++; \
     }
 
 #define PROFILE_BEGIN(EVENT_ID) PROFILE_BEGIN_L(EVENT_ID, LOG_LEVEL_0)

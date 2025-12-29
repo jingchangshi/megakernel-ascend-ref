@@ -32,7 +32,7 @@
 FILE* g_logfp = NULL;
 uint64_t rdtsc_resolution_hz = 0;
 void* g_profile_base = nullptr;
-unsigned long int g_cur_event_id[MAX_CPU_DIM] = {0};
+unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
 int g_cpu_dim = 0;
 profile_level_t g_profile_filter_level = LOG_LEVEL_0;
 
@@ -99,7 +99,7 @@ void profile_dump(int cpuid)
         return;
 
     struct trace_event* te = (struct trace_event*)((char*)g_profile_base + PROFILE_SPACE * cpuid);
-    for (int i = 0; i < g_cur_event_id[cpuid]; ++i) {
+    for (int i = 0; i < g_cur_event_id[cpuid * LONG_STRIPE]; ++i) {
         // p_debug("========= trace_event %c %s %s %d %d %llu %llu", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
         fprintf(fp, "%c %s %s %d %d %llu %llu\n", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
         te++;
@@ -134,7 +134,7 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 }
 
 //from megakernel.h
-typedef int (*TileCallback)(void* cbCtx, int opCode, int tileId, int tileCnt);
+typedef int (*TileCallback)(void* cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt);
 
 #define REG_AIC_CORE_ADDR_OFFSET (0x400000ULL + 0x400000ULL)
 #define REG_AIC_CORE_CUBE_VECTOR_OFFSET 0x100000ULL
@@ -537,7 +537,8 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
     }
 }
 
-uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx)
+
+uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>> &lastCb)
 {
     auto& ci = g_lctx.coreInfo[cid];
     if (likely(ci.runningTaskCnt == 0)) {
@@ -579,9 +580,18 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx)
         // }
 
         if (likely(g_lctx.opCtx[ci.al->ring[idx].opId].type != OP_TYPE_MIX || cid < g_lctx.blockDim)) {
-            cb(cbCtx, ci.al->ring[idx].opId, ci.al->ring[idx].tileId, ci.al->ring[idx].tileCnt);
-            lazyTileEnque(ci.threadID, true);
-            lazyTileEnque(ci.threadID, false);
+            if(std::get<0>(lastCb) == ci.al->ring[idx].opId){
+                std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
+            }else {
+                cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
+                lazyTileEnque(ci.threadID, true);
+                lazyTileEnque(ci.threadID, false);
+                std::get<2>(lastCb).clear();
+                std::get<0>(lastCb) = ci.al->ring[idx].opId;
+                std::get<1>(lastCb) = ci.al->ring[idx].tileCnt;
+                std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
+            }
+            //cb(cbCtx, ci.al->ring[idx].opId, ci.al->ring[idx].tileId, ci.al->ring[idx].tileCnt);
         }
     }
 
@@ -716,7 +726,7 @@ void afd_service(TileCallback cb, AicpuCtxArgs* args, int opCode, int tileId, in
         cv1_ready = false;
         args->cbData = pullTask();
         p_info("==============afd_service call cb with opCode 2");
-        cb(args->cbData, TILE_OP_TASK, 0, 1);  // data, opCode, tileId, tileCnt
+        cb(args->cbData, TILE_OP_TASK, {0}, 1);  // data, opCode, tileId, tileCnt
     }
 }
 
@@ -861,7 +871,7 @@ extern "C" int testFunc(void* _args)
     PROFILE_BEGIN_L(firstCB, LOG_LEVEL_0)
     if (!tid) {
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
-            cb(args->cbData, -1, 0, 1);
+            cb(args->cbData, -1, {0}, 1);
             lazyTileEnque(tid, true);
             lazyTileEnque(tid, false);
         } else if (flags == MEGA_KERNEL_LONG_RUN_MODE) {
@@ -878,16 +888,24 @@ extern "C" int testFunc(void* _args)
     int vidTmp = -1;
     uint32_t available = 0;
     uint64_t finishCnt;
+
+    std::tuple<int, int, std::vector<int>> lastCb;
+
     for (; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) || (checkFinish() == false);) {
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
         finishCnt = 0;
+        std::get<2>(lastCb).clear();
+        std::get<0>(lastCb) = -10086; //为什么是-10086，防止被cb识别为opcode -1
         for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
-            finishCnt += checkComplete(bid, cb, cbData);
+            finishCnt += checkComplete(bid, cb, cbData, lastCb);
             for (int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
-                finishCnt += checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData);
+                finishCnt += checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData, lastCb);
             }
         }
         if (finishCnt > 0) {
+            cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
+            lazyTileEnque(tid, true);
+            lazyTileEnque(tid, false);
             g_lctx.tileFinishedCnt.fetch_add(finishCnt, std::memory_order_release);
         }
 
@@ -1024,6 +1042,12 @@ extern "C" int testFunc(void* _args)
 #endif
     if (!tid) {
         pthread_barrier_destroy(&g_barrier);
+        if (g_taskQueueAic != nullptr) {
+            free(g_taskQueueAic);
+        }
+        if (g_taskQueueAiv != nullptr) {
+            free(g_taskQueueAiv);
+        }
     }
     return 0;
 }
