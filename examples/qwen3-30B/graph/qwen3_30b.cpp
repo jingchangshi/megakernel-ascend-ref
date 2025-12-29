@@ -2,6 +2,7 @@
 // Created by x00464572 on 2025/11/6.
 //
 #include "qwen3_30b.h"
+#include <memory>
 namespace Mega {
 template <typename DataType>
 Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
@@ -50,5 +51,42 @@ Result Qwen3_30B<DataType>::GenerateOutput()
 {
     return 0;
 }
+
+template<typename DataType>
+Result Qwen3_30B<DataType>::Check()
+{
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> addRmsNormPrepareATTNOp = std::static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(
+            GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
+    if (addRmsNormPrepareATTNOp->Check()) {
+        puts("rms_norm Attn check failed!!");
+    } else {
+        puts("Prepare Attn check successful!");
+    }
+
+    std::shared_ptr<OpRunnerMatmul<bfloat16>> matmul0_OP = std::static_pointer_cast<OpRunnerMatmul<bfloat16>>(
+            GetLayers(0)->GetOpOutputs()["qkvProjMatmulOp"]);
+    if (matmul0_OP->Check()) {
+        puts("matmul0 check failed!!");
+    } else {
+        puts("matmul0 check successful!");
+    }
+
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormQOp = std::static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(GetLayers(0)->GetOpOutputs()["splitRmsNormQOp"]);
+    if (splitRmsNormQOp->Check()) {
+        puts("split rms norm Q check failed!");
+    } else {
+        puts("split rms norm Q check successful!");
+    }
+
+    std::shared_ptr<OpRunnerSplitRmsNorm<bfloat16>> splitRmsNormKOp = std::static_pointer_cast<OpRunnerSplitRmsNorm<bfloat16>>(GetLayers(0)->GetOpOutputs()["splitRmsNormKOp"]);
+    if (splitRmsNormKOp->Check()) {
+        puts("split rms norm K check failed!");
+    } else {
+        puts("split rms norm K check successful!");
+    }
+    
+    return 0;
+}
+
 template class Qwen3_30B<bfloat16>;  // 实例化整个类
 }

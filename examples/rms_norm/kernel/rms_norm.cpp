@@ -15,26 +15,6 @@
 using namespace AscendC;
 using namespace Mega;
 
-inline __aicore__ void InitTilingData(const __gm__ uint8_t *p_tilingdata,
-                                      RmsNormForwardTilingData *tilingdata)
-{
-    tilingdata->numRow = (*(const __gm__ uint32_t *)(p_tilingdata + 0));
-    tilingdata->numCol = (*(const __gm__ uint32_t *)(p_tilingdata + 4));
-    tilingdata->blockFactor = (*(const __gm__ uint32_t *)(p_tilingdata + 8));
-    tilingdata->rowFactor = (*(const __gm__ uint32_t *)(p_tilingdata + 12));
-    tilingdata->ubFactor = (*(const __gm__ uint32_t *)(p_tilingdata + 16));
-    tilingdata->epsilon = (*(const __gm__ float *)(p_tilingdata + 20));
-    tilingdata->avgFactor = (*(const __gm__ float *)(p_tilingdata + 24));
-    tilingdata->tilingkey = (*(const __gm__ uint32_t *)(p_tilingdata + 28));
-}
-
-#define GET_TILING_DATA(tiling_data, tiling_arg)           \
-    AsdOps::RmsNormForwardTilingData tiling_data;          \
-    InitTilingData(tiling_arg, &(tiling_data))
-
-
-
-
 extern "C" __attribute__((noinline)) __aicore__ void rms_norm_forward_impl(GM_ADDR args, uint16_t i, uint16_t j)
                                                     //    GM_ADDR x, GM_ADDR gamma,
                                                     //    GM_ADDR y,
@@ -58,43 +38,43 @@ extern "C" __attribute__((noinline)) __aicore__ void rms_norm_forward_impl(GM_AD
     tilingData.avgFactor = ptr2->avgFactor;
     tilingData.tilingkey = ptr2->tilingkey;
 
-    uint64_t current_work_idx= i;
-    uint64_t total_row_num= j;
+    uint64_t current_work_idx = i;
+    uint64_t total_row_num = j;
     uint32_t dtypekey= tilingData.tilingkey;
     if (dtypekey==10) { // 进入half分支
         KernelRmsNorm<half> op;
-        op.Init(x, gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
+        op.Init(x , gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
                 tilingData.rowFactor, tilingData.ubFactor, tilingData.epsilon, tilingData.avgFactor,
                 current_work_idx, total_row_num);
         op.Process();
     } 
     else if (dtypekey==20) { // 进入float分支
         KernelRmsNorm<float> op;
-        op.Init(x, gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
+        op.Init(x , gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
                 tilingData.rowFactor, tilingData.ubFactor, tilingData.epsilon, tilingData.avgFactor,
                 current_work_idx, total_row_num);
         op.Process();
     } else if (dtypekey==30) { // 进入bfloat16分支
         KernelRmsNorm<bfloat16_t> op;
-        op.Init(x, gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
+        op.Init(x , gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
                 tilingData.rowFactor, tilingData.ubFactor, tilingData.epsilon, tilingData.avgFactor,
                 current_work_idx, total_row_num);
         op.Process();
     } else if (dtypekey==11) { // 进入half_SplitD分支
         KernelRmsNormSplitD<half> op;
-        op.Init(x, gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
+        op.Init(x , gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
                 tilingData.rowFactor, tilingData.ubFactor, tilingData.epsilon, tilingData.avgFactor,
                 current_work_idx, total_row_num);
         op.Process();
     } else if (dtypekey==21) { // 进入float_SplitD分支
         KernelRmsNormSplitD<float> op;
-        op.Init(x, gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
+        op.Init(x , gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
                 tilingData.rowFactor, tilingData.ubFactor, tilingData.epsilon, tilingData.avgFactor,
                 current_work_idx, total_row_num);
         op.Process();
     } else if (dtypekey==31) { // 进入bfloat16_SplitD分支
         KernelRmsNormSplitD<bfloat16_t> op;
-        op.Init(x, gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
+        op.Init(x , gamma, y, rstd, tilingData.numRow, tilingData.numCol, tilingData.stride, tilingData.blockFactor,
                 tilingData.rowFactor, tilingData.ubFactor, tilingData.epsilon, tilingData.avgFactor,
                 current_work_idx, total_row_num);
         op.Process();
@@ -103,6 +83,6 @@ extern "C" __attribute__((noinline)) __aicore__ void rms_norm_forward_impl(GM_AD
 
 extern "C" __global__ __aicore__ void rms_norm_forward()
 {
-    rms_norm_forward_impl(nullptr,0,0);
+    rms_norm_forward_impl(nullptr,0,1);
     return ;
 }
