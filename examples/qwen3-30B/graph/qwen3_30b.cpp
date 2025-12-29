@@ -14,13 +14,11 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
 {
     // embedding -- start
     bfloat16 *inputIds = (bfloat16 *)InputIds_;
-    bfloat16 *vocab_weight = (bfloat16 *)weight_["embedding.weight"];
-    
-    auto inputTokensNode = std::make_shared<InputNode>(inputIds, 
+    bfloat16 *vocab_weight = (bfloat16 *)weight_["model.embed_tokens.weight"];
+    auto inputTokensNode = std::make_shared<InputNode>(inputIds,
                            std::vector<int>{int(OpArgs.num_token), int(OpArgs.seq_len)});
     auto inputEmbWeightNode = std::make_shared<InputNode>(vocab_weight,
                               std::vector<int>{int(OpArgs.vocab_size), int(OpArgs.hidden_size)});
-    
     Converter.addInputNode(inputEmbWeightNode);
     Converter.addInputNode(inputTokensNode);
     std::string opName = "OpRunnerGatherV2Op";
@@ -29,13 +27,11 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
     embeddingOp->Build(Converter, 0);
     OpRunners_.emplace(opName, embeddingOp);
     bfloat16 *hiddenState = (bfloat16 *)(embeddingOp->GetOutput()[0]);
-    embeddingPtr_ = embeddingOp;
     // embedding -- end
-
+    GenerateOutput();
     bfloat16 *residual = (bfloat16 *)Residual_;
     auto inputResidualNode =
         std::make_shared<InputNode>(0, residual, std::vector<int>{int(OpArgs.num_token), int(OpArgs.hidden_size)});
-    Converter.addInputNode(inputResidualNode);
 
     for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
         // 组建tileGraph
@@ -67,6 +63,10 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
 template <typename DataType>
 Result Qwen3_30B<DataType>::GenerateOutput()
 {
+    bfloat16 *residual = nullptr;
+    size_t ResidualSize = OpArgs.num_token * OpArgs.hidden_size * sizeof(DataType);
+    aclrtMalloc((void **)&(residual), ResidualSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    Residual_ = residual;
     return 0;
 }
 

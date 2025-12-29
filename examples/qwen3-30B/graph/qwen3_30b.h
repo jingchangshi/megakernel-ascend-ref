@@ -18,11 +18,10 @@ template <typename DataType>
 class Qwen3_30B : public OpRunner {
 public:
     Qwen3_30B() = default;
-    Qwen3_30B(DataType *InputIds, DataType *Residual, void *positionId, void *cosSinCache,
+    Qwen3_30B(DataType *InputIds, void *positionId, void *cosSinCache,
               std::vector<void *> *KCache, std::vector<void *> *VCache, void *KVSlotMapping, void *FAMask,
               void *KVBlockTable, void *KVSeqsLens, uint64_t max_seq_len, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
         : InputIds_(InputIds),
-          Residual_(Residual),
           positionId_(positionId),
           cosSinCache_(cosSinCache),
           KCache_(KCache),
@@ -36,7 +35,6 @@ public:
           OpArgs(opArgs)
     {
         OpInput_.push_back(InputIds);
-        OpInput_.push_back(Residual);
         OpInput_.push_back(positionId);
         OpInput_.push_back(cosSinCache);
         OpInput_.push_back(KCache);

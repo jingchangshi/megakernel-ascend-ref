@@ -71,7 +71,7 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
     std::string prefix = "../../../examples/qwen3-30B/utils/";
     
     // generate embedding weight
-    std::string name = "embedding.weight";
+    std::string name = "model.embed_tokens.weight";
     std::vector<DataType>input_embedding_host(modelArgs.vocab_size * modelArgs.hidden_size);
     read_weights_from_binary(prefix + name, input_embedding_host);
     
