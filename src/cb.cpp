@@ -191,7 +191,7 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
 }
 /*
 int cbFunc(void *ctx, int opCode, int tileI, int tileCnt) {
-//    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
+    p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileI, tileCnt);
     int32_t *groupList = (int32_t*)cbCtx.groupList;
 
 #ifdef ENDLESS

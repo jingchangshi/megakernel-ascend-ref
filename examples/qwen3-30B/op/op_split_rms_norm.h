@@ -13,12 +13,12 @@ class OpRunnerSplitRmsNorm : public OpRunner {
 public:
     OpRunnerSplitRmsNorm(std::string &name, DataType *input, DataType *weight, LayerWorkSpace *workSpace,
                          ModelArgs &opArgs, uint32_t OffsetIn,
-                         uint32_t strideQKVIn, uint32_t strideIn)
-        : OpRunner(name),
+                         uint32_t strideQKVIn, uint32_t strideSplit, uint32_t strideIn)
+        : OpRunner(name, opArgs),
           weight_(weight),
-          OpArgs(opArgs),
           Offset(OffsetIn),
           strideQKV(strideQKVIn),
+          strideSplit(strideSplit),
           stride_(strideIn)
     {
         OpInput_.push_back(input);
@@ -33,10 +33,10 @@ public:
     Result Check() override;
 
 private:
-    ModelArgs OpArgs;
     DataType *weight_;
     uint32_t Offset;
     uint32_t strideQKV;
+    uint32_t strideSplit;
     uint32_t stride_;
     uint64_t InputYSize_;
     uint64_t RstdSize_;

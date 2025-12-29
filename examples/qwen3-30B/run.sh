@@ -95,7 +95,7 @@ python3 ${PROJECT_DIR}/examples/qwen3-30B/utils/gen_kv_cache.py ${params[batchsi
 
 cd ${PROJECT_DIR}/output/examples/qwen3-30B
 test_func() {
-  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 1536 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 100 ${1} ${2} ${3} 48 ${kv_seqlen}
+  ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 768 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 100 ${1} ${2} ${3} 48 ${kv_seqlen}
 }
 
 deploy_device() {

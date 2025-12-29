@@ -33,7 +33,7 @@ public:
                                 int64_t current_work_idx_,
                                 int64_t total_row_num_)
     {
-        this->numRow = numRow_;
+        this->numRow = numRow_; 
         this->numCol = numCol_;
         this->stride = stride_;
         this->blockFactor = blockFactor_;
@@ -48,7 +48,7 @@ public:
             this->row_work = numRow - (total_row_num_ - 1) * blockFactor;
         } else {}
         // get start index for current core, core parallel
-        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ * blockFactor * numCol, row_work * numCol);
+        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ *stride, row_work * numCol);
         gammaGm.SetGlobalBuffer((__gm__ T*)gamma, numCol);
         yGm.SetGlobalBuffer((__gm__ T*)y + current_work_idx_ * blockFactor * numCol, row_work * numCol);
         rstdGm.SetGlobalBuffer((__gm__ float*)rstd + current_work_idx_ * blockFactor, blockFactor);
@@ -105,7 +105,7 @@ private:
     __aicore__ inline void CopyIn(uint64_t i_idx, uint64_t j_idx, uint32_t num)
     {
         LocalTensor<T> xLocal = inQueueX.AllocTensor<T>();
-        DataCopyCustom<T>(xLocal, xGm[i_idx * numCol + j_idx * ubFactor], num);
+        DataCopyCustom<T>(xLocal, xGm[i_idx * stride + j_idx * ubFactor], num);
         inQueueX.EnQue(xLocal);
     }
 
@@ -246,10 +246,6 @@ private:
         Muls(x_fp32, x_fp32, rstdValue, num);
         pipe_barrier(PIPE_V);
         LocalTensor<bfloat16_t> yLocal = outQueueY.AllocTensor<bfloat16_t>();
-        Cast(yLocal, x_fp32, RoundMode::CAST_RINT, num);
-        pipe_barrier(PIPE_V);
-        Cast(x_fp32, yLocal, RoundMode::CAST_NONE, num);
-        pipe_barrier(PIPE_V);
         Cast(sqx, gammaLocal, RoundMode::CAST_NONE, num);
         pipe_barrier(PIPE_V);
         Mul(x_fp32, x_fp32, sqx, num);

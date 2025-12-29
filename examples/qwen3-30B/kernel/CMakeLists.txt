@@ -20,8 +20,8 @@ include(../../moe_finalize_routing_v2/kernel/CMakeLists.txt)
 build_moe_finalize_routing_v2(moe_finalize_routing_demo examples/qwen3-30B)
 
 # gate op
-include(../../ffn/kernels/CMakeLists.txt)
-build_matmul(tile_up_proj_op examples/qwen3-30B)
+include(../../matmul/kernel/CMakeLists.txt)
+build_matmul(tiled_matmul examples/qwen3-30B)
 
 # gating_topk_softmax
 include(../../moe_gating_topk_softmax/kernel/CMakeLists.txt)

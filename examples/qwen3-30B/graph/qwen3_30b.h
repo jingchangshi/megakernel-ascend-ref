@@ -11,6 +11,7 @@ namespace Mega {
 template <typename DataType>
 class Qwen3_30B : public OpRunner {
 public:
+    Qwen3_30B() = default;
     Qwen3_30B(DataType *HiddenState, DataType *Residual, void *positionId, void *cosSinCache,
               std::vector<void *> *KCache, std::vector<void *> *VCache, void *KVSlotMapping, void *FAMask,
               void *KVBlockTable, void *KVSeqsLens, uint64_t max_seq_len, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
@@ -73,11 +74,5 @@ private:
     std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr_;
     GroupWorkSpace workSpace_;
 };
-
-    template<typename DataType>
-    Result Qwen3_30B<DataType>::Check()
-    {
-        return 0;
-    }
 }
 #endif  //MEGAKERNEL_QWEN3_30B_H

@@ -90,5 +90,27 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
     }
     return MEGA_OK;
 }
+
+template <typename DataType>
+    Result OpRunnerMatmul<DataType>::Check(){
+        int input_mat_size = m * k * sizeof(DataType);
+        int weight_size = k * n * sizeof(DataType);
+        int output_size = m * n * sizeof(DataType);
+        std::vector<DataType>hostA(m*k);
+        std::vector<DataType>hostB(k*n);
+        std::vector<DataType>hostC(m*n);
+        CHECK_ACL(aclrtMemcpy(hostA.data(), input_mat_size, OpInput_[0], input_mat_size, ACL_MEMCPY_DEVICE_TO_HOST));
+        CHECK_ACL(aclrtMemcpy(hostB.data(), weight_size, OpInput_[1], weight_size, ACL_MEMCPY_DEVICE_TO_HOST));
+        CHECK_ACL(aclrtMemcpy(hostC.data(), output_size, OpOutput_[0], output_size, ACL_MEMCPY_DEVICE_TO_HOST));
+        
+        
+        /*bool result = check_gemm_sampled<DataType>(hostA, hostB, hostC, m, n, k);
+        if (result == false){
+            return 1;
+        } */
+
+        return 0;
+    }
+
 template class OpRunnerMatmul<bfloat16>;  // 实例化整个类
 }

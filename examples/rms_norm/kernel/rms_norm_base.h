@@ -23,7 +23,19 @@ constexpr int32_t NUM_PER_BLK_FP32 = 8;
 constexpr float MINUS_HALF = -0.5;
 constexpr float ZERO = 0;
 constexpr float ONE = 1;
-
+constexpr int32_t DOUBLE_BUFFER_NUM = 2;
+constexpr int32_t FLOAT_BTYPE_SIZE = 4;
+constexpr int32_t NUM_PER_BLK_FP16 = 16;
+constexpr int32_t CONTINUE_STRIDE = 8;
+constexpr int32_t BLOCK_SIZE = 32;
+constexpr uint32_t ONCE_VECTOR_SIZE = 256;
+constexpr uint32_t ZERO_UINT = 0;
+constexpr int32_t SECOND_LOOP = 2;
+constexpr int32_t MAX_REAPEAT = 255;
+constexpr int32_t DIM_NUM = 2;
+constexpr int32_t HALf_INTERVAL = 2;
+constexpr uint32_t ELEM_PER_REP_FP32 = 64;
+constexpr uint32_t ELEM_PER_BLK_FP32 = 8;
 template <typename T>
 __aicore__ inline T CeilDiv(T x, T y) {
     return y == 0 ? x : (x + y - 1) / y;
@@ -214,5 +226,35 @@ __aicore__ inline void DataCopyCustom(const U& dstTensor, const R& srcTensor,
         }
     }
 #endif
+}
+
+__aicore__ inline uint32_t ROUND_UP(uint32_t x, uint32_t block_number)
+{
+    if (block_number > 0) {
+        return (x + block_number - 1) / block_number * block_number;
+    }
+    return 0;
+}
+
+__aicore__ inline void ReduceSumHalfIntervalToRepeat(
+    const LocalTensor<float> &dst_local, const LocalTensor<float> &src_local, int32_t count, int32_t left)
+{
+    // count need smaller than 255 repeat
+    if (likely(count > NUM_PER_BLK_FP32)) {
+        int32_t bodyCount = count - left;
+        int32_t tailCount = left;
+        if (tailCount > 0) {
+            Add(src_local, src_local, src_local[bodyCount], tailCount);
+            AscendC::PipeBarrier<PIPE_V>();
+        }
+        while (bodyCount > SECOND_LOOP * NUM_PER_BLK_FP32) {
+            bodyCount = bodyCount / HALf_INTERVAL;
+            Add(src_local, src_local, src_local[bodyCount], bodyCount);
+            AscendC::PipeBarrier<PIPE_V>();
+        }
+        bodyCount = bodyCount / HALf_INTERVAL;
+        Add(dst_local, src_local, src_local[bodyCount], bodyCount);
+        AscendC::PipeBarrier<PIPE_V>();
+    }
 }
 #endif // ASCEND_OPS_RMS_NORM_FORWARD_RMS_NORM_BASE_H_
