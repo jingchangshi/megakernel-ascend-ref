@@ -77,7 +77,7 @@ int main(){
     Mega::ModelArgs modelArgs = {
         .hidden_size = 2048,
         .num_expert = 128,
-        .expert_weight_dim = 1536,
+        .expert_weight_dim = 768,
         .head_dim = 128,
         .num_head = 32,
         .kvHeads = 4,
@@ -113,11 +113,11 @@ int main(){
         generate_random_weights_to_binary<bfloat16>(name, 512);
 
         name = head + "mlp.experts.w13_weight";
-        uint64_t w13_weight_size = modelArgs.expert_weight_dim * modelArgs.hidden_size * modelArgs.num_expert;
+        uint64_t w13_weight_size = modelArgs.expert_weight_dim*2 * modelArgs.hidden_size * modelArgs.num_expert;
         generate_random_weights_to_binary<bfloat16>(name, w13_weight_size);
 
         name = head + "mlp.experts.w2_weight";
-        uint64_t w2_weight_size = modelArgs.hidden_size * modelArgs.expert_weight_dim / 2 * modelArgs.num_expert;
+        uint64_t w2_weight_size = modelArgs.hidden_size * modelArgs.expert_weight_dim* modelArgs.num_expert;
         generate_random_weights_to_binary<bfloat16>(name, w2_weight_size);
     }
 }

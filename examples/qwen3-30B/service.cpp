@@ -10,6 +10,7 @@
 #include <memory>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <string>
 
 
 #include "build_tile_graph.h"
@@ -177,6 +178,7 @@ std::string libcb_path;
 std::map<std::string, std::string> OpPath;
 std::map<std::string, bfloat16 *> weight;
 
+
 void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size, int32_t rank_id)
 {
 //    const char *devIdEnv = std::getenv("DEVICE_ID");
@@ -209,6 +211,7 @@ struct megaLaunchData {
     uint64_t opHandlerSize;
     void* cbDataPtr;
     uint64_t cbDataSize;
+    std::shared_ptr<Qwen3_30B<bfloat16>> modelCache;
     megaLaunchData(OpHandle* opHandlerPtrIn, uint64_t opHandlerSizeIn, void* cbDataPtrIn, uint64_t cbDataSizeIn)
         : opHandlerPtr(opHandlerPtrIn),
           opHandlerSize(opHandlerSizeIn),
@@ -219,28 +222,29 @@ struct megaLaunchData {
     megaLaunchData(){}
 };
 static std::map<uint32_t, megaLaunchData> tilingCache;
-void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
+void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim,
                  uint64_t hidden_state_ptr, uint64_t residual_ptr,
                  uint64_t position_ptr, uint64_t sin_cos_ptr, std::map<std::string, int64_t> weights,
                  std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache, uint64_t block_tables,
                  uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_kv_seq_len, int32_t num_blocks, int32_t mask_type,
-                 int32_t tp_size, int rank_id)
+                 int32_t tp_size, int rank_id, bool check_accuracy)
 {
-    int hidden_size = 2048;
-
+    
+    int batch_size = modelArgs.at("batch_size");
     ModelArgs ops_args = {
-        .num_token = batch_size,
-        .active_rows = batch_size,
-        .topk = topk,
-        .hidden_size = hidden_size,
-        .num_expert = 128,
-        .expert_weight_dim = 1536,
-        .head_dim = 128 / tp_size,
-        .num_head = 32,
-        .kvHeads = 4,
-        .intermediate_size = 1536,
-        .rotaryDim = 32,
-        .layerCount = 48,
+        .num_token = modelArgs.at("batch_size"),
+        .active_rows = modelArgs.at("batch_size"),
+        .max_position_embeddings = modelArgs.at("max_position_embeddings"),
+        .topk = modelArgs.at("topk"),
+        .hidden_size = modelArgs.at("hidden_size"),
+        .num_expert = modelArgs.at("num_experts"),
+        .expert_weight_dim = modelArgs.at("moe_intermediate_size"), // modelArgs.at("moe_intermediate_size")
+        .head_dim = modelArgs.at("head_dim") ,
+        .num_head = modelArgs.at("num_attention_heads") / tp_size ,
+        .kvHeads = modelArgs.at("num_key_value_heads") / tp_size ,
+        .intermediate_size = 1536, // modelArgs.at("intermediate_size")
+        .rotaryDim = modelArgs.at("head_dim"),
+        .layerCount = modelArgs.at("num_hidden_layers"),
         .KVBlockSize = 128,
         .KVNumBlocks = num_blocks,
         .MaskType = mask_type,
@@ -266,68 +270,36 @@ void megaForward(int32_t batch_size, int32_t topk, int32_t aicpuDim,
     KVSlotMapping = (void*)slot_mapping;
 
     std::vector<void *> KCache, VCache;
-//    std::cout << "kcache.size: " << k_cache.size() << std::endl;
-//    std::cout << "vcache.size: " << v_cache.size() << std::endl;
     for (int i = 0; i < k_cache.size(); ++i){
         KCache.push_back((void*)k_cache[i]);
         VCache.push_back((void*)v_cache[i]);
     }
-//    std::cout << "after load kvcache" << std::endl;
-
-    //void *HiddenState1, *Residual1, *positionId1;
-    // GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache);
-    // GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable);
-    // GenerateKVCache(ops_args, &KVSlotMapping, &FAMask);
-
-    // std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args);
-    // std::map<std::string, bfloat16 *> weight; //= LoadQwen30BWeight<bfloat16>(ops_args, weights);
     if (weight.empty()){
         std::cout << "format weight " << std::endl;
         for (map<string, int64_t>::iterator it = weights.begin(); it != weights.end(); ++it) {
-            if(it->first.find("self_attn.q_norm.weight") != string::npos){
-                bfloat16 *q_norm_device;
-                size_t copy_size = 128 * sizeof(bfloat16);
-                CHECK_ACL(aclrtMalloc((void **)&q_norm_device, 32 * copy_size, ACL_MEM_MALLOC_HUGE_FIRST));
-                for (int i = 0; i < 32; ++i) {
-                    void* destPtr = q_norm_device + i * copy_size;
-                    aclrtMemcpy(destPtr, copy_size, (void*)it->second, copy_size, ACL_MEMCPY_DEVICE_TO_DEVICE);
-                }
-                weight[it->first] = q_norm_device;
-            }
-            else if(it->first.find("self_attn.k_norm.weight") != string::npos){
-                bfloat16 *k_norm_device;
-                size_t copy_size = 128 * sizeof(bfloat16);
-                CHECK_ACL(aclrtMalloc((void **)&k_norm_device, 4 * copy_size, ACL_MEM_MALLOC_HUGE_FIRST));
-                for (int i = 0; i < 4; ++i) {
-                    void* destPtr = k_norm_device + i * copy_size;
-                    aclrtMemcpy(destPtr, copy_size, (void*)it->second, copy_size, ACL_MEMCPY_DEVICE_TO_DEVICE);
-                }
-                weight[it->first] = k_norm_device;
-            }
-            else {
                 weight[it->first] = (bfloat16 *)it->second;
-            }
         }
     }
     if (tilingCache.find(batch_size) == tilingCache.end()) {
         // TRACE_BEGIN_HOST(tiling)
         QwenInput input = allocInput(ops_args);
-        Qwen3_30B <bfloat16> qwen3_30B((bfloat16 *) input.HiddenState, (bfloat16 *) input.Residual, (void*)input.positionId, cosSinCache,
+        std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B =std::make_shared<Qwen3_30B<bfloat16>>((bfloat16 *) input.HiddenState, (bfloat16 *) input.Residual, (void*)input.positionId, cosSinCache,
                                        &KCache,
                                        &VCache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight, ops_args);
-        qwen3_30B.GenerateOutput();
-        qwen3_30B.Build(Converter, 0);
+        qwen3_30B->GenerateOutput();
+        qwen3_30B->Build(Converter, 0);
         Converter.process();
         OpHandle* opDataPtr = nullptr;
         uint32_t opSize = Converter.generateOpHandles(&opDataPtr);
         auto ctx = Converter.buildDepCbCtx();
-        ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
-        ctx.maxKvSeqlen = qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen);
+        ctx.groupList = qwen3_30B->GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
+        ctx.maxKvSeqlen = qwen3_30B->GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen);
         void *cbData = ctx.serialize();
         std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
         input.maxSeqLen = ctx.maxKvSeqlen;
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
+        megaData.modelCache = qwen3_30B;
         tilingCache[batch_size] = megaData;
         // TRACE_END_HOST(tiling)
         // TRACE_PRINT(tiling);
@@ -352,29 +324,14 @@ uint32_t max_kv_seq_len_tmp = max_kv_seq_len;
 //    TRACE_END_HOST(aclrtLaunchMega)
 //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
     CHECK_ACL(aclrtSynchronizeStream(stm));
-//    TRACE_END_HOST(aclrtSynchronizeStream)
-//    TRACE_END_HOST(forward)
 //    std::cout << "test  done " << std::endl;
-//    TRACE_PRINT(forward);
-//    TRACE_PRINT(beforeUpdate);
-//    TRACE_PRINT(Update);
-//    TRACE_PRINT(aclrtLaunchMega);
-//    TRACE_PRINT(aclrtSynchronizeStream);
-
-
-    // std::cout<<"mega done"<<std::endl;
-    //    TRACE_RECORD_PRINT(aclrtLaunchMega_sync);
-    // std::cout << "mega sync done" << std::endl;
-
-    // get output
-//    std::vector<void*> output = qwen3_30B.GetOutput();
-/*todo*/
-//    CHECK_ACL(aclrtMemcpy((uint8_t *)hidden_state_ptr, batch_size * hidden_size * sizeof(bfloat16),
-//                output[0], batch_size * hidden_size * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
-//    CHECK_ACL(aclrtMemcpy((uint8_t *)residual_ptr, batch_size * hidden_size * sizeof(bfloat16),
-//                output[1], batch_size * hidden_size * sizeof(bfloat16), ACL_MEMCPY_DEVICE_TO_HOST));
-//    // todo:改变出参类型
-
+    if (check_accuracy) {
+        megaData.modelCache->Check();
+        if (ops_args.layerCount !=1){
+            std::cout <<"MK accuracy check need set layerCount is 1" <<std::endl;
+            return;
+        } 
+    }
     return;
 }
 
@@ -397,8 +354,7 @@ PYBIND11_MODULE(mega_pybind, m) {
         py::arg("rank_id"));
 
     m.def("forward", &megaForward, "forward for megakernel mq",
-        py::arg("batch_size"),
-        py::arg("topk"),
+        py::arg("modelArgs"),
         py::arg("aicpuDim"),
         py::arg("hidden_states_ptr"),
         py::arg("residual_ptr"),
@@ -414,7 +370,8 @@ PYBIND11_MODULE(mega_pybind, m) {
         py::arg("num_blocks"),
         py::arg("mask_type"),
         py::arg("tp_size"),
-        py::arg("rankId"));
+        py::arg("rankId"),
+        py::arg("check_accuracy"));
 
     m.def("finalize", &megaFinalize, "finalize shmem");
 }

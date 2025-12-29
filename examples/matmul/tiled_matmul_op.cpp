@@ -13,7 +13,7 @@
 using namespace Catlass;
 
 using LayoutA = layout::RowMajor;
-using LayoutB = layout::RowMajor;
+using LayoutB = layout::ColumnMajor;
 using LayoutC = layout::RowMajor;
 
 using ArchTag = Arch::AtlasA2;
@@ -22,9 +22,9 @@ using L1TileShape = GemmShape<128, 256, 256>;
 
 using L0TileShape = GemmShape<128, 256, 64>;
 
-using AType = Gemm::GemmType<half, LayoutA>;
-using BType = Gemm::GemmType<half, LayoutB>;
-using CType = Gemm::GemmType<half, LayoutC>;
+using AType = Gemm::GemmType<bfloat16_t, LayoutA>;
+using BType = Gemm::GemmType<bfloat16_t, LayoutB>;
+using CType = Gemm::GemmType<bfloat16_t, LayoutC>;
 
 using BlockMmad = Gemm::Block::BlockMmad<DispatchPolicy, L1TileShape, L0TileShape, AType, BType, CType>;
 using BlockEpilogue = void;

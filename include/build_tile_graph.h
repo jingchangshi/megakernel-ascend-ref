@@ -901,6 +901,7 @@ private:
             uint32_t numRow;
             uint32_t numCol;    // output stride
             uint32_t stride;    // input stride
+            uint32_t batchSize;
             uint32_t blockFactor;
             uint32_t rowFactor;
             uint32_t ubFactor;
@@ -923,21 +924,23 @@ private:
             int mStart = rowIdx;
             int mEnd   = mStart + 1; // assert each tile process one token
 
-            std::vector<TileRegion> currTileRegions;
+             std::vector<TileRegion> currTileRegions;
             // the hidden states
-            currTileRegions.push_back(TileRegion(mStart, mEnd, 0, n, m, n));
+            currTileRegions.push_back(TileRegion(mStart, mEnd, 0, m/tileInfo->batchSize*n, tileInfo->batchSize, m/tileInfo->batchSize*n));
             // the rstd output (each token/tile has one output)
             // can be arbitray dimension, but for simplify use two dimension
             currTileRegions.push_back(TileRegion(mStart, mEnd, 0, 1, m, 1));
 
-            auto requiredATileRegion = TileRegion(mStart, mEnd, tileInfo->offset, tileInfo->offset + n, m, tileInfo->stride);
-
-            int baseIdx = getOpBaseTileIndex(aId);
-            for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid){
-                auto &tileOp = tileOps_[baseIdx + tid];
-                auto &tileRegion = tileOp->tileRegions[aOutputIdx];
-                if(tileRegion.overlaps(requiredATileRegion)){
-                    inputIdxs.push_back(tileOp->scoreboardIndex);
+            auto requiredATileRegion = TileRegion(mStart, mEnd, tileInfo->offset, tileInfo->offset + m/tileInfo->batchSize*n, tileInfo->batchSize, tileInfo->stride);
+            
+            if(!aIsInput){
+                int baseIdx = getOpBaseTileIndex(aId);
+                for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid){
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[aOutputIdx];
+                    if(tileRegion.overlaps(requiredATileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                    }
                 }
             }
             // {0, 1} means two output

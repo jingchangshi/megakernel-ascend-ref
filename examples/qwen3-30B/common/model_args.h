@@ -14,6 +14,7 @@ namespace Mega {
 struct ModelArgs{
     int num_token;
     int active_rows;
+    int max_position_embeddings;
     int topk;
     int hidden_size;
     int num_expert;

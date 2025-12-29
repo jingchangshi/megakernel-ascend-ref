@@ -82,11 +82,5 @@ private:
     std::string kernelPath_;
     std::string kernelName_;
 };
-
-    template<typename DataType>
-    Result OpRunnerMatmul<DataType>::Check()
-    {
-        return 0;
-    }
 }
 #endif  //MEGAKERNEL_OP_MATMUL_H

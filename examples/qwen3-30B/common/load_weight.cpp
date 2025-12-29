@@ -189,7 +189,7 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
                               ACL_MEMCPY_HOST_TO_DEVICE));
         weight[name] = k_norm_device;
 
-        uint64_t w13_weight_size = modelArgs.expert_weight_dim * modelArgs.hidden_size * modelArgs.num_expert / modelArgs.ranks;
+        uint64_t w13_weight_size = modelArgs.expert_weight_dim*2 * modelArgs.hidden_size * modelArgs.num_expert / modelArgs.ranks;
         name = head + "mlp.experts.w13_weight";
         DataType *w13_weight_device;
         std::vector<DataType> w13_weight_host(w13_weight_size);
@@ -212,7 +212,7 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
 
         name = head + "mlp.experts.w2_weight";
         DataType *w2_weight_device;
-        uint64_t w2_weight_size = modelArgs.hidden_size * modelArgs.expert_weight_dim / 2 * modelArgs.num_expert/ modelArgs.ranks;
+        uint64_t w2_weight_size = modelArgs.hidden_size * modelArgs.expert_weight_dim* modelArgs.num_expert/ modelArgs.ranks;
         std::vector<DataType> w2_weight_host(w2_weight_size);
         // fill matrix with random values
         // fill_random<DataType>(w2_weight_host, 0.01f, 0.01f);

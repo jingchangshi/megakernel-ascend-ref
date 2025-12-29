@@ -23,6 +23,7 @@ struct RmsNormForwardTilingData {
     uint32_t numRow;
     uint32_t numCol;    // output stride
     uint32_t stride;    // input stride
+    uint32_t batchSize;
     uint32_t blockFactor;
     uint32_t rowFactor;
     uint32_t ubFactor;
@@ -79,10 +80,10 @@ inline T CeilDiv(T x, T y)
 inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* OutputRstd,
                         TilingTensor xTensor,TilingTensor gammaTensor,
                         const float epsilon, RmsNormForwardTilingData *tiling_, int dtype, 
-                        uint32_t strideIn /* QKV stride */, uint32_t offset /* input tensor offset */)
+                        uint32_t strideIn /* QKV stride */, uint32_t offset /* input tensor offset */, uint32_t blockFactor=1)
 {
-    if(tiling_==nullptr)return puts("tiling ptr is null"), WRONG_STATUS;
-    auto xShape = xTensor.GetShape();
+    if (tiling_ == nullptr) return puts("tiling ptr is null"), WRONG_STATUS;
+    auto xShape = xTensor.GetShape(); 
     auto gammaShape = gammaTensor.GetShape();
     uint32_t ubFactor = UB_FACTOR_B16;
     uint32_t numCol = static_cast<uint32_t>(gammaTensor.GetNumel());
@@ -91,20 +92,12 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
     size_t gammaDimNum = gammaTensor.size();
     int64_t numRowTmp = 1;
     int32_t startDim = xDimNum - gammaDimNum;
-    if(startDim<0)return puts("x's dim should greater than gamma's dim!"), WRONG_STATUS;
+    if (startDim < 0) return puts("x's dim should greater than gamma's dim!"), WRONG_STATUS;
     for (size_t i = 0; i < xDimNum - gammaDimNum; i++) {
-        if(xShape[i] > 0 && numRowTmp <= UINT_MAX / xShape[i])numRowTmp *= xShape[i];
+        if(xShape[i] > 0 && numRowTmp <= UINT_MAX / xShape[i]) numRowTmp *= xShape[i];
         else return puts("numRowTmp is invalid!"), WRONG_STATUS;
     }
-    // for (size_t i = startDim; i < xDimNum; i++) {
-    //     if(xShape[i] != gammaShape[i - startDim])return puts("gamma shape invalid!"), WRONG_STATUS;
-    // }
     uint32_t numRow = static_cast<uint32_t>(numRowTmp);
-    uint32_t numCore = numRow;
-    uint32_t blockFactor = 1;
-    uint32_t tileNum = CeilDiv(numRow, numCore * blockFactor);
-    blockFactor *= tileNum;
-
     uint32_t rowFactor = 64;
     auto dataType = dtype;
     uint32_t dtypeKey = DTYPE_KEY_FP16;
@@ -119,6 +112,7 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
 
     uint32_t tilingKey = dtypeKey * DTYPE_KEY_WEIGHT + splitD;
     tiling_->numRow = numRow;
+    tiling_->batchSize = int(xShape[0]);
     tiling_->numCol = numCol;
     tiling_->stride = strideIn;
     tiling_->offset = offset;
@@ -132,7 +126,6 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
     tiling_->InputGamma = InputGamma;
     tiling_->OutputY = OutputY;
     tiling_->OutputRstd = OutputRstd;
-//    return puts("Tiling success!"),OK_STATUS;
     return OK_STATUS;
 }
 

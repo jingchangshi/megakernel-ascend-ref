@@ -27,26 +27,26 @@ public:
                                 uint32_t ubFactor_,
                                 float epsilon_,
                                 float avgFactor_,
-                                int64_t current_work_idx_,
-                                int64_t total_row_num_)
+                                int64_t current_work_idx_, 
+                                int64_t total_row_num_) // batch_size
     {
-        this->numRow = numRow_;
-        this->numCol = numCol_;
-        this->stride = stride_;
-        this->blockFactor = blockFactor_;
-        this->rowFactor = rowFactor_;
-        this->ubFactor = ubFactor_;
+        this->numRow = numRow_; // batch_size*head_num
+        this->numCol = numCol_; // head_dim
+        this->stride = stride_; // num_head*head_dim
+        this->blockFactor = blockFactor_; // head_num
+        this->rowFactor = rowFactor_; 
+        this->ubFactor = ubFactor_; 
         this->epsilon = epsilon_;
         this->avgFactor = (numCol == 0) ? 0.0f : 1.0f / numCol;
-        
+
         if (current_work_idx_ < total_row_num_ - 1) {
             this->row_work = blockFactor;
         } else if (current_work_idx_ == total_row_num_ - 1) {
             this->row_work = numRow - (total_row_num_ - 1) * blockFactor;
         } else {}
         // get start index for current core, core parallel
-        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ * blockFactor * stride, row_work * stride);
-        gammaGm.SetGlobalBuffer((__gm__ T*)gamma, numCol);
+        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ * stride, row_work * numCol);
+        gammaGm.SetGlobalBuffer((__gm__ T*)gamma, numCol); 
         yGm.SetGlobalBuffer((__gm__ T*)y + current_work_idx_ * blockFactor * numCol, row_work * numCol);
         rstdGm.SetGlobalBuffer((__gm__ float*)rstd + current_work_idx_ * blockFactor, blockFactor);
 
@@ -68,28 +68,26 @@ public:
         CopyInGamma();
         LocalTensor<T> gammaLocal = inQueueGamma.DeQue<T>();
         //row_work ： 当前需要计算的行数， rowFactor ： 并行计算的行数
-        uint32_t i_o_max = CeilDiv(row_work, rowFactor);
-        uint32_t row_tail = row_work - (i_o_max - 1) * rowFactor;
+        uint32_t i_o_max = CeilDiv(row_work, rowFactor); 
+        uint32_t row_tail = row_work - (i_o_max - 1) * rowFactor; 
 
         for (uint64_t i_o = 0; i_o < i_o_max - 1; i_o++) {
             SubProcess(i_o, rowFactor, gammaLocal);
         }
-        SubProcess(i_o_max - 1, row_tail, gammaLocal);
+        SubProcess(i_o_max - 1, row_tail, gammaLocal); 
         inQueueGamma.FreeTensor(gammaLocal);
     }
 
     __aicore__ inline void SubProcess(uint64_t i_o, uint32_t calc_row_num, LocalTensor<T>& gammaLocal)
     {
         LocalTensor<float> rstdLocal = outQueueRstd.AllocTensor<float>();
-        for (uint64_t i_i = 0; i_i < calc_row_num; i_i++) {
-            uint64_t gm_biasX = (i_o * rowFactor + i_i) * stride;
+        for (uint64_t i_i = 0; i_i < calc_row_num; i_i++) { 
+            uint64_t gm_biasX = (i_o * rowFactor + i_i) * numCol;
             uint64_t gm_biasY = (i_o * rowFactor + i_i) * numCol;
             CopyIn(gm_biasX);
             Compute(i_i, gammaLocal, rstdLocal);
             CopyOutY(gm_biasY);
         }
-        outQueueRstd.EnQue<float>(rstdLocal);
-        CopyOutRstd(i_o, calc_row_num);
     }
 private:
     __aicore__ inline void CopyIn(uint64_t gm_bias)
@@ -197,21 +195,22 @@ private:
         LocalTensor<float> sqx = sqx_buf.Get<float>();
         LocalTensor<float> reduce_buf_local = reduce_fp32_buf.Get<float>();
 
+        // Cast x and cal x^2
         Cast(x_fp32, xLocal, RoundMode::CAST_NONE, numCol);
         inQueueX.FreeTensor(xLocal);
         pipe_barrier(PIPE_V);
-
         Mul(sqx, x_fp32, x_fp32, numCol);
         pipe_barrier(PIPE_V);
 
+        // 1 / reduceDim * reducesum(x^2) + eps
         Muls(sqx, sqx, avgFactor, numCol);
         pipe_barrier(PIPE_V);
         ReduceSumCustom(sqx, sqx, reduce_buf_local, numCol);
         pipe_barrier(PIPE_V);
-
         Adds(sqx, sqx, epsilon, 1);
         pipe_barrier(PIPE_V);
 
+        // Rstd = 1 / sqrt(1 / reduceDim * reducesum(x^2) + eps)
         Sqrt(sqx, sqx, 1);
         Duplicate(reduce_buf_local, ONE, 1);
         pipe_barrier(PIPE_V);
@@ -224,17 +223,17 @@ private:
         wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
         rstdLocal.SetValue(inner_progress, rstdValue);
         pipe_barrier(PIPE_V);
+
+        // y_fp32 = x * Rstd * gamma
         Muls(x_fp32, x_fp32, rstdValue, numCol);
         pipe_barrier(PIPE_V);
         LocalTensor<bfloat16_t> yLocal = outQueueY.AllocTensor<bfloat16_t>();
-        Cast(yLocal, x_fp32, RoundMode::CAST_RINT, numCol);
-        pipe_barrier(PIPE_V);
-        Cast(x_fp32, yLocal, RoundMode::CAST_NONE, numCol);
-        pipe_barrier(PIPE_V);
         Cast(sqx, gammaLocal, RoundMode::CAST_NONE, numCol);    // gamma_fp32 reuse sqx
         pipe_barrier(PIPE_V);
         Mul(x_fp32, x_fp32, sqx, numCol);
         pipe_barrier(PIPE_V);
+        
+        // Cast y_fp32 to y
         Cast(yLocal, x_fp32, RoundMode::CAST_RINT, numCol);
         pipe_barrier(PIPE_V);
         outQueueY.EnQue<bfloat16_t>(yLocal);
