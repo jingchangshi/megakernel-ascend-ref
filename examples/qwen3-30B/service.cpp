@@ -324,7 +324,7 @@ uint32_t max_kv_seq_len_tmp = max_kv_seq_len;
 //    TRACE_END_HOST(aclrtLaunchMega)
 //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
     CHECK_ACL(aclrtSynchronizeStream(stm));
-    std::cout << "test  done " << std::endl;
+//    std::cout << "test  done " << std::endl;
     if (check_accuracy) {
         megaData.modelCache->Check();
         if (ops_args.layerCount !=1){
