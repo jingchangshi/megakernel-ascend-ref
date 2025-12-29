@@ -52,15 +52,11 @@ uint32_t GatherV2Tiling(
     int64_t blockFactor = batchSize * outerSize * gatherSize / totalCore; // 1 * 1 * 1 / 2 = 0
     int64_t tailBlockFactor = batchSize * outerSize * gatherSize - blockFactor * totalCore; // 1 * 1 * 1 - 1 * 0 = 1
     int64_t ySize = batchSize * outerSize * gatherSize * innerSize; // 1 * 1 * 32 * 512 = 16384
-    printf("blockFactor: %ld,  tailBlockFactor: %ld \n", blockFactor, tailBlockFactor);
     // TODO   32/sizeof(dataType)
     int64_t ubBlockSize = 32;
     // TODO improveDtypeSize_ = sizeof(dataType)
     int64_t improveDtypeSize = 4;
     int64_t ubAviable = (ubSize - INDICES_SIZE) / ubBlockSize * ubBlockSize / improveDtypeSize / BUFFER_NUM;
-    std::cout << "OpRunnerGatherV2 (ubSize - INDICES_SIZE) / ubBlockSize " << (ubSize - INDICES_SIZE) / ubBlockSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 (ubSize - INDICES_SIZE) / ubBlockSize " << (ubSize - INDICES_SIZE) / ubBlockSize * ubBlockSize / improveDtypeSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 ubAviable " << ubAviable <<std::endl;
     int64_t needCoreNum = tailBlockFactor;
 
     tilingData.inData = inData;
@@ -83,24 +79,6 @@ uint32_t GatherV2Tiling(
     tilingData.indiceUbSize = INDICES_SIZE;
     tilingData.dtypeSize = 4;
     tilingData.supportOutOfBoundIndex = 0;
-
-    std::cout << "OpRunnerGatherV2 tilingData.inData " << tilingData.inData <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.indices " << tilingData.indices <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.outData " << tilingData.outData <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.axis " << tilingData.axis <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.needCoreNum " << tilingData.needCoreNum <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.batchSize " << tilingData.batchSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.outerSize " << tilingData.outerSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.gatherDimSize " << tilingData.gatherDimSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.gatherSize " << tilingData.gatherSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.innerSize " << tilingData.innerSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.indicesSize " << tilingData.indicesSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.perCoreElements " << tilingData.perCoreElements <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.lastCoreElements " << tilingData.lastCoreElements <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.maxElement " << tilingData.maxElement <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.indiceUbSize " << tilingData.indiceUbSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.dtypeSize " << tilingData.dtypeSize <<std::endl;
-    std::cout << "OpRunnerGatherV2 tilingData.supportOutOfBoundIndex " << tilingData.supportOutOfBoundIndex <<std::endl;
 
     return 0;
 }
