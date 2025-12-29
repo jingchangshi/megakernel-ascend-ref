@@ -497,8 +497,20 @@ struct DepCbCtx {
     
     // 查找函数
     int findOpId(int tileId) const {
-        uint32_t index = tileId / opTableSize;
-        uint32_t tileTmp = tileId % opTableSize;
-        return opTable[tileTmp] + (layerOps * index);
+        // uint32_t index = tileId / opTableSize;
+        // uint32_t tileTmp = tileId % opTableSize;
+        // return opTable[tileTmp] + (layerOps * index);
+        if (!opRanges || opRangesSize == 0)
+            return -1;
+
+        auto it = std::upper_bound(opRanges, opRanges + opRangesSize, tileId,
+                                   [](int x, const OpRange_ &r) { return x < r.baseIndex; });
+        int left = int(it - opRanges) - 1;
+        if (left < 0)
+            return -1;
+
+        const auto &R = opRanges[left];
+        const int cnt = R.totalTiles;
+        return (tileId < R.baseIndex + cnt) ? left : -1;
     }
 };
