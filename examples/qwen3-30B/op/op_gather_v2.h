@@ -8,9 +8,8 @@ namespace Mega {
     template <typename DataType>
     class OpRunnerGatherV2 : public OpRunner {
     public:
-        OpRunnerGatherV2(std::string &name, DataType *vocab_weight, DataType *inputIds, ModelArgs& opArgs) :
-        OpRunner(name),
-        OpArgs(opArgs) 
+        OpRunnerGatherV2(std::string &name, DataType *vocab_weight, int64_t *inputIds, ModelArgs& opArgs) :
+        OpRunner(name, opArgs)
         {   
             OpInput_.push_back(vocab_weight);
             OpInput_.push_back(inputIds);
@@ -27,7 +26,6 @@ namespace Mega {
         Result Check();
 
     private:
-        ModelArgs OpArgs;
         int64_t indicesSize_;
         int64_t vocabSize_;
         int64_t hiddenSize_;

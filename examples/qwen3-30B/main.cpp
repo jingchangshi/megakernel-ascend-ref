@@ -119,9 +119,9 @@ void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
 
 void GenerateInput(ModelArgs &ops_args, void **InputIds, void **position_id, void **cosSinCache, std::string &dataPath)
 {
-    size_t InputIdsSize = ops_args.num_token * ops_args.seq_len * sizeof(int32_t);
-    std::vector<int32_t> InputIds_host(ops_args.num_token * ops_args.seq_len);
-    fill_random<int32_t>(InputIds_host, 0.0f, static_cast<float>(ops_args.vocab_size));
+    size_t InputIdsSize = ops_args.num_token * ops_args.seq_len * sizeof(int64_t);
+    std::vector<int64_t> InputIds_host(ops_args.num_token * ops_args.seq_len);
+    fill_random<int64_t>(InputIds_host, 0.0f, static_cast<float>(ops_args.vocab_size));
 
     CHECK_ACL(aclrtMalloc((void **)InputIds, InputIdsSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(*InputIds, InputIdsSize, InputIds_host.data(), InputIdsSize,
@@ -261,9 +261,9 @@ int main(int argc, char *argv[])
         .hidden_size = std::stoi(argv[5]),
         .num_expert = 128,
         .expert_weight_dim = std::stoi(argv[6]),
-        .head_dim = 128 / tpSize,
-        .num_head = 32,
-        .kvHeads = 4,
+        .head_dim = 128 ,
+        .num_head = 32 / tpSize,
+        .kvHeads = 4 / tpSize,
         .intermediate_size = 1536,
         .rotaryDim = 32,
         .layerCount = std::stoi(argv[14]),
@@ -302,7 +302,7 @@ int main(int argc, char *argv[])
 
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
-    Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)InputIds, positionId, cosSinCache, &KCache,
+    Qwen3_30B<bfloat16> qwen3_30B((int64_t *)InputIds, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, KVSeqsLens, std::stoi(argv[15]), weight, ops_args);
     qwen3_30B.Build(Converter, 0);
     Converter.process();
