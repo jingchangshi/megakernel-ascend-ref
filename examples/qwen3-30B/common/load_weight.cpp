@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.Date: 2025-12-22 15:42:10
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.LastEditTime: 2025-12-22 15:48:54
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.FilePath: \megakernel\examples\qwen3-30B\common\load_weight.cpp
+ */
 //
 // Created by x00464572 on 2025/11/1.
 //
@@ -64,7 +69,19 @@ std::map<std::string, DataType *> GenerateQwen30BWeight(Mega::ModelArgs &modelAr
 {
     std::map<std::string, DataType *> weight;
     std::string prefix = "../../../examples/qwen3-30B/utils/";
+    
+    // generate embedding weight
+    std::string name = "model.embed_tokens.weight";
+    std::vector<DataType>input_embedding_host(modelArgs.vocab_size * modelArgs.hidden_size);
+    read_weights_from_binary(prefix + name, input_embedding_host);
+    
+    DataType *input_embedding_device;
+    uint64_t embeddingSize = modelArgs.vocab_size * modelArgs.hidden_size * sizeof(DataType);
+    CHECK_ACL(aclrtMalloc((void **)&input_embedding_device, embeddingSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy((void *)input_embedding_device, embeddingSize, input_embedding_host.data(), embeddingSize,
+                          ACL_MEMCPY_HOST_TO_DEVICE));
 
+    weight[name] = input_embedding_device;
     for (uint32_t layer = 0; layer < modelArgs.layerCount; layer++) {
         std::string head = "model.layers." + std::to_string(layer) + ".";
         std::string name = head + "input_layernorm.weight";

@@ -26,6 +26,8 @@ using std::endl;
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 
+using DataType = bfloat16;
+
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
         aclError __ret = x;                                                                 \
@@ -68,12 +70,12 @@ int main(int argc, char* argv[])
 
     int warm_up = 3, test_num = 10;
 
-    std::vector<bfloat16> hostA(m * k), hostB(k * n), hostC(m * n);
+    std::vector<DataType> hostA(m * k), hostB(k * n), hostC(m * n);
     std::vector<uint8_t> hostCleanCache(192 * MB, 1);
     // fill matrix with random values
-    fill_random<bfloat16>(hostA, -5.0f, 5.0f);
-    fill_random<bfloat16>(hostB, -5.0f, 5.0f);
-    fill_random<bfloat16>(hostC, 0.0f, 0.0f);
+    fill_random<DataType>(hostA, -5.0f, 5.0f);
+    fill_random<DataType>(hostB, -5.0f, 5.0f);
+    fill_random<DataType>(hostC, 0.0f, 0.0f);
 
     // malloc gm and perform memcpy
     CHECK_ACL(aclrtMalloc(&A, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -151,7 +153,7 @@ int main(int argc, char* argv[])
 
 
     // check result with a stride of 16
-    check_gemm_sampled<bfloat16>(hostA, hostB, hostC, m, n, k, 1, 1);
+    check_gemm_sampled<DataType>(hostA, hostB, hostC, m, n, k);
 
     // report_time_stats(time_list, M, N, K);
 

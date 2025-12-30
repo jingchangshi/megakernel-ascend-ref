@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.Date: 2025-12-22 15:42:10
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.LastEditTime: 2025-12-22 16:06:02
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.FilePath: \megakernel\examples\qwen3-30B\main.cpp
+ */
 #include <experiment/runtime/runtime/kernel.h>
 #include <unistd.h>
 #include <vector>
@@ -112,23 +117,15 @@ void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
     }
 }
 
-void GenerateInput(ModelArgs &ops_args, void **HiddenState, void **Residual, void **position_id, void **cosSinCache, std::string &dataPath)
+void GenerateInput(ModelArgs &ops_args, void **InputIds, void **position_id, void **cosSinCache, std::string &dataPath)
 {
-    size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
+    size_t InputIdsSize = ops_args.num_token * ops_args.seq_len * sizeof(int64_t);
+    std::vector<int64_t> InputIds_host(ops_args.num_token * ops_args.seq_len);
+    fill_random<int64_t>(InputIds_host, 0.0f, static_cast<float>(ops_args.vocab_size));
 
-    std::vector<bfloat16> InputHiddenState_host(ops_args.num_token * ops_args.hidden_size);
-    std::vector<bfloat16> InputResidual_host(ops_args.num_token * ops_args.hidden_size);
-
-    fill_random<bfloat16>(InputHiddenState_host, -2.0f, 2.0f);
-    fill_random<bfloat16>(InputResidual_host, 0.0f, 0.0f);
-
-    CHECK_ACL(aclrtMalloc((void **)HiddenState, HiddenStateSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void **)Residual, ResidualSize, ACL_MEM_MALLOC_HUGE_FIRST));
-
-    CHECK_ACL(aclrtMemcpy(*HiddenState, HiddenStateSize, InputHiddenState_host.data(), HiddenStateSize,
+    CHECK_ACL(aclrtMalloc((void **)InputIds, InputIdsSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(*InputIds, InputIdsSize, InputIds_host.data(), InputIdsSize,
                           ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy(*Residual, ResidualSize, InputResidual_host.data(), ResidualSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     std::vector<int64_t> host_position(ops_args.num_token);
     int32_t rotaryDim = 32;
@@ -255,6 +252,7 @@ int main(int argc, char *argv[])
         {"group_matmul", "tiled_grouped_matmul_op.o"  },
         {"matmul","tiled_matmul.o"  },
         {"allreduce", "allreduce.o"},
+        {"embed", "gather_v2.o"}
     };
     ModelArgs ops_args = {
         .num_token = std::stoi(argv[3]),
@@ -263,9 +261,9 @@ int main(int argc, char *argv[])
         .hidden_size = std::stoi(argv[5]),
         .num_expert = 128,
         .expert_weight_dim = std::stoi(argv[6]),
-        .head_dim = 128 / tpSize,
-        .num_head = 32,
-        .kvHeads = 4,
+        .head_dim = 128 ,
+        .num_head = 32 / tpSize,
+        .kvHeads = 4 / tpSize,
         .intermediate_size = 1536,
         .rotaryDim = 32,
         .layerCount = std::stoi(argv[14]),
@@ -275,6 +273,8 @@ int main(int argc, char *argv[])
         .rankId = std::stoi(argv[11]),
         .ranks = tpSize,
         .OpPath = OpPathDefault,
+        .vocab_size = 151936,
+        .seq_len = 1
     };
 
     int aicpuDim = std::stoi(argv[8]);
@@ -295,14 +295,14 @@ int main(int argc, char *argv[])
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
     OpsInputAddr InputRmsNorm;
 
-    void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqsLens;
+    void *InputIds, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqsLens;
     std::vector<void *> KCache, VCache;
-    GenerateInput(ops_args, &HiddenState, &Residual, &positionId, &cosSinCache, dataPath);
+    GenerateInput(ops_args, &InputIds, &positionId, &cosSinCache, dataPath);
     GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable, &KVSeqsLens, std::stoi(argv[15]), dataPath);
 
     std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
-    Qwen3_30B<bfloat16> qwen3_30B((bfloat16 *)HiddenState, (bfloat16 *)Residual, positionId, cosSinCache, &KCache,
+    Qwen3_30B<bfloat16> qwen3_30B((int64_t *)InputIds, positionId, cosSinCache, &KCache,
                                   &VCache, KVSlotMapping, FAMask, KVBlockTable, KVSeqsLens, std::stoi(argv[15]), weight, ops_args);
     qwen3_30B.Build(Converter, 0);
     Converter.process();
