@@ -51,7 +51,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
     auto *add_rms_norm_args = (Mega::AddRmsNormForwardTilingData *)malloc(TilingSize);
     uint32_t dType = 0;
     if (__is_same(DataType, bfloat16)) {
-        p_debug("[tile info add_rms_norm] data type  bfloat16 \n");
+//        p_debug("[tile info add_rms_norm] data type  bfloat16 \n");
         dType = TENSOR_DTYPE_BF16;
     } else if (__is_same(DataType, float)) {
         dType = TENSOR_DTYPE_FLOAT;

@@ -53,18 +53,18 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
         p_err("RmsNormTiling Tiling fault!");
         return MEGA_ERROR;
     }
-    p_debug("[tile info rms_norm] numRow %d\n"
-            "[tile info rms_norm] numCol %d\n"
-            "[tile info rms_norm] stride %d\n"
-            "[tile info rms_norm] blockFactor %d\n"
-            "[tile info rms_norm] rowFactor %d\n"
-            "[tile info rms_norm] ubFactor %d\n"
-            "[tile info rms_norm] epsilon %.4f\n"
-            "[tile info rms_norm] avgFactor %.4f\n"
-            "[tile info rms_norm] tilingkey %d\n",
-            rms_norm_args->numRow, rms_norm_args->numCol, rms_norm_args->stride, rms_norm_args->blockFactor,
-            rms_norm_args->rowFactor, rms_norm_args->ubFactor, rms_norm_args->epsilon, rms_norm_args->avgFactor,
-            rms_norm_args->tilingkey);
+//    p_debug("[tile info rms_norm] numRow %d\n"
+//            "[tile info rms_norm] numCol %d\n"
+//            "[tile info rms_norm] stride %d\n"
+//            "[tile info rms_norm] blockFactor %d\n"
+//            "[tile info rms_norm] rowFactor %d\n"
+//            "[tile info rms_norm] ubFactor %d\n"
+//            "[tile info rms_norm] epsilon %.4f\n"
+//            "[tile info rms_norm] avgFactor %.4f\n"
+//            "[tile info rms_norm] tilingkey %d\n",
+//            rms_norm_args->numRow, rms_norm_args->numCol, rms_norm_args->stride, rms_norm_args->blockFactor,
+//            rms_norm_args->rowFactor, rms_norm_args->ubFactor, rms_norm_args->epsilon, rms_norm_args->avgFactor,
+//            rms_norm_args->tilingkey);
     //InputGamma
     auto inputGammaNode = std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(gammaShape.info[0])});
  
