@@ -4,8 +4,10 @@ CUR_DIR=$(dirname "$(readlink -f "$0")")
 PROJECT_DIR=$(cd "$CUR_DIR/../.." && pwd)
 
 # 设置ascend runtime
-export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
-. /usr/local/Ascend/ascend-toolkit/set_env.sh
+# export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
+# . /usr/local/Ascend/ascend-toolkit/set_env.sh
+source /usr/local/Ascend/ascend-toolkit/8.3.RC1/aarch64-linux/script/set_env.sh
+export PATH=/usr/local/Ascend/ascend-toolkit/8.3.RC1/tools/profiler/bin:$PATH
 
 # 设置mega runtime
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
@@ -39,8 +41,6 @@ EXE_DIR=${PROJECT_DIR}/output/benchmark
 OUTPUT_PATH=${PROJECT_DIR}/benchmark/perf_output/standard_kernel_data
 mkdir -p ${OUTPUT_PATH}
 APP="${EXE_DIR}/benchmark 1 ${PROJECT_DIR}/benchmark/kernel.json"
-# 使用msprof收集性能
-# msprof --application="${APP}" --output="${OUTPUT_PATH}"
 # 使用msprof op收集性能
 msprof op --kernel-name="standard" --launch-count=5000 --output="${OUTPUT_PATH}" "${APP}"
 python3 ${PROJECT_DIR}/benchmark/utils/process_data_for_msprof_op.py \
