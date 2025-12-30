@@ -62,10 +62,15 @@ void Launchmatmulfloat16(
     uint8_t *C = reinterpret_cast<uint8_t *>(devicePtrs[2]);
 
     uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
-    uint64_t tm = tileShapes[0], tn = tileShapes[1];
+    uint64_t l1m = tileShapes[0], l1n = tileShapes[1], l1k = tileShapes[2], uintflag = tileShapes[3];
 
     char *buffer = nullptr;
-    const char *matmul_name = "standard_matmul";
+    std::string s = "standard_matmul_" +
+                    std::string("l1m") + std::to_string(l1m) + "_" +
+                    std::string("l1n") + std::to_string(l1n) + "_" +
+                    std::string("l1k") + std::to_string(l1k) + "_" +
+                    std::string("unitflag") + (uintflag == 1 ? "true" : "false");
+    const char *matmul_name = strdup(s.c_str());
     std::string exeDir = GetExecutableDir();
     std::string matmul_bin_file = exeDir + "/standard_op_obj/matmul/matmul.o";
     void *stubFunc;
@@ -86,8 +91,6 @@ void Launchmatmulfloat16(
         uint32_t m;
         uint32_t n;
         uint32_t k;
-        uint32_t tm;
-        uint32_t tn;
     } matmul_args;
 
     matmul_args.A = A;
@@ -96,8 +99,6 @@ void Launchmatmulfloat16(
     matmul_args.m = m;
     matmul_args.n = n;
     matmul_args.k = k;
-    matmul_args.tn = tn;
-    matmul_args.tm = tm;
 
 
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
@@ -175,13 +176,15 @@ void Launchmatmulbfloat16(
     uint8_t *B = reinterpret_cast<uint8_t *>(devicePtrs[1]);
     uint8_t *C = reinterpret_cast<uint8_t *>(devicePtrs[2]);
 
-    uint64_t m = shapes[0], n = shapes[1], k = shapes[2], l1m = shapes[3], l1n = shapes[4];
-    uint64_t tm = tileShapes[0], tn = tileShapes[1];
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
+    uint64_t l1m = tileShapes[0], l1n = tileShapes[1], l1k = tileShapes[2], uintflag = tileShapes[3];
 
     char *buffer = nullptr;
     std::string s = "standard_matmul_" +
-                    std::to_string(l1m) + "_" +
-                    std::to_string(l1n);
+                    std::string("l1m") + std::to_string(l1m) + "_" +
+                    std::string("l1n") + std::to_string(l1n) + "_" +
+                    std::string("l1k") + std::to_string(l1k) + "_" +
+                    std::string("unitflag") + (uintflag == 1 ? "true" : "false");
     const char *matmul_name = strdup(s.c_str());
     std::string exeDir = GetExecutableDir();
     std::string matmul_bin_file = exeDir + "/standard_op_obj/matmul/matmul.o";
@@ -203,8 +206,6 @@ void Launchmatmulbfloat16(
         uint32_t m;
         uint32_t n;
         uint32_t k;
-        uint32_t tm;
-        uint32_t tn;
     } matmul_args;
 
     matmul_args.A = A;
@@ -213,8 +214,6 @@ void Launchmatmulbfloat16(
     matmul_args.m = m;
     matmul_args.n = n;
     matmul_args.k = k;
-    matmul_args.tn = tn;
-    matmul_args.tm = tm;
 
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
         CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
@@ -241,7 +240,7 @@ void CheckResultmatmulbfloat16(
     CHECK_ACL(aclrtMemcpy(hostC.data(), m * n * sizeof(uint16_t), C,
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
-    check_gemm_sampled<bfloat16>(hostA, hostB, hostC, m, n, k);
+    check_gemm_sampled<bfloat16>(hostA, hostB, hostC, m, n, k); // TODO(lxj): 记得在prof_utils.h里修改为col major
 }
 
 REGISTER_STANDARD_KERNEL_FUNCS(matmul, float16);

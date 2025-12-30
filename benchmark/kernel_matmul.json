@@ -10,7 +10,7 @@
         {
             "name": "n",
             "range_type": "list",
-            "range": [128,2560]
+            "range": [2048]
         },
         {
             "name": "k",
@@ -29,23 +29,19 @@
             "name": "l1n",
             "type": "primary",
             "range_type": "list",
-            "range": [128]
+            "range": [256]
         },
         {
             "name": "l1k",
             "type": "primary",
             "range_type": "list",
-            "range": [256,512]
+            "range": [256]
         },
         {
-            "name": "tm",
+            "name": "unitflag",
+            "type": "primary",
             "range_type": "list",
-            "range": [16]
-        },
-        {
-            "name": "tn",
-            "range_type": "list",
-            "range": [256,512]
+            "range": [0,1]
         }
     ]
 }
