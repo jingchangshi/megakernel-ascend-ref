@@ -85,6 +85,13 @@ Result Qwen3_30B<DataType>::Check()
         puts("split rms norm K check successful!");
     }
     
+    std::shared_ptr<OpRunnerRope<bfloat16>> ropeOp = std::static_pointer_cast<OpRunnerRope<bfloat16>>(GetLayers(0)->GetOpOutputs()["ropeOp"]);
+    if (ropeOp->Check()) {
+        puts("rope check failed!");
+    } else {
+        puts("rope check successful!");
+    }
+
     return 0;
 }
 
