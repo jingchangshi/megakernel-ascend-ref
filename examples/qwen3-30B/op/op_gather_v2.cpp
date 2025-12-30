@@ -153,7 +153,35 @@ namespace Mega {
     Result OpRunnerGatherV2<DataType>::Check()
     {
         // embedding output
-        std::cout << std::endl << "------------ embed_output_host output " << OpOutput_[0] << std::endl;
+        size_t embed_output_size = OpArgs.num_token * OpArgs.seq_len * OpArgs.hidden_size;
+        std::vector<DataType> embed_output_host(embed_output_size);
+        CHECK_ACL(aclrtMemcpy(embed_output_host.data(), embed_output_size  * sizeof(DataType),
+            OpOutput_[0], embed_output_size  * sizeof(DataType), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+        // vocab
+        size_t vocab_size3 = OpArgs.vocab_size * OpArgs.hidden_size * sizeof(DataType);
+        std::vector<DataType> vocab_host2(OpArgs.vocab_size * OpArgs.hidden_size);
+        CHECK_ACL(aclrtMemcpy(vocab_host2.data(), vocab_size3,
+            OpInput_[0], vocab_size3, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+        // embedding.Input_ids
+       
+        size_t inputIdsSize = OpArgs.num_token * OpArgs.seq_len ;
+        std::vector<int64_t> inputIds_host(inputIdsSize);
+        CHECK_ACL(aclrtMemcpy(inputIds_host.data(), inputIdsSize* sizeof(int64_t),
+                            OpInput_[1], inputIdsSize* sizeof(int64_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+        
+        std::string dataPath;
+        GetCheckResultPath(dataPath, true, OpArgs.ranks,OpArgs.rankId, OpArgs.layerCount);
+        p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+        try {
+            bool write_success_input_ids = WriteFile(dataPath, "input", GetName(), (void*)inputIds_host.data(), inputIdsSize*sizeof(int64_t));
+            bool write_success_embed_output_size = WriteFile(dataPath, "output", GetName(), (void*)embed_output_host.data(), embed_output_size*sizeof(DataType));
+        } catch (const std::exception& e) {
+            std::cerr << "写入失败：" << e.what() << std::endl;
+            return 1;
+        }
+        
+        /*std::cout << std::endl << "------------ embed_output_host output " << OpOutput_[0] << std::endl;
         size_t embed_output_size = OpArgs.num_token * OpArgs.seq_len * OpArgs.hidden_size;
         std::vector<DataType> embed_output_host(embed_output_size);
         CHECK_ACL(aclrtMemcpy(embed_output_host.data(), embed_output_size  * sizeof(DataType),
@@ -229,7 +257,8 @@ namespace Mega {
         }
         if (equal_num == inputIdsSize){
             std::cout << "Embedding Output Check Ok!" << std::endl;
-        }
+        }*/
+
 
         return 0;
     }

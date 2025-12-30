@@ -22,6 +22,7 @@
 #include "bfloat16.h"
 #include "rms_norm_tiling_data.h"
 #include "logger.h"
+#include "common.h"
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 namespace Mega {
@@ -33,7 +34,6 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
     Mega::TilingTensor xShape, gammaShape, yShape, rstdShape;
  
     //目前设置的向量的dim是GAMMADIM=2，有XDIM-GAMMADIM个向量
-    // {5120, 128, 1}
     xShape = Mega::TilingTensor(3, {num_token, strideSplit/stride_, stride_}); 
     gammaShape = Mega::TilingTensor(1, {stride_}); //128
     yShape = Mega::TilingTensor(3, {num_token, strideSplit/stride_, stride_}); 
@@ -71,6 +71,8 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
     std::shared_ptr<OpNode>RmsNormNode;
  
     std::string op_path = "rms_norm_op";
+    //MockInputFile("input", OpInput_[0], InputYSize_);
+    //MockInputFile("rtsd", OpInput_[1], RstdSize_);
     RmsNormNode = std::make_shared<OpNode>(layerId,
                                             OpOutput_, OpType::RMSNorm, OpInput_,
     std::vector<std::vector<int>>{std::vector<int>(yShape.info.begin(), yShape.info.end()), 
@@ -123,19 +125,13 @@ Result OpRunnerSplitRmsNorm<DataType>::Check(){
     CHECK_ACL(aclrtMemcpy(OutputRstd, sizeRstd, OpOutput_[1], sizeRstd, ACL_MEMCPY_DEVICE_TO_HOST));    
     
     std::string dataPath;
-    GetCheckResultPath(dataPath);
+    GetCheckResultPath(dataPath, true, OpArgs.ranks,OpArgs.rankId, OpArgs.layerCount);
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
-    
-    std::string input_x_bin_path = dataPath + "input.bin";
-    std::string input_weight_path = dataPath + "weight.bin";
-    std::string out_put_y_bin = dataPath + "output.bin.bin";
-    std::string out_put_rstd = dataPath + "rstd.bin.bin";
- 
     try {
-        bool write_success_x = WriteFile(input_x_bin_path, InputX, sizeX);
-        bool write_success_weight = WriteFile(input_weight_path, InputGamma, sizeGamma);
-        bool write_success_y = WriteFile(out_put_y_bin, OutputY, sizeY);
-        bool write_success_rstd = WriteFile(out_put_rstd, OutputRstd, sizeRstd);
+        bool write_success_x = WriteFile(dataPath, "input", GetName(), InputX, sizeX);
+        bool write_success_weight = WriteFile(dataPath, "weight", GetName(), InputGamma, sizeGamma);
+        bool write_success_y = WriteFile(dataPath, "output", GetName(), OutputY, sizeY);
+        bool write_success_rstd = WriteFile(dataPath,"rstd",GetName(), OutputRstd, sizeRstd);
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;
