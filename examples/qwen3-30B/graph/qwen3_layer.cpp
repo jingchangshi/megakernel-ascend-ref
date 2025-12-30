@@ -38,11 +38,11 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /**************************************************************************/
 
     MatmulArgs qkvProjMatmulArgs(OpArgs.num_token, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
-        OpArgs.hidden_size, OpArgs.num_token, 112);
+        OpArgs.hidden_size, (OpArgs.num_token + 1 ) / 2, 128);
     weightName = weightHead + "self_attn.qkv_proj.weight";
     opName = "qkvProjMatmulOp";
     auto qkvProjMatmulOp =
-        std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareATTNOp->GetOutput()[0], weight_[weightName], workSpace_, qkvProjMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul_qkv", false, true);
+        std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareATTNOp->GetOutput()[0], weight_[weightName], workSpace_, qkvProjMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", false, true);
     qkvProjMatmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, qkvProjMatmulOp);
 
@@ -111,8 +111,8 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /**************************************************************************/
     opName = "matmulOp";
     weightName = weightHead + "self_attn.o_proj.weight";
-    MatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim, OpArgs.num_token, 96);
-    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0], weight_[weightName], workSpace_, matmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul_o", OpArgs.ranks > 1, true);
+    MatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim, (OpArgs.num_token + 1) / 2, 256);
+    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0], weight_[weightName], workSpace_, matmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", OpArgs.ranks > 1, true);
     matmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, matmulOp);
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
@@ -148,9 +148,9 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /*******************************MOE: Gate matmul  *************************/
     /**************************************************************************/
     opName = "gateMatmulOp";
-    MatmulArgs gateMatmulArgs(OpArgs.num_token, OpArgs.num_expert, OpArgs.hidden_size, OpArgs.num_token, 16);
+    MatmulArgs gateMatmulArgs(OpArgs.num_token, OpArgs.num_expert, OpArgs.hidden_size, OpArgs.num_token, OpArgs.num_expert);
     weightName = weightHead + "mlp.gate.weight";
-    auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareMLPOp->GetOutput()[0], weight_[weightName], workSpace_, gateMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul_gate", false, false);
+    auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareMLPOp->GetOutput()[0], weight_[weightName], workSpace_, gateMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", false, false);
     gateMatmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, gateMatmulOp);
 
