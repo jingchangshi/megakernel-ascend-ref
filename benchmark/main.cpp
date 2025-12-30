@@ -134,7 +134,7 @@ int main(int argc, char* argv[])
             // 适配msprof op
             for (const auto &tileShape : tileShapeCombinations) {
 
-                // basic matmul的限制条件
+                // basic matmul和full loadA matmul的限制条件
                 uint64_t m = shape[0], n = shape[1], k = shape[2];
                 uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2], uintflag = tileShape[3];
 
