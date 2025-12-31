@@ -101,6 +101,53 @@ public:
         return oss.str();
     }
 
+    /**
+     * @brief 写一行 shape + tileShape 到 CSV
+     *
+     * 行格式：
+     *   shape..., tileShape...
+     *
+     * Header（shapeNames + tileShapeNames）会在文件为空时自动写入一次
+     *
+     * @param out 已打开的 CSV 输出流（生命周期由调用方管理）
+     * @param shape 当前 shape（vector<uint64_t>）
+     * @param tileShape 当前 tileShape（vector<uint64_t>）
+     */
+    inline void writeShapeTileCsvRow(
+        std::ofstream& out,
+        const std::vector<uint64_t>& shape,
+        const std::vector<uint64_t>& tileShape
+    ) const {
+        if (!out.is_open()) {
+            throw std::runtime_error("writeShapeTileCsvRow: CSV 输出流未打开");
+        }
+        if (shape.size() != shapeNames.size()) {
+            throw std::runtime_error("writeShapeTileCsvRow: shape 维度数量与 JSON 中 shape.name 不一致");
+        }
+        if (tileShape.size() != tileShapeNames.size()) {
+            throw std::runtime_error("writeShapeTileCsvRow: tileShape 维度数量与 JSON 中 tile_shape.name 不一致");
+        }
+
+        // ---- 自动写 header（仅一次）----
+        if (out.tellp() == std::streampos(0)) {
+            out << getAllDimNamesCSV() << '\n';
+        }
+
+        // ---- 写数据行 ----
+        bool first = true;
+        for (auto v : shape) {
+            if (!first) out << ',';
+            out << v;
+            first = false;
+        }
+        for (auto v : tileShape) {
+            if (!first) out << ',';
+            out << v;
+            first = false;
+        }
+        out << '\n';
+    }
+
 private:
     // 生成从 start 到 end 的所有步幅为 stride 的组合
     std::vector<uint64_t> generateRange(uint64_t start, uint64_t end, uint64_t stride) {

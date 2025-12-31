@@ -7,12 +7,15 @@
 #include "prof_utils.h"
 #include "../../../include/acl_check.h"
 #include "../../../include/kernel_dispatcher.h"
-#include "kernel/matmul_forward.h"
+#include "../../../include/host_datatype.h"
+#include "../../../include/binary_register.h"
+#include "../../../include/utils.h"
 
 using fp16_t = op::fp16_t;
+using bfloat16 = op::bfloat16;
 
 void AllocateSpacematmulfloat16(
-    std::vector<std::vector<fp16_t>> &hostDatas,
+    HostDatasType &hostDatas,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes
 )
@@ -37,9 +40,9 @@ void AllocateSpacematmulfloat16(
     CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    hostDatas.push_back(hostA);
-    hostDatas.push_back(hostB);
-    hostDatas.push_back(hostC);
+    hostDatas.emplace_back(std::move(hostA));
+    hostDatas.emplace_back(std::move(hostB));
+    hostDatas.emplace_back(std::move(hostC));
 
     devicePtrs.push_back(A);
     devicePtrs.push_back(B);
@@ -50,7 +53,8 @@ void Launchmatmulfloat16(
     aclrtStream stm,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes,
-    const std::vector<uint64_t> &tileShapes
+    const std::vector<uint64_t> &tileShapes,
+    uint32_t testCycleTimes
 )
 {
     uint8_t *A = reinterpret_cast<uint8_t *>(devicePtrs[0]);
@@ -58,24 +62,64 @@ void Launchmatmulfloat16(
     uint8_t *C = reinterpret_cast<uint8_t *>(devicePtrs[2]);
 
     uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
-    uint64_t tm = tileShapes[0], tn = tileShapes[1];
+    uint64_t l1m = tileShapes[0], l1n = tileShapes[1], l1k = tileShapes[2], uintflag = tileShapes[3];
 
-    CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+    char *buffer = nullptr;
+    std::string s = "standard_matmul_" +
+                    std::string("l1m") + std::to_string(l1m) + "_" +
+                    std::string("l1n") + std::to_string(l1n) + "_" +
+                    std::string("l1k") + std::to_string(l1k) + "_" +
+                    std::string("unitflag") + (uintflag == 1 ? "true" : "false");
+    const char *matmul_name = strdup(s.c_str());
+    std::string exeDir = GetExecutableDir();
+    std::string matmul_bin_file = exeDir + "/standard_op_obj/matmul/matmul.o";
+    void *stubFunc;
+    rtError_t res = rtGetFunctionByName(matmul_name, &stubFunc);
+    if(res != RT_ERROR_NONE) {
+        std::string ret = RegisterBinaryKernel(matmul_name, matmul_bin_file.c_str(), &buffer, 0); // cube算子
+        if (ret != "true") {
+            printf("RegisterBinaryKernel Failed!\n");
+            return;
+        }
+        CHECK_ACL(rtGetFunctionByName(matmul_name, &stubFunc));
+    }
 
-    standard_matmul<<<20, nullptr, stm>>>(A, B, C, m, n, k, tm, tn);
+    struct MatmulArgs {
+        uint8_t *A;
+        uint8_t *B;
+        uint8_t *C;
+        uint32_t m;
+        uint32_t n;
+        uint32_t k;
+    } matmul_args;
 
-    CHECK_ACL(aclrtSynchronizeStream(stm));
+    matmul_args.A = A;
+    matmul_args.B = B;
+    matmul_args.C = C;
+    matmul_args.m = m;
+    matmul_args.n = n;
+    matmul_args.k = k;
+
+
+    for (uint32_t i = 0; i < testCycleTimes; ++i) {
+        CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+        CHECK_ACL(rtKernelLaunch(stubFunc, 24, &matmul_args, sizeof(matmul_args), NULL, stm));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
+    }
 
 }
 
 
 void CheckResultmatmulfloat16(
-    std::vector<std::vector<fp16_t>> &hostDatas,
+    HostDatasType &hostDatas,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes
 )
 {
-    std::vector<fp16_t> &hostA = hostDatas[0], &hostB = hostDatas[1], &hostC = hostDatas[2];
+    auto &hostA         = std::get<std::vector<fp16_t>>(hostDatas[0]);
+    auto &hostB         = std::get<std::vector<fp16_t>>(hostDatas[1]);
+    auto &hostC         = std::get<std::vector<fp16_t>>(hostDatas[2]);
+
     void *C = devicePtrs[2];
     uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
 
@@ -85,4 +129,119 @@ void CheckResultmatmulfloat16(
     check_gemm_sampled<fp16_t>(hostA, hostB, hostC, m, n, k);
 }
 
+void AllocateSpacematmulbfloat16(
+    HostDatasType &hostDatas,
+    std::vector<void *> &devicePtrs,
+    const std::vector<uint64_t> &shapes
+)
+{
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
+
+    std::vector<bfloat16> hostA(m * k), hostB(k * n), hostC(m * n);
+    fill_random<bfloat16>(hostA, -5.0f, 5.0f);
+    fill_random<bfloat16>(hostB, -5.0f, 5.0f);
+    fill_random<bfloat16>(hostC, 0.0f, 0.0f);
+
+    void *A, *B, *C;
+    CHECK_ACL(aclrtMalloc(&A, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(A, m * k * sizeof(uint16_t), hostA.data(),
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&B,  k * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(B, k * n * sizeof(uint16_t), hostB.data(),
+                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&C,  m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
+                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+    hostDatas.emplace_back(std::move(hostA));
+    hostDatas.emplace_back(std::move(hostB));
+    hostDatas.emplace_back(std::move(hostC));
+
+    devicePtrs.push_back(A);
+    devicePtrs.push_back(B);
+    devicePtrs.push_back(C);
+}
+
+void Launchmatmulbfloat16(
+    aclrtStream stm,
+    std::vector<void *> &devicePtrs,
+    const std::vector<uint64_t> &shapes,
+    const std::vector<uint64_t> &tileShapes,
+    uint32_t testCycleTimes
+)
+{
+    uint8_t *A = reinterpret_cast<uint8_t *>(devicePtrs[0]);
+    uint8_t *B = reinterpret_cast<uint8_t *>(devicePtrs[1]);
+    uint8_t *C = reinterpret_cast<uint8_t *>(devicePtrs[2]);
+
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
+    uint64_t l1m = tileShapes[0], l1n = tileShapes[1], l1k = tileShapes[2], uintflag = tileShapes[3];
+
+    char *buffer = nullptr;
+    std::string s = "standard_matmul_" +
+                    std::string("l1m") + std::to_string(l1m) + "_" +
+                    std::string("l1n") + std::to_string(l1n) + "_" +
+                    std::string("l1k") + std::to_string(l1k) + "_" +
+                    std::string("unitflag") + (uintflag == 1 ? "true" : "false");
+    const char *matmul_name = strdup(s.c_str());
+    std::string exeDir = GetExecutableDir();
+    std::string matmul_bin_file = exeDir + "/standard_op_obj/matmul/matmul.o";
+    void *stubFunc;
+    rtError_t res = rtGetFunctionByName(matmul_name, &stubFunc);
+    if(res != RT_ERROR_NONE) {
+        std::string ret = RegisterBinaryKernel(matmul_name, matmul_bin_file.c_str(), &buffer, 0); // cube算子
+        if (ret != "true") {
+            printf("RegisterBinaryKernel Failed!\n");
+            return;
+        }
+        CHECK_ACL(rtGetFunctionByName(matmul_name, &stubFunc));
+    }
+
+    struct MatmulArgs {
+        uint8_t *A;
+        uint8_t *B;
+        uint8_t *C;
+        uint32_t m;
+        uint32_t n;
+        uint32_t k;
+    } matmul_args;
+
+    matmul_args.A = A;
+    matmul_args.B = B;
+    matmul_args.C = C;
+    matmul_args.m = m;
+    matmul_args.n = n;
+    matmul_args.k = k;
+
+    for (uint32_t i = 0; i < testCycleTimes; ++i) {
+        CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+        CHECK_ACL(rtKernelLaunch(stubFunc, 24, &matmul_args, sizeof(matmul_args), NULL, stm));
+        CHECK_ACL(aclrtSynchronizeStream(stm));
+    }
+
+}
+
+
+void CheckResultmatmulbfloat16(
+    HostDatasType &hostDatas,
+    std::vector<void *> &devicePtrs,
+    const std::vector<uint64_t> &shapes
+)
+{
+    auto &hostA         = std::get<std::vector<bfloat16>>(hostDatas[0]);
+    auto &hostB         = std::get<std::vector<bfloat16>>(hostDatas[1]);
+    auto &hostC         = std::get<std::vector<bfloat16>>(hostDatas[2]);
+
+    void *C = devicePtrs[2];
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
+
+    CHECK_ACL(aclrtMemcpy(hostC.data(), m * n * sizeof(uint16_t), C,
+                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+
+    check_gemm_sampled<bfloat16>(hostA, hostB, hostC, m, n, k); // TODO(lxj): 记得在prof_utils.h里修改为col major
+}
+
 REGISTER_STANDARD_KERNEL_FUNCS(matmul, float16);
+REGISTER_STANDARD_KERNEL_FUNCS(matmul, bfloat16);
