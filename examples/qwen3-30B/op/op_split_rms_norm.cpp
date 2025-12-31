@@ -107,35 +107,20 @@ Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
 }
  
 template <typename DataType>
-Result OpRunnerSplitRmsNorm<DataType>::Check(){
-    uint8_t *InputX, *InputGamma, *OutputY, *OutputRstd;
-    int sizeX = OpArgs.num_token * strideQKV * sizeof(DataType);
-    int sizeGamma = stride_ * sizeof(DataType);
-    int sizeY = OpArgs.num_token * strideSplit * sizeof(DataType);
-    int sizeRstd = OpArgs.num_token * strideSplit/stride_ * sizeof(float);
-
-    CHECK_ACL(aclrtMallocHost((void **)(&InputX), sizeX));
-    CHECK_ACL(aclrtMallocHost((void **)(&InputGamma), sizeGamma));
-    CHECK_ACL(aclrtMallocHost((void **)(&OutputY), sizeY));
-    CHECK_ACL(aclrtMallocHost((void **)(&OutputRstd), sizeRstd));
-
-    CHECK_ACL(aclrtMemcpy(InputX, sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(InputGamma, sizeGamma, OpInput_[1], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputY, sizeY, OpOutput_[0], sizeY, ACL_MEMCPY_DEVICE_TO_HOST));  
-    CHECK_ACL(aclrtMemcpy(OutputRstd, sizeRstd, OpOutput_[1], sizeRstd, ACL_MEMCPY_DEVICE_TO_HOST));    
-    
+Result OpRunnerSplitRmsNorm<DataType>::Check()
+{
     std::string dataPath;
-    GetCheckResultPath(dataPath, true, OpArgs.ranks,OpArgs.rankId, OpArgs.layerCount);
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
-    try {
-        bool write_success_x = WriteFile(dataPath, "input", GetName(), InputX, sizeX);
-        bool write_success_weight = WriteFile(dataPath, "weight", GetName(), InputGamma, sizeGamma);
-        bool write_success_y = WriteFile(dataPath, "output", GetName(), OutputY, sizeY);
-        bool write_success_rstd = WriteFile(dataPath,"rstd",GetName(), OutputRstd, sizeRstd);
+
+    try{
+        DUMP(output, GetName(), 0, OpArgs.num_token * strideSplit * sizeof(DataType));
+        DUMP(rstd, GetName(), 1, OpArgs.num_token * strideSplit/stride_ * sizeof(float));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;
     }
+    
     return 0;
 }
 template class OpRunnerSplitRmsNorm<bfloat16>;  // 实例化整个类

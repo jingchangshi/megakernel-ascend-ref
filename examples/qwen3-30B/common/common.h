@@ -28,6 +28,23 @@ namespace fs = std::filesystem;
 
 #define MK_DUMP_LOG_PATH "MK_DUMP_LOG_PATH"
 
+#define PROCESS_DATA(var, op_name, size, src_array, src_idx) \
+do { \
+    uint8_t *var; \
+    CHECK_ACL(aclrtMallocHost((void **)(&var), size)); \
+    CHECK_ACL(aclrtMemcpy(var, size, src_array[src_idx], size, ACL_MEMCPY_DEVICE_TO_HOST)); \
+    bool write_success_##var = WriteFile(dataPath, #var, op_name, var, size); \
+} while(0)
+
+// #define DUMP_INPUT(var, op_name, idx, size) \
+//     PROCESS_DATA(input_##var, op_name, size, OpInput_, idx)
+
+#define DUMP_OUTPUT(var, op_name, idx, size) \
+    PROCESS_DATA(output_##var, op_name, size, OpOutput_, idx)
+
+#define DUMP(var, op_name, idx, size) \
+    PROCESS_DATA(var, op_name, size, OpOutput_, idx)
+
 namespace Mega {
 
 using OpsInputAddr = std::vector<void*>;
