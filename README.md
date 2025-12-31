@@ -37,3 +37,47 @@ bash examples/demo/run_demo.sh
 
 ## MegaKernel算子开发流程
 参考wiki：[MegaKernel算子开发流程](https://wiki.huawei.com/domains/132981/wiki/258848/WIKI202508288054023)
+
+
+## sglang + megaKernel 精度校验流程
+下载sglang和megakernel源码
+```shell
+cd megakernel
+bash build.sh
+source set_env.sh
+
+vim config.json 将num_hidden_layers修改为1
+cd sglang_npu
+vim deploy_qwens.sh
+export MK_DUMP_LOG_PATH= ${dump数据的主目录名称 ex. /home/user/dumpTensor/} 
+--load-MK megakernel/sglang :True #表示是走megakernel分支还是sglang分支:表示是否开启精度校验dump数据
+bash +x deploy_qwen3.sh tp=2 deviceid=2,3 correct #表示保持多次拉起输入一致：且output-len默认为2
+
+ex.运行cmd
+python3 -m sglang.bench_one_batch --model-path /home/x00464572/Qwen3-30B-A3B_xp --correct --load-MK mega_kernel:True --tp ${#device_ids[@]} --batch 1 --mem-fraction-static 0.95 --input-len 6144 --output-len 1500 --profile --device npu  --attention-backend ascend --disable-cuda-graph --max-total-tokens 131072 --max-running-requests 32 --base-gpu-id "${device_ids[0]}" 2>&1 | tee server_output_6.log
+
+运行结束
+export MK_DUMP_LOG_PATH= ${dump数据的主目录名称 ex. /home/user/dumpTensor/} 
+bash compile_file.sh  # 进行每个算子输出的比较
+
+```
+
+
+
+## sglang + megakernel 性能校验流程
+下载sglang和megakernel源码
+```shell
+cd megakernel
+bash build.sh
+source set_env.sh
+
+cd sglang_npu
+vim deploy_qwens.sh
+--load-MK megakernel/sglang :False #表示是走megakernel分支还是sglang分支:表示是否开启精度校验dump数据
+bash +x deploy_qwen3.sh tp=2 deviceid=2,3
+
+运行结束
+cd megakernel
+export DEVICE_ID=2
+rm -f ./tools/profile/data/* && bash tools/profile/mega_profile.sh && grep "work" tools/profile/data/*.json -rn -A5 | awk '/dur/{print $3}' | sort -n | head -n $(($(grep "work" tools/profile/data/*.json | wc -l) - 120)) | awk '{a[NR]=$1;sum+=$1;min=NR==1?$1:(min<$1?min:$1);max=NR==1?$1:(max>$1?max:$1)} END{n=NR;median=(n%2)?a[int(n/2)+1]:(a[n/2]+a[n/2+1])/2;idx=(n*0.9<1)?1:int(n*0.9);printf "%d %.2f %.2f %.2f %.2f\n",n,min,sum/n,median,a[idx]}'
+```
