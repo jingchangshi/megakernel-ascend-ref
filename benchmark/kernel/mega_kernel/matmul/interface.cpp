@@ -58,13 +58,17 @@ void LaunchMegamatmulfloat16(
 {
     void *A = devicePtrs[0], *B = devicePtrs[1], *C = devicePtrs[2]; 
 
-    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2], l1m = shapes[3], l1n = shapes[4];
     uint64_t tm = tileShapes[0], tn = tileShapes[1];
 
     CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
 
     //--- 初始化megakernel上下文 ---//
-    const char *fn = "tiled_matmul";
+    
+    std::string s = "tiled_matmul_" +
+                    std::to_string(l1m) + "_" +
+                    std::to_string(l1n);
+    const char *fn = strdup(s.c_str());
     std::string exeDir = GetExecutableDir();
     std::string target_obj = exeDir + "/../examples/matmul/tiled_matmul_op.o";
 
@@ -107,7 +111,7 @@ void LaunchMegamatmulfloat16(
 
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
         CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
-        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 24, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
 }
@@ -180,13 +184,17 @@ void LaunchMegamatmulbfloat16(
 {
     void *A = devicePtrs[0], *B = devicePtrs[1], *C = devicePtrs[2]; 
 
-    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2], l1m = shapes[3], l1n = shapes[4];
     uint64_t tm = tileShapes[0], tn = tileShapes[1];
 
     CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
 
     //--- 初始化megakernel上下文 ---//
-    const char *fn = "tiled_matmul";
+
+    std::string s = "tiled_matmul_" +
+                    std::to_string(l1m) + "_" +
+                    std::to_string(l1n);
+    const char *fn = strdup(s.c_str());
     std::string exeDir = GetExecutableDir();
     std::string target_obj = exeDir + "/../examples/matmul/tiled_matmul_op.o";
 
@@ -229,7 +237,7 @@ void LaunchMegamatmulbfloat16(
 
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
         CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
-        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 20, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 24, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
 }
