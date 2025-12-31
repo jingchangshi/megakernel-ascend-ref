@@ -112,9 +112,9 @@ Result Qwen3_30B<DataType>::Check()
     
     std::shared_ptr<OpRunnerRope<bfloat16>> ropeOp = std::static_pointer_cast<OpRunnerRope<bfloat16>>(GetLayers(0)->GetOpOutputs()["ropeOp"]);
     if (ropeOp->Check()) {
-        puts("rope check failed!");
+        puts("rope dump failed!");
     } else {
-        puts("rope check successful!");
+        puts("rope dump successful!");
     }
 
     return 0;

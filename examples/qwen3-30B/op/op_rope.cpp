@@ -121,38 +121,38 @@ Result OpRunnerRope<DataType>::GenerateOutput()
     return MEGA_OK;
 }
 
-#define PROCESS_DATA(var, size, src_array, src_idx) \
+#define PROCESS_DATA(var, op_name, size, src_array, src_idx) \
 do { \
     uint8_t *var; \
     CHECK_ACL(aclrtMallocHost((void **)(&var), size)); \
     CHECK_ACL(aclrtMemcpy(var, size, src_array[src_idx], size, ACL_MEMCPY_DEVICE_TO_HOST)); \
-    std::string var##_path = dataPath + #var ".bin"; \
-    bool write_success_##var = WriteFile(var##_path, var, size); \
+    bool write_success_##var = WriteFile(dataPath, #var, op_name, var, size); \
 } while(0)
 
-#define DUMP_INPUT(var, idx, size) \
-    PROCESS_DATA(input_##var, size, OpInput_, idx)
+// #define DUMP_INPUT(var, op_name, idx, size) \
+//     PROCESS_DATA(input_##var, op_name, size, OpInput_, idx)
 
-#define DUMP_OUTPUT(var, idx, size) \
-    PROCESS_DATA(output_##var, size, OpOutput_, idx)
+#define DUMP_OUTPUT(var, op_name, idx, size) \
+    PROCESS_DATA(output_##var, op_name, size, OpOutput_, idx)
+
+#define DUMP(var, op_name, idx, size) \
+    PROCESS_DATA(var, op_name, size, OpOutput_, idx)
 
 template <typename DataType>
 Result OpRunnerRope<DataType>::Check()
 {
     std::string dataPath;
-    GetCheckResultPath(dataPath);
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP_INPUT(query, 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
-        DUMP_INPUT(key, 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
-        DUMP_INPUT(positions, 2, OpArgs.num_token * sizeof(int64_t));
-        DUMP_INPUT(cos_sin, 3, OpArgs.max_position_embeddings * OpArgs.rotaryDim * sizeof(DataType));
+        // DUMP_INPUT(query, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        // DUMP_INPUT(key, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        // DUMP_INPUT(positions, GetName(), 2, OpArgs.num_token * sizeof(int64_t));
+        // DUMP_INPUT(cos_sin, GetName(), 3, OpArgs.max_position_embeddings * OpArgs.rotaryDim * sizeof(DataType));
 
-        std::cout << "query: " << OpArgs.num_token << " " << OpArgs.num_head << " " << OpArgs.head_dim << std::endl;
-        DUMP_OUTPUT(query, 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
-        std::cout << "key: " << OpArgs.num_token << " " << OpArgs.kvHeads << " " << OpArgs.head_dim << std::endl;
-        DUMP_OUTPUT(key, 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        DUMP(query, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        DUMP(key, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;
