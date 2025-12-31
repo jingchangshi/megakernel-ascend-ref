@@ -52,3 +52,6 @@ build_rms_norm(rms_norm_op examples/qwen3-30B)
 
 include(../../allreduce_shmem/kernel/CMakeLists.txt)
 build_all_reduce(allreduce examples/qwen3-30B)
+# embedding
+include(../../embedding/kernel/CMakeLists.txt)
+build_embedding(gather_v2 examples/qwen3-30B)

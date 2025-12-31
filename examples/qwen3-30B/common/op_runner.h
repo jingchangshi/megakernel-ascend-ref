@@ -9,6 +9,10 @@
 #include "build_tile_graph.h"
 #include "common.h"
 #include "model_args.h"
+#include <filesystem>
+#include <acl/acl.h>
+#include "helper_funcs.hpp"
+#define MK_DUMP_LOG_PATH "MK_DUMP_LOG_PATH"
 
 namespace Mega {
 class OpRunner {
@@ -36,18 +40,30 @@ public:
         return name_;
     }
 
-    Result GetCheckResultPath(std::string &dataPath) {
-        dataPath = logLoot.string() + "/check_results/tp_" + std::to_string(OpArgs.ranks) 
-            + "/rank_" + std::to_string(OpArgs.rankId) + "/" + GetName() + "/";
-        if (!dataPath.empty()) {
-            try {
-                fs::create_directories(dataPath);
-            } catch (const fs::filesystem_error& e) {
-                std::cerr << "Make dir error: " << e.what() << std::endl;
-                return ErrorCode::MEGA_ERROR;
-            }
+    Result MockInputFile(std::string binName, void* ptr = nullptr, size_t s = 0) {
+        if (ptr == nullptr) {
+            ERROR_LOG("device buffer is nullptr");
+            return ErrorCode::MEGA_ERROR;
         }
-        return ErrorCode::MEGA_OK;;
+        fs::path logPath;
+        const char* env_val = std::getenv(MK_DUMP_LOG_PATH);
+        if (env_val != nullptr && *env_val != '\0') {
+            logPath = fs::path(env_val);
+        } else {
+            logPath = fs::path("/tmp");
+        }
+        std::string dataPath = logPath.string() +  "/SGLang/check_results/tp_" + std::to_string(OpArgs.ranks) 
+            + "/rank_" + std::to_string(OpArgs.rankId) + "/" + GetName() + "/" + binName + ".bin";
+        uint8_t *HostData;
+        CHECK_ACL(aclrtMallocHost((void **)(&HostData), s));
+        bool read_success = ReadFile(dataPath, HostData, s);
+        if (!read_success) {
+            aclrtFreeHost(HostData); 
+            return ErrorCode::MEGA_ERROR;
+        }
+        CHECK_ACL(aclrtMemcpy(ptr, s, HostData, s, ACL_MEMCPY_HOST_TO_DEVICE));
+        aclrtFreeHost(HostData);
+        return ErrorCode::MEGA_OK;
     }
 
 protected:

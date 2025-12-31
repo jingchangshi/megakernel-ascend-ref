@@ -222,11 +222,12 @@ def compare_tensors(pt_tensor, bin_tensor):
     # 形状校验
     if len(pt_tensor) != len(bin_tensor):
         print(f"警告：张量长度不匹配！PT张量长度={len(pt_tensor)}, BIN张量长度={len(bin_tensor)}")
+        return 
         # 取较短的长度进行对比
-        min_len = min(len(pt_tensor), len(bin_tensor))
-        pt_tensor = pt_tensor[:min_len]
-        bin_tensor = bin_tensor[:min_len]
-        print(f"已截断至最短长度: {min_len}")
+        #min_len = min(len(pt_tensor), len(bin_tensor))
+        #pt_tensor = pt_tensor[:min_len]
+        #bin_tensor = bin_tensor[:min_len]
+        #print(f"已截断至最短长度: {min_len}")
     
     # 统一数据类型为float32（避免精度对比误差）
     pt_float = pt_tensor.to(torch.float32)
@@ -264,10 +265,10 @@ def compare_tensors(pt_tensor, bin_tensor):
     print(f"相对误差 - 最小值: {rel_error.min():.6f}, 最大值: {rel_error.max():.6f}, 均值: {rel_error.mean():.6f}")
     
     # 前10个元素对比
-    print("\n【前100个元素逐值对比】")
+    print("\n【前10个元素逐值对比】")
     print(f"{'索引':<6} {'PT值':<12} {'BIN值':<12} {'绝对误差':<12} {'相对误差':<12}")
     print("-"*60)
-    for i in range(min(100, len(pt_float))):
+    for i in range(min(10, len(pt_float))):
         pt_val = pt_float[i].item()
         bin_val = bin_float[i].item()
         a_err = abs_error[i].item()
@@ -289,21 +290,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Process file paths.")
 
     # 添加参数，设置默认值
-    parser.add_argument('--pt_file_path', type=str, default="/home/y00648680/result/sglang_q.pt",
-                        help='Path to the PT file (default: /home/y00648680/result/sglang_q.pt)')
+    parser.add_argument('--pt_file_path', type=str, default="/home/y00648680/result/sglang_q.bin",
+                        help='Path to the SGLang file (default: /home/y00648680/result/sglang_q.bin)')
     parser.add_argument('--bin_file_path', type=str, default="/home/y00648680/result/check/mk_service_x1splitRmsNormQOp10.bin",
-                        help='Path to the BIN file (default: /home/y00648680/result/check/mk_service_x1splitRmsNormQOp10.bin)')
+                        help='Path to the MegaKernel file (default: /home/y00648680/result/check/mk_service_x1splitRmsNormQOp10.bin)')
     args = parser.parse_args()
     #bin_file_path = "/home/l00944123/mega_benchmark/rms_test2.pt"
     # 可选：指定.bin文件的原始形状（如[2048]）
     bin_shape = None  # 若已知是[2048]，可设为(2048,)
     
     # 读取两个文件的张量（统一为1D）
-    pt_tensor = read_pt_file(args.pt_file_path)
+    pt_tensor = read_bin_file(args.pt_file_path, dtype=torch.bfloat16, shape=bin_shape)
     #bin_tensor = read_pt_file(bin_file_path)
-    #pt_tensor = pt_tensor.reshape(2048,5120)
-    #bin_tensor=read_pt_file(bin_file_path)
-    #pt_tensor = read_bin_file(pt_file_path1, dtype=torch.bfloat16, shape=bin_shape)
     bin_tensor = read_bin_file(args.bin_file_path, dtype=torch.bfloat16, shape=bin_shape)
     #bin_tensor= bin_tensor.reshape(5120,2048)
     #chunks = bin_tensor.chunk(2)  # 拆成2个分片，返回元组
