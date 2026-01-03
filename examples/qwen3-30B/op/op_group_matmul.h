@@ -65,9 +65,5 @@ private:
 };
 
     template<typename DataType>
-    Result OpRunnerGroupMatmul<DataType>::Check()
-    {
-        return 0;
-    }
 }
 #endif  //MEGAKERNEL_OP_GROUP_MATMUL_H

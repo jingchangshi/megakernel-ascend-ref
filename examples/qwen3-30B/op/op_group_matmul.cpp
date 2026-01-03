@@ -39,6 +39,8 @@ using namespace TileOps;
 template <typename DataType>
 Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
+    MockInputFile("input", OpInput_[0], int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk* OpArgs.hidden_size)*sizeof(DataType));
+    MockInputFile("expert_tokens", OpInput_[1], OpArgs.num_expert*sizeof(uint32_t));
     void *expandedX = OpInput_[0], *grouplist = OpInput_[1];
     GenerateOutput();
     GroupedMatmulArgs *group_matmul_args = (GroupedMatmulArgs *)malloc(sizeof(GroupedMatmulArgs));
@@ -101,5 +103,22 @@ Result OpRunnerGroupMatmul<DataType>::GenerateOutput()
     }
     return MEGA_OK;
 }
+
+template <typename DataType>
+Result OpRunnerGroupMatmul<DataType>::Check()
+{
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());        
+    try{
+        DUMP(output, GetName(), 0,  m_ * n_* sizeof(DataType));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
+    }
+    return 0;
+
+}
+
 template class OpRunnerGroupMatmul<bfloat16>;  // 实例化整个类
 }
