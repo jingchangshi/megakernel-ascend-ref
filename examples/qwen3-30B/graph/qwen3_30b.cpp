@@ -56,7 +56,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
     opName = "lmHeadMatmulOp";
     MatmulArgs lmHeadMatmulArgs(OpArgs.num_token, OpArgs.vocab_size / OpArgs.ranks, OpArgs.hidden_size,  OpArgs.num_token, 3200);
     bfloat16 *lmhead_weight = (bfloat16 *)weight_["lm_head.weight"];
-    auto lmHeadMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)hiddenState, lmhead_weight, &workSpace_[0], lmHeadMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", false, false);
+    auto lmHeadMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)hiddenState, lmhead_weight, &workSpace_[0], lmHeadMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul_lm", false, false);
     lmHeadMatmulOp->Build(Converter, OpArgs.layerCount);
     OpRunners_.emplace(opName, lmHeadMatmulOp);
     OpOutput_.push_back(lmHeadMatmulOp->GetOutput()[0]);

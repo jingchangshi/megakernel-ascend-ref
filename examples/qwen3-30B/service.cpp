@@ -75,49 +75,11 @@ using fp16_t = op::fp16_t;
 //    } while (0);
 using namespace TileOps;
 using namespace std;
-
-template <typename TA, typename TB>
-void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
-                    const std::vector<TB> &output,  // 输入张量指针
-                    int M, int N,
-                    float beta = 1.0f,  // Swish激活参数β，默认为1.0
-                    float rtol = 1.0f / 256.0f, int max_report = 10)
-{
-    const int col = N / 2;
-    int reported = 0;
-    long long checked = 0;
-    auto as_float = [](auto v) {
-        return static_cast<float>(v);
-    };
-    // 并行处理所有元素（实际实现中应使用并行化优化）
-    for (int i = 0; i < M; i++) {
-        for (int j = 0; j < col; ++j) {
-            // 分割输入为A和B两部分
-            const TA a = input[i * N + j];
-            const TA b = input[i * N + col + j];
-
-            // 计算Swish(A) = A * σ(βA)
-            const TA swish_a = as_float(a) * (1.0f / (1.0f + expf(-beta * as_float(a))));
-
-            // 计算输出元素：Swish(A) * B
-            float ref = as_float(swish_a) * as_float(b);
-            uint32_t idxC = i * col + j;
-            float got = as_float(output[idxC]);
-            float err = std::abs(got - ref);
-            float tol = rtol * std::abs(ref);
-            if (err > tol) {
-                if (reported < max_report) {
-                    std::cout << "["
-                              << "swiglu "
-                              << "] Mismatch at (" << i << "," << j << ") idx=" << idxC << "  got=" << got
-                              << "  ref=" << ref << "  |diff|=" << err << "  tol=" << tol << "\n";
-                }
-                ++reported;
-            }
-            ++checked;
-        }
-    }
-}
+int32_t deviceId = 0;
+aclrtStream stm = nullptr;
+std::string libcb_path;
+std::map<std::string, std::string> OpPath;
+std::map<std::string, bfloat16 *> weight;
 
 struct QwenInput
     {
@@ -155,20 +117,14 @@ Result updateInput(ModelArgs &ops_args, QwenInput &input, QwenInput forwardInput
 //    std::cout << "updateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.inputIds), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.inputIds), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.positionId), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.slotMapping), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, (uint8_t *)(forwardInput.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEMCPY_DEVICE_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_HOST_TO_DEVICE));
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.maxSeqLen), sizeof(int32_t), (uint8_t *)(forwardInput.maxSeqLen), sizeof(int32_t), ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t *)(input.inputIds), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.inputIds), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t *)(input.positionId), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t *)(input.slotMapping), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t *)(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, (uint8_t *)(forwardInput.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t *)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_HOST_TO_DEVICE, stm));
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t *)(input.maxSeqLen), sizeof(int32_t), (uint8_t *)(forwardInput.maxSeqLen), sizeof(int32_t), ACL_MEMCPY_HOST_TO_DEVICE, stm));
     return 1;
 }
-
-int32_t deviceId = 0;
-aclrtStream stm = nullptr;
-std::string libcb_path;
-std::map<std::string, std::string> OpPath;
-std::map<std::string, bfloat16 *> weight;
 
 
 void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size, int32_t rank_id)
