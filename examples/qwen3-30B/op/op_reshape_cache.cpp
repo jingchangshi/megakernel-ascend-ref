@@ -33,7 +33,8 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t layerId)
+template <typename DataType>
+Result OpRunnerReshapeCache<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
@@ -95,13 +96,31 @@ Result OpRunnerReshapeCache::Build(OpGraphTileConverter &Converter, uint32_t lay
     return 0;
 }
 
-Result OpRunnerReshapeCache::GenerateOutput()
+template <typename DataType>
+Result OpRunnerReshapeCache<DataType>::GenerateOutput()
 {
     return 0;
 }
 
-    Result OpRunnerReshapeCache::Check()
-    {
-        return 0;
+template <typename DataType>
+Result OpRunnerReshapeCache<DataType>::Check()
+{
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try{
+        DUMP_INPUT(key, GetName(), 0, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        DUMP_INPUT(value, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+
+
+        DUMP(key_cache, GetName(), 0, OpArgs.KVNumBlocks * OpArgs.KVBlockSize * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        DUMP(value_cache, GetName(), 1, OpArgs.KVNumBlocks * OpArgs.KVBlockSize * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
     }
+    return 0;
+}
+template class OpRunnerReshapeCache<bfloat16>; // 实例化整个类
 }
