@@ -5,6 +5,7 @@
 #include <iostream>
 #include <cstring>
 #include <cstdlib>
+#include <tuple>
 
 #include "megakernel.h"
 
@@ -14,10 +15,18 @@
 using std::cout;
 using std::endl;
 
+#define KB (1ULL << 10)
+#define MB (1ULL << 20)
+#define GB (1ULL << 30)
+
 #include "prof_utils.h"
 
 #include "fp16_t.h"
+#include "bfloat16.h"
 using fp16_t = op::fp16_t;
+using bfloat16 = op::bfloat16;
+
+using DataType = bfloat16;
 
 #define CHECK_ACL(x)                                                                        \
     do {                                                                                    \
@@ -27,9 +36,11 @@ using fp16_t = op::fp16_t;
         }                                                                                   \
     } while (0);
 
+using MatmulShape = std::tuple<int, int, int>;
+
 int main(int argc, char* argv[])
 {
-    if (argc != 8) {
+    if (argc != 9) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
         fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
 
@@ -39,7 +50,7 @@ int main(int argc, char* argv[])
     int ret = 0;
     std::string target_obj(argv[1]);
     std::string libcb_path(argv[2]);
-    const char *fn = "tiled_matmul";
+    std::string fn(argv[3]);
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
 
@@ -53,18 +64,18 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtCreateStream(&stm));
 
     // prepare input data
-    void *A, *B, *C;
-    uint64_t m = std::stoi(argv[3]), n = std::stoi(argv[4]), k = std::stoi(argv[5]);
-    uint64_t tm = std::stoi(argv[6]), tn = std::stoi(argv[7]); // the shape of out tile
+    void *A, *B, *C, *cleanCache;
+    uint64_t m = std::stoi(argv[4]), n = std::stoi(argv[5]), k = std::stoi(argv[6]);
+    uint64_t tm = std::stoi(argv[7]), tn = std::stoi(argv[8]); // the shape of out tile
 
-    // Currently, it can only perform aclrtLaunchMega once
-    int warm_up = 1, test_num = 0;
+    int warm_up = 3, test_num = 10;
 
-    std::vector<fp16_t> hostA(m * k), hostB(k * n), hostC(m * n);
+    std::vector<DataType> hostA(m * k), hostB(k * n), hostC(m * n);
+    std::vector<uint8_t> hostCleanCache(192 * MB, 1);
     // fill matrix with random values
-    fill_random<fp16_t>(hostA, -5.0f, 5.0f);
-    fill_random<fp16_t>(hostB, -5.0f, 5.0f);
-    fill_random<fp16_t>(hostC, 0.0f, 0.0f);
+    fill_random<DataType>(hostA, -5.0f, 5.0f);
+    fill_random<DataType>(hostB, -5.0f, 5.0f);
+    fill_random<DataType>(hostC, 0.0f, 0.0f);
 
     // malloc gm and perform memcpy
     CHECK_ACL(aclrtMalloc(&A, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -79,6 +90,8 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), hostC.data(),
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
+    CHECK_ACL(aclrtMalloc(&cleanCache, 192 * MB, ACL_MEM_MALLOC_HUGE_FIRST));
+
     struct MatmulArgs{
         void *A, *B, *C;
         uint64_t M, N, K;
@@ -92,11 +105,14 @@ int main(int argc, char* argv[])
     auto inputBNode = std::make_shared<InputNode>(B,
                       std::vector<int>{int(k), int(n)});
 
+    std::cout << "value: " << ((m + tm - 1) / tm) * ((n + tn - 1) / tn) << std::endl;
+    std::cout << "factor: " << ((m + tm - 1) / tm) << std::endl;
+    std::cout << "factor: " << ((n + tn - 1) / tn) << std::endl;
     auto matmulNode = std::make_shared<OpNode>(std::vector<void*>{C},
                       std::vector<void*>{A, B},
                       std::vector<std::vector<int>>{{int(m), int(n)}},
                       ((m + tm - 1) / tm) * ((n + tn - 1) / tn),
-                      fn, target_obj.c_str(),
+                      fn.c_str(), target_obj.c_str(),
                       &args, sizeof(args), 0);
 
     OpGraphTileConverter converter;
@@ -114,8 +130,21 @@ int main(int argc, char* argv[])
     auto ctx = converter.buildDepCbCtx();
     void* cbData = ctx.serialize();
 
-    CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 20, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+    // warm up
+    for(int i = 0; i < warm_up; i++){
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 24, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+    }
+    CHECK_ACL(aclrtSynchronizeStream(stm));
 
+    // test
+    for(int i = 0; i < test_num; i++){
+        std::cout << "In the " << i << "-th process!" << std::endl;
+        // clean the cache
+        CHECK_ACL(aclrtMemcpy(cleanCache, 192 * MB, hostCleanCache.data(),
+                          192 * MB, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 24, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+    }
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
     // copy result to host
@@ -124,7 +153,7 @@ int main(int argc, char* argv[])
 
 
     // check result with a stride of 16
-    check_gemm_sampled<fp16_t>(hostA, hostB, hostC, m, n, k);
+    check_gemm_sampled<DataType>(hostA, hostB, hostC, m, n, k);
 
     // report_time_stats(time_list, M, N, K);
 

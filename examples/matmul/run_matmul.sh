@@ -23,7 +23,12 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'ec
 
 sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/pk_log.log'
 
+sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm -f /tmp/raw_profile*'
+
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
-./matmul_exe tiled_matmul_op.o libmatmul_cb.so 2048 2048 2048 256 512
+# ./matmul_exe tiled_matmul_op.o libmatmul_cb.so tiled_matmul_gate 16 128 2048 16 128 # gate proj
+# ./matmul_exe tiled_matmul_op.o libmatmul_cb.so tiled_matmul_o    16 2048 2048 16 480 # o proj
+# ./matmul_exe tiled_matmul_op.o libmatmul_cb.so tiled_matmul_qkv  16 2560 2048 16 224 # qkv proj
+./matmul_exe tiled_matmul_op.o libmatmul_cb.so tiled_matmul_lm   16 75968 2048 16 1664 # lm head
 
 cd -
