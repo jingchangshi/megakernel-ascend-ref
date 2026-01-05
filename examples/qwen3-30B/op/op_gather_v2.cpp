@@ -152,83 +152,15 @@ namespace Mega {
     template<typename DataType>
     Result OpRunnerGatherV2<DataType>::Check()
     {
-        // embedding output
-        std::cout << std::endl << "------------ embed_output_host output " << OpOutput_[0] << std::endl;
-        size_t embed_output_size = OpArgs.num_token * OpArgs.seq_len * OpArgs.hidden_size;
-        std::vector<DataType> embed_output_host(embed_output_size);
-        CHECK_ACL(aclrtMemcpy(embed_output_host.data(), embed_output_size  * sizeof(DataType),
-            OpOutput_[0], embed_output_size  * sizeof(DataType), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-        // vocab
-        size_t vocab_size3 = OpArgs.vocab_size * OpArgs.hidden_size * sizeof(DataType);
-        std::vector<DataType> vocab_host2(OpArgs.vocab_size * OpArgs.hidden_size);
-        CHECK_ACL(aclrtMemcpy(vocab_host2.data(), vocab_size3,
-            OpInput_[0], vocab_size3, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+        std::string dataPath;
+        GetCheckResultPath(dataPath, true, OpArgs.ranks,OpArgs.rankId, OpArgs.layerCount);
+        p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
-        // embedding.Input_ids
-        std::cout << std::endl << "----------embedding.Input_ids---------- " << OpInput_[1] << std::endl;
-        size_t inputIdsSize = OpArgs.num_token * OpArgs.seq_len ;
-        std::vector<int64_t> inputIds_host(inputIdsSize);
-        CHECK_ACL(aclrtMemcpy(inputIds_host.data(), inputIdsSize* sizeof(int64_t),
-                            OpInput_[1], inputIdsSize* sizeof(int64_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
-
-        float tolerance = 1e-6f; // 容错阈值
-        int actual_sequence_length = 20;
-        const size_t BLOCK_SIZE = OpArgs.hidden_size;
-        int equal_num = 0;
-        for (int k = 0; k < inputIdsSize; ++k) {
-
-            auto begin_it = embed_output_host.begin() + k * BLOCK_SIZE;
-            auto end_it = begin_it + BLOCK_SIZE;
-            std::vector<DataType> search_sequence(begin_it, end_it);
-            // 在vocab_host2中查找连续的序列
-            bool found = false;
-            size_t found_position = 0;
-
-            // vocab_host2中可能的位置范围
-            int max_start_pos = vocab_host2.size() - BLOCK_SIZE;
-
-            for (size_t start_pos = 0; start_pos <= max_start_pos; ++start_pos) {
-                bool match = true;
-
-                // 检查从start_pos开始的连续actual_sequence_length个元素是否匹配
-                for (int i = 0; i < BLOCK_SIZE; ++i) {
-                    DataType vocab_val = vocab_host2[start_pos + i];
-                    DataType embed_val = search_sequence[i];
-
-                    if (std::fabs((float)vocab_val - (float)embed_val) >= tolerance) {
-                        match = false;
-                        break;
-                    }
-                }
-
-                if (match) {
-                    found = true;
-                    found_position = start_pos;
-                    break;  // 找到第一个匹配就退出
-                }
-            }
-
-            // 输出结果
-            if (found) {
-                std::cout << inputIds_host[k] << "--> " << "in embedding output first value:  "<< search_sequence[0] << "-->" << "find in vocab index is:" << (found_position / 2048)<< std::endl;
-                // 验证是否完全匹配
-                bool perfect_match = true;
-                for (int i = 0; i < BLOCK_SIZE; ++i) {
-                    if (search_sequence[i] != vocab_host2[found_position + i]) {
-                        perfect_match = false;
-                        break;
-                    }
-                }
-
-                if (perfect_match) {
-                    equal_num += 1;
-                }
-            } else {
-                std::cout << "Embedding Output Check Failed!" << std::endl;
-            }
-        }
-        if (equal_num == inputIdsSize){
-            std::cout << "Embedding Output Check Ok!" << std::endl;
+        try{
+            DUMP(output, GetName(), 0, OpArgs.num_token * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType));
+        } catch (const std::exception& e) {
+            std::cerr << "写入失败：" << e.what() << std::endl;
+            return 1;
         }
 
         return 0;

@@ -128,7 +128,7 @@ extern "C" __attribute__((noinline)) __aicore__ void gather_v2_impl(__gm__ uint8
     //   return;
     // }
 
-    Gatherv2Simd<int32_t> gatherv2Op;
+    Gatherv2Simd<int64_t> gatherv2Op;
     gatherv2Op.Init(x_gm, indices_gm, axis_gm, y_gm, &tiling);
     gatherv2Op.Process(i, j);
 

@@ -4,8 +4,10 @@ CUR_DIR=$(dirname "$(readlink -f "$0")")
 PROJECT_DIR=$(cd "$CUR_DIR/../.." && pwd)
 
 # 设置ascend runtime
-export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
-. /usr/local/Ascend/ascend-toolkit/set_env.sh
+# export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
+# . /usr/local/Ascend/ascend-toolkit/set_env.sh
+source /usr/local/Ascend/ascend-toolkit/8.3.RC1/aarch64-linux/script/set_env.sh
+export PATH=/usr/local/Ascend/ascend-toolkit/8.3.RC1/tools/profiler/bin:$PATH
 
 # 设置mega runtime
 export LD_LIBRARY_PATH=${PROJECT_DIR}/output/lib:${LD_LIBRARY_PATH}
@@ -13,7 +15,7 @@ source ${PROJECT_DIR}/mega_env.sh
 
 # 设置性能测试用变量
 export WARM_UP_TIMES=10
-export TEST_CYCLE_TIMES=3
+export TEST_CYCLE_TIMES=100
 
 sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
 
@@ -33,11 +35,15 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm
 
 EXE_DIR=${PROJECT_DIR}/output/benchmark
 # 执行megakernel性能测试
-${EXE_DIR}/benchmark 0 ${PROJECT_DIR}/benchmark/kernel.json
+# ${EXE_DIR}/benchmark 0 ${PROJECT_DIR}/benchmark/kernel.json
 
 # 执行常规算子性能测试
 OUTPUT_PATH=${PROJECT_DIR}/benchmark/perf_output/standard_kernel_data
 mkdir -p ${OUTPUT_PATH}
 APP="${EXE_DIR}/benchmark 1 ${PROJECT_DIR}/benchmark/kernel.json"
-msprof --application="${APP}" --output="${OUTPUT_PATH}"
-python ${PROJECT_DIR}/benchmark/utils/process_data.py
+# 使用msprof op收集性能
+msprof op --kernel-name="standard" --launch-count=5000 --output="${OUTPUT_PATH}" "${APP}"
+python3 ${PROJECT_DIR}/benchmark/utils/process_data_for_msprof_op.py \
+                                            --root ${PROJECT_DIR}/benchmark/perf_output/standard_kernel_data/  \
+                                            --runlist ${PROJECT_DIR}/benchmark/perf_output/result.csv \
+                                            --json ${PROJECT_DIR}/benchmark/kernel.json

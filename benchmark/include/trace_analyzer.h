@@ -283,8 +283,12 @@ public:
                    const std::vector<std::vector<uint64_t>>& shapeCombinations,
                    const std::vector<std::vector<uint64_t>>& tileShapeCombinations)
     {
-        if (results_.size() != shapeCombinations.size())
-            throw std::runtime_error("shapeCombinations size mismatch with analyzed shapes");
+        if (results_.size() != shapeCombinations.size()) {
+            std::ostringstream oss;
+            oss << "shapeCombinations size " << shapeCombinations.size()
+                << " mismatch with analyzed shapes " << results_.size();
+            throw std::runtime_error(oss.str());
+        }
         for (size_t i = 0; i < results_.size(); ++i) {
             if (results_[i].tiles.size() != tileShapeCombinations.size())
                 throw std::runtime_error("tileShapeCombinations size mismatch with analyzed tiles");

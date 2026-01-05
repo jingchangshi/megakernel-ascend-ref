@@ -93,21 +93,16 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
 
 template <typename DataType>
     Result OpRunnerMatmul<DataType>::Check(){
-        int input_mat_size = m * k * sizeof(DataType);
-        int weight_size = k * n * sizeof(DataType);
-        int output_size = m * n * sizeof(DataType);
-        std::vector<DataType>hostA(m*k);
-        std::vector<DataType>hostB(k*n);
-        std::vector<DataType>hostC(m*n);
-        CHECK_ACL(aclrtMemcpy(hostA.data(), input_mat_size, OpInput_[0], input_mat_size, ACL_MEMCPY_DEVICE_TO_HOST));
-        CHECK_ACL(aclrtMemcpy(hostB.data(), weight_size, OpInput_[1], weight_size, ACL_MEMCPY_DEVICE_TO_HOST));
-        CHECK_ACL(aclrtMemcpy(hostC.data(), output_size, OpOutput_[0], output_size, ACL_MEMCPY_DEVICE_TO_HOST));
+        std::string dataPath;
+        GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+        p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
         
-        
-        /*bool result = check_gemm_sampled<DataType>(hostA, hostB, hostC, m, n, k);
-        if (result == false){
+        try{
+            DUMP(output, GetName(), 0, m * n * sizeof(DataType));
+        } catch (const std::exception& e) {
+            std::cerr << "写入失败：" << e.what() << std::endl;
             return 1;
-        } */
+        }
 
         return 0;
     }

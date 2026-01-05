@@ -12,7 +12,6 @@
 #include <pybind11/stl.h>
 #include <string>
 
-
 #include "build_tile_graph.h"
 #include "megakernel.h"
 #include "data_utils.h"
@@ -43,6 +42,7 @@
 #include "qwen3_layer.h"
 #include "qwen3_30b.h"
 #include "logger.h"
+#include "op_runner.h"
 
 #include "prof_utils.h"
 #include "bfloat16.h"
@@ -142,7 +142,7 @@ struct QwenInput allocInput(ModelArgs &ops_args)
     QwenInput input;
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    CHECK_ACL(aclrtMalloc((void **)&(input.inputIds), ops_args.num_token * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void **)&(input.inputIds), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&(input.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&(input.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc((void **)&(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -155,7 +155,7 @@ Result updateInput(ModelArgs &ops_args, QwenInput &input, QwenInput forwardInput
 //    std::cout << "updateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.inputIds), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.inputIds), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
+    CHECK_ACL(aclrtMemcpy((uint8_t *)(input.inputIds), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.inputIds), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.positionId), ops_args.num_token * sizeof(int64_t), (uint8_t *)(forwardInput.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.slotMapping), ops_args.num_token * sizeof(int32_t), (uint8_t *)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEMCPY_DEVICE_TO_DEVICE));
     CHECK_ACL(aclrtMemcpy((uint8_t *)(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, (uint8_t *)(forwardInput.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEMCPY_DEVICE_TO_DEVICE));
@@ -189,7 +189,7 @@ void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_pat
     std::string ipPort = "tcp://127.0.0.1:";
     uint32_t port = 6780 + deviceId;
     if (tp_size > 1) {
-        port = 6760;
+        port = 6750;
     }
     ipPort = ipPort + std::to_string(port);
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
@@ -278,7 +278,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim,
     if (tilingCache.find(batch_size) == tilingCache.end()) {
         // TRACE_BEGIN_HOST(tiling)
         QwenInput input = allocInput(ops_args);
-        std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B =std::make_shared<Qwen3_30B<bfloat16>>((bfloat16 *) input.inputIds, (void*)input.positionId, cosSinCache,
+        std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B =std::make_shared<Qwen3_30B<bfloat16>>((int64_t *) input.inputIds, (void*)input.positionId, cosSinCache,
                                        &KCache,
                                        &VCache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight, ops_args);
         qwen3_30B->GenerateOutput();
@@ -319,13 +319,12 @@ uint32_t max_kv_seq_len_tmp = max_kv_seq_len;
 //    TRACE_END_HOST(aclrtLaunchMega)
 //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
     CHECK_ACL(aclrtSynchronizeStream(stm));
-//    std::cout << "test  done " << std::endl;
     if (check_accuracy) {
-        megaData.modelCache->Check();
         if (ops_args.layerCount !=1){
             std::cout <<"MK accuracy check need set layerCount is 1" <<std::endl;
-            return;
+            exit(1); 
         }
+        megaData.modelCache->Check();
     }
     return;
 }
@@ -335,6 +334,22 @@ void megaFinalize() {
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
     CHECK_ACL(aclFinalize());
+}
+
+std::string megaDumpTensorPath(bool is_mk, int layer_id, int tp_size,int rank_id){
+    std::string dataPath;
+    GetCheckResultPath(dataPath, is_mk, tp_size, rank_id, layer_id);
+    return dataPath;
+}
+
+
+void megaWriteTensor(const std::string &filePath, std::string OpName, std::string BinName, uint64_t data_ptr , size_t size){
+    void *buffer;
+    buffer = (void*)data_ptr;
+    bool write_success_x = WriteFile(filePath, OpName, BinName, buffer, size);
+    if (!write_success_x) {
+        std::cout << "Failed to write file " << filePath << std::endl;
+    }
 }
 
 PYBIND11_MODULE(mega_pybind, m) {
@@ -368,4 +383,17 @@ PYBIND11_MODULE(mega_pybind, m) {
         py::arg("check_accuracy"));
 
     m.def("finalize", &megaFinalize, "finalize shmem");
+
+    m.def("dumpTensorPath", &megaDumpTensorPath, "dump tensor path set for megakernel or sglang",
+        py::arg("is_mk"),
+        py::arg("layer_id"),
+        py::arg("tp_size"),
+        py::arg("rank_id"));
+    
+    m.def("writeTensor", &megaWriteTensor, "dump tensor for megakernel or sglang",
+        py::arg("filePath"),
+        py::arg("OpName"),
+        py::arg("BinName"),
+        py::arg("data_ptr"),
+        py::arg("size"));
 }

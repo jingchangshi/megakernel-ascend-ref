@@ -26,7 +26,24 @@
 
 namespace fs = std::filesystem;
 
-#define LOG_PATH "LOG_PATH"
+#define MK_DUMP_LOG_PATH "MK_DUMP_LOG_PATH"
+
+#define PROCESS_DATA(var, op_name, size, src_array, src_idx) \
+do { \
+    uint8_t *var; \
+    CHECK_ACL(aclrtMallocHost((void **)(&var), size)); \
+    CHECK_ACL(aclrtMemcpy(var, size, src_array[src_idx], size, ACL_MEMCPY_DEVICE_TO_HOST)); \
+    bool write_success_##var = WriteFile(dataPath, #var, op_name, var, size); \
+} while(0)
+
+// #define DUMP_INPUT(var, op_name, idx, size) \
+//     PROCESS_DATA(input_##var, op_name, size, OpInput_, idx)
+
+#define DUMP_OUTPUT(var, op_name, idx, size) \
+    PROCESS_DATA(output_##var, op_name, size, OpOutput_, idx)
+
+#define DUMP(var, op_name, idx, size) \
+    PROCESS_DATA(var, op_name, size, OpOutput_, idx)
 
 namespace Mega {
 
@@ -55,20 +72,41 @@ enum ErrorCode : int32_t {
 
 inline fs::path GenerateLogLoot() {
     fs::path logPath;
-    const char* env_val = std::getenv(LOG_PATH);
+    const char* env_val = std::getenv(MK_DUMP_LOG_PATH);
     if (env_val != nullptr && *env_val != '\0') {
         logPath = fs::path(env_val);
+    } else {
+        logPath = fs::path("/tmp");
+        auto now = std::chrono::system_clock::now();
+        auto now_c = std::chrono::system_clock::to_time_t(now);
+        std::stringstream ss;
+        ss << std::put_time(std::localtime(&now_c), "log_%Y-%m-%d_%H-%M-%S");
+        logPath /= ss.str();
     }
-    logPath = fs::path("/tmp");
-
-    auto now = std::chrono::system_clock::now();
-    auto now_c = std::chrono::system_clock::to_time_t(now);
-    std::stringstream ss;
-    ss << std::put_time(std::localtime(&now_c), "mklog_%Y-%m-%d_%H-%M-%S");
-    return logPath / ss.str();
+    return logPath;
 }
 
+
 inline const fs::path logLoot = GenerateLogLoot();
+
+inline Mega::Result GetCheckResultPath(std::string &dataPath,bool is_mk,int tp_size, int rank_id,int layerId) {
+        if (is_mk) {
+            dataPath = logLoot.string() + "/MegaKernel/check_results/tp_" + std::to_string(tp_size) 
+                + "/rank_" + std::to_string(rank_id) ;
+        } else {
+            dataPath = logLoot.string() + "/SGLang/check_results/tp_" + std::to_string(tp_size) 
+                + "/rank_" + std::to_string(rank_id) ;
+        }
+        if (!dataPath.empty()) {
+            try {
+                fs::create_directories(dataPath);
+            } catch (const fs::filesystem_error& e) {
+                std::cerr << "Make dir error: " << e.what() << std::endl;
+                return Mega::ErrorCode::MEGA_ERROR;
+            }
+        }
+        return Mega::ErrorCode::MEGA_OK;;
+}
 
 inline bool ReadFile(const std::string &filePath, void *buffer, size_t bufferSize)
 {
@@ -108,22 +146,32 @@ inline bool ReadFile(const std::string &filePath, void *buffer, size_t bufferSiz
     return true;
 }
 
-inline bool WriteFile(const std::string &filePath, const void *buffer, size_t size, size_t offset = 0)
+inline bool WriteFile(const std::string &dataPath, std::string binName, std::string OpName, const void *buffer, size_t size, size_t offset = 0)
 {
     if (buffer == nullptr) {
         ERROR_LOG("Write file failed. Buffer is nullptr.");
         return false;
     }
-
+    std::string filePath = dataPath + '/' + OpName + '/'+ binName + ".bin" ;
+    fs::path fullPath(filePath);
+    fs::path parentDir = fullPath.parent_path();
+    if (!parentDir.empty()) {
+            try {
+                fs::create_directories(parentDir);
+            } catch (const fs::filesystem_error& e) {
+                std::cerr << "Make dir error: " << e.what() << std::endl;
+                return Mega::ErrorCode::MEGA_ERROR;
+            }
+        }
     int fd = open(filePath.c_str(), O_RDWR | O_CREAT, 0666);
-    if (!fd) {
+    if (fd == -1) {
         ERROR_LOG("Open file failed. path = %s", filePath.c_str());
         return false;
     }
 
     // lock
     if (flock(fd, LOCK_EX) == -1) {
-        std::cerr << "Failed to acquire lock: " << strerror(errno) << std::endl;
+        std::cerr << "Failed to acquire lock on '" << filePath << "': " << strerror(errno) << std::endl;
         close(fd);
         return false;
     }
