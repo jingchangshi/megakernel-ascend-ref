@@ -350,7 +350,7 @@ PYBIND11_MODULE(mega_pybind, m) {
     m.def("forward", &megaForward, "forward for megakernel mq",
         py::arg("modelArgs"),
         py::arg("aicpuDim"),
-        py::arg("hidden_states_ptr"),
+        py::arg("logits_ptr"),
         py::arg("input_ids_ptr"),
         py::arg("position_ptr"),
         py::arg("sin_cos_ptr"),
