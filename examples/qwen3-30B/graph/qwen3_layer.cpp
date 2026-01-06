@@ -87,7 +87,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "reshapeOp";
     OpsInputAddr InputReshape{ropeOp->GetOutput()[1], (DataType*)qkvProjMatmulOp->GetOutput()[0], KCache_, VCache_,
                               KVSlotMapping_};
-    auto reshapeOp = std::make_shared<OpRunnerReshapeCache>(opName, InputReshape, OpArgs);
+    auto reshapeOp = std::make_shared<OpRunnerReshapeCache<DataType>>(opName, InputReshape, OpArgs);
     reshapeOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, reshapeOp);
 

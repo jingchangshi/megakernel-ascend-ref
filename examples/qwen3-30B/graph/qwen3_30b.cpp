@@ -116,9 +116,16 @@ Result Qwen3_30B<DataType>::Check()
     
     std::shared_ptr<OpRunnerRope<bfloat16>> ropeOp = std::static_pointer_cast<OpRunnerRope<bfloat16>>(GetLayers(0)->GetOpOutputs()["ropeOp"]);
     if (ropeOp->Check()) {
-        puts("rope dump failed!");
+        std::cout << "rope dump failed!" << std::endl;
     } else {
-        puts("rope dump successful!");
+        std::cout << "rope dump successful!" << std::endl;
+    }
+
+    std::shared_ptr<OpRunnerReshapeCache<bfloat16>> reshapeOp = std::static_pointer_cast<OpRunnerReshapeCache<bfloat16>>(GetLayers(0)->GetOpOutputs()["reshapeOp"]);
+    if(reshapeOp->Check()){
+        std::cout << "reshape dump failed!" << std::endl;
+    } else {
+        std::cout << "reshape dump successful!" << std::endl;
     }
 
     return 0;
