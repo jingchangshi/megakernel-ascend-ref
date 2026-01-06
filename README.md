@@ -56,7 +56,7 @@ bash +x deploy_qwen3.sh tp=2 deviceid=2,3 correct #表示保持多次拉起输�
 # !!! 这里需要运行两次：一次设置为--load-MK megakernel：True dump megakernel算子数据 一次设置为--load-MK sglang:True dump sglang算子数据
 
 ex.运行cmd
-python3 -m sglang.bench_one_batch --model-path /home/x00464572/Qwen3-30B-A3B_xp --correct --load-MK mega_kernel:True --tp ${#device_ids[@]} --batch 1 --mem-fraction-static 0.95 --input-len 6144 --output-len 1500 --profile --device npu  --attention-backend ascend --disable-cuda-graph --max-total-tokens 131072 --max-running-requests 32 --base-gpu-id "${device_ids[0]}" 2>&1 | tee server_output_6.log
+python3 -m sglang.bench_one_batch --model-path /home/x00464572/Qwen3-30B-A3B_xp --correct --load-MK megakernel:True --tp ${#device_ids[@]} --batch 1 --mem-fraction-static 0.95 --input-len 6144 --output-len 1500 --profile --device npu  --attention-backend ascend --disable-cuda-graph --max-total-tokens 131072 --max-running-requests 32 --base-gpu-id "${device_ids[0]}" 2>&1 | tee server_output_6.log
 
 
 运行结束

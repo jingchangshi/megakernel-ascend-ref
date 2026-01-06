@@ -19,7 +19,7 @@ class Qwen3_30B : public OpRunner {
 public:
     Qwen3_30B() = default;
     Qwen3_30B(int64_t *InputIds, void *positionId, void *cosSinCache,
-              std::vector<void *> *KCache, std::vector<void *> *VCache, void *KVSlotMapping, void *FAMask,
+              std::vector<uint64_t> *KCache, std::vector<uint64_t> *VCache, void *KVSlotMapping, void *FAMask,
               void *KVBlockTable, void *KVSeqsLens, uint64_t max_seq_len, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
         : InputIds_(InputIds),
           positionId_(positionId),
@@ -73,8 +73,8 @@ private:
     DataType *Residual_;
     void *positionId_;
     void *cosSinCache_;
-    std::vector<void *> *KCache_;
-    std::vector<void *> *VCache_;
+    std::vector<uint64_t> *KCache_;
+    std::vector<uint64_t> *VCache_;
     void *KVSlotMapping_;
     void *FAMask_;
     void *KVBlockTable_;
