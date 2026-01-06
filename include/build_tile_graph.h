@@ -1418,7 +1418,7 @@ private:
                         }
                     }
                     else {
-                        for(int j=i<<2; j<(i+1<<2); ++j){
+                        for(int j=i<<2; j<((i+1)<<2); ++j){
                             inputIdxs.push_back(last_round[j]);
                         }
                     }
