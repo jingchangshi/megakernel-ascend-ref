@@ -58,26 +58,7 @@ int main(int argc, char *argv[])
     int32_t maskType = 1;
     string dataType = "fp16";
     string dataPath = "../../../examples/fai/data";
-
-    uint64_t seqArraySize = batch * sizeof(int32_t);
-
-    // 存储每个batch的KV seqlen信息
-    uint8_t *kvSeqHost;
-    uint8_t *kvSeqDevice;
-    AllocMem(&kvSeqHost, &kvSeqDevice, seqArraySize);
-    ReadFile(dataPath + "/kv_seqlen.bin", kvSeqHost, seqArraySize);
-    ACL_CHECK(aclrtMemcpy(kvSeqDevice, seqArraySize, kvSeqHost, seqArraySize, ACL_MEMCPY_HOST_TO_DEVICE));
-
-    int32_t maxKvSeqlen = 0;
-    // 寻找kvSeqlen里的最大值
-    int32_t *kvSeqlenInt32Ptr = reinterpret_cast<int32_t *>(kvSeqHost);
-    for (int i = 0; i < batch; ++i) {
-        if(maxKvSeqlen < kvSeqlenInt32Ptr[i]) {
-            maxKvSeqlen = kvSeqlenInt32Ptr[i];
-        }
-    }
-    std::cout << "maxKvSeqlen: " << maxKvSeqlen << std::endl;
-
+    int32_t maxKvSeqlen = kvSeqlen;
     int32_t numBlocks = batch * ((maxKvSeqlen + blockSize - 1) / blockSize);
 
     void *qNtokens = nullptr;
@@ -85,6 +66,7 @@ int main(int argc, char *argv[])
     ReadFile(dataPath + "/q_ntokens.bin", qNtokens, 1 * sizeof(int32_t));
     int32_t numTokens = static_cast<int32_t *>(qNtokens)[0];
 
+    uint64_t seqArraySize = batch * sizeof(int32_t);
     uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
     uint64_t kvSize = (uint64_t)numBlocks * (uint64_t)blockSize *
                       (uint64_t)kvHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
@@ -99,6 +81,13 @@ int main(int argc, char *argv[])
     AllocMem(&qSeqHost, &qSeqDevice, seqArraySize);
     ReadFile(dataPath + "/q_seqlen.bin", qSeqHost, seqArraySize);
     ACL_CHECK(aclrtMemcpy(qSeqDevice, seqArraySize, qSeqHost, seqArraySize, ACL_MEMCPY_HOST_TO_DEVICE));
+
+    // 存储每个batch的KV seqlen信息
+    uint8_t *kvSeqHost;
+    uint8_t *kvSeqDevice;
+    AllocMem(&kvSeqHost, &kvSeqDevice, seqArraySize);
+    ReadFile(dataPath + "/kv_seqlen.bin", kvSeqHost, seqArraySize);
+    ACL_CHECK(aclrtMemcpy(kvSeqDevice, seqArraySize, kvSeqHost, seqArraySize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     // 存储Query矩阵信息
     uint8_t *qHost;

@@ -1,4 +1,4 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
 # moe_init_routing 算子
 include(../../moe_init_routing/kernel/CMakeLists.txt)
 build_moe_init_routing(moe_init_routing examples/qwen3-30B)
