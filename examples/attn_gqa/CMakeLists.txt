@@ -1,5 +1,5 @@
 set(ATTN_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
 
 add_library(attn_cb SHARED ${ATTN_CB_SRC})
 

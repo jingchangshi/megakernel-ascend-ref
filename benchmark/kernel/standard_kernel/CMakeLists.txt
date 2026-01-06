@@ -16,7 +16,7 @@ function(add_standard_kernel OP_NAME OP_TYPE)
 
   set(KERNEL_BUILD_DIR ${MK_BUILD_DIR}/benchmark)
 
-  set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+  set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
 
   set(STANDARD_KERNEL_FLAGS
       -O2
@@ -150,7 +150,7 @@ function(add_standard_op KERNEL_NAME OP_NAME OP_TYPE OP_SRC)
         ${_AICORE_ARCH}
     )
 
-    set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+    set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
     set(OP_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw

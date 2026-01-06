@@ -1,4 +1,4 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
 set(FAI_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(fai_cb SHARED ${FAI_CB_SRC})
@@ -11,9 +11,9 @@ set(FAI_SRC ${MK_SOURCE_DIR}/examples/fai/mega_fai.cpp)
 set(FAI_FLAGS
         -O0
         -g
-        -x cce
+        # -x cce
         -std=c++17
-        --cce-aicore-arch=dav-c220
+        # --cce-aicore-arch=dav-c220
 )
 
 set(FAI_INCLUDE_DIR
@@ -23,6 +23,7 @@ set(FAI_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
         -I${CATLASS_MK_SRC_DIR}/tileops/flash_attention_infer_tile
+        -I${MK_SOURCE_DIR}/examples/qwen3-30B/common
 )
 
 set(FAI_LINK_DIR
