@@ -1,4 +1,4 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
 set(MOE_COMPUTE_EXPERT_TOKENS_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(moe_compute_expert_tokens_cb SHARED ${MOE_COMPUTE_EXPERT_TOKENS_CB_SRC})

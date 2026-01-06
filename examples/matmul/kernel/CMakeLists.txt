@@ -10,7 +10,7 @@ set(MATMUL_KERNEL_FLAGS
         --cce-aicore-arch=dav-c220-cube
 )
  
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
 set(MATMUL_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
         -I${ASCEND_TOOLKIT_HOME}/acllib/include

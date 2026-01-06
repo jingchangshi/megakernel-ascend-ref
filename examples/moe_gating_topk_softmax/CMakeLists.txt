@@ -1,4 +1,4 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
 set(MOE_GATING_TOPK_SOFTMAX_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(moe_gating_topk_softmax_cb SHARED ${MOE_GATING_TOPK_SOFTMAX_CB_SRC})

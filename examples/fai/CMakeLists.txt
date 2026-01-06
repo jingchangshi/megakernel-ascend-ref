@@ -1,4 +1,4 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/tileops)
 set(FAI_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(fai_cb SHARED ${FAI_CB_SRC})
