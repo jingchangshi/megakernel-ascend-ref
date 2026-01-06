@@ -30,7 +30,7 @@ else
   cmake .. -DASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME} -DBUILD_KERNELS=OFF
 fi
 
-cmake --build . -j128 -v
+cmake --build . -j128
 # cmake --build . --verbose # debug build process
 cmake --install .
 

@@ -144,7 +144,7 @@ void GenerateInput(ModelArgs &ops_args, void **InputIds, void **position_id, voi
     copyTensorH2D(host_cos_sin_cache, *cosSinCache);
 }
 
-void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vector<void *> *VCache, void **SlotMapping,
+void GenerateKVCache(ModelArgs &ops_args, std::vector<uint64_t> *KCache, std::vector<uint64_t> *VCache, void **SlotMapping,
                      void **FAMask, void **KVBlockTable, void **KVSeqsLens, uint64_t seqLens, std::string &dataPath)
 {
     int32_t kvHeads = ops_args.kvHeads;
@@ -163,8 +163,8 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<void *> *KCache, std::vect
         void *keyCache, *valueCache;
         allocateTensor(host_key_cache, keyCache, numBlocks * blockSize * kvHeads * headSize);
         allocateTensor(host_value_cache, valueCache, numBlocks * blockSize * kvHeads * headSize);
-        (*KCache).push_back(keyCache);
-        (*VCache).push_back(valueCache);
+        (*KCache).push_back((uint64_t)keyCache);
+        (*VCache).push_back((uint64_t)valueCache);
         readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
         for (int i = 0; i < host_key_cache.size(); ++i) {
             fp16_t *ptr = host_key_cache.data();
@@ -296,7 +296,7 @@ int main(int argc, char *argv[])
     OpsInputAddr InputRmsNorm;
 
     void *InputIds, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqsLens;
-    std::vector<void *> KCache, VCache;
+    std::vector<uint64_t> KCache, VCache;
     GenerateInput(ops_args, &InputIds, &positionId, &cosSinCache, dataPath);
     GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable, &KVSeqsLens, std::stoi(argv[15]), dataPath);
 

@@ -205,26 +205,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim,
 
 //    TRACE_BEGIN_HOST(forward)
 //    TRACE_BEGIN_HOST(beforeUpdate)
-    OpGraphTileConverter Converter;
-    OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
-    OpsInputAddr InputRmsNorm;
 
-    // TODO:增加输入读入
-    void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqLen, *InputIds;
-
-    HiddenState = (void*)hidden_state_ptr;
-    InputIds = (void*)input_ids_ptr;
-//    Residual = (void*)residual_ptr;
-    cosSinCache = (void*)sin_cos_ptr;
-    positionId = (void*)position_ptr;
-    KVBlockTable = (void*)block_tables;
-    KVSlotMapping = (void*)slot_mapping;
-
-    std::vector<void *> KCache, VCache;
-    for (int i = 0; i < k_cache.size(); ++i){
-        KCache.push_back((void*)k_cache[i]);
-        VCache.push_back((void*)v_cache[i]);
-    }
     if (weight.empty()){
         std::cout << "format weight " << std::endl;
         for (map<string, int64_t>::iterator it = weights.begin(); it != weights.end(); ++it) {
@@ -233,10 +214,24 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim,
     }
     if (tilingCache.find(batch_size) == tilingCache.end()) {
         // TRACE_BEGIN_HOST(tiling)
+        OpGraphTileConverter Converter;
+        OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
+        OpsInputAddr InputRmsNorm;
+
+        // TODO:增加输入读入
+        void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqLen, *InputIds;
+
+        HiddenState = (void*)hidden_state_ptr;
+        InputIds = (void*)input_ids_ptr;
+//    Residual = (void*)residual_ptr;
+        cosSinCache = (void*)sin_cos_ptr;
+        positionId = (void*)position_ptr;
+        KVBlockTable = (void*)block_tables;
+        KVSlotMapping = (void*)slot_mapping;
         QwenInput input = allocInput(ops_args);
         std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B =std::make_shared<Qwen3_30B<bfloat16>>((int64_t *) input.inputIds, (void*)input.positionId, cosSinCache,
-                                       &KCache,
-                                       &VCache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight, ops_args);
+                                       &k_cache,
+                                       &v_cache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight, ops_args);
         qwen3_30B->GenerateOutput();
         qwen3_30B->Build(Converter, 0);
         Converter.process();
