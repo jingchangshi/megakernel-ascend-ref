@@ -18,6 +18,7 @@ namespace Mega {
                  std::string ipport = "tcp://127.0.0.1:8789");
     Result ShmemUninit();
 
-    void *GetShmem(uint32_t i);
+//    void *GetShmem(uint32_t i);
+    void *AllocShmem();
 }
 #endif //MEGAKERNEL_COMMUNICATION_H

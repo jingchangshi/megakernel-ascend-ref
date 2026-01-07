@@ -97,6 +97,9 @@ cd ${PROJECT_DIR}/output/examples/qwen3-30B
 test_func() {
   ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 768 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 100 ${1} ${2} ${3} 48 ${kv_seqlen}
 }
+test_func_gdb() {
+  gdb --args ./test_qwen3_30B moe_init_routing.o libqwen3-30B_cb.so ${params[batchsize]} 8 2048 768 ${PROJECT_DIR}/examples/qwen3-30B/golden_data 4 3 100 ${1} ${2} ${3} 48 ${kv_seqlen}
+}
 
 deploy_device() {
 export DEVICE_IP=192.168.1.$(echo 199-${1} | bc -q)
@@ -120,11 +123,15 @@ sshpass -p Huawei2012# ssh -o StrictHostKeyChecking=no HwHiAiUser@$DEVICE_IP 'rm
 echo "需要启动 ${#device_ids[@]} 个device："
 rankid=-1
 i=1
+last_element="${device_ids[-1]}"
 for dev_id in "${device_ids[@]}"; do
   echo "[$((i++))/${#device_ids[@]}] 启动device $dev_id  rankid $((rankid++))"
   deploy_device ${dev_id}
-  test_func ${rankid} ${#device_ids[@]} ${dev_id} &
-
+if [ "$dev_id" == "$last_element" ]; then
+  test_func ${rankid} ${#device_ids[@]} ${dev_id}
+  else
+  test_func ${rankid} ${#device_ids[@]} ${dev_id}  &> /dev/null &
+fi
 done
 
 cd -

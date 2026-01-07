@@ -194,19 +194,10 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         OpsInputAddr InputRmsNorm;
 
         // TODO:增加输入读入
-        void *HiddenState, *Residual, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqLen,
-            *InputIds;
-
-        HiddenState = (void*)hidden_state_ptr;
-        InputIds = (void*)input_ids_ptr;
-        //    Residual = (void*)residual_ptr;
-        cosSinCache = (void*)sin_cos_ptr;
-        positionId = (void*)position_ptr;
-        KVBlockTable = (void*)block_tables;
-        KVSlotMapping = (void*)slot_mapping;
+        void *FAMask = nullptr;
         QwenInput input = allocInput(ops_args);
         std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B = std::make_shared<Qwen3_30B<bfloat16>>(
-            (int64_t*)input.inputIds, (void*)input.positionId, cosSinCache, &k_cache, &v_cache,
+            (int64_t*)input.inputIds, (void*)input.positionId, (void *)sin_cos_ptr, &k_cache, &v_cache,
             (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight,
             ops_args);
         qwen3_30B->GenerateOutput();
@@ -217,7 +208,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         auto ctx = Converter.buildDepCbCtx();
         ctx.groupList = qwen3_30B->GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
         ctx.maxKvSeqlen =
-            qwen3_30B->GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen);
+            (void *)((uint64_t)(qwen3_30B->GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5]) + offsetof(FATilingData, maxKvSeqlen));
         void* cbData = ctx.serialize();
         std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
         input.maxSeqLen = ctx.maxKvSeqlen;

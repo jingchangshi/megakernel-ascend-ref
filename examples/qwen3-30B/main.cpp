@@ -75,8 +75,8 @@ using namespace TileOps;
 using namespace std;
 
 template <typename TA, typename TB>
-void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
-                    const std::vector<TB> &output,  // 输入张量指针
+void swiglu_forward(const std::vector<TA>& input,  // 输入张量指针
+                    const std::vector<TB>& output,  // 输入张量指针
                     int M, int N,
                     float beta = 1.0f,  // Swish激活参数β，默认为1.0
                     float rtol = 1.0f / 256.0f, int max_report = 10)
@@ -117,15 +117,14 @@ void swiglu_forward(const std::vector<TA> &input,   // 输入张量指针
     }
 }
 
-void GenerateInput(ModelArgs &ops_args, void **InputIds, void **position_id, void **cosSinCache, std::string &dataPath)
+void GenerateInput(ModelArgs& ops_args, void** InputIds, void** position_id, void** cosSinCache, std::string& dataPath)
 {
     size_t InputIdsSize = ops_args.num_token * ops_args.seq_len * sizeof(int64_t);
     std::vector<int64_t> InputIds_host(ops_args.num_token * ops_args.seq_len);
     fill_random<int64_t>(InputIds_host, 0.0f, static_cast<float>(ops_args.vocab_size));
 
-    CHECK_ACL(aclrtMalloc((void **)InputIds, InputIdsSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(*InputIds, InputIdsSize, InputIds_host.data(), InputIdsSize,
-                          ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc((void**)InputIds, InputIdsSize, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(*InputIds, InputIdsSize, InputIds_host.data(), InputIdsSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     std::vector<int64_t> host_position(ops_args.num_token);
     int32_t rotaryDim = 32;
@@ -137,15 +136,16 @@ void GenerateInput(ModelArgs &ops_args, void **InputIds, void **position_id, voi
     // readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
     //          host_cos_sin_cache.size() * sizeof(fp16_t));
     for (int i = 0; i < host_cos_sin_cache.size(); ++i) {
-        fp16_t *ptr = host_cos_sin_cache.data();
+        fp16_t* ptr = host_cos_sin_cache.data();
         bfloat16 tmp = (bfloat16)host_cos_sin_cache[i];
-        ((bfloat16 *)ptr)[i] = tmp;
+        ((bfloat16*)ptr)[i] = tmp;
     }
     copyTensorH2D(host_cos_sin_cache, *cosSinCache);
 }
 
-void GenerateKVCache(ModelArgs &ops_args, std::vector<uint64_t> *KCache, std::vector<uint64_t> *VCache, void **SlotMapping,
-                     void **FAMask, void **KVBlockTable, void **KVSeqsLens, uint64_t seqLens, std::string &dataPath)
+void GenerateKVCache(ModelArgs& ops_args, std::vector<uint64_t>* KCache, std::vector<uint64_t>* VCache,
+                     void** SlotMapping, void** FAMask, void** KVBlockTable, void** KVSeqsLens, uint64_t seqLens,
+                     std::string& dataPath)
 {
     int32_t kvHeads = ops_args.kvHeads;
     int32_t embeddingSize = ops_args.head_dim;
@@ -167,20 +167,20 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<uint64_t> *KCache, std::ve
         (*VCache).push_back((uint64_t)valueCache);
         readFile(dataPath + "/key_cache.bin", host_key_cache.data(), host_key_cache.size() * sizeof(fp16_t));
         for (int i = 0; i < host_key_cache.size(); ++i) {
-            fp16_t *ptr = host_key_cache.data();
+            fp16_t* ptr = host_key_cache.data();
             bfloat16 tmp = (bfloat16)host_key_cache[i];
-            ((bfloat16 *)ptr)[i] = tmp;
+            ((bfloat16*)ptr)[i] = tmp;
         }
         copyTensorH2D(host_key_cache, keyCache);
         readFile(dataPath + "/value_cache.bin", host_value_cache.data(), host_value_cache.size() * sizeof(fp16_t));
         for (int i = 0; i < host_value_cache.size(); ++i) {
-            fp16_t *ptr = host_value_cache.data();
+            fp16_t* ptr = host_value_cache.data();
             bfloat16 tmp = (bfloat16)host_value_cache[i];
-            ((bfloat16 *)ptr)[i] = tmp;
+            ((bfloat16*)ptr)[i] = tmp;
         }
         copyTensorH2D(host_value_cache, valueCache);
     }
-    void *slotMapping;
+    void* slotMapping;
     std::vector<int32_t> host_slot_mapping(numTokens);
     allocateTensor(host_slot_mapping, slotMapping, numTokens);
     // readFile(dataPath + "/slot_mapping.bin", host_slot_mapping.data(), host_slot_mapping.size() * sizeof(int32_t));
@@ -194,9 +194,9 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<uint64_t> *KCache, std::ve
     allocateTensor(host_block_table, blockTableDevice, numBlocks);
     readFile(dataPath + "/mask.bin", host_mask.data(), host_mask.size() * sizeof(fp16_t));
     for (int i = 0; i < host_mask.size(); ++i) {
-        fp16_t *ptr = host_mask.data();
+        fp16_t* ptr = host_mask.data();
         bfloat16 tmp = (bfloat16)host_mask[i];
-        ((bfloat16 *)ptr)[i] = tmp;
+        ((bfloat16*)ptr)[i] = tmp;
     }
     copyTensorH2D(host_mask, maskDevice);
     readFile(dataPath + "/block_table.bin", host_block_table.data(), host_block_table.size() * sizeof(int32_t));
@@ -204,15 +204,15 @@ void GenerateKVCache(ModelArgs &ops_args, std::vector<uint64_t> *KCache, std::ve
     *FAMask = maskDevice;
     *KVBlockTable = blockTableDevice;
 
-    std::vector<int32_t> host_kv_seq (numTokens, (int32_t)seqLens);  // batch为1的场景 512
-    void *kvSeqDevice;
+    std::vector<int32_t> host_kv_seq(numTokens, (int32_t)seqLens);  // batch为1的场景 512
+    void* kvSeqDevice;
     allocateTensor(host_kv_seq, kvSeqDevice, numTokens);
     aclrtMemcpy(kvSeqDevice, numTokens * sizeof(int32_t), host_kv_seq.data(), numTokens * sizeof(int32_t),
-                          ACL_MEMCPY_HOST_TO_DEVICE);
+                ACL_MEMCPY_HOST_TO_DEVICE);
     *KVSeqsLens = kvSeqDevice;
 }
 
-int main(int argc, char *argv[])
+int main(int argc, char* argv[])
 {
     if (argc != 16) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
@@ -226,7 +226,7 @@ int main(int argc, char *argv[])
 
     int ret = 0;
     std::string libcb_path(argv[2]);
-//    const char *devIdEnv = std::getenv("DEVICE_ID");
+    //    const char *devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(argv[13]);
     // 初始化
     printf("start init %ld\n", (long)getpid());
@@ -237,45 +237,42 @@ int main(int argc, char *argv[])
     printf("create stream \n");
     CHECK_ACL(aclrtCreateStream(&stm));
     int tpSize = std::stoi(argv[12]);
-    std::map<std::string, std::string> OpPathDefault =  {
-        {"add_rms_norm_op", "add_rms_norm_op.o"},
-        {"moe_compute_expert_tokens", "moe_compute_expert_tokens.o"},
-        {"tiled_fai_op", "tiled_fai_op.o"},
-        { "moe_finalize_routing_demo", "moe_finalize_routing_demo.o"},
-        {  "tiled_grouped_matmul_op", "tiled_grouped_matmul_op.o"},
-        {  "moe_init_routing", "moe_init_routing.o"},
-        {   "reshape_cache", "reshape_cache.o"},
-        {  "norm_rope", "norm_rope.o"},
-        {  "rms_norm_op", "rms_norm_op.o"},
-        {   "swiglu_forward", "swiglu_forward.o"},
-        {  "moe_gating_topk_softmax", "moe_gating_topk_softmax.o"},
-        {"group_matmul", "tiled_grouped_matmul_op.o"  },
-        {"matmul","tiled_matmul.o"  },
-        {"allreduce", "allreduce.o"},
-        {"embed", "gather_v2.o"}
-    };
-    ModelArgs ops_args = {
-        .num_token = std::stoi(argv[3]),
-        .active_rows = std::stoi(argv[3]),
-        .topk = std::stoi(argv[4]),
-        .hidden_size = std::stoi(argv[5]),
-        .num_expert = 128,
-        .expert_weight_dim = std::stoi(argv[6]),
-        .head_dim = 128 ,
-        .num_head = 32 / tpSize,
-        .kvHeads = 4 / tpSize,
-        .intermediate_size = 1536,
-        .rotaryDim = 32,
-        .layerCount = std::stoi(argv[14]),
-        .KVBlockSize = 128,
-        .KVNumBlocks = (std::stoi(argv[14]) + 127) / 128,
-        .MaskType = 1,
-        .rankId = std::stoi(argv[11]),
-        .ranks = tpSize,
-        .OpPath = OpPathDefault,
-        .vocab_size = 151936,
-        .seq_len = 1
-    };
+    std::map<std::string, std::string> OpPathDefault = {{"add_rms_norm_op", "add_rms_norm_op.o"},
+                                                        {"moe_compute_expert_tokens", "moe_compute_expert_tokens.o"},
+                                                        {"tiled_fai_op", "tiled_fai_op.o"},
+                                                        {"moe_finalize_routing_demo", "moe_finalize_routing_demo.o"},
+                                                        {"tiled_grouped_matmul_op", "tiled_grouped_matmul_op.o"},
+                                                        {"moe_init_routing", "moe_init_routing.o"},
+                                                        {"reshape_cache", "reshape_cache.o"},
+                                                        {"norm_rope", "norm_rope.o"},
+                                                        {"rms_norm_op", "rms_norm_op.o"},
+                                                        {"swiglu_forward", "swiglu_forward.o"},
+                                                        {"moe_gating_topk_softmax", "moe_gating_topk_softmax.o"},
+                                                        {"group_matmul", "tiled_grouped_matmul_op.o"},
+                                                        {"matmul", "tiled_matmul.o"},
+                                                        {"allreduce", "allreduce.o"},
+                                                        {"embed", "gather_v2.o"},
+                                                        {"allgather", "allreduce.o"}};
+    ModelArgs ops_args = {.num_token = std::stoi(argv[3]),
+                          .active_rows = std::stoi(argv[3]),
+                          .topk = std::stoi(argv[4]),
+                          .hidden_size = std::stoi(argv[5]),
+                          .num_expert = 128,
+                          .expert_weight_dim = std::stoi(argv[6]),
+                          .head_dim = 128,
+                          .num_head = 32 / tpSize,
+                          .kvHeads = 4 / tpSize,
+                          .intermediate_size = 1536,
+                          .rotaryDim = 32,
+                          .layerCount = std::stoi(argv[14]),
+                          .KVBlockSize = 128,
+                          .KVNumBlocks = (std::stoi(argv[14]) + 127) / 128,
+                          .MaskType = 1,
+                          .rankId = std::stoi(argv[11]),
+                          .ranks = tpSize,
+                          .OpPath = OpPathDefault,
+                          .vocab_size = 151936,
+                          .seq_len = 1};
 
     int aicpuDim = std::stoi(argv[8]);
     int warmupNum = std::stoi(argv[9]);
@@ -290,7 +287,6 @@ int main(int argc, char *argv[])
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
     ShmemInit(ops_args.rankId, ops_args.ranks, local_mem_size, ipPort.c_str());
 
-
     OpGraphTileConverter Converter;
     OpsInputAddr InputAttn, InputPrepareMLP, InputMoe;
     OpsInputAddr InputRmsNorm;
@@ -298,24 +294,25 @@ int main(int argc, char *argv[])
     void *InputIds, *positionId, *cosSinCache, *KVSlotMapping, *FAMask, *KVBlockTable, *KVSeqsLens;
     std::vector<uint64_t> KCache, VCache;
     GenerateInput(ops_args, &InputIds, &positionId, &cosSinCache, dataPath);
-    GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable, &KVSeqsLens, std::stoi(argv[15]), dataPath);
+    GenerateKVCache(ops_args, &KCache, &VCache, &KVSlotMapping, &FAMask, &KVBlockTable, &KVSeqsLens,
+                    std::stoi(argv[15]), dataPath);
 
-    std::map<std::string, bfloat16 *> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
+    std::map<std::string, bfloat16*> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
-    Qwen3_30B<bfloat16> qwen3_30B((int64_t *)InputIds, positionId, cosSinCache, &KCache,
-                                  &VCache, KVSlotMapping, FAMask, KVBlockTable, KVSeqsLens, std::stoi(argv[15]), weight, ops_args);
+    Qwen3_30B<bfloat16> qwen3_30B((int64_t*)InputIds, positionId, cosSinCache, &KCache, &VCache, KVSlotMapping, FAMask,
+                                  KVBlockTable, KVSeqsLens, std::stoi(argv[15]), weight, ops_args);
     qwen3_30B.Build(Converter, 0);
     Converter.process();
 
-    OpHandle *opDataPtr = nullptr;
+    OpHandle* opDataPtr = nullptr;
     uint32_t opSize = Converter.generateOpHandles(&opDataPtr);
     auto ctx = Converter.buildDepCbCtx();
     ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
-    ctx.maxKvSeqlen = qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen);
+    ctx.maxKvSeqlen = (void *)((uint64_t)qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen));
     for (uint32_t i = 0; i < ctx.readyTilesSize; i++) {
         std::cout << "ctx  readyTile " << ctx.readyTiles[i] << std::endl;
     }
-    void *cbData = ctx.serialize();
+    void* cbData = ctx.serialize();
 
     std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
     // Converter.printResults();
@@ -326,8 +323,8 @@ int main(int argc, char *argv[])
     uint32_t aiCoreCount = 20;
 #endif
     for (uint32_t i = 0; i < warmupNum; i++) {
-        CHECK_ACL(
-            aclrtLaunchMega(opDataPtr, opSize, aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, aiCoreCount, aicpuDim, stm, libcb_path, cbData,
+                                  ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "warmup" << i << " done " << std::endl;
     }
@@ -337,8 +334,8 @@ int main(int argc, char *argv[])
     for (uint32_t i = 0; i < testNum; i++) {
         //        uint64_t start = GetTimeNs();
         //        TRACE_BEGIN(aclrtLaunchMega);
-        CHECK_ACL(
-            aclrtLaunchMega(opDataPtr, opSize, aiCoreCount, aicpuDim, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, aiCoreCount, aicpuDim, stm, libcb_path, cbData,
+                                  ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
         std::cout << "test " << i << " done " << std::endl;
         //        uint64_t end = GetTimeNs() - time;
