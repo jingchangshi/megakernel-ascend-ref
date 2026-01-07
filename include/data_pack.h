@@ -15,6 +15,8 @@
 
 // #include "build_tile_graph.h"
 
+constexpr int MAX_SUCCEED_OP_CNT = 1;
+
 // ===== Op types =====
 enum class OpType {
     MATMUL = 0,
@@ -266,6 +268,10 @@ struct DepCbCtx {
     struct OpRange_{
         uint64_t baseIndex;
         uint64_t totalTiles;
+        uint64_t needPreload = 0;
+        uint64_t notifyAll = 0;
+        uint64_t nextPreload = 0;
+        // uint64_t nextPreload[MAX_SUCCEED_OP_CNT] = {0};
     };
     
     OpRange_* opRanges;
@@ -286,9 +292,9 @@ struct DepCbCtx {
     int* scoreboard;
     size_t scoreboardSize;
 
-#ifdef ENDLESS
+// #ifdef ENDLESS
     int* scoreboardBackup;
-#endif
+// #endif
 
     int* readyTiles;
     size_t readyTilesSize;
@@ -300,19 +306,19 @@ struct DepCbCtx {
                  row_ptr(nullptr), row_ptrSize(0),
                  col_indices(nullptr), col_indicesSize(0),
                  scoreboard(nullptr), scoreboardSize(0),
-#ifdef ENDLESS
+// #ifdef ENDLESS
                  scoreboardBackup(nullptr),
-#endif
+// #endif
                  readyTiles(nullptr), readyTilesSize(0) {}
     
     size_t getSerializedSize() const {
         return sizeof(uint64_t) * 3 + sizeof(void*) * 2 + sizeof(size_t) * 7 +
                sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) * opTableSize + 100 /* 100 is used for the memory safety */ +
-#ifdef ENDLESS
+// #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
-#else
-               sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + readyTilesSize);
-#endif
+// #else
+//                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + readyTilesSize);
+// #endif
     }
     
     void* serialize() const {
@@ -379,7 +385,7 @@ struct DepCbCtx {
                 ptr = alignUp<char*>(ptr, 8);
             }
         }
-#ifdef ENDLESS
+// #ifdef ENDLESS
         if (scoreboardSize > 0){
             memcpy(ptr, scoreboardBackup, sizeof(int) * scoreboardSize);
             ptr += sizeof(int) * scoreboardSize;
@@ -387,7 +393,7 @@ struct DepCbCtx {
                 ptr = alignUp<char*>(ptr, 8);
             }
         }
-#endif
+// #endif
         if (readyTilesSize > 0) {
             memcpy(ptr, readyTiles, sizeof(int) * readyTilesSize);
             ptr += sizeof(int) * readyTilesSize;
@@ -470,13 +476,13 @@ struct DepCbCtx {
 //        p_debug("scoreboard ptr %d ", ((uint64_t)scoreboard & 7));
         ptr += sizeof(int) * scoreboardSize;
 
-#ifdef ENDLESS
+// #ifdef ENDLESS
         if (((uint64_t)ptr & 0x7) != 0) {
             ptr = alignUp<char*>(ptr, 8);
         }
         scoreboardBackup = scoreboardSize > 0 ? (int*)ptr : nullptr;
         ptr += sizeof(int) * scoreboardSize;
-#endif
+// #endif
         if (((uint64_t)ptr & 0x7) != 0) {
             ptr = alignUp<char*>(ptr, 8);
         }

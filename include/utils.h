@@ -20,6 +20,8 @@ enum AicDfxSts{
 
 #define QUIT_OPCODE ((uint16_t)(-1))
 #define TASK_RING_SIZE 128
+#define MAX_BYTE_SIZE (16896)  // 每个ringbuffer最大空间占用
+#define NUM_RINGS 5      // 最多申请多少个ringbuffer
 
 #define AICORE_MAX_EVENT_NUMS 10000         // 每核最多纪录10000个profile数据
 #define PROF_DUMP_TIMEOUT_CYCLES (10 * 50 * 1000 * 1000)
@@ -51,10 +53,25 @@ struct __attribute__((aligned(64))) TaskEle {
     uint16_t tileId;
     uint16_t tileCnt;
     uint16_t taskMode = 0; // default mode
+    __gm__ void* scoreboradPtr = nullptr; // 存储下发核的cid
     __gm__ void *data = nullptr; // args ptr
     TaskEle() = default;
     TaskEle(uint16_t opIdIN, uint16_t tileIdIn, uint16_t tileCntIn): opId(opIdIN), tileId(tileIdIn), tileCnt(tileCntIn){};
 
+};
+
+enum {
+  OLD_PRELOAD_INFO = 0,
+  NEW_PRELOAD_INFO 
+};
+
+struct __attribute__((aligned(64))) PreloadTaskInfo {
+    uint16_t opId;
+    int16_t tileId; // -1代表下发所有tile
+    uint16_t baseIndex; // 算子tile0对应的全局index
+    uint16_t tileCnt; 
+    uint64_t valid = OLD_PRELOAD_INFO;
+    __gm__ void* scoreboardBasePtr = nullptr; // 存储下发核的cid
 };
 
 struct __attribute__((aligned(64))) AicLocal{
@@ -142,4 +159,20 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
     AicCtx *ctx;
     uint32_t flags;
 };
+
+struct set_aic_id_arg {
+    uint32_t aic_id;
+};
+struct set_dev_id_arg {
+    uint32_t dev_id;
+};
+#define IOCTRL_SET_DEV_ID _IOWR('D', 1, set_dev_id_arg)
+#define IOCTRL_SET_AIC_ID _IOWR('D', 2, set_aic_id_arg)
+
+struct __attribute__((aligned(64))) PreloadDesc {
+    bool needPreload = false; // 算子是否预加载
+    bool notifyAll = false;   // 通知所有tile还是通知单个tile
+    int nextPreload = 0;  // 下一个预加载算子id的增量， 如op12要预加载op15，则nextPreload=3; 而0表示后续无预加载算子
+};
+constexpr int QWEN_OP_CNTS = 19;
 #endif

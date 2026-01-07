@@ -107,7 +107,8 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 
     SetStatus(lctx, STAGE_READY);
     //for loop
-    uint64_t lastCond = 0, lastDMB = 0, idx;
+    uint64_t lastCond = 0, idx;
+    uint32_t lastDMB = 0, preloadFlag = 0;
     // void (*func)(void) = NULL;
     typedef void (*func_t)(__gm__ uint8_t*, uint16_t, uint16_t);
 //    typedef void (*func_t)();
@@ -126,7 +127,9 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     {
         if(lastCond == lastDMB){
             //lastDMB = get_data_main_base();
-            __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(lastDMB));
+            __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
+            lastDMB = (uint32_t)dataMainBaseVal;
+            // preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
             continue;
         }
         idx = lastCond % TASK_RING_SIZE;
@@ -136,8 +139,22 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         ele.tileId = lctx->ring[idx].tileId;
         ele.tileCnt = lctx->ring[idx].tileCnt;
         ele.data = lctx->ring[idx].data;
+        ele.scoreboradPtr = lctx->ring[idx].scoreboradPtr;
         if(ele.opId == QUIT_OPCODE)
             break;
+
+        // uint64_t preTime = get_sys_cnt();
+        uint32_t oldFlag = preloadFlag;
+        while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
+            __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
+            preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
+//             if (get_sys_cnt() - preTime > 50 * 3000) {
+// #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+//                 AddMetricStatistic(metrics, ele.opId, ele.tileId, preTime);
+// #endif
+//                 break;
+//             }
+        }
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         uint64_t t1 = get_sys_cnt();
