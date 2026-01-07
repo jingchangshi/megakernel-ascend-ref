@@ -32,8 +32,6 @@ using namespace Catlass;
 template <
     class BlockMmadQK,
     class BlockMmadPV,
-    class BlockMmadQKTail,
-    class BlockMmadPVTail,
     class EpilogueOnlineSoftmax,
     class EpilogueRescaleO,
     bool PAGED_CACHE_FLAG>
@@ -167,8 +165,6 @@ public:
                                                BlockMmadQK::L1TileShape::N * BlockMmadQK::L1TileShape::K * sizeof(ElementK) * 2;
         BlockMmadPV blockMmadPV(resource, L1_QK_SIZE);
 
-        BlockMmadQKTail blockMmadQKTail(resource);
-        BlockMmadPVTail blockMmadPVTail(resource, L1_QK_SIZE);
         __gm__ FATilingData *fATilingData = reinterpret_cast<__gm__ FATilingData *>(params.tiling);
         uint64_t mm1OutSize = fATilingData->mm1OutSize;
         uint64_t smOnlineOutSize = fATilingData->smOnlineOutSize;
@@ -350,7 +346,7 @@ public:
                     {
                         stackSeqTile = pagedBlockSize * blockStackNum;
                     }
-                    // Arch::CrossCoreWaitFlag(softmaxReady);
+                    Arch::CrossCoreWaitFlag(softmaxReady);
                     uint32_t PVWorkSpacePingPongFlag = (stackSeqCount - preLaunch) % (preLaunch + 1);
                     uint64_t gmPOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + PVWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
                     uint64_t gmOTmpOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + PVWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
@@ -390,7 +386,7 @@ public:
                     GemmCoord actualBlockShapeQK{rowNum, stackSeqTile, embed};
                     if constexpr (PAGED_CACHE_FLAG)
                     {
-                        blockMmadQKTail(gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset],
+                        blockMmadQK(gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset],
                                     gBlockTable[blockBOffset], layoutQTemp, layoutKTemp, actualBlockShapeQK,
                                     kvSIdx, kvSLoopNumTotal, pagedBlockSize, noSkipKvS, strideKV, noMaskTailS, 1);
                     }
@@ -420,11 +416,11 @@ public:
                     uint64_t gmOTmpOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + PVWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
                     LayoutP layoutPTemp(rowNum, stackSeqTileRound);
                     GemmCoord actualBlockShapePV{rowNum, embed, stackSeqTile};
-                    // Arch::CrossCoreWaitFlag(softmaxReady);
+                    Arch::CrossCoreWaitFlag(softmaxReady);
 
                     if ((stackSeqCount - preLaunch == totalStackSeqNum - 1) && (maskType != 0))
                     {
-                        blockMmadPVTail(gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset],
+                        blockMmadPV(gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset],
                                     gBlockTable[blockBOffset], layoutPTemp, layoutVTemp, actualBlockShapePV,
                                     delayedKvSIdx, kvSLoopNumTotal, pagedBlockSize, noSkipKvS, strideKV, softmaxReady, noMaskTailS, 1);
                         if constexpr (!PAGED_CACHE_FLAG)
@@ -834,18 +830,11 @@ CATLASS_GLOBAL void FAInferFp16(uint64_t fftsAddr,
     using L1TileShape = GemmShape<128, 128, 128>;
     using L0TileShape = L1TileShape;
     // GEMM Block模块，实现Flash Attention Infer的Q * K^T
-    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true, false>;
+    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
     using QType = Gemm::GemmType<ElementQ, LayoutQ>;
     using KType = Gemm::GemmType<ElementK, LayoutK>;
     using SType = Gemm::GemmType<ElementS, LayoutS>;
     using BlockMmadQK = Gemm::Block::BlockMmad<DispatchPolicyQK, L1TileShape, L0TileShape, QType, KType, SType>;
-
-    using DispatchPolicyQKTail = Gemm::MmadAtlasA2FAITailQK<true, false>;
-    using QType = Gemm::GemmType<ElementQ, LayoutQ>;
-    using KType = Gemm::GemmType<ElementK, LayoutK>;
-    using SType = Gemm::GemmType<ElementS, LayoutS>;
-    using BlockMmadQKTail = Gemm::Block::BlockMmad<DispatchPolicyQKTail, L1TileShape, L0TileShape, QType, KType, SType>;
-
     // Epilogue Block模块，实现Flash Attention Infer中当前S基块的softmax
     using DispatchPolicyOnlineSoftmax = Epilogue::EpilogueAtlasA2OnlineSoftmax;
     using PType = Gemm::GemmType<ElementP, LayoutP>;
@@ -854,16 +843,10 @@ CATLASS_GLOBAL void FAInferFp16(uint64_t fftsAddr,
         Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
 
     // GEMM Block模块，实现Flash Attention Infer的P * V
-    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true, false>;
+    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
     using VType = Gemm::GemmType<ElementV, LayoutV>;
     using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
     using BlockMmadPV = Gemm::Block::BlockMmad<DispatchPolicyPV, L1TileShape, L0TileShape, PType, VType, OTmpType>;
-
-    using DispatchPolicyPVTail = Gemm::MmadAtlasA2FAITailPV<true, false>;
-    using VType = Gemm::GemmType<ElementV, LayoutV>;
-    using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
-    using BlockMmadPVTail =
-        Gemm::Block::BlockMmad<DispatchPolicyPVTail, L1TileShape, L0TileShape, PType, VType, OTmpType>;
 
     // Epilogue Block模块，实现Flash Attention Infer中当前O基块的更新
     using DispatchPolicyRescaleO = Epilogue::EpilogueAtlasA2RescaleO;
@@ -873,8 +856,7 @@ CATLASS_GLOBAL void FAInferFp16(uint64_t fftsAddr,
         Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
 
     // Kernel level
-    using FAInferKernel = FAInferKernel<
-            BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMmadPVTail, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+    using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
     typename FAInferKernel::Params params{q, k, v, mask, blockTables,
                                           actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0}; // just to compile, this function is not called in mk
 
@@ -924,18 +906,11 @@ CATLASS_GLOBAL void FAInferBf16(uint64_t fftsAddr,
     using L1TileShape = GemmShape<128, 128, 128>;
     using L0TileShape = L1TileShape;
     // GEMM Block模块，实现Flash Attention Infer的Q * K^T
-    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true, false>;
+    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
     using QType = Gemm::GemmType<ElementQ, LayoutQ>;
     using KType = Gemm::GemmType<ElementK, LayoutK>;
     using SType = Gemm::GemmType<ElementS, LayoutS>;
     using BlockMmadQK = Gemm::Block::BlockMmad<DispatchPolicyQK, L1TileShape, L0TileShape, QType, KType, SType>;
-
-    using DispatchPolicyQKTail = Gemm::MmadAtlasA2FAITailQK<true, false>;
-    using QType = Gemm::GemmType<ElementQ, LayoutQ>;
-    using KType = Gemm::GemmType<ElementK, LayoutK>;
-    using SType = Gemm::GemmType<ElementS, LayoutS>;
-    using BlockMmadQKTail = Gemm::Block::BlockMmad<DispatchPolicyQKTail, L1TileShape, L0TileShape, QType, KType, SType>;
-
     // Epilogue Block模块，实现Flash Attention Infer中当前S基块的softmax
     using DispatchPolicyOnlineSoftmax = Epilogue::EpilogueAtlasA2OnlineSoftmax;
     using PType = Gemm::GemmType<ElementP, LayoutP>;
@@ -943,17 +918,10 @@ CATLASS_GLOBAL void FAInferBf16(uint64_t fftsAddr,
     using EpilogueOnlineSoftmax =
         Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
     // GEMM Block模块，实现Flash Attention Infer的P * V
-    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true, false>;
+    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
     using VType = Gemm::GemmType<ElementV, LayoutV>;
     using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
     using BlockMmadPV = Gemm::Block::BlockMmad<DispatchPolicyPV, L1TileShape, L0TileShape, PType, VType, OTmpType>;
-
-    using DispatchPolicyPVTail = Gemm::MmadAtlasA2FAITailPV<true, false>;
-    using VType = Gemm::GemmType<ElementV, LayoutV>;
-    using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
-    using BlockMmadPVTail =
-        Gemm::Block::BlockMmad<DispatchPolicyPVTail, L1TileShape, L0TileShape, PType, VType, OTmpType>;
-
     // Epilogue Block模块，实现Flash Attention Infer中当前O基块的更新
     using DispatchPolicyRescaleO = Epilogue::EpilogueAtlasA2RescaleO;
     using OType = Gemm::GemmType<ElementO, LayoutO>;
@@ -962,8 +930,7 @@ CATLASS_GLOBAL void FAInferBf16(uint64_t fftsAddr,
         Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
 
     // Kernel Level
-    using FAInferKernel = FAInferKernel<
-        BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMmadPVTail, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+    using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
     typename FAInferKernel::Params params{q, k, v, mask, blockTables,
                                           actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0}; // just to compile, this function is not called in mk
     // call kernel

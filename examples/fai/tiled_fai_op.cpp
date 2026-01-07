@@ -37,18 +37,11 @@ using LayoutUpdate = layout::RowMajor;
 using L1TileShape = GemmShape<128, 128, 128>;
 using L0TileShape = L1TileShape;
 // GEMM Block模块，实现Flash Attention Infer的Q * K^T
-using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true, false>;
+using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
 using QType = Gemm::GemmType<ElementQ, LayoutQ>;
 using KType = Gemm::GemmType<ElementK, LayoutK>;
 using SType = Gemm::GemmType<ElementS, LayoutS>;
 using BlockMmadQK = Gemm::Block::BlockMmad<DispatchPolicyQK, L1TileShape, L0TileShape, QType, KType, SType>;
-
-using DispatchPolicyQKTail = Gemm::MmadAtlasA2FAITailQK<true, false>;
-using QType = Gemm::GemmType<ElementQ, LayoutQ>;
-using KType = Gemm::GemmType<ElementK, LayoutK>;
-using SType = Gemm::GemmType<ElementS, LayoutS>;
-using BlockMmadQKTail = Gemm::Block::BlockMmad<DispatchPolicyQKTail, L1TileShape, L0TileShape, QType, KType, SType>;
-
 // Epilogue Block模块，实现Flash Attention Infer中当前S基块的softmax
 using DispatchPolicyOnlineSoftmax = Epilogue::EpilogueAtlasA2OnlineSoftmax;
 using PType = Gemm::GemmType<ElementP, LayoutP>;
@@ -57,16 +50,10 @@ using EpilogueOnlineSoftmax =
         Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
 
 // GEMM Block模块，实现Flash Attention Infer的P * V
-using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true, false>;
+using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
 using VType = Gemm::GemmType<ElementV, LayoutV>;
 using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
 using BlockMmadPV = Gemm::Block::BlockMmad<DispatchPolicyPV, L1TileShape, L0TileShape, PType, VType, OTmpType>;
-
-using DispatchPolicyPVTail = Gemm::MmadAtlasA2FAITailPV<true, false>;
-using VType = Gemm::GemmType<ElementV, LayoutV>;
-using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
-using BlockMmadPVTail =
-    Gemm::Block::BlockMmad<DispatchPolicyPVTail, L1TileShape, L0TileShape, PType, VType, OTmpType>;
 
 // Epilogue Block模块，实现Flash Attention Infer中当前O基块的更新
 using DispatchPolicyRescaleO = Epilogue::EpilogueAtlasA2RescaleO;
@@ -76,8 +63,7 @@ using EpilogueRescaleO =
         Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
 
 // Kernel level
-using FAInfer = FAInferKernel<
-    BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMmadPVTail, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+using FAInfer = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
         __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileCnt
