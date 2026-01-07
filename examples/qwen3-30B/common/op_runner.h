@@ -40,11 +40,7 @@ public:
         return name_;
     }
 
-    Result MockInputFile(std::string binName, void* ptr = nullptr, size_t s = 0) {
-        if (ptr == nullptr) {
-            ERROR_LOG("device buffer is nullptr");
-            return ErrorCode::MEGA_ERROR;
-        }
+    Result MockInputFile(std::string binName, void*& dev_ptr, size_t s = 0) {
         fs::path logPath;
         const char* env_val = std::getenv(MK_DUMP_LOG_PATH);
         if (env_val != nullptr && *env_val != '\0') {
@@ -54,14 +50,17 @@ public:
         }
         std::string dataPath = logPath.string() +  "/SGLang/check_results/tp_" + std::to_string(OpArgs.ranks) 
             + "/rank_" + std::to_string(OpArgs.rankId) + "/" + GetName() + "/" + binName + ".bin";
+        std::cout<< "Mock read dataPath" << dataPath << std::endl; 
         uint8_t *HostData;
         CHECK_ACL(aclrtMallocHost((void **)(&HostData), s));
+        CHECK_ACL(aclrtMalloc((void**)(&dev_ptr), s, ACL_MEM_MALLOC_HUGE_FIRST));
         bool read_success = ReadFile(dataPath, HostData, s);
         if (!read_success) {
             aclrtFreeHost(HostData); 
+            aclrtFree(dev_ptr); 
             return ErrorCode::MEGA_ERROR;
         }
-        CHECK_ACL(aclrtMemcpy(ptr, s, HostData, s, ACL_MEMCPY_HOST_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(dev_ptr, s, HostData, s, ACL_MEMCPY_HOST_TO_DEVICE));
         aclrtFreeHost(HostData);
         return ErrorCode::MEGA_OK;
     }

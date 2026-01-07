@@ -107,6 +107,5 @@ template <typename DataType>
 
         return 0;
     }
-
 template class OpRunnerMatmul<bfloat16>;  // 实例化整个类
 }

@@ -9,7 +9,8 @@
 namespace Mega {
 class OpRunnerInitRouting : public OpRunner {
 public:
-    OpRunnerInitRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerInitRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) 
+    : OpRunner(name, opArgs){
         LayerWorkSpace_ = workSpace;
         OpInput_ = OpInput;
         tilingData_ = nullptr;
@@ -24,8 +25,6 @@ public:
 private:
     bool prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdxDevice_,
                                            void *expertIdxDevice_);
-    ModelArgs OpArgs;
-
     size_t expandedX_FileSize;
     size_t expandedRowIdx_FileSize;
     size_t expandedExpertIdx_FileSize;

@@ -61,7 +61,7 @@ python3 -m sglang.bench_one_batch --model-path /home/x00464572/Qwen3-30B-A3B_xp 
 
 运行结束
 export MK_DUMP_LOG_PATH= ${dump数据的主目录名称 ex. /home/user/dumpTensor/} 
-bash compile_file.sh  # 进行每个算子输出的比较
+python accuracy_compare.py
 
 ```
 

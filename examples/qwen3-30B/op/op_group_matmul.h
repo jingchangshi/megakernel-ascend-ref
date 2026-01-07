@@ -29,11 +29,12 @@ struct GroupedMatmulArgs {
           K(K_),
           TN(TN_){}
 };
-    template <typename DataType>
+
+template <typename DataType>
 class OpRunnerGroupMatmul : public OpRunner {
 public:
-    OpRunnerGroupMatmul(std::string &name, OpsInputAddr &OpInput, DataType* weight, GroupedMatmulArgs &opArgs, int32_t mask, std::string kernelPath, LayerWorkSpace *workSpace, bool flag = true)
-        : OpRunner(name),
+    OpRunnerGroupMatmul(std::string &name, OpsInputAddr &OpInput, DataType* weight, GroupedMatmulArgs &opArgs, int32_t mask, std::string kernelPath, LayerWorkSpace *workSpace, ModelArgs &opArgs1, bool flag = true)
+        : OpRunner(name,opArgs1),
         weight_(weight),
           m_(opArgs.M),
           n_(opArgs.N),
@@ -62,12 +63,7 @@ private:
     DataType* weight_;
     std::string kernelPath_;
     bool flag_;
+    void *A_, *B_;
 };
-
-    template<typename DataType>
-    Result OpRunnerGroupMatmul<DataType>::Check()
-    {
-        return 0;
-    }
 }
 #endif  //MEGAKERNEL_OP_GROUP_MATMUL_H
