@@ -77,7 +77,8 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
         int output_size = m * n * sizeof(DataType);
         void *matmul_output = nullptr;
         if (allocShmem) {
-            matmul_output = GetShmem(0);
+            matmul_output = AllocShmem();
+            std::cout << "op " << kernelName_ << " alloc shmem ptr " << matmul_output << std::endl;
         } else {
             CHECK_ACL(aclrtMalloc(&matmul_output, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
         }

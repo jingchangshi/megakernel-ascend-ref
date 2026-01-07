@@ -133,8 +133,8 @@ Result OpRunnerFinalizeRouting::GenerateOutput()
         std::vector<bfloat16> out_host_hidden_state(out_hidden_state_size_ / sizeof(bfloat16));
         fill_random<bfloat16>(out_host_hidden_state, 0.0f, 0.0f);
         if (allocShmem) {
-            Output_device = GetShmem(1);
-            std::cout << "OpRunnerFinalizeRouting Output_device shmem " << Output_device << std::endl;
+            Output_device = AllocShmem();
+            //std::cout << "OpRunnerFinalizeRouting Output_device shmem " << Output_device << std::endl;
         } else {
             CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
         }
