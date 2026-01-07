@@ -1,8 +1,0 @@
-# MANIFEST.in
-
-# 包含项目根目录下的元数据文件
-include pyproject.toml
-include README.md
-
-# 递归地包含 'op_accuracy_checker' 包目录下的所有 .py 文件
-recursive-include op_accuracy_checker *.py
