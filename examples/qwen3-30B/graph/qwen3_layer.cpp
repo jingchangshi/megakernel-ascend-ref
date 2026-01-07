@@ -42,7 +42,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     weightName = weightHead + "self_attn.qkv_proj.weight";
     opName = "qkvProjMatmulOp";
     auto qkvProjMatmulOp =
-        std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareATTNOp->GetOutput()[0], weight_[weightName], workSpace_, qkvProjMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul",false, true);
+        std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareATTNOp->GetOutput()[0], weight_[weightName], workSpace_, qkvProjMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", OpArgs,false, true);
     qkvProjMatmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, qkvProjMatmulOp);
 
@@ -112,7 +112,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "matmulOp";
     weightName = weightHead + "self_attn.o_proj.weight";
     MatmulArgs matmulArgs(OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim, (OpArgs.num_token + 1) / 2, 256);
-    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0], weight_[weightName], workSpace_, matmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", OpArgs.ranks > 1, true);
+    auto matmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)faiOp->GetOutput()[0], weight_[weightName], workSpace_, matmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", OpArgs, OpArgs.ranks > 1, true);
     matmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, matmulOp);
     //Ops_Runner_Matmul(Converter, InputMatmul, OutputMatmul, OpArgs, OpArgs.num_token, OpArgs.hidden_size, OpArgs.num_head * OpArgs.head_dim);
@@ -150,7 +150,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "gateMatmulOp";
     MatmulArgs gateMatmulArgs(OpArgs.num_token, OpArgs.num_expert, OpArgs.hidden_size, OpArgs.num_token, OpArgs.num_expert);
     weightName = weightHead + "mlp.gate.weight";
-    auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareMLPOp->GetOutput()[0], weight_[weightName], workSpace_, gateMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", false, false);
+    auto gateMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)addRmsNormPrepareMLPOp->GetOutput()[0], weight_[weightName], workSpace_, gateMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul", OpArgs, false, false);
     gateMatmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, gateMatmulOp);
 
@@ -193,7 +193,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     GroupedMatmulArgs groupMatmulArgs1(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
                                        OpArgs.expert_weight_dim*2 / OpArgs.ranks, OpArgs.hidden_size, OpArgs.expert_weight_dim*2);
     auto groupMatmulOp1 =
-        std::make_shared<OpRunnerGroupMatmul<DataType>>(opName, InputGroupMatmul1, weight_[weightName], groupMatmulArgs1, OpArgs.num_expert, OpArgs.OpPath["group_matmul"], workSpace_);
+        std::make_shared<OpRunnerGroupMatmul<DataType>>(opName, InputGroupMatmul1, weight_[weightName], groupMatmulArgs1, OpArgs.num_expert, OpArgs.OpPath["group_matmul"], workSpace_,OpArgs);
     groupMatmulOp1->Build(Converter, layerId);
     OpRunners_.emplace(opName, groupMatmulOp1);
 
@@ -216,7 +216,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     GroupedMatmulArgs groupMatmulArgs2(int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk),
                                        OpArgs.hidden_size, OpArgs.expert_weight_dim / OpArgs.ranks, OpArgs.hidden_size);
     auto groupMatmulOp2 =
-        std::make_shared<OpRunnerGroupMatmul<DataType>>(opName, InputGroupMatmul2, weight_[weightName], groupMatmulArgs2, OpArgs.num_expert, OpArgs.OpPath["group_matmul"], workSpace_, false);
+        std::make_shared<OpRunnerGroupMatmul<DataType>>(opName, InputGroupMatmul2, weight_[weightName], groupMatmulArgs2, OpArgs.num_expert, OpArgs.OpPath["group_matmul"], workSpace_, OpArgs, false);
     groupMatmulOp2->Build(Converter, layerId);
     OpRunners_.emplace(opName, groupMatmulOp2);
 

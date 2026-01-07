@@ -109,6 +109,14 @@ Result Qwen3_30B<DataType>::Check()
     } else {
         std::cout << "split rms norm K dump successful!" << std::endl;
     }
+
+
+    std::shared_ptr<OpRunnerGroupMatmul<bfloat16>> Gmatmul0_OP = std::static_pointer_cast<OpRunnerGroupMatmul<bfloat16>>(GetLayers(0)->GetOpOutputs()["groupMatmulOp1"]);
+    if (Gmatmul0_OP->Check()) {
+        std::cout << "split rms norm K dump failed!" << std::endl;
+    } else {
+        std::cout << "split rms norm K dump successful!" << std::endl;
+    }
     
     return 0;
 }

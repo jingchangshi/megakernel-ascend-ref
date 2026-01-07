@@ -39,9 +39,7 @@ using namespace TileOps;
 template <typename DataType>
 Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
-    MockInputFile("input", OpInput_[0], int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk* OpArgs.hidden_size)*sizeof(DataType));
-    MockInputFile("expert_tokens", OpInput_[1], OpArgs.num_expert*sizeof(uint32_t));
-    void *expandedX = OpInput_[0], *grouplist = OpInput_[1];
+    void *expandedX = OpInput_[0],  *grouplist = OpInput_[1];
     GenerateOutput();
     GroupedMatmulArgs *group_matmul_args = (GroupedMatmulArgs *)malloc(sizeof(GroupedMatmulArgs));
     *group_matmul_args = GroupedMatmulArgs(expandedX, weight_, OpOutput_[0], m_, n_, k_, grouplist, tn_);
@@ -68,7 +66,6 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
                                                        inputV,
         std::vector<std::vector<int>>{std::vector<int>{int(m_), int(n_)}},
         int(mask_ * ((n_ + tn_ - 1) / tn_)),
-        // std::vector<TileInfo>{TileInfo{averageRowPerTile, int(n)}},
         "tiled_grouped_matmul",
         kernelPath_.c_str(), group_matmul_args, sizeof(GroupedMatmulArgs), 0);
 
@@ -111,6 +108,9 @@ Result OpRunnerGroupMatmul<DataType>::Check()
     GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());        
     try{
+        DUMP_INPUT(input, GetName(), 0, int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk* OpArgs.hidden_size)*sizeof(DataType));
+        DUMP_INPUT(expert_tokens, GetName(), 1,  OpArgs.num_expert*sizeof(uint32_t));
+        DUMP_INPUT(expert_weight, GetName(), 2,  OpArgs.num_expert*sizeof(DataType));
         DUMP(output, GetName(), 0,  m_ * n_* sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;

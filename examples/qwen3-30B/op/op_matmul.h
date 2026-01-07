@@ -46,9 +46,10 @@ public:
                    MatmulArgs &opArgs,
                    std::string &kernelPath,
                    const std::string &kernelName,
+                   ModelArgs &opArgs1,
                    bool isShmem = false,
                    bool isTile = false)
-        : OpRunner(name),
+        : OpRunner(name,opArgs1),
           weight_(weight),
           m(opArgs.M_),
           n(opArgs.N_),
