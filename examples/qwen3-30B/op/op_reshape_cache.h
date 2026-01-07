@@ -7,9 +7,10 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
+template <typename DataType>
 class OpRunnerReshapeCache : public OpRunner {
 public:
-    OpRunnerReshapeCache(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerReshapeCache(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name, opArgs) {
         OpInput_ = OpInput;
         tilingData_ = nullptr;
     }
@@ -21,7 +22,6 @@ public:
     Result Check() override;
 
 private:
-    ModelArgs OpArgs;
     void *tilingData_;
 };
 }

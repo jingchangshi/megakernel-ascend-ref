@@ -33,7 +33,8 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
+template <typename DataType>
+Result OpRunnerRope<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
@@ -87,7 +88,8 @@ Result OpRunnerRope::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     return MEGA_OK;
 }
 
-Result OpRunnerRope::GenerateOutput()
+template <typename DataType>
+Result OpRunnerRope<DataType>::GenerateOutput()
 {
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
@@ -119,8 +121,27 @@ Result OpRunnerRope::GenerateOutput()
     return MEGA_OK;
 }
 
-    Result OpRunnerRope::Check()
-    {
-        return 0;
+template <typename DataType>
+Result OpRunnerRope<DataType>::Check()
+{
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try{
+        // DUMP_INPUT(query, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        // DUMP_INPUT(key, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        // DUMP_INPUT(positions, GetName(), 2, OpArgs.num_token * sizeof(int64_t));
+        // DUMP_INPUT(cos_sin, GetName(), 3, OpArgs.max_position_embeddings * OpArgs.rotaryDim * sizeof(DataType));
+
+        DUMP(query, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        DUMP(key, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
     }
+    
+    return 0;
+}
+template class OpRunnerRope<bfloat16>; // 实例化整个类
 }

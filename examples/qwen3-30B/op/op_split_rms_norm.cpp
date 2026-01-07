@@ -53,18 +53,18 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
         p_err("RmsNormTiling Tiling fault!");
         return MEGA_ERROR;
     }
-    p_debug("[tile info rms_norm] numRow %d\n"
-            "[tile info rms_norm] numCol %d\n"
-            "[tile info rms_norm] stride %d\n"
-            "[tile info rms_norm] blockFactor %d\n"
-            "[tile info rms_norm] rowFactor %d\n"
-            "[tile info rms_norm] ubFactor %d\n"
-            "[tile info rms_norm] epsilon %.4f\n"
-            "[tile info rms_norm] avgFactor %.4f\n"
-            "[tile info rms_norm] tilingkey %d\n",
-            rms_norm_args->numRow, rms_norm_args->numCol, rms_norm_args->stride, rms_norm_args->blockFactor,
-            rms_norm_args->rowFactor, rms_norm_args->ubFactor, rms_norm_args->epsilon, rms_norm_args->avgFactor,
-            rms_norm_args->tilingkey);
+//    p_debug("[tile info rms_norm] numRow %d\n"
+//            "[tile info rms_norm] numCol %d\n"
+//            "[tile info rms_norm] stride %d\n"
+//            "[tile info rms_norm] blockFactor %d\n"
+//            "[tile info rms_norm] rowFactor %d\n"
+//            "[tile info rms_norm] ubFactor %d\n"
+//            "[tile info rms_norm] epsilon %.4f\n"
+//            "[tile info rms_norm] avgFactor %.4f\n"
+//            "[tile info rms_norm] tilingkey %d\n",
+//            rms_norm_args->numRow, rms_norm_args->numCol, rms_norm_args->stride, rms_norm_args->blockFactor,
+//            rms_norm_args->rowFactor, rms_norm_args->ubFactor, rms_norm_args->epsilon, rms_norm_args->avgFactor,
+//            rms_norm_args->tilingkey);
     //InputGamma
     auto inputGammaNode = std::make_shared<InputNode>(layerId, weight_, std::vector<int>{int(gammaShape.info[0])});
  
@@ -107,35 +107,20 @@ Result OpRunnerSplitRmsNorm<DataType>::GenerateOutput()
 }
  
 template <typename DataType>
-Result OpRunnerSplitRmsNorm<DataType>::Check(){
-    uint8_t *InputX, *InputGamma, *OutputY, *OutputRstd;
-    int sizeX = OpArgs.num_token * strideQKV * sizeof(DataType);
-    int sizeGamma = stride_ * sizeof(DataType);
-    int sizeY = OpArgs.num_token * strideSplit * sizeof(DataType);
-    int sizeRstd = OpArgs.num_token * strideSplit/stride_ * sizeof(float);
-
-    CHECK_ACL(aclrtMallocHost((void **)(&InputX), sizeX));
-    CHECK_ACL(aclrtMallocHost((void **)(&InputGamma), sizeGamma));
-    CHECK_ACL(aclrtMallocHost((void **)(&OutputY), sizeY));
-    CHECK_ACL(aclrtMallocHost((void **)(&OutputRstd), sizeRstd));
-
-    CHECK_ACL(aclrtMemcpy(InputX, sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(InputGamma, sizeGamma, OpInput_[1], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputY, sizeY, OpOutput_[0], sizeY, ACL_MEMCPY_DEVICE_TO_HOST));  
-    CHECK_ACL(aclrtMemcpy(OutputRstd, sizeRstd, OpOutput_[1], sizeRstd, ACL_MEMCPY_DEVICE_TO_HOST));    
-    
+Result OpRunnerSplitRmsNorm<DataType>::Check()
+{
     std::string dataPath;
-    GetCheckResultPath(dataPath, true, OpArgs.ranks,OpArgs.rankId, OpArgs.layerCount);
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
-    try {
-        bool write_success_x = WriteFile(dataPath, "input", GetName(), InputX, sizeX);
-        bool write_success_weight = WriteFile(dataPath, "weight", GetName(), InputGamma, sizeGamma);
-        bool write_success_y = WriteFile(dataPath, "output", GetName(), OutputY, sizeY);
-        bool write_success_rstd = WriteFile(dataPath,"rstd",GetName(), OutputRstd, sizeRstd);
+
+    try{
+        DUMP(output, GetName(), 0, OpArgs.num_token * strideSplit * sizeof(DataType));
+        DUMP(rstd, GetName(), 1, OpArgs.num_token * strideSplit/stride_ * sizeof(float));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;
     }
+    
     return 0;
 }
 template class OpRunnerSplitRmsNorm<bfloat16>;  // 实例化整个类

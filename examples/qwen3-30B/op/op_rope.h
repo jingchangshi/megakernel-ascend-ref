@@ -7,9 +7,10 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
+template <typename DataType>
 class OpRunnerRope : public OpRunner {
 public:
-    OpRunnerRope(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerRope(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name, opArgs) {
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
     }
@@ -20,8 +21,8 @@ public:
 
     Result Check() override;
 
-private:
-    ModelArgs OpArgs;
+// private:
+//     ModelArgs OpArgs;
 };
 }
 #endif  //MEGAKERNEL_OP_ROPE_H

@@ -38,7 +38,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /**************************************************************************/
 
     MatmulArgs qkvProjMatmulArgs(OpArgs.num_token, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
-                                   OpArgs.hidden_size, (OpArgs.num_token + 1 ) / 2, 128);
+        OpArgs.hidden_size, (OpArgs.num_token + 1 ) / 2, 128);
     weightName = weightHead + "self_attn.qkv_proj.weight";
     opName = "qkvProjMatmulOp";
     auto qkvProjMatmulOp =
@@ -76,7 +76,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     /**************************************************************************/
     opName = "ropeOp";
     OpsInputAddr InputRope{splitRmsNormQOp->GetOutput()[0], (DataType*)splitRmsNormKOp->GetOutput()[0], positionId_, cosSinCache_};
-    auto ropeOp = std::make_shared<OpRunnerRope>(opName, InputRope, workSpace_, OpArgs);
+    auto ropeOp = std::make_shared<OpRunnerRope<DataType>>(opName, InputRope, workSpace_, OpArgs);
     ropeOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, ropeOp);
 
@@ -87,7 +87,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter &Converter, uint32_t lay
     opName = "reshapeOp";
     OpsInputAddr InputReshape{ropeOp->GetOutput()[1], (DataType*)qkvProjMatmulOp->GetOutput()[0], KCache_, VCache_,
                               KVSlotMapping_};
-    auto reshapeOp = std::make_shared<OpRunnerReshapeCache>(opName, InputReshape, OpArgs);
+    auto reshapeOp = std::make_shared<OpRunnerReshapeCache<DataType>>(opName, InputReshape, OpArgs);
     reshapeOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, reshapeOp);
 

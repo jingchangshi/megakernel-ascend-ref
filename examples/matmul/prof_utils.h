@@ -68,22 +68,13 @@ inline bool check_gemm_sampled(const std::vector<TA>& A,
                                const std::vector<TB>& B,
                                const std::vector<TC>& C,
                                int M, int N, int K,
-                               int stride_i = 16, int stride_j = 16,
                                float rtol = 1.0f/256.0f,
                                int max_report = 10,
                                const std::string& tag = "GEMM") {
     if (M <= 0 || N <= 0 || K <= 0) throw std::invalid_argument("M/N/K must be > 0");
-    if (stride_i <= 0 || stride_j <= 0) throw std::invalid_argument("stride_i/stride_j must be > 0");
     if (A.size() != static_cast<size_t>(M) * K)   throw std::invalid_argument("A size mismatch");
     if (B.size() != static_cast<size_t>(K) * N)   throw std::invalid_argument("B size mismatch");
     if (C.size() != static_cast<size_t>(M) * N)   throw std::invalid_argument("C size mismatch");
-
-    // compute the row and col index
-    std::vector<int> row_idx, col_idx;
-    for (int i = 0; i < M; i += stride_i) row_idx.push_back(i);
-    if (row_idx.back() != M - 1) row_idx.push_back(M - 1);
-    for (int j = 0; j < N; j += stride_j) col_idx.push_back(j);
-    if (col_idx.back() != N - 1) col_idx.push_back(N - 1);
 
     auto as_float = [](auto v) { return static_cast<float>(v); };
 
@@ -91,12 +82,12 @@ inline bool check_gemm_sampled(const std::vector<TA>& A,
     int reported = 0;
     long long checked = 0;
 
-    for (int i : row_idx) {
-        for (int j : col_idx) {
+    for (int i = 0; i < M; i++) {
+        for (int j = 0; j < N; j++) {
             float ref = 0.0f;
             // compute golden values
             for (int k = 0; k < K; ++k) {
-                ref += as_float(A[static_cast<size_t>(i) * K + k]) * as_float(B[static_cast<size_t>(k) * N + j]);
+                ref += as_float(A[static_cast<size_t>(i) * K + k]) * as_float(B[static_cast<size_t>(j) * K + k]);
             }
 
             size_t idxC = static_cast<size_t>(i) * N + j;
@@ -121,7 +112,6 @@ inline bool check_gemm_sampled(const std::vector<TA>& A,
 
     std::cout << "[" << tag << "] "
               << "M=" << M << " N=" << N << " K=" << K
-              << "  stride_i=" << stride_i << " stride_j=" << stride_j
               << "  checked=" << checked
               << "  errcnt=" << reported
               << "  result=" << (ok ? "PASS" : "FAIL") << "\n";

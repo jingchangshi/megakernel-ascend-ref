@@ -32,7 +32,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
     bfloat16 *residual = (bfloat16 *)Residual_;
     auto inputResidualNode =
         std::make_shared<InputNode>(0, residual, std::vector<int>{int(OpArgs.num_token), int(OpArgs.hidden_size)});
-
+    workSpace_[0] = {};
     for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
         // 组建tileGraph
         auto inputPositionIdNode = std::make_shared<InputNode>(i, positionId_, std::vector<int>{int(OpArgs.num_token)});
@@ -42,10 +42,8 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
 
         Converter.addInputNode(inputPositionIdNode);
         Converter.addInputNode(inputCosSinCacheNode);
-
-        workSpace_[i] = {};
         auto layer = std::make_shared<Qwen3Layer<bfloat16>>(hiddenState, residual, positionId_, cosSinCache_,
-                                                            (*KCache_)[i], (*VCache_)[i], KVSlotMapping_, FAMask_,
+                                                            (void *)((*KCache_)[i]), (void *)((*VCache_)[i]), KVSlotMapping_, FAMask_,
                                                             KVBlockTable_, KVSeqsLens_, max_seq_len_, i, weight_, OpArgs, &(workSpace_[0]));
         layersPtr_.push_back(layer);
         layer->Build(Converter, i);
@@ -55,8 +53,14 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter &Converter, uint32_t laye
         auto fakeNode = std::make_shared<OpNode>(i, i + 1, std::vector<void*>{hiddenState, residual});
         Converter.addOp(fakeNode);
     }
-    OpOutput_.push_back(hiddenState);
-    OpOutput_.push_back(residual);
+    opName = "lmHeadMatmulOp";
+    MatmulArgs lmHeadMatmulArgs(OpArgs.num_token, OpArgs.vocab_size / OpArgs.ranks, OpArgs.hidden_size,  OpArgs.num_token, 3200);
+    bfloat16 *lmhead_weight = (bfloat16 *)weight_["lm_head.weight"];
+    auto lmHeadMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(opName, (DataType*)hiddenState, lmhead_weight, &workSpace_[0], lmHeadMatmulArgs, OpArgs.OpPath["matmul"], "tiled_matmul_lm", false, false);
+    lmHeadMatmulOp->Build(Converter, OpArgs.layerCount);
+    OpRunners_.emplace(opName, lmHeadMatmulOp);
+    OpOutput_.push_back(lmHeadMatmulOp->GetOutput()[0]);
+//    OpOutput_.push_back(residual);
     return 0;
 }
 
@@ -118,6 +122,20 @@ Result Qwen3_30B<DataType>::Check()
         std::cout << "split rms norm K dump successful!" << std::endl;
     }
     
+    std::shared_ptr<OpRunnerRope<bfloat16>> ropeOp = std::static_pointer_cast<OpRunnerRope<bfloat16>>(GetLayers(0)->GetOpOutputs()["ropeOp"]);
+    if (ropeOp->Check()) {
+        std::cout << "rope dump failed!" << std::endl;
+    } else {
+        std::cout << "rope dump successful!" << std::endl;
+    }
+
+    std::shared_ptr<OpRunnerReshapeCache<bfloat16>> reshapeOp = std::static_pointer_cast<OpRunnerReshapeCache<bfloat16>>(GetLayers(0)->GetOpOutputs()["reshapeOp"]);
+    if(reshapeOp->Check()){
+        std::cout << "reshape dump failed!" << std::endl;
+    } else {
+        std::cout << "reshape dump successful!" << std::endl;
+    }
+
     return 0;
 }
 
