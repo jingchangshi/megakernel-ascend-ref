@@ -1,0 +1,31 @@
+[build-system]
+# 指定构建这个包所需的工具。setuptools 是标准选择。
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# 1. 项目元数据
+name = "op_accuracy_checker"
+version = "0.1.0"             # 版本号
+authors = [{ name="y00648680", email="yuanjingya2@huawei.com" },]
+description = "一个用于比较SGLang和MegaKernel算子输出精度的命令行工具。"
+readme = "README.md"          # 指向你的说明文档
+requires-python = ">=3.8"     # 最低Python版本要求
+classifiers = [               # 分类信息，便于在PyPI上被发现
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+
+# 2. 项目依赖
+# 你的脚本需要 PyTorch，所以必须在这里声明。
+# 使用 `>=` 允许用户使用较新的版本。
+dependencies = [
+    "torch>=1.10.0",
+]
+
+# 3. 定义可执行的命令行脚本
+# 这是将你的Python函数映射到系统命令的关键！
+# 格式: "命令名 = 包名.模块名:函数名"
+[project.scripts]
+op-accuracy-check = "op_accuracy_checker.cli:main"

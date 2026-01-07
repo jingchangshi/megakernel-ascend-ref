@@ -275,7 +275,7 @@ target_link_libraries(mega_pybind PRIVATE
 add_dependencies(mega_pybind build_libmega)
 
 install(TARGETS mega_pybind LIBRARY DESTINATION ${MQ_OUTPUT_DIR})
-install(FILE ${MK_SOURCE_DIR}/accurary_compare.py DESTINATION ${MQ_OUTPUT_DIR})
+
 message(STATUS "BUILD_KERNELS = ${BUILD_KERNELS}")
 if(BUILD_KERNELS STREQUAL "ON")
     add_subdirectory(kernel)
