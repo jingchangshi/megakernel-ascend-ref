@@ -120,7 +120,7 @@ void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_pat
     std::string ipPort = "tcp://127.0.0.1:";
     uint32_t port = 6780 + deviceId;
     if (tp_size > 1) {
-        port = 6750;
+        port = 6766;
     }
     ipPort = ipPort + std::to_string(port);
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;

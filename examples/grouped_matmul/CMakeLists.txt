@@ -21,6 +21,7 @@ set(GROUPED_MATMUL_INCLUDE_DIR
     -I${MK_INCLUDE_DIR}
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
 )
 
 set(GROUPED_MATMUL_LINK_DIR

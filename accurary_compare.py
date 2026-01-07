@@ -29,7 +29,8 @@ def compare_bf16_files(file_a_path: str, file_b_path: str) -> tuple[bool, str]:
         #    - count=len(bytes)//2: 指定元素数量
         tensor_a = torch.frombuffer(bytes_a, dtype=torch.bfloat16, count=len(bytes_a)//2)
         tensor_b = torch.frombuffer(bytes_b, dtype=torch.bfloat16, count=len(bytes_b)//2)
-
+        if tensor_a.shape != tensor_b.shape:
+            return False, f"张量大小不匹配。A: {tensor_a.shape}, B: {tensor_b.shape}"
         # 4. 使用 torch.allclose 进行数值比较
         #    - rtol: 相对容差
         #    - atol: 绝对容差
