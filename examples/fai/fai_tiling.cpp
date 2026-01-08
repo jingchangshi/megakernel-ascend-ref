@@ -25,7 +25,7 @@
  {
      uint32_t maxNumBlocksPerBatch = (maxSeqlen + faInfo.blockSize - 1) / faInfo.blockSize;
      float scaleValue = static_cast<float>(1.0 / std::sqrt(1.0 * faInfo.embeddingSize));
-     faTilingData.numSeqlenTilesTotal = static_cast<uint32_t>(faInfo.numSeqlenTilesTotal);
+    //  faTilingData.numSeqlenTilesTotal = static_cast<uint32_t>(faInfo.numSeqlenTilesTotal);
      faTilingData.batch = static_cast<uint32_t>(faInfo.batch);
      faTilingData.numHeads = static_cast<uint32_t>(faInfo.numHeads);
      faTilingData.numHeadsTotal = static_cast<uint32_t>(faInfo.numHeadsTotal);

@@ -63,19 +63,21 @@ Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t la
 
     void *tilingDevice = OpWorkSpace_[5];
 
-    uint32_t numSeqlenInTile = 128;
+    // uint32_t numSeqlenInTile = 128;
 
     uint32_t group = numHeads / kvHeads;
     // uint32_t numHeadsInTile = batch < 8 ? group : group * 2; // 每个batch切kvhead（4）个 或者 kvhead/2（2）个
-    uint32_t numHeadsInTile = group;
+    uint32_t numHeadsInTile = group * 2;
 
     if (tilingData_ == nullptr) {
         uint32_t tilingSize = sizeof(FATilingData);
-        uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
+        // 其实需要设定一个tiling key来区分，但是小batch下已有方案更好
+        // uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
+        // uint32_t numHTilePerGroup = (numHeadsInTile + group - 1) / group;
         uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
-        uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
+        // uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
         FAInfo faInfo;
-        faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
+        // faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
         faInfo.numTokens = numTokens;
         faInfo.numHeads = numHeadsInTile;
         faInfo.numHeadsTotal = numHeads;
@@ -94,12 +96,19 @@ Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t la
 
         ACL_CHECK(aclrtMemcpy(tilingDevice, tilingSize, tilingHost, tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
+        // fai_args args_{queryOut, keyCacheOut, valueCacheOut, oDevice,
+        //                maskDevice, blockTableDevice, qSeqDevice, kvSeqDevice,
+        //                sDevice, pDevice, oTempDevice, oUpdateDevice,
+        //                tilingDevice, numHeadsInTile, kvHeadsInTile, (uint64_t) embeddingSize, numSeqlenInTile,
+        //                numHTilePerGroup, (uint64_t) batch,
+        //                (uint64_t) numHeads};
+
         fai_args args_{queryOut, keyCacheOut, valueCacheOut, oDevice,
-                       maskDevice, blockTableDevice, qSeqDevice, kvSeqDevice,
-                       sDevice, pDevice, oTempDevice, oUpdateDevice,
-                       tilingDevice, numHeadsInTile, kvHeadsInTile, (uint64_t) embeddingSize, numSeqlenInTile,
-                       numHTilePerGroup, (uint64_t) batch,
-                       (uint64_t) numHeads};
+                        maskDevice, blockTableDevice, qSeqDevice, kvSeqDevice,
+                        sDevice, pDevice, oTempDevice, oUpdateDevice,
+                        tilingDevice, numHeadsInTile, kvHeadsInTile, 
+                        (uint64_t)embeddingSize, (uint64_t)batch,
+                        (uint64_t)numHeads};
 
         auto args = (fai_args *) malloc(sizeof(fai_args));
         *args = args_;

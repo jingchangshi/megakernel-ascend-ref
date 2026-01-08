@@ -120,7 +120,7 @@ void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_pat
     std::string ipPort = "tcp://127.0.0.1:";
     uint32_t port = 6780 + deviceId;
     if (tp_size > 1) {
-        port = 6750;
+        port = 6750 + (deviceID / tp_size) * tp_size;
     }
     ipPort = ipPort + std::to_string(port);
     uint64_t local_mem_size = 1024UL * 1024UL * 1024UL;
@@ -195,6 +195,15 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
 
         // TODO:增加输入读入
         void *FAMask = nullptr;
+        // aclrtMalloc(&FAMask, 1024 * 1024 * sizeof(bfloat16), ACL_MEM_MALLOC_HUGE_FIRST);
+        // // create a 1024 * 1024 mask
+        // std::vector<bfloat16> hostMask(1024 * 1024, (bfloat16)(0.0));
+        // for(int mi = 0; mi < 1024; mi++){
+        //     for(int nj = mi + 1; nj < 1024; nj++){
+        //         hostMask[mi * 1024 + nj] = (bfloat16)(1.0);
+        //     }
+        // }
+        // aclrtMemcpy(FAMask, 1024 * 1024 * sizeof(bfloat16), hostMask.data(), 1024 * 1024 * sizeof(bfloat16), ACL_MEMCPY_HOST_TO_DEVICE);
         QwenInput input = allocInput(ops_args);
         std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B = std::make_shared<Qwen3_30B<bfloat16>>(
             (int64_t*)input.inputIds, (void*)input.positionId, (void *)sin_cos_ptr, &k_cache, &v_cache,
