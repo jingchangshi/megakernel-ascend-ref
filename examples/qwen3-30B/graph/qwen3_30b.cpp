@@ -147,6 +147,14 @@ Result Qwen3_30B<DataType>::Check()
         std::cout << "reshape dump successful!" << std::endl;
     }
 
+    std::shared_ptr<OpRunnerFAI<bfloat16>> faiOp =
+        std::static_pointer_cast<OpRunnerFAI<bfloat16>>(GetLayers(0)->GetOpOutputs()["faiOp"]);
+    if (faiOp->Check()) {
+        std::cout << "fai dump failed!" << std::endl;
+    } else {
+        std::cout << "fai dump successful!" << std::endl;
+    }
+
     return 0;
 }
 

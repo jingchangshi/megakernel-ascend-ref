@@ -158,17 +158,17 @@ int main(int argc, char *argv[])
     void *tilingHost = nullptr;
     ACL_CHECK(aclrtMallocHost(&tilingHost, tilingSize));
 
-    uint32_t numHeadsInTile = 8;
+    uint32_t numHeadsInTile = 16;
     uint32_t group = numHeads / kvHeads;
-    assert(group % numHeadsInTile == 0 &&
+    assert(numHeadsInTile % group == 0 &&
            "Currently only support evenly division. "
            "Will support arbitrary numHeadsInTile after defined processFAI funcs in tile graph");
-    uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile; // 每组的Head Tile数量
+    // uint32_t numHTilePerGroup = (numHeadsInTile + group - 1) / numHeadsInTile; // 每组的Head Tile数量
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
-    uint32_t numSeqlenInTile = 128;
-    uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
+    // uint32_t numSeqlenInTile = 128;
+    // uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
     FAInfo faInfo;
-    faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
+    // faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
     faInfo.numTokens = numTokens;
     faInfo.numHeads = numHeadsInTile;
     faInfo.numHeadsTotal = numHeads;
@@ -194,8 +194,8 @@ int main(int argc, char *argv[])
                   maskDevice, blockTableDevice,
                   qSeqDevice, kvSeqDevice, sDevice, pDevice, oTempDevice,
                   oUpdateDevice, tilingDevice,
-                  numHeadsInTile, kvHeadsInTile, (uint32_t)embeddingSize,
-                  numSeqlenInTile, numHTilePerGroup};
+                  numHeadsInTile, kvHeadsInTile, (uint64_t)embeddingSize}; // ,
+                //   numHTilePerGroup};
 
     auto inputQNode = std::make_shared<InputNode>((void *)qDevice,
                                                   std::vector<int>{int(numTokens), int(numHeads), int(embeddingSize)});

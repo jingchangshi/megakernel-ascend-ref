@@ -9,9 +9,10 @@
 #include "fai_tiling.h"
 
 namespace Mega {
+template <typename DataType>
 class OpRunnerFAI : public OpRunner {
 public:
-    OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs, uint64_t max_seq_len) : OpRunner(name), OpArgs(opArgs), max_seq_len_(max_seq_len){
+    OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs, uint64_t max_seq_len) : OpRunner(name, opArgs), max_seq_len_(max_seq_len){
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
         maskType = opArgs.MaskType;
@@ -26,7 +27,6 @@ public:
     Result Check() override;
 
 private:
-    ModelArgs OpArgs;
     int32_t kvSeqlen = 1200;
     int32_t qSeqlen = 1;
     int32_t blockSize = 128;

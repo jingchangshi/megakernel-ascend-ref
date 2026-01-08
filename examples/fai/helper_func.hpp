@@ -3,7 +3,7 @@
 #include "fp16_t.h"
 #include <cstdio>
 #include <fstream>
-#include "common.h"
+#include "../examples/qwen3-30B/common/common.h"
 using std::ifstream;
 
 using namespace std;

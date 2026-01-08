@@ -8,12 +8,12 @@ struct fai_args{
     void *qSeq, *kvSeq, *s, *p, *oTemp;
     void *oUpdate, *tiling;
     uint64_t numHeadsInTile, kvHeadsInTile, embeddingSize;
-    uint64_t numSeqlenInTile, numHTilePerGroup;
+    // uint64_t numSeqlenInTile, numHTilePerGroup;
     uint64_t batch, numHeadsTotal;
 };
  
 struct FAInfo {
-    int32_t numSeqlenTilesTotal = 0;
+    // int32_t numSeqlenTilesTotal = 0;
     int32_t numTokens = 0;
     int32_t numHeads = 0;
     int32_t numHeadsTotal = 0;
@@ -49,6 +49,6 @@ struct FATilingData{
     float scaleValue = 0.0;
     uint32_t numHeadsTotal = 0;
     uint32_t kvHeadsTotal = 0;
-    uint32_t numSeqlenTilesTotal = 0;
+    // uint32_t numSeqlenTilesTotal = 0;
     uint32_t maxKvSeqlen = 0;
 };

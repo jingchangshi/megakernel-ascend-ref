@@ -33,7 +33,8 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
-Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
+template <typename DataType>
+Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
     int32_t batch = OpArgs.num_token;
@@ -62,7 +63,7 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     void *tilingDevice = OpWorkSpace_[5];
 
-    uint32_t numSeqlenInTile = 128;
+    // uint32_t numSeqlenInTile = 128;
 
     uint32_t group = numHeads / kvHeads;
     // uint32_t numHeadsInTile = batch < 8 ? group : group * 2; // 每个batch切kvhead（4）个 或者 kvhead/2（2）个
@@ -70,11 +71,13 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
     if (tilingData_ == nullptr) {
         uint32_t tilingSize = sizeof(FATilingData);
-        uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
+        // 其实需要设定一个tiling key来区分，但是小batch下已有方案更好
+        // uint32_t numHTilePerGroup = (group + numHeadsInTile - 1) / numHeadsInTile;
+        // uint32_t numHTilePerGroup = (numHeadsInTile + group - 1) / group;
         uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
-        uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
+        // uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
         FAInfo faInfo;
-        faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
+        // faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
         faInfo.numTokens = numTokens;
         faInfo.numHeads = numHeadsInTile;
         faInfo.numHeadsTotal = numHeads;
@@ -93,12 +96,19 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 
         ACL_CHECK(aclrtMemcpy(tilingDevice, tilingSize, tilingHost, tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
+        // fai_args args_{queryOut, keyCacheOut, valueCacheOut, oDevice,
+        //                maskDevice, blockTableDevice, qSeqDevice, kvSeqDevice,
+        //                sDevice, pDevice, oTempDevice, oUpdateDevice,
+        //                tilingDevice, numHeadsInTile, kvHeadsInTile, (uint64_t) embeddingSize, numSeqlenInTile,
+        //                numHTilePerGroup, (uint64_t) batch,
+        //                (uint64_t) numHeads};
+
         fai_args args_{queryOut, keyCacheOut, valueCacheOut, oDevice,
-                       maskDevice, blockTableDevice, qSeqDevice, kvSeqDevice,
-                       sDevice, pDevice, oTempDevice, oUpdateDevice,
-                       tilingDevice, numHeadsInTile, kvHeadsInTile, (uint64_t) embeddingSize, numSeqlenInTile,
-                       numHTilePerGroup, (uint64_t) batch,
-                       (uint64_t) numHeads};
+                        maskDevice, blockTableDevice, qSeqDevice, kvSeqDevice,
+                        sDevice, pDevice, oTempDevice, oUpdateDevice,
+                        tilingDevice, numHeadsInTile, kvHeadsInTile, 
+                        (uint64_t)embeddingSize, (uint64_t)batch,
+                        (uint64_t)numHeads};
 
         auto args = (fai_args *) malloc(sizeof(fai_args));
         *args = args_;
@@ -122,7 +132,8 @@ Result OpRunnerFAI::Build(OpGraphTileConverter &Converter, uint32_t layerId)
     return 0;
 }
 
-Mega::Result Mega::OpRunnerFAI::GenerateOutput()
+template <typename DataType>
+Result OpRunnerFAI<DataType>::GenerateOutput()
 {
     // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
@@ -177,8 +188,22 @@ Mega::Result Mega::OpRunnerFAI::GenerateOutput()
     return MEGA_OK;
 }
 
-    Result OpRunnerFAI::Check()
-    {
-        return 0;
+template <typename DataType>
+Result OpRunnerFAI<DataType>::Check()
+{
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try{
+        DUMP_INPUT(q, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+
+        DUMP(output, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
     }
+    return 0;
+}
+template class OpRunnerFAI<bfloat16>; // 实例化整个类
 }
