@@ -13,12 +13,10 @@ class OpRunnerAddRmsNorm : public OpRunner {
 public:
     OpRunnerAddRmsNorm(std::string &name, DataType *hiddenState, DataType *residual, DataType *weight,
                        LayerWorkSpace *workSpace, ModelArgs &opArgs)
-        : OpRunner(name),
+        : OpRunner(name, opArgs),
           hiddenState_(hiddenState),
           residual_(residual),
-          weight_(weight),
-
-          OpArgs(opArgs)
+          weight_(weight)
     {
         OpInput_.push_back((void *)hiddenState);
         OpInput_.push_back((void *)residual);
@@ -33,7 +31,6 @@ public:
     Result Check() override;
 
 private:
-    ModelArgs OpArgs;
     DataType *hiddenState_;
     DataType *residual_;
     DataType *weight_;
