@@ -11,7 +11,7 @@ install(TARGETS aicpu_scheduler
     DESTINATION ${MK_OUTPUT_DIR}/tools/fake/
 )
 
-add_executable(sha256sum sha256sum.c)
+add_executable(sha256sum sha256sum.cpp)
 target_compile_options(sha256sum PRIVATE
         -O2
         -std=c++17
