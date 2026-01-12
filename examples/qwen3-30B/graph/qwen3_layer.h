@@ -84,11 +84,5 @@ private:
     uint64_t max_seq_len_;
     LayerWorkSpace *workSpace_;
 };
-
-    template<typename DataType>
-    Result Qwen3Layer<DataType>::Check()
-    {
-        return 0;
-    }
 }
 #endif  //MEGAKERNEL_QWEN3_LAYER_H
