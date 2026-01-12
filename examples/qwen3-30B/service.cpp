@@ -30,16 +30,6 @@
 using namespace Mega;
 namespace py = pybind11;
 using fp16_t = op::fp16_t;
-#ifndef MatrixM
-#define MatrixM 8
-#endif
-
-#ifndef MatrixN
-#define MatrixN 1
-#endif
-#define NUM_ARGS 8
-
-#define DATA_TYPE_SIZE sizeof(bfloat16)
 using namespace std;
 int32_t deviceId = 0;
 aclrtStream stm = nullptr;
@@ -47,14 +37,14 @@ std::string libcb_path;
 std::map<std::string, std::string> OpPath;
 std::map<std::string, bfloat16*> weight;
 
-struct QwenInput {
+struct Qwen3MoeInput {
     void* inputIds;
     void* positionId;
     void* slotMapping;
     void* blockTables;
     void* KVSeqLen;
     void* maxSeqLen;
-    QwenInput(void* inputIds, void* positionIdIn, void* slotMappingIn, void* blockTablesIn, void* KVSeqLenIn,
+    Qwen3MoeInput(void* inputIds, void* positionIdIn, void* slotMappingIn, void* blockTablesIn, void* KVSeqLenIn,
               void* maxSeqLenIn)
         : inputIds(inputIds),
           positionId(positionIdIn),
@@ -62,12 +52,12 @@ struct QwenInput {
           blockTables(blockTablesIn),
           KVSeqLen(KVSeqLenIn),
           maxSeqLen(maxSeqLenIn){};
-    QwenInput(){};
+    Qwen3MoeInput(){};
 };
 
-struct QwenInput allocInput(ModelArgs& ops_args)
+struct Qwen3MoeInput allocInput(ModelArgs& ops_args)
 {
-    QwenInput input;
+    Qwen3MoeInput input;
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     CHECK_ACL(aclrtMalloc((void**)&(input.inputIds), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -81,9 +71,9 @@ struct QwenInput allocInput(ModelArgs& ops_args)
     return input;
 }
 
-Result updateInput(ModelArgs& ops_args, QwenInput& input, QwenInput forwardInput)
+Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forwardInput)
 {
-    //    std::cout << "updateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
+    //    std::cout << "UpdateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
     size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.inputIds), ops_args.num_token * sizeof(int64_t),
@@ -130,7 +120,7 @@ void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_pat
     rdtsc_init();
 }
 struct megaLaunchData {
-    QwenInput input;
+    Qwen3MoeInput input;
     OpHandle* opHandlerPtr;
     uint64_t opHandlerSize;
     void* cbDataPtr;
@@ -194,19 +184,10 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         OpsInputAddr InputRmsNorm;
 
         // TODO:增加输入读入
-        void *FAMask = nullptr;
-        // aclrtMalloc(&FAMask, 1024 * 1024 * sizeof(bfloat16), ACL_MEM_MALLOC_HUGE_FIRST);
-        // // create a 1024 * 1024 mask
-        // std::vector<bfloat16> hostMask(1024 * 1024, (bfloat16)(0.0));
-        // for(int mi = 0; mi < 1024; mi++){
-        //     for(int nj = mi + 1; nj < 1024; nj++){
-        //         hostMask[mi * 1024 + nj] = (bfloat16)(1.0);
-        //     }
-        // }
-        // aclrtMemcpy(FAMask, 1024 * 1024 * sizeof(bfloat16), hostMask.data(), 1024 * 1024 * sizeof(bfloat16), ACL_MEMCPY_HOST_TO_DEVICE);
-        QwenInput input = allocInput(ops_args);
+        void* FAMask = nullptr;
+        Qwen3MoeInput input = allocInput(ops_args);
         std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B = std::make_shared<Qwen3_30B<bfloat16>>(
-            (int64_t*)input.inputIds, (void*)input.positionId, (void *)sin_cos_ptr, &k_cache, &v_cache,
+            (int64_t*)input.inputIds, (void*)input.positionId, (void*)sin_cos_ptr, &k_cache, &v_cache,
             (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight,
             ops_args);
         qwen3_30B->GenerateOutput();
@@ -216,8 +197,8 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         uint32_t opSize = Converter.generateOpHandles(&opDataPtr);
         auto ctx = Converter.buildDepCbCtx();
         ctx.groupList = qwen3_30B->GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
-        ctx.maxKvSeqlen =
-            (void *)((uint64_t)(qwen3_30B->GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5]) + offsetof(FATilingData, maxKvSeqlen));
+        ctx.maxKvSeqlen = (void*)((uint64_t)(qwen3_30B->GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5]) +
+                                  offsetof(FATilingData, maxKvSeqlen));
         void* cbData = ctx.serialize();
         std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
         input.maxSeqLen = ctx.maxKvSeqlen;
@@ -232,7 +213,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
     //    TRACE_END_HOST(beforeUpdate)
     //    TRACE_BEGIN_HOST(Update)
     uint32_t max_kv_seq_len_tmp = max_kv_seq_len;
-    updateInput(ops_args, megaData.input,
+    UpdateInput(ops_args, megaData.input,
                 {(void*)input_ids_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*)kv_seq_len,
                  (void*)&max_kv_seq_len_tmp});
 //    TRACE_END_HOST(Update)

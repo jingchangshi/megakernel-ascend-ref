@@ -14,7 +14,9 @@ namespace Mega {
 template <typename DataType>
 Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t layerId)
 {
-    // embedding -- start
+    /**************************************************************************/
+    /********************************Embedding*********************************/
+    /**************************************************************************/
     int64_t* inputIds = InputIds_;
     DataType* vocab_weight = (DataType*)weight_["model.embed_tokens.weight"];
     auto inputTokensNode =
@@ -28,6 +30,10 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
     auto embeddingOp = std::make_shared<OpRunnerGatherV2<DataType>>(opName, vocab_weight, inputIds, OpArgs);
     embeddingOp->Build(Converter, 0);
     OpRunners_.emplace(opName, embeddingOp);
+
+    /**************************************************************************/
+    /*****************************Qwen3-moe-layer******************************/
+    /**************************************************************************/
     DataType* hiddenState = (DataType*)(embeddingOp->GetOutput()[0]);
     // embedding -- end
     GenerateOutput();
@@ -55,6 +61,9 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
         auto fakeNode = std::make_shared<OpNode>(i, i + 1, std::vector<void*>{hiddenState, residual});
         Converter.addOp(fakeNode);
     }
+    /**************************************************************************/
+    /********************************LMHead************************************/
+    /**************************************************************************/
     opName = "lmHeadMatmulOp";
     MatmulArgs lmHeadMatmulArgs(OpArgs.num_token, OpArgs.vocab_size / OpArgs.ranks, OpArgs.hidden_size,
                                 OpArgs.num_token, 3200);
@@ -64,6 +73,9 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
         "tiled_matmul_lm", OpArgs,OpArgs.ranks > 1, false);
     lmHeadMatmulOp->Build(Converter, OpArgs.layerCount);
     OpRunners_.emplace(opName, lmHeadMatmulOp);
+    /**************************************************************************/
+    /********************************allGather*********************************/
+    /**************************************************************************/
     OpOutput_.push_back(lmHeadMatmulOp->GetOutput()[0]);
     if (OpArgs.ranks > 1) {
         opName = "allGatherOp";
@@ -73,7 +85,6 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
         OpRunners_.emplace(opName, allGatherOp);
         OpOutput_=allGatherOp->GetOutput();
     }
-    //    OpOutput_.push_back(residual);
     return 0;
 }
 
@@ -97,92 +108,11 @@ Result Qwen3_30B<DataType>::Check()
     } else {
         std::cout << "gather dump successful!" << std::endl;
     }
-
-    std::shared_ptr<OpRunnerSplitRmsNorm<DataType>> addRmsNormPrepareATTNOp =
-        std::static_pointer_cast<OpRunnerSplitRmsNorm<DataType>>(
-            GetLayers(0)->GetOpOutputs()["addRmsNormPrepareATTNOp"]);
-    if (addRmsNormPrepareATTNOp->Check()) {
-        std::cout << "rms_norm Attn dump failed!!" << std::endl;
-    } else {
-        std::cout << "rms_norm Attn dump successful!" << std::endl;
-    }
-
-    std::shared_ptr<OpRunnerMatmul<DataType>> qkvProjMatmulOp =
-        std::static_pointer_cast<OpRunnerMatmul<DataType>>(GetLayers(0)->GetOpOutputs()["qkvProjMatmulOp"]);
-    if (qkvProjMatmulOp->Check()) {
-        std::cout << "qkvProj Matmul dump failed!!" << std::endl;
-    } else {
-        std::cout << "qkvProj Matmul dump successful!" << std::endl;
-    }
-
-    std::shared_ptr<OpRunnerSplitRmsNorm<DataType>> splitRmsNormQOp =
-        std::static_pointer_cast<OpRunnerSplitRmsNorm<DataType>>(GetLayers(0)->GetOpOutputs()["splitRmsNormQOp"]);
-    if (splitRmsNormQOp->Check()) {
-        std::cout << "split rms norm Q dump failed!" << std::endl;
-    } else {
-        std::cout << "split rms norm Q dump successful!" << std::endl;
-    }
-
-    std::shared_ptr<OpRunnerSplitRmsNorm<DataType>> splitRmsNormKOp =
-        std::static_pointer_cast<OpRunnerSplitRmsNorm<DataType>>(GetLayers(0)->GetOpOutputs()["splitRmsNormKOp"]);
-    if (splitRmsNormKOp->Check()) {
-        std::cout << "split rms norm K dump failed!" << std::endl;
-    } else {
-        std::cout << "split rms norm K dump successful!" << std::endl;
-    }
-
-    std::shared_ptr<OpRunnerRope<DataType>> ropeOp =
-        std::static_pointer_cast<OpRunnerRope<DataType>>(GetLayers(0)->GetOpOutputs()["ropeOp"]);
-    if (ropeOp->Check()) {
-        std::cout << "rope dump failed!" << std::endl;
-    } else {
-        std::cout << "rope dump successful!" << std::endl;
-    }
-
-    std::shared_ptr<OpRunnerReshapeCache<DataType>> reshapeOp =
-        std::static_pointer_cast<OpRunnerReshapeCache<DataType>>(GetLayers(0)->GetOpOutputs()["reshapeOp"]);
-    if (reshapeOp->Check()) {
-        std::cout << "reshape dump failed!" << std::endl;
-    } else {
-        std::cout << "reshape dump successful!" << std::endl;
-    }
-
-    std::shared_ptr<OpRunnerFAI<DataType>> faiOp =
-        std::static_pointer_cast<OpRunnerFAI<DataType>>(GetLayers(0)->GetOpOutputs()["faiOp"]);
-    if (faiOp->Check()) {
-        std::cout << "fai dump failed!" << std::endl;
-    } else {
-        std::cout << "fai dump successful!" << std::endl;
-    }
-
-    std::shared_ptr<OpRunnerMatmul<DataType>> oProjMatmulOp =
-        std::static_pointer_cast<OpRunnerMatmul<DataType>>(GetLayers(0)->GetOpOutputs()["oProjMatmulOp"]);
-    if (oProjMatmulOp->Check()) {
-        std::cout << "oProj Matmul dump failed!!" << std::endl;
-    } else {
-        std::cout << "oProj Matmul dump successful!" << std::endl;
-    }
-
-    if(OpArgs.ranks > 1){
-        std::shared_ptr<OpAllReduce<DataType>> allReduceOp =
-        std::static_pointer_cast<OpAllReduce<DataType>>(
-            GetLayers(0)->GetOpOutputs()["allReduceOp"]);
-        if (allReduceOp->Check()) {
-            std::cout << "all reduce dump failed!!" << std::endl;
-        } else {
-            std::cout << "all reduce dump successful!" << std::endl;
+    for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
+        if (layersPtr_[i] != nullptr) {
+            layersPtr_[i]->Check();
         }
     }
-
-    std::shared_ptr<OpRunnerSplitRmsNorm<DataType>> addRmsNormPrepareMLPOp =
-        std::static_pointer_cast<OpRunnerSplitRmsNorm<DataType>>(
-            GetLayers(0)->GetOpOutputs()["addRmsNormPrepareMLPOp"]);
-    if (addRmsNormPrepareMLPOp->Check()) {
-        std::cout << "rms_norm MLP dump failed!!" << std::endl;
-    } else {
-        std::cout << "rms_norm MLP dump successful!" << std::endl;
-    }
-
     return 0;
 }
 
