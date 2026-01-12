@@ -30,13 +30,13 @@ def compare_bf16_files(file_a_path: str, file_b_path: str) -> tuple[bool, str]:
         tensor_a = torch.frombuffer(bytes_a, dtype=torch.bfloat16, count=len(bytes_a)//2).clone()
         tensor_b = torch.frombuffer(bytes_b, dtype=torch.bfloat16, count=len(bytes_b)//2).clone()
         if tensor_a.shape != tensor_b.shape:
-            return False, f"张量大小不匹配。A: {tensor_a.shape}, B: {tensor_b.shape}"
+            return False, f"张量大小不匹配。{file_a_path}: {tensor_a.shape}, {file_b_path}: {tensor_b.shape}"
         # 4. 使用 torch.allclose 进行数值比较
         #    - rtol: 相对容差
         #    - atol: 绝对容差
         #    - equal_nan: 是否将 NaN 视为相等
         #    注意：对于 bfloat16，通常使用较小的容差
-        is_close = torch.allclose(tensor_a, tensor_b, atol=2e-8, equal_nan=False)
+        is_close = torch.allclose(tensor_a, tensor_b, atol=2**-8, equal_nan=False)
 
         if is_close:
             message = (f"张量在数值上相近。 "
@@ -48,7 +48,7 @@ def compare_bf16_files(file_a_path: str, file_b_path: str) -> tuple[bool, str]:
             
 
             abs_error = torch.abs(tensor_a - tensor_b)
-            indices = torch.where(abs_error > 2e-8)[0]
+            indices = torch.where(abs_error > 2**-8)[0]
        
 
             rel_error = torch.where(
@@ -65,8 +65,9 @@ def compare_bf16_files(file_a_path: str, file_b_path: str) -> tuple[bool, str]:
             message = (f"张量在数值上不相近。 "
                     f"最大绝对误差: {max_abs_err:.6f}, "
                     f"最大相对误差: {max_rel_err:.6f},"
-                    f"大于2e-8的索引: {indices.tolist()},"
-                    f"对应的误差值：{abs_error[indices].tolist()}")
+                    # f"大于2e-8的索引: {indices.tolist()},"
+                    # f"对应的误差值：{abs_error[indices].tolist()}"
+                    )
                     
             return False, message
 

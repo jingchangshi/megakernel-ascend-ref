@@ -20,6 +20,8 @@
 #include "op_swiglu.h"
 #include "op_finalize_routing.h"
 #include "op_init_routing.h"
+#include "op_allreduce.h"
+
 namespace Mega {
 template <typename DataType>
 class Qwen3Layer : public OpRunner {

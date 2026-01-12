@@ -107,14 +107,16 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     //     faTilingData->numHeads = groupSize - (numHTilePerGroup - 1) * numHeadsInTile;
     // }
 
+    int blockIdx = get_block_idx();
+
     __gm__ uint8_t *qTile = q + qoHeadIdx * embeddingSize * sizeof(uint16_t);
     __gm__ uint8_t *oTile = o + qoHeadIdx * embeddingSize * sizeof(uint16_t);
     __gm__ uint8_t *kTile = k + kvHeadIdx * embeddingSize * sizeof(uint16_t);
     __gm__ uint8_t *vTile = v + kvHeadIdx * embeddingSize * sizeof(uint16_t);
-    __gm__ uint8_t *sTile = s + (tileIdx % 20) * 131072 * sizeof(float) * 3;
-    __gm__ uint8_t *pTile = p + (tileIdx % 20) * 131072 * sizeof(uint16_t) * 3;
-    __gm__ uint8_t *oTempTile = oTemp + (tileIdx % 20) * 131072 * sizeof(float) * 3;
-    __gm__ uint8_t *oUpdateTile = oUpdate + (tileIdx % 20) * 131072 * sizeof(float) * 3;
+    __gm__ uint8_t *sTile = s + blockIdx * 131072 * sizeof(float) * 3;
+    __gm__ uint8_t *pTile = p + blockIdx * 131072 * sizeof(uint16_t) * 3;
+    __gm__ uint8_t *oTempTile = oTemp + blockIdx * 131072 * sizeof(float) * 3;
+    __gm__ uint8_t *oUpdateTile = oUpdate + blockIdx* 131072 * sizeof(float) * 3;
 
     FAInfer::Params params{qTile, kTile, vTile, mask, blockTables, actualQseqlen, actualKvseqlen,
                             oTile, sTile, pTile, oTempTile, oUpdateTile, (__gm__ uint8_t*)faTilingData, batchId};

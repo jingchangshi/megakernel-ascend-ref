@@ -33,6 +33,9 @@ using fp16_t = op::fp16_t;
 #include "../fai/common_type.hpp"
 #include "../fai/helper_func.hpp"
 namespace Mega {
+
+#define WORKSPACE_NUM 24
+
 template <typename DataType>
 Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
@@ -90,7 +93,7 @@ Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t la
         faInfo.maskType = static_cast<MaskType>(maskType);
         FATilingData faTilingData;
 
-        FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData, max_seq_len_);
+        FAInferTiling::GetFATilingParam(faInfo, WORKSPACE_NUM, faTilingData, max_seq_len_);
 
         void *tilingHost = reinterpret_cast<void *>(&faTilingData);
 
@@ -152,10 +155,10 @@ Result OpRunnerFAI<DataType>::GenerateOutput()
         ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int32_t), host_q_seq.data(), batch * sizeof(int32_t),
                               ACL_MEMCPY_HOST_TO_DEVICE));
         // prepare attn args
-        uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
-        uint64_t smOnlineOutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
-        uint64_t mm2OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
-        uint64_t UpdateSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+        uint64_t mm1OutSize = WORKSPACE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+        uint64_t smOnlineOutSize = WORKSPACE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
+        uint64_t mm2OutSize = WORKSPACE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+        uint64_t UpdateSize = WORKSPACE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
         uint64_t workSpaceSize = mm1OutSize + smOnlineOutSize + mm2OutSize + UpdateSize;
 
         uint8_t *sDevice;

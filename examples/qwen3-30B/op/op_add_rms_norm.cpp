@@ -125,75 +125,20 @@ Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
 }
 template <typename DataType>
 Result OpRunnerAddRmsNorm <DataType>::Check(){
-    std::vector<DataType>InputX1(OpArgs.num_token * OpArgs.hidden_size);
-    std::vector<DataType>InputX2(OpArgs.num_token * OpArgs.hidden_size);
-    std::vector<DataType>InputGamma(OpArgs.hidden_size);
-    std::vector<DataType>OutputX(OpArgs.num_token * OpArgs.hidden_size);
-    std::vector<DataType>OutputY(OpArgs.num_token * OpArgs.hidden_size);
-    int sizeX = OpArgs.num_token * OpArgs.hidden_size * sizeof(DataType);
-    int sizeGamma = OpArgs.hidden_size * sizeof(DataType);
-    CHECK_ACL(aclrtMemcpy(InputX1.data(), sizeX, OpInput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(InputX2.data(), sizeX, OpInput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    //fill_random<DataType>(InputGamma, 1.0f, 1.0f);
-    // CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput[2], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(InputGamma.data(), sizeGamma, OpInput_[2], sizeGamma, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputX.data(), sizeX, OpOutput_[1], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    CHECK_ACL(aclrtMemcpy(OutputY.data(), sizeX, OpOutput_[0], sizeX, ACL_MEMCPY_DEVICE_TO_HOST));
-    const float eps = 1.0f / 256;
-    const float epsilon = 1e-6;
-    auto Eql = [=](const float a, const float b){
-       float err = std::abs(b - a);
-       float tol = eps * std::max(1.0f, std::abs(a));
-       return err < tol;
-    };
-    for(int i=0; i<OpArgs.num_token; ++i){
-        for(int j=0; j<OpArgs.hidden_size; ++j){
-            uint64_t Off=i * OpArgs.hidden_size + j;
-            if(!Eql((float)InputX1[Off] + (float)InputX2[Off], OutputX[Off])){
-                p_debug("[add_rms_norm OutputX wrong!!]\n");
-                p_debug("row = %d , col = %d\nAdd calc wrong! OutputX = %.6f, Real_out should be %.6f, diff = %.6f\n"
-                        "InputX1 = %.6f , InputX2 = %.6f\n",
-                i,
-                j,
-                (float)OutputX[Off],
-                (float)InputX1[Off] + (float)InputX2[Off],
-                fabs((float)OutputX[Off] - (float)InputX1[Off] - (float)InputX2[Off]),
-                (float)InputX1[Off],
-                (float)InputX2[Off]);
-                return 1;
-            }
-        }
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try{
+        DUMP_INPUT(hidden_states, GetName(), 0, InputXSize_);
+        DUMP_INPUT(residual, GetName(), 1, InputXSize_);
+
+        DUMP(output, GetName(), 0, InputXSize_);
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
     }
-    for(int i=0; i<OpArgs.num_token; ++i){
-        float sum=0;
-        for(int j=0; j<OpArgs.hidden_size; ++j){
-            uint64_t Off=i * OpArgs.hidden_size + j;
-            float cur_x=(float)InputX1[Off] + (float)InputX2[Off];
-            sum+=cur_x*cur_x;
-            // printf("%.6f ",X_in[Off]);
-        }
-        // printf("\nsum=%.6f\n",sum);
-        sum = sum / OpArgs.hidden_size + epsilon;
-        sum = 1.0 / sqrt(sum);
-        for(int j=0; j<OpArgs.hidden_size; ++j){
-            uint64_t Off=i * OpArgs.hidden_size + j;
-            float cur_x=(float)InputX1[Off] + (float)InputX2[Off];
-            float cur_y=cur_x * sum * (float)InputGamma[j];
-            if(!Eql(cur_y, OutputY[Off])){
-                p_debug("[add_rms_norm OutputY wrong!!]\n");
-                p_debug("row = %d , Y_out calc wrong! Y_out = %.6f, Real_Y should be %.6f , diff = %.6f\n"
-                        "OutputX = %.6f , InputGamma = %.6f , Rstd = %.6f\n",
-                        i,
-                        (float)OutputY[Off],
-                        cur_y,
-                        fabs(cur_y - (float)OutputY[Off]),
-                        cur_x,
-                        (float)InputGamma[j],
-                        sum);
-                return 1;
-            }
-        }
-    }
+
     return 0;
 }
 template class OpRunnerAddRmsNorm<bfloat16>;  // 实例化整个类
