@@ -96,6 +96,15 @@ Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forw
     return 1;
 }
 
+Result UpdateOutput(ModelArgs& ops_args, void *logits, void *mkLogits)
+{
+    //    std::cout << "UpdateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.num_token * ops_args.vocab_size * sizeof(bfloat16),
+                               (uint8_t*)(mkLogits), ops_args.num_token * ops_args.vocab_size * sizeof(bfloat16),
+                               ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
+    return 1;
+}
+
 void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size,
               int32_t rank_id)
 {
@@ -138,7 +147,7 @@ struct megaLaunchData {
     }
 };
 static std::map<uint32_t, megaLaunchData> tilingCache;
-void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, uint64_t hidden_state_ptr,
+void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, uint64_t logits_ptr,
                  uint64_t input_ids_ptr, uint64_t position_ptr, uint64_t sin_cos_ptr,
                  std::map<std::string, int64_t> weights, std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache,
                  uint64_t block_tables, uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_kv_seq_len,
@@ -227,6 +236,8 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
                               megaData.cbDataPtr, megaData.cbDataSize, 0));
     //    TRACE_END_HOST(aclrtLaunchMega)
     //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
+    CHECK_ACL(aclrtSynchronizeStream(stm));
+    UpdateOutput(ops_args, (void *)logits_ptr, megaData.modelCache->GetOutput()[0]);
     CHECK_ACL(aclrtSynchronizeStream(stm));
     if (check_accuracy) {
         if (ops_args.layerCount != 1) {

@@ -137,5 +137,6 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     src.SetGlobalBuffer(src_ptr);
     dst.SetGlobalBuffer(dst_ptr);
     CopyGMToGM(dst, src, len, len);
+    AscendC::PipeBarrier<PIPE_ALL>();
 }
 #endif //MEGAKERNEL_ALLREDUCE_H

@@ -89,6 +89,17 @@ Result OpAllGather<DataType>::Build(OpGraphTileConverter& Converter, uint32_t la
 template <typename DataType>
 Result OpAllGather<DataType>::Check()
 {
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try{
+        DUMP(output, GetName(), 0, trans_size_ * sizeof(DataType));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
+    }
+
     return 0;
 }
 

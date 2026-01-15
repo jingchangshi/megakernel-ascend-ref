@@ -62,6 +62,17 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
         Converter.addOp(fakeNode);
     }
     /**************************************************************************/
+    /********************************norm************************************/
+    /**************************************************************************/
+    opName = "rmsNormOp";
+    DataType* norm_weight = (DataType*)weight_["model.norm.weight"];
+    auto rmsNormOp = std::make_shared<OpRunnerAddRmsNorm<DataType>>(
+        opName, (DataType*)hiddenState, (DataType*)residual, norm_weight,
+            &workSpace_[0], OpArgs);
+    rmsNormOp->Build(Converter, OpArgs.layerCount);
+    OpRunners_.emplace(opName, rmsNormOp);
+
+    /**************************************************************************/
     /********************************LMHead************************************/
     /**************************************************************************/
     opName = "lmHeadMatmulOp";
@@ -69,7 +80,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
                                 OpArgs.num_token, 3200);
     DataType* lmhead_weight = (DataType*)weight_["lm_head.weight"];
     auto lmHeadMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(
-        opName, (DataType*)hiddenState, lmhead_weight, &workSpace_[0], lmHeadMatmulArgs, OpArgs.OpPath["matmul"],
+        opName, (DataType*)rmsNormOp->GetOutput()[0], lmhead_weight, &workSpace_[0], lmHeadMatmulArgs, OpArgs.OpPath["matmul"],
         "tiled_matmul_lm", OpArgs,OpArgs.ranks > 1, false);
     lmHeadMatmulOp->Build(Converter, OpArgs.layerCount);
     OpRunners_.emplace(opName, lmHeadMatmulOp);
@@ -80,7 +91,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
     if (OpArgs.ranks > 1) {
         opName = "allGatherOp";
         auto allGatherOp = std::make_shared<OpAllGather<DataType>>(
-            opName, (DataType*)lmHeadMatmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.vocab_size / OpArgs.ranks, &workSpace_[0], OpArgs);
+            opName, (DataType*)lmHeadMatmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.vocab_size * sizeof(DataType), &workSpace_[0], OpArgs);
         allGatherOp->Build(Converter, OpArgs.layerCount);
         OpRunners_.emplace(opName, allGatherOp);
         OpOutput_=allGatherOp->GetOutput();
@@ -111,6 +122,28 @@ Result Qwen3_30B<DataType>::Check()
     for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
         if (layersPtr_[i] != nullptr) {
             layersPtr_[i]->Check();
+        }
+    }
+    if (OpRunners_["rmsNormOp"]->Check()) {
+        std::cout << "rmsNormOp dump failed!!" << std::endl;
+    } else {
+        std::cout << "rmsNormOp dump successful!" << std::endl;
+    }
+
+    std::shared_ptr <OpRunnerMatmul<DataType>> lmHeadMatmulOp =
+        std::static_pointer_cast < OpRunnerMatmul < DataType >> (OpRunners_["lmHeadMatmulOp"]);
+    if (OpRunners_["lmHeadMatmulOp"]->Check()) {
+        std::cout << "lmHeadMatmulOp dump failed!!" << std::endl;
+    } else {
+        std::cout << "lmHeadMatmulOp dump successful!" << std::endl;
+    }
+    if (OpArgs.ranks > 1) {
+        std::shared_ptr <OpRunnerGatherV2<DataType>> allGatherOp =
+            std::static_pointer_cast < OpRunnerGatherV2 < DataType >> (OpRunners_["allGatherOp"]);
+        if (allGatherOp->Check()) {
+            std::cout << "allgather dump failed!!" << std::endl;
+        } else {
+            std::cout << "allgather dump successful!" << std::endl;
         }
     }
     return 0;

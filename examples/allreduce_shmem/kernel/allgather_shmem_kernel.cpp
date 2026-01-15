@@ -46,6 +46,7 @@ __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemP
     AscendC::GlobalTensor<uint8_t> dst;
     dst.SetGlobalBuffer(dst_ptr);
     CopyGMToGM(dst, src, len, len);
+    AscendC::PipeBarrier<PIPE_ALL>();
 }
 
 inline __aicore__ void reduce_scatter_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)

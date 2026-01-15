@@ -142,7 +142,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     weightName = weightHead + "post_attention_layernorm.weight";
     // 第0层是原始输入，第>1层是addrmsnorm的残差输出
     auto input = layerId == 0 ? HiddenState_ : (DataType*)addRmsNormPrepareATTNOp->GetOutput()[1];
-    auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<bfloat16>>(
+    auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<DataType>>(
         opName, addRmsNormPrepareMLPOpInput, input, weight_[weightName],
         workSpace_, OpArgs);
     addRmsNormPrepareMLPOp->Build(Converter, layerId);
@@ -167,7 +167,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     /**************************************************************************/
     opName = "topkOp";
     OpsInputAddr InputTopk{gateMatmulOp->GetOutput()[0]};
-    auto topkOp = std::make_shared<OpRunnerTopkSoftmax>(opName, InputTopk, OpArgs);
+    auto topkOp = std::make_shared<OpRunnerTopkSoftmax<DataType>>(opName, InputTopk, OpArgs);
     topkOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, topkOp);
 

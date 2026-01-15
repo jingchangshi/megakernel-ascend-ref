@@ -36,97 +36,103 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerSwiglu::Build(OpGraphTileConverter &Converter, uint32_t layerId)
+Result OpRunnerSwiglu::Build(OpGraphTileConverter& Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
-    uint64_t expert_weight_dim = OpArgs.expert_weight_dim*2 / OpArgs.ranks;
+    uint64_t expert_weight_dim = OpArgs.expert_weight_dim * 2 / OpArgs.ranks;
     size_t active_rows = OpArgs.active_rows;
     uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
-
-    // --------------------------- swiglu
-    void *upProject = OpInput_[0];
+    void* upProject = OpInput_[0];
     GenerateOutput();
-    void *swigluOut_device = OpOutput_[0];
-    /*
-        M ----> real_row
-        N ----> expert_weight_dim
-        */
-
-    // prepare args for op and pass to opHandle
-
+    void* swigluOut_device = OpOutput_[0];
     SwiGluForwardTilingData tilingData_swiglu_;
     std::vector<int64_t> inShape_swiglu{(int64_t)real_row, (int64_t)expert_weight_dim};
     const uint32_t dataType_swiglu = TENSOR_DTYPE_BF16;
-    SwiGluForwardTiling(inShape_swiglu, upProject, swigluOut_device, OpInput_[1], dataType_swiglu, tilingData_swiglu_, 8,
-                        -1);
 
-    SwiGluForwardTilingData *tilingData_swiglu = (SwiGluForwardTilingData *)malloc(sizeof(SwiGluForwardTilingData));
+    // mock input
+//    void* MockInput;
+//    CHECK_ACL(aclrtMalloc(&MockInput, real_row * expert_weight_dim * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+//    std::vector<bfloat16> MockInputHost(real_row * expert_weight_dim);
+//    // fill matrix with random values
+//    std::string dataPath;
+//    GetCheckResultPath(dataPath, false, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+//    dataPath = dataPath + "/" + GetName() + "/input.bin";
+//    std::cout << "read dataPath " << dataPath << std::endl;
+//    //inline bool ReadFile(const std::string &filePath, void *buffer, size_t bufferSize)
+//    ReadFile(dataPath.c_str(), MockInputHost.data(), real_row * expert_weight_dim * sizeof(uint16_t));
+//    CHECK_ACL(aclrtMemcpy(MockInput, real_row * expert_weight_dim * sizeof(uint16_t), MockInputHost.data(),
+//                          real_row * expert_weight_dim * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+//
+//    //mock groupList
+//    void* MockGroupList;
+//    uint32_t groupSize = 128 * sizeof(int64_t);
+//    CHECK_ACL(aclrtMalloc(&MockGroupList, groupSize, ACL_MEM_MALLOC_HUGE_FIRST));
+//    std::vector<int64_t> MockGroupListHost(128);
+//    // fill matrix with random values
+//    std::string dataPathGroupList;
+//    GetCheckResultPath(dataPathGroupList, false, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+//    dataPathGroupList = dataPathGroupList + "/" + GetName() + "/expert_tokens.bin";
+//    std::cout << "read dataPathGroupList " << dataPathGroupList << std::endl;
+//    //inline bool ReadFile(const std::string &filePath, void *buffer, size_t bufferSize)
+//    ReadFile(dataPathGroupList, MockGroupListHost.data(), groupSize);
+//    CHECK_ACL(aclrtMemcpy(MockGroupList, groupSize, MockGroupListHost.data(), groupSize,
+//                          aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+//
+//    SwiGluForwardTiling(inShape_swiglu, MockInput, swigluOut_device, MockGroupList, dataType_swiglu, tilingData_swiglu_,
+//                        8, -1);
+
+    SwiGluForwardTiling(inShape_swiglu, upProject, swigluOut_device, OpInput_[1], dataType_swiglu, tilingData_swiglu_,
+                        8, -1);
+    SwiGluForwardTilingData* tilingData_swiglu = (SwiGluForwardTilingData*)malloc(sizeof(SwiGluForwardTilingData));
     *tilingData_swiglu = tilingData_swiglu_;
-
-//    std::cout << " in addr " << tilingData_swiglu->inData << "\n"
-//              << " out addr " << tilingData_swiglu->outData << "\n"
-//              << "tilingData_swiglu.rowLen " << tilingData_swiglu->rowLen << "\n"
-//              << "tilingData_swiglu.colLen " << tilingData_swiglu->colLen << "\n"
-//            //   << "tilingData_swiglu.rowLenPerTile " << tilingData_swiglu->rowLenPerTile << "\n"
-//              << "tilingData_swiglu.colLenPerTile " << tilingData_swiglu->colLenPerTile << "\n"
-//              << "tilingData_swiglu.tileNumPerLine " << tilingData_swiglu->tileNumPerLine << "\n"
-//              << "tilingData_swiglu.basicRowLen " << tilingData_swiglu->basicRowLen << "\n"
-//              << "tilingData_swiglu.basicColLen " << tilingData_swiglu->basicColLen << "\n"
-//              << "tilingData_swiglu.dataType " << tilingData_swiglu->dataType << "\n"
-//              << std::endl;
-
-    // -----------------------swiglu node
     std::string op_path = "swiglu_forward";
-    auto swigluNode = std::make_shared<OpNode>(layerId,
-                                               std::vector<void *>{tilingData_swiglu->outData}, OpType::SWIGLU,
-        std::vector<void *>{tilingData_swiglu->inData},
-        std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}},
-        OpArgs.num_expert,
-        // int((real_row + tilingData_swiglu->rowLenPerTile - 1) / tilingData_swiglu->rowLenPerTile) * int((expert_weight_dim / 2 + tilingData_swiglu->colLenPerTile - 1) / tilingData_swiglu->colLenPerTile),
-        // std::vector<TileInfo>{TileInfo{int(tilingData_swiglu->rowLenPerTile), int(tilingData_swiglu->colLenPerTile)}},
-        "swiglu_forward", OpArgs.OpPath[op_path].c_str(), tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
-
+    auto swigluNode = std::make_shared<OpNode>(
+        layerId, std::vector<void*>{tilingData_swiglu->outData}, OpType::SWIGLU, std::vector<void*>{upProject},
+        std::vector<std::vector<int>>{{int(real_row), int(expert_weight_dim / 2)}}, OpArgs.num_expert, "swiglu_forward",
+        OpArgs.OpPath[op_path].c_str(), tilingData_swiglu, sizeof(*tilingData_swiglu), 1);
     Converter.addOp(swigluNode);
-
-//    OpOutput_.push_back(tilingData_swiglu->outData);
     return 0;
 }
 
 Result OpRunnerSwiglu::GenerateOutput()
 {
-    // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-//        std::cout << "OpRunnerSwiglu GenerateOutput" << std::endl;
         size_t Num_rows = OpArgs.num_token;
         size_t Topk = OpArgs.topk;
-        uint64_t expert_weight_dim = OpArgs.expert_weight_dim*2;
+        uint64_t outDim = OpArgs.expert_weight_dim / OpArgs.ranks;
         size_t active_rows = OpArgs.active_rows;
         uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
-        void *swigluOut_device;
-        std::vector<bfloat16> swigluOut_host(real_row * expert_weight_dim / 2);
-        // fill matrix with random values
-        fill_random<bfloat16>(swigluOut_host, 0.0f, 0.0f);
-
-        // malloc gm and perform memcpy
-        CHECK_ACL(
-            aclrtMalloc(&swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, ACL_MEM_MALLOC_HUGE_FIRST));
-        CHECK_ACL(aclrtMemcpy(swigluOut_device, real_row * expert_weight_dim * sizeof(uint16_t) / 2, swigluOut_host.data(),
-                              real_row * expert_weight_dim * sizeof(uint16_t) / 2,
-                              aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        void* swigluOut_device;
+        std::vector<bfloat16> swigluOut_host(real_row * outDim);
+        CHECK_ACL(aclrtMalloc(&swigluOut_device, real_row * outDim * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(swigluOut_device);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-//        std::cout << "OpRunnerSwiglu GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }
     return MEGA_OK;
 }
 
-    Result OpRunnerSwiglu::Check()
-    {
-        return 0;
+Result OpRunnerSwiglu::Check()
+{
+    std::string dataPath;
+    size_t Topk = OpArgs.topk;
+    size_t Num_rows = OpArgs.num_token;
+    size_t active_rows = OpArgs.active_rows;
+    uint64_t outDim = OpArgs.expert_weight_dim / OpArgs.ranks;
+    uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try {
+        DUMP(output, GetName(), 0, real_row * outDim * sizeof(uint16_t));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
     }
+    return 0;
 }
+}  // namespace Mega

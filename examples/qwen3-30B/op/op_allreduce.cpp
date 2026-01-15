@@ -89,7 +89,7 @@ Result OpAllReduce<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP(output, GetName(), 0, trans_size_ * n_ranks * sizeof(DataType) * 2);
+        DUMP(output, GetName(), 0, trans_size_ * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;
