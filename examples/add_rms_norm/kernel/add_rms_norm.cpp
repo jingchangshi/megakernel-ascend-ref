@@ -14,9 +14,9 @@
  */
 #include "add_rms_norm.h"
 #include "add_rms_norm_split_d.h"
-// #include "add_rms_norm_merge_n.h"
-// #include "add_rms_norm_multi_n.h"
-// #include "add_rms_norm_single_n.h"
+#include "add_rms_norm_merge_n.h"
+#include "add_rms_norm_multi_n.h"
+#include "add_rms_norm_single_n.h"
 #include "../tiling/add_rms_norm_tiling.h"
 
 using namespace AscendC;
@@ -90,7 +90,35 @@ extern "C" __attribute__((noinline)) __aicore__ void add_rms_norm_impl(GM_ADDR a
         KernelAddRmsNormSplitD<bfloat16_t>op;
         op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
         op.Process();
-    }
+    } else if (dtypekey==12) {
+        KernelAddRmsNormMergeN<half>op;
+        op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
+        op.Process();
+    } else if (dtypekey==22) {
+        KernelAddRmsNormMergeN<float>op;
+        op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
+        op.Process();
+    } else if (dtypekey==32) {
+        KernelAddRmsNormMergeN<bfloat16_t>op;
+        op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
+        op.Process();
+    } else if (dtypekey==13) {
+        KernelAddRmsNormSingleN<half>op;
+        op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
+        op.Process();
+    } else if (dtypekey==23) {
+        KernelAddRmsNormSingleN<float>op;
+        op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
+        op.Process();
+    } else if (dtypekey==33) {
+        KernelAddRmsNormSingleN<bfloat16_t>op;
+        op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
+        op.Process();
+    } else if (dtypekey==14) {
+        KernelAddRmsNormMultiN<half>op;
+        op.Init(x1,x2,gamma,y,rstd,x,&tilingData,i,j);
+        op.Process();
+    }      
 }
 
 extern "C" __global__ __aicore__ void add_rms_norm(){

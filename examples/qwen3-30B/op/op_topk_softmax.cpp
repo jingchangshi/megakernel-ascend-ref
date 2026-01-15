@@ -36,7 +36,8 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter, uint32_t layerId)
+template <typename DataType>
+Result OpRunnerTopkSoftmax<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
@@ -50,6 +51,21 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter, uint32_t laye
     MoeGatingTopKSoftmaxPerfTilingData tilingData_topk = DoOpTiling(Num_rows, inputExpertNum, Topk, 98304, 20);
     MoeGatingTopKSoftmaxPerfParamsHost *params_topk =
         (MoeGatingTopKSoftmaxPerfParamsHost *)malloc(sizeof(MoeGatingTopKSoftmaxPerfParamsHost));
+    
+    std::string dataPath;
+    GetCheckResultPath(dataPath, false, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+
+    // read the golden data
+//    size_t size = OpArgs.num_expert * OpArgs.num_token * sizeof(DataType);
+//    std::vector<DataType> hostGoldenGateOutput(OpArgs.num_token * OpArgs.num_expert);
+//    std::string goldenDataPath = dataPath + "/" + GetName() + "/input.bin";
+//    ReadFile(goldenDataPath.c_str(), hostGoldenGateOutput.data(), size);
+//
+//    // copy the golden data
+//    void* deviceGoldenGateOutput;
+//    CHECK_ACL(aclrtMalloc(&deviceGoldenGateOutput, size, ACL_MEM_MALLOC_HUGE_FIRST));
+//    ACL_CHECK(aclrtMemcpy(deviceGoldenGateOutput, size, hostGoldenGateOutput.data(), size, ACL_MEMCPY_HOST_TO_DEVICE));
+    
     *params_topk = {gate_out, OpOutput_[0], OpOutput_[1], OpOutput_[2], tilingData_topk};
 
     //----------------------- moe_gating_topk_softmax
@@ -72,14 +88,15 @@ Result OpRunnerTopkSoftmax::Build(OpGraphTileConverter &Converter, uint32_t laye
     return 0;
 }
 
-Result OpRunnerTopkSoftmax::GenerateOutput()
+template <typename DataType>
+Result OpRunnerTopkSoftmax<DataType>::GenerateOutput()
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
     int inputExpertNum = OpArgs.num_expert;
     void *topk_weight_, *expertIdx_, *rowIdx_;
 
-    uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(uint16_t);
+    uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(DataType);
     size_t rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
     size_t expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
 
@@ -92,8 +109,25 @@ Result OpRunnerTopkSoftmax::GenerateOutput()
     return MEGA_OK;
 }
 
-    Result OpRunnerTopkSoftmax::Check()
-    {
-        return 0;
+template <typename DataType>
+Result OpRunnerTopkSoftmax<DataType>::Check()
+{
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try {
+        // DUMP_INPUT(input, GetName(), 0, OpArgs.num_token * OpArgs.num_expert * sizeof(DataType));
+
+        DUMP(topkWeight, GetName(), 0, OpArgs.num_token * OpArgs.topk * sizeof(DataType));
+        DUMP(expertIdx, GetName(), 1, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
+        DUMP(rowIdx, GetName(), 2, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
     }
+
+    return 0;
+}
+template class OpRunnerTopkSoftmax<bfloat16>; // 实例化整个类
 }

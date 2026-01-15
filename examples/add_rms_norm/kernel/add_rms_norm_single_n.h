@@ -17,23 +17,22 @@
 #include "rms_norm_base.h"
 
 using namespace AscendC;
-
+using namespace Mega;
 template <typename T>
 class KernelAddRmsNormSingleN {
 public:
-    __aicore__ inline KernelAddRmsNormSingleN(TPipe *pipe)
+    __aicore__ inline KernelAddRmsNormSingleN()
     {
-        Ppipe = pipe;
     }
     __aicore__ inline void Init(
-        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AddRMSNormTilingData *tiling,
+        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AddRmsNormForwardTilingData *tiling,
         uint16_t current_work_idx, uint16_t total_work_num)
     {
         // ASSERT(GetBlockNum() != 0 && "Block dim can not be zero!");
 
-        this->numCol = tiling->num_col;
+        this->numCol = tiling->numCol;
         this->blockFactor = 1;  // in this case, blockFactor = 1
-        this->ubFactor = tiling->ub_factor;
+        this->ubFactor = tiling->ubFactor;
         this->epsilon = tiling->epsilon;
         this->avgFactor = (numCol != 0) ? (float)1.0 / numCol : 0;
 
@@ -47,7 +46,7 @@ public:
         rstdGm.SetGlobalBuffer((__gm__ float *)rstd + blockIdx_, 1);
         xGm.SetGlobalBuffer((__gm__ T *)x + blockIdx_ * numCol, numCol);
 
-        Ppipe->InitBuffer(unitBuf, 195584);  // (192 - 1) * 1024 byte
+        Ppipe.InitBuffer(unitBuf, 195584);  // (192 - 1) * 1024 byte
     }
 
     __aicore__ inline void Process()
@@ -307,7 +306,7 @@ private:
     }
 
 private:
-    TPipe *Ppipe = nullptr;
+    TPipe Ppipe;
 
     TBuf<TPosition::VECCALC> unitBuf;
     GlobalTensor<T> x1Gm;

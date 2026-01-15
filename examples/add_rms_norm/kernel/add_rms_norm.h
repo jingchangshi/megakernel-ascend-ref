@@ -217,10 +217,10 @@ private:
         Muls(x_fp32, x_fp32, rstdValue, numCol);
         PipeBarrier<PIPE_V>();
         LocalTensor<bfloat16_t> yLocal = outQueueY.AllocTensor<bfloat16_t>();
-        Cast(yLocal, x_fp32, RoundMode::CAST_RINT, numCol);
-        PipeBarrier<PIPE_V>();
-        Cast(x_fp32, yLocal, RoundMode::CAST_NONE, numCol);
-        PipeBarrier<PIPE_V>();
+        //Cast(yLocal, x_fp32, RoundMode::CAST_RINT, numCol);
+        //PipeBarrier<PIPE_V>();
+        //Cast(x_fp32, yLocal, RoundMode::CAST_NONE, numCol);
+        //PipeBarrier<PIPE_V>();
         Cast(sqx, gammaLocal, RoundMode::CAST_NONE, numCol);  // gamma_fp32 reuse sqx
         PipeBarrier<PIPE_V>();
         Mul(x_fp32, x_fp32, sqx, numCol);

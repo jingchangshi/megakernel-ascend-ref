@@ -7,9 +7,10 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
+template <typename DataType>
 class OpRunnerTopkSoftmax : public OpRunner {
 public:
-    OpRunnerTopkSoftmax(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerTopkSoftmax(std::string &name, OpsInputAddr &OpInput, ModelArgs &opArgs) : OpRunner(name, opArgs) {
         OpInput_ = OpInput;
     }
 
@@ -19,8 +20,8 @@ public:
 
     Result Check() override;
 
-private:
-    ModelArgs OpArgs;
+// private:
+//     ModelArgs OpArgs;
 };
 }
 #endif  //MEGAKERNEL_OP_TOPK_SOFTMAX_H

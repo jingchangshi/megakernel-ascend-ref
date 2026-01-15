@@ -37,10 +37,10 @@ do { \
 } while(0)
 
 #define DUMP_INPUT(var, op_name, idx, size) \
-    PROCESS_DATA(input_##var, op_name, size, OpInput_, idx)
+    PROCESS_DATA(var, op_name, size, OpInput_, idx)
 
 #define DUMP_OUTPUT(var, op_name, idx, size) \
-    PROCESS_DATA(output_##var, op_name, size, OpOutput_, idx)
+    PROCESS_DATA(var, op_name, size, OpOutput_, idx)
 
 #define DUMP(var, op_name, idx, size) \
     PROCESS_DATA(var, op_name, size, OpOutput_, idx)

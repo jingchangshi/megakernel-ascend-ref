@@ -17,26 +17,23 @@
 #include "rms_norm_base.h"
 
 using namespace AscendC;
-
+using namespace Mega;
 template <typename T>
 class KernelAddRmsNormMergeN {
 public:
-    __aicore__ inline KernelAddRmsNormMergeN(TPipe *pipe)
-    {
-        Ppipe = pipe;
-    }
+    __aicore__ inline KernelAddRmsNormMergeN(){}
     __aicore__ inline void Init(
-        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AddRMSNormTilingData *tiling,
+        GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AddRmsNormForwardTilingData *tiling,
         uint16_t current_work_idx, uint16_t total_work_num)
     {
         // ASSERT(GetBlockNum() != 0 && "Block dim can not be zero!");
-        this->numRow = tiling->num_row;
-        this->numCol = tiling->num_col;
+        this->numRow = tiling->numRow;
+        this->numCol = tiling->numCol;
         uint32_t numPerBlock = ONE_BLK_SIZE / sizeof(T);
         this->numColAlign = AlignUp(numCol, numPerBlock);
-        this->blockFactor = tiling->block_factor;
-        this->rowFactor = tiling->row_factor;
-        this->ubFactor = tiling->ub_factor;
+        this->blockFactor = tiling->blockFactor;
+        this->rowFactor = tiling->blockFactor;
+        this->ubFactor = tiling->ubFactor;
         this->epsilon = tiling->epsilon;
         this->avgFactor = (numCol != 0) ? (float)1.0 / numCol : 0;
 
