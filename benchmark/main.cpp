@@ -113,14 +113,13 @@ int main(int argc, char* argv[])
     
 
     //--- 通过kernel_dispatcher选择执行常规算子，收集性能数据并分析 ---//
-
-    std::string csvPath = projectPath + "/benchmark/perf_output/result.csv";
-    std::ofstream csvOut(csvPath, std::ios::out | std::ios::trunc);
-    if (!csvOut.is_open()) {
-        throw std::runtime_error("无法打开 CSV 文件: " + csvPath);
-    }
-
     if (kernelType == 1) {
+        std::string csvPath = projectPath + "/benchmark/perf_output/result.csv";
+        std::ofstream csvOut(csvPath, std::ios::out | std::ios::trunc);
+        if (!csvOut.is_open()) {
+            throw std::runtime_error("无法打开 CSV 文件: " + csvPath);
+        }
+
         // 收集性能数据
         auto allocateSpaceFuncForSK = KernelDispatcher::GetAllocateSpaceFunc(opType, dataType);
         auto launchFuncForSK = KernelDispatcher::GetLaunchFunc(opType, dataType);
