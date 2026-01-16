@@ -74,7 +74,7 @@ Result OpAllGather<DataType>::Build(OpGraphTileConverter& Converter, uint32_t la
         layerId,
         std::vector<void*>{(void*)argsPtr->outData},
         std::vector<void*>{(void*)argsPtr->inData},
-        std::vector<std::vector<int>>{std::vector<int>{OpArgs.num_token, int(OpArgs.vocab_size / 2)}},
+        std::vector<std::vector<int>>{std::vector<int>{OpArgs.num_token, int(OpArgs.vocab_size / OpArgs.ranks)}},
         //std::vector<std::vector<int>>{std::vector<int>{int(OpArgs.num_token), int(argsPtr->vocab_size / 2)}},
         (int)argsPtr->rankSize,
         "all_gather_kernel",
@@ -94,7 +94,8 @@ Result OpAllGather<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP(output, GetName(), 0, trans_size_ * sizeof(DataType));
+        DUMP_INPUT(input, GetName(), 0, trans_size_ * sizeof(DataType));
+        DUMP(output, GetName(), 0, trans_size_ *n_ranks * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

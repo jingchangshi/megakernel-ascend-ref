@@ -81,7 +81,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
     DataType* lmhead_weight = (DataType*)weight_["lm_head.weight"];
     auto lmHeadMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(
         opName, (DataType*)rmsNormOp->GetOutput()[0], lmhead_weight, &workSpace_[0], lmHeadMatmulArgs, OpArgs.OpPath["matmul"],
-        "tiled_matmul_lm", OpArgs,OpArgs.ranks > 1, false);
+        "tiled_matmul_columnmajor", OpArgs,OpArgs.ranks > 1, false);
     lmHeadMatmulOp->Build(Converter, OpArgs.layerCount);
     OpRunners_.emplace(opName, lmHeadMatmulOp);
     /**************************************************************************/
@@ -91,7 +91,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
     if (OpArgs.ranks > 1) {
         opName = "allGatherOp";
         auto allGatherOp = std::make_shared<OpAllGather<DataType>>(
-            opName, (DataType*)lmHeadMatmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.vocab_size * sizeof(DataType), &workSpace_[0], OpArgs);
+            opName, (DataType*)lmHeadMatmulOp->GetOutput()[0], OpArgs.num_token * OpArgs.vocab_size, &workSpace_[0], OpArgs);
         allGatherOp->Build(Converter, OpArgs.layerCount);
         OpRunners_.emplace(opName, allGatherOp);
         OpOutput_=allGatherOp->GetOutput();
