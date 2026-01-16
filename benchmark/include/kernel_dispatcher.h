@@ -13,6 +13,7 @@ private:
                                         const std::vector<uint64_t> &, const std::vector<uint64_t> &, uint32_t);
     using CheckResultFuncPtr = void (*)(HostDatasType &, 
                                         std::vector<void *> &, const std::vector<uint64_t> &);                                    
+    using CheckTileShapeFuncPtr = bool (*)(const std::vector<uint64_t> &, const std::vector<uint64_t> &);
 
     struct KernelKey {
         std::string a;
@@ -34,7 +35,8 @@ private:
     struct KernelFuncs {
         AllocateSpaceFuncPtr allocate{nullptr};
         LaunchFuncPtr launch{nullptr};
-        CheckResultFuncPtr check{nullptr};
+        CheckResultFuncPtr checkResult{nullptr};
+        CheckTileShapeFuncPtr checkTileShape{nullptr};
     };
 
     using KernelMap = std::unordered_map<KernelKey, KernelFuncs, KernelKeyHash>;
@@ -68,7 +70,15 @@ public:
     {
         auto &kernelMap = GetKernelMap();
         if (auto it = kernelMap.find(KernelKey{a, b}); it != kernelMap.end()) {
-            return it->second.check;
+            return it->second.checkResult;
+        }
+        return nullptr;
+    }
+    static CheckTileShapeFuncPtr GetCheckTileShapeFunc(const std::string& a, const std::string& b)
+    {
+        auto &kernelMap = GetKernelMap();
+        if (auto it = kernelMap.find(KernelKey{a, b}); it != kernelMap.end()) {
+            return it->second.checkTileShape;
         }
         return nullptr;
     }
@@ -76,9 +86,10 @@ public:
     static void RegisterKernelFuncs(const std::string& a, const std::string& b, 
                                     AllocateSpaceFuncPtr allocate,
                                     LaunchFuncPtr launch,
-                                    CheckResultFuncPtr check)
+                                    CheckResultFuncPtr checkResult,
+                                    CheckTileShapeFuncPtr checkTileShape)
     {
-        GetKernelMap()[KernelKey{a, b}] = {allocate, launch, check};  // 允许覆盖
+        GetKernelMap()[KernelKey{a, b}] = {allocate, launch, checkResult, checkTileShape};  // 允许覆盖
     }
 };
 
@@ -104,7 +115,8 @@ public:
                     #dataType,                                                    \
                     &AllocateSpaceMega##kernelName##dataType,                         \
                     &LaunchMega##kernelName##dataType,                                \
-                    &CheckResultMega##kernelName##dataType);                          \
+                    &CheckResultMega##kernelName##dataType,                          \
+                    &CheckTileShapeMega##kernelName##dataType);                          \
             }                                                                     \
         } s_autoRegisterMega##kernelName##dataType;                               \
     }

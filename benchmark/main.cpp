@@ -73,31 +73,14 @@ int main(int argc, char* argv[])
             }
         }
     };
-
-    // 用于筛选无法运行的shape
-    auto isTileShapeValid = [&](const std::vector<uint64_t>& shape,
-                            const std::vector<uint64_t>& tileShape) -> bool {
-        uint64_t m = shape[0], n = shape[1], k = shape[2];
-        uint64_t tm = tileShape[0], tn = tileShape[1];
-
-
-        if (m == 1024 && tm == 256 && tn == 256) { 
-            return false;
-        }
-
-        if (tm == 512 && tn == 512) { 
-            return false;
-        }
-
-        return true;
-    };
-
+    
     //--- 通过kernel_dispatcher选择执行mega算子，收集性能数据并分析 ---//
     if (kernelType == 0) {
         // 收集性能数据
         auto allocateSpaceFunc = KernelDispatcher::GetAllocateSpaceFunc("mega" + opType, dataType);
         auto launchFunc = KernelDispatcher::GetLaunchFunc("mega" + opType, dataType);
         auto checkResultFunc = KernelDispatcher::GetCheckResultFunc("mega" + opType, dataType);
+        auto checkTileShapeFunc = KernelDispatcher::GetCheckTileShapeFunc("mega" + opType, dataType);
 
         std::vector<std::vector<uint64_t>> executedShapeCombinations;
         std::vector<std::vector<std::vector<uint64_t>>> executedTileShapesPerShape;
@@ -108,7 +91,7 @@ int main(int argc, char* argv[])
             std::vector<std::vector<uint64_t>> validTileShapes;
             validTileShapes.reserve(tileShapeCombinations.size());
             for (const auto& tileShape : tileShapeCombinations) {
-                if (isTileShapeValid(shape, tileShape)) {
+                if (checkTileShapeFunc(shape, tileShape)) {
                     validTileShapes.push_back(tileShape);
                 }
             }
