@@ -147,19 +147,27 @@ public:
                     ts.thread_pq_span_avg[tid] = pq;
                 }
 
-                // 构建“该 tileshape 的正式 Work 窗口并集”（所有线程）
+                // 构建该 tileshape 的正式 firstcb+work 窗口并集（所有线程）
                 std::vector<std::pair<double,double>> windows;
-                windows.reserve(repeats_ * work_by_tid_.size());
-                // 为 last_first_span_avg 准备的每个 repeat 的 Work 窗口集合
-                std::vector<std::vector<std::pair<double,double>>> rep_work_windows(repeats_);
-
+                windows.reserve(repeats_ * work_by_tid_.size() * 2);
+                // 为 last_first_span_avg 准备的每个 repeat 的 firstcb+work 窗口集合
+                std::vector<std::vector<std::pair<double,double>>> rep_firstcb_work_windows(repeats_);
                 for (const auto& kv : work_by_tid_) {
                     const auto& wv = kv.second;
                     if (base + static_cast<size_t>(repeats_) > wv.size()) continue;
                     for (int r = 0; r < repeats_; ++r) {
                         const auto& w = wv[base + r];
                         windows.emplace_back(w.ts, w.ts + w.dur);
-                        rep_work_windows[r].emplace_back(w.ts, w.ts + w.dur);
+                        rep_firstcb_work_windows[r].emplace_back(w.ts, w.ts + w.dur);
+                    }
+                }
+                for (const auto& kv : firstcb_by_tid_) {
+                    const auto& fv = kv.second;
+                    if (base + static_cast<size_t>(repeats_) > fv.size()) continue;
+                    for (int r = 0; r < repeats_; ++r) {
+                        const auto& f = fv[base + r];
+                        windows.emplace_back(f.ts, f.ts + f.dur);
+                        rep_firstcb_work_windows[r].emplace_back(f.ts, f.ts + f.dur);
                     }
                 }
 
@@ -206,12 +214,12 @@ public:
                 }
 
                 // 计算 last_first_tile_span_avg：
-                // 对每个 repeat r，找出落在 rep_work_windows[r] 的所有 tile 的最小 ts 和最大 ts，
+                // 对每个 repeat r，找出落在 rep_firstcb_work_windows[r] 的所有 tile 的最小 ts 和最大 ts，
                 // 取 (max_ts - min_ts)；对可得的 r 求平均。
                 double sum_span = 0.0;
                 int span_cnt = 0;
                 for (int r = 0; r < repeats_; ++r) {
-                    const auto& rw = rep_work_windows[r];
+                    const auto& rw = rep_firstcb_work_windows[r];
                     if (rw.empty()) continue;
 
                     double min_ts = std::numeric_limits<double>::infinity();
@@ -235,7 +243,7 @@ public:
                 // 计算repeat_个区间内每个op的平均持续时间
                 std::unordered_map<int, double> op_sum_durs;
                 for (int r = 0; r < repeats_; ++r) {
-                    const auto& rw = rep_work_windows[r];
+                    const auto& rw = rep_firstcb_work_windows[r];
                     if (rw.empty()) continue;
 
                     std::unordered_map<int, std::pair<double,double>> ops_ts_end; // 辅助计算变量 
