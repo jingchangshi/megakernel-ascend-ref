@@ -74,6 +74,24 @@ int main(int argc, char* argv[])
         }
     };
 
+    // 用于筛选无法运行的shape
+    auto isTileShapeValid = [&](const std::vector<uint64_t>& shape,
+                            const std::vector<uint64_t>& tileShape) -> bool {
+        uint64_t m = shape[0], n = shape[1], k = shape[2];
+        uint64_t tm = tileShape[0], tn = tileShape[1];
+
+
+        if (m == 1024 && tm == 256 && tn == 256) { 
+            return false;
+        }
+
+        if (tm == 512 && tn == 512) { 
+            return false;
+        }
+
+        return true;
+    };
+
     //--- 通过kernel_dispatcher选择执行mega算子，收集性能数据并分析 ---//
     if (kernelType == 0) {
         // 收集性能数据
@@ -81,21 +99,42 @@ int main(int argc, char* argv[])
         auto launchFunc = KernelDispatcher::GetLaunchFunc("mega" + opType, dataType);
         auto checkResultFunc = KernelDispatcher::GetCheckResultFunc("mega" + opType, dataType);
 
+        std::vector<std::vector<uint64_t>> executedShapeCombinations;
+        std::vector<std::vector<std::vector<uint64_t>>> executedTileShapesPerShape;
+        std::vector<int> tilesPerShape;
+
         for (const auto &shape : shapeCombinations) {
+
+            std::vector<std::vector<uint64_t>> validTileShapes;
+            validTileShapes.reserve(tileShapeCombinations.size());
+            for (const auto& tileShape : tileShapeCombinations) {
+                if (isTileShapeValid(shape, tileShape)) {
+                    validTileShapes.push_back(tileShape);
+                }
+            }
+
+            if (validTileShapes.empty()) {
+                continue;
+            }
+
             HostDatasType hostDatas;
             std::vector<void *> devicePtrs;
             allocateSpaceFunc(hostDatas, devicePtrs, shape);
 
             // warmup
-            launchFunc(stm, devicePtrs, shape, tileShapeCombinations[0], warmUpTimes);
+            launchFunc(stm, devicePtrs, shape, validTileShapes[0], warmUpTimes);
 
             // 正式测试
-            for (const auto &tileShape : tileShapeCombinations) {
+            for (const auto &tileShape : validTileShapes) {
                 launchFunc(stm, devicePtrs, shape, tileShape, testCycleTimes);
                 checkResultFunc(hostDatas, devicePtrs, shape);
             }
 
             freeSpaceFunc(devicePtrs);
+
+            executedShapeCombinations.push_back(shape);
+            executedTileShapesPerShape.push_back(std::move(validTileShapes));
+            tilesPerShape.push_back((int)executedTileShapesPerShape.back().size());
         }
 
         // 在device侧获取性能数据
@@ -105,10 +144,13 @@ int main(int argc, char* argv[])
         RunShellCommand(cmd);
 
         // 分析性能数据
-        TraceAnalyzer ta(warmUpTimes, testCycleTimes, tileShapeCombinations.size());
+        TraceAnalyzer ta(warmUpTimes, testCycleTimes, tilesPerShape);
         ta.loadFromFile(GetMaxJsonFilenameInDir(projectPath + "/benchmark/perf_output/data"));
         ta.analyze();
-        ta.dumpToCsv(projectPath + "/benchmark/perf_output/result.csv", shapeHeader, shapeCombinations, tileShapeCombinations);
+        ta.dumpToCsv(projectPath + "/benchmark/perf_output/result.csv",
+                    shapeHeader,
+                    executedShapeCombinations,
+                    executedTileShapesPerShape);
     }
     
 

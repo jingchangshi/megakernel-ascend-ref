@@ -43,11 +43,16 @@ struct ShapeStats {
 
 class TraceAnalyzer {
 public:
-    TraceAnalyzer(int warmup, int repeats, int tiles_per_shape)
-        : warmup_(warmup), repeats_(repeats), k_(tiles_per_shape)
+    TraceAnalyzer(int warmup, int repeats, const std::vector<int>& tiles_per_shape)
+        : warmup_(warmup), repeats_(repeats), k_per_shape_(tiles_per_shape)
     {
-        if (warmup_ < 0 || repeats_ <= 0 || k_ <= 0)
-            throw std::invalid_argument("warmup>=0, repeats>0, tiles_per_shape>0");
+        if (warmup_ < 0 || repeats_ <= 0)
+            throw std::invalid_argument("warmup>=0, repeats>0");
+        if (k_per_shape_.empty())
+            throw std::invalid_argument("tiles_per_shape must be non-empty");
+        for (auto k : k_per_shape_) {
+            if (k <= 0) throw std::invalid_argument("tiles_per_shape elements must be > 0");
+        }
     }
 
     // === JSON 读取 ===
@@ -102,23 +107,17 @@ public:
 
         if (work_by_tid_.empty()) return;
 
-        // 用任意一个线程（第一个）来确定 shape 数量
-        const auto ref_it = work_by_tid_.begin();
-        const int64_t ref_tid = ref_it->first;
-        const int n_shapes = computeNumShapes(
-            getVec(prepare_by_tid_, ref_tid),
-            getVec(firstcb_by_tid_, ref_tid),
-            getVec(work_by_tid_,    ref_tid),
-            getVec(quitloop_by_tid_,ref_tid));
+        const int n_shapes = static_cast<int>(k_per_shape_.size());
         if (n_shapes <= 0) return;
 
         results_.reserve(n_shapes);
 
         for (int s = 0; s < n_shapes; ++s) {
             ShapeStats shape;
-            shape.tiles.resize(k_);
+            const int k_this_shape = k_per_shape_[s];
+            shape.tiles.resize(k_this_shape);
 
-            for (int t = 0; t < k_; ++t) {
+            for (int t = 0; t < k_this_shape; ++t) {
                 TileShapeStats ts;
                 const size_t base = shapeBaseIndex(s) + warmup_ + t * repeats_;
 
@@ -281,7 +280,7 @@ public:
     void dumpToCsv(const std::string& csvPath,
                    const std::string& shapeHeader,
                    const std::vector<std::vector<uint64_t>>& shapeCombinations,
-                   const std::vector<std::vector<uint64_t>>& tileShapeCombinations)
+                   const std::vector<std::vector<std::vector<uint64_t>>>& executedTileShapesPerShape)
     {
         if (results_.size() != shapeCombinations.size()) {
             std::ostringstream oss;
@@ -289,9 +288,12 @@ public:
                 << " mismatch with analyzed shapes " << results_.size();
             throw std::runtime_error(oss.str());
         }
+        if (executedTileShapesPerShape.size() != shapeCombinations.size())
+            throw std::runtime_error("executedTileShapesPerShape size mismatch with shapeCombinations");
+
         for (size_t i = 0; i < results_.size(); ++i) {
-            if (results_[i].tiles.size() != tileShapeCombinations.size())
-                throw std::runtime_error("tileShapeCombinations size mismatch with analyzed tiles");
+            if (results_[i].tiles.size() != executedTileShapesPerShape[i].size())
+                throw std::runtime_error("executedTileShapesPerShape size mismatch with analyzed tiles");
         }
 
         std::ofstream ofs(csvPath);
@@ -337,7 +339,7 @@ public:
         for (size_t s = 0; s < results_.size(); ++s) {
             const auto& shape = shapeCombinations[s];
             for (size_t t = 0; t < results_[s].tiles.size(); ++t) {
-                const auto& tileShape = tileShapeCombinations[t];
+                const auto& tileShape = executedTileShapesPerShape[s][t];
                 const auto& ts = results_[s].tiles[t];
 
                 // shape + tileshape 基本参数
@@ -393,8 +395,8 @@ public:
                         ofs << ",0,0";
                     } else {
                         const auto& avg_median_dur = it->second; // {avg, median}
-                        ofs << "," << avg_median_dur.first      // 平均值（avg）
-                            << "," << avg_median_dur.second;      // 中位数（median）
+                        ofs << "," << avg_median_dur.first       // 平均值（avg）
+                            << "," << avg_median_dur.second;     // 中位数（median）
                     }
                 }
 
@@ -410,7 +412,9 @@ public:
 private:
     int warmup_;
     int repeats_;
-    int k_;
+
+    // ✅改：每个shape的tile数量（可变）
+    std::vector<int> k_per_shape_;
 
     std::unordered_map<int64_t, std::vector<TraceEvent>> prepare_by_tid_;
     std::unordered_map<int64_t, std::vector<TraceEvent>> firstcb_by_tid_;
@@ -425,8 +429,14 @@ private:
         return it == mp.end() ? empty : it->second;
     }
 
-    size_t shapeSpan() const { return static_cast<size_t>(warmup_ + k_ * repeats_); }
-    size_t shapeBaseIndex(int s) const { return static_cast<size_t>(s) * shapeSpan(); }
+    // ✅改：shapeSpan / shapeBaseIndex 按前缀和计算
+    size_t shapeSpan(int s) const { return static_cast<size_t>(warmup_ + k_per_shape_[s] * repeats_); }
+
+    size_t shapeBaseIndex(int s) const {
+        size_t base = 0;
+        for (int i = 0; i < s; ++i) base += shapeSpan(i);
+        return base;
+    }
 
     static double avgDur(const std::vector<TraceEvent>& v, size_t base, int count) {
         if (base + static_cast<size_t>(count) > v.size()) return 0.0;
@@ -448,13 +458,13 @@ private:
         return sum / static_cast<double>(count);
     }
 
+    // ✅保留：computeNumShapes 不再用于推断shape数量，但不删除（避免不必要改动）
     int computeNumShapes(const std::vector<TraceEvent>& prep,
                          const std::vector<TraceEvent>& fcb,
                          const std::vector<TraceEvent>& work,
                          const std::vector<TraceEvent>& quit) const {
-        const size_t span = shapeSpan();
-        auto groups = [&](const std::vector<TraceEvent>& v){ return static_cast<int>(v.size() / span); };
-        return std::min({groups(prep), groups(fcb), groups(work), groups(quit)});
+        (void)prep; (void)fcb; (void)work; (void)quit;
+        return 0;
     }
 
     static bool inAnyWindow(double ts, const std::vector<std::pair<double,double>>& wins) {
