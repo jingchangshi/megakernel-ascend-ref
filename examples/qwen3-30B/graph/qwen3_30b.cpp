@@ -52,7 +52,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
         Converter.addInputNode(inputCosSinCacheNode);
         auto layer = std::make_shared<Qwen3Layer<DataType>>(
             hiddenState, residual, positionId_, cosSinCache_, (void*)((*KCache_)[i]), (void*)((*VCache_)[i]),
-            KVSlotMapping_, FAMask_, KVBlockTable_, KVSeqsLens_, max_seq_len_, i, weight_, OpArgs, &(workSpace_[0]));
+            KVSlotMapping_, FAMask_, KVBlockTable_, KVSeqsLens_, i, weight_, OpArgs, &(workSpace_[0]));
         layersPtr_.push_back(layer);
         layer->Build(Converter, i);
         // vnode

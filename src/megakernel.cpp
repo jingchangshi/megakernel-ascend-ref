@@ -37,7 +37,7 @@ extern char _binary_kernel_o_end[];
 
 std::mutex g_mutex;
 
-char g_aicCopyBuf[MEGA_MAX_AIC_CTX_SIZE];
+void *g_aicCopyBuf = nullptr;
 
 struct DevEnv{
     aclrtStream aicStream = NULL;
@@ -299,6 +299,9 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 //    TRACE_END_HOST(aclrtMemcpyAsync);
 //    TRACE_PRINT(aclrtMemcpyAsync);
 //    TRACE_BEGIN_HOST(rtGetC2cCtrlAddr);
+    if (!g_aicCopyBuf) {
+        aclrtMallocHost(&g_aicCopyBuf, MEGA_MAX_AIC_CTX_SIZE);
+    }
     AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
     memset(ctx, 0, offsetof(AicCtx, opCtx));
     ctx->opLen = opLen;
@@ -336,7 +339,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
             p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
             env.opMap.insert({x.kernel_name, {y.addr, y.mix_aiv_offset}});
         }
-        y.args_offset = args_start - g_aicCopyBuf;
+        y.args_offset = args_start - (char *)g_aicCopyBuf;
         y.type = OP_TYPE_CUBE + x.type;
         p_assert(y.args_offset + x.args_size <= MEGA_MAX_AIC_CTX_SIZE);
         memcpy(args_start, x.args, x.args_size);

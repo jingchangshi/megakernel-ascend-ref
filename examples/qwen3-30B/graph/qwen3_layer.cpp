@@ -103,7 +103,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
                           FAMask_,
                           KVBlockTable_,
                           KVSeqsLens_};
-    auto faiOp = std::make_shared<OpRunnerFAI<bfloat16>>(opName, InputFai, workSpace_, OpArgs, max_seq_len_);
+    auto faiOp = std::make_shared<OpRunnerFAI<bfloat16>>(opName, InputFai, workSpace_, OpArgs);
     faiOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, faiOp);
 

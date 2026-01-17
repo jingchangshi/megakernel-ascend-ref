@@ -2,6 +2,20 @@ set(MQ_OUTPUT_DIR ${MK_OUTPUT_DIR}/examples/qwen3-30B)
 set(MOE_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(qwen3-30B_cb SHARED ${MOE_CB_SRC})
+
+target_include_directories(qwen3-30B_cb PRIVATE
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
+        "${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn"
+        "${ASCEND_TOOLKIT_HOME}/include"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/runtime"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/msprof"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
+)
 target_compile_options(qwen3-30B_cb PRIVATE
         -O2
         -DENABLE_PROFILE
