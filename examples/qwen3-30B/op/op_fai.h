@@ -12,7 +12,7 @@ namespace Mega {
 template <typename DataType>
 class OpRunnerFAI : public OpRunner {
 public:
-    OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs, uint64_t max_seq_len) : OpRunner(name, opArgs), max_seq_len_(max_seq_len){
+    OpRunnerFAI(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name, opArgs){
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
         maskType = opArgs.MaskType;
@@ -32,7 +32,6 @@ private:
     int32_t blockSize = 128;
     int32_t maskType = 1;
     int32_t numBlocks = 128;
-    uint64_t max_seq_len_;
     void *tilingData_;
 };
 }

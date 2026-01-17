@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <algorithm>
 #include "logger.h"
+#include <acl/acl.h>
 
 // #include "build_tile_graph.h"
 
@@ -315,7 +316,8 @@ struct DepCbCtx {
     
     void* serialize() const {
         size_t totalSize = getSerializedSize();
-        void* buffer = malloc(totalSize);
+        void* buffer = nullptr;
+        aclrtMallocHost(&buffer, totalSize);
         if (!buffer) return nullptr;
         
         char* ptr = (char*)buffer;

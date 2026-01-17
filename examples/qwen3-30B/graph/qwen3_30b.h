@@ -20,7 +20,7 @@ public:
     Qwen3_30B() = default;
     Qwen3_30B(int64_t *InputIds, void *positionId, void *cosSinCache,
               std::vector<uint64_t> *KCache, std::vector<uint64_t> *VCache, void *KVSlotMapping, void *FAMask,
-              void *KVBlockTable, void *KVSeqsLens, uint64_t max_seq_len, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
+              void *KVBlockTable, void *KVSeqsLens, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
         : InputIds_(InputIds),
           positionId_(positionId),
           cosSinCache_(cosSinCache),
@@ -30,7 +30,6 @@ public:
           FAMask_(FAMask),
           KVBlockTable_(KVBlockTable),
           KVSeqsLens_(KVSeqsLens),
-          max_seq_len_(max_seq_len),
           weight_(weight),
           OpArgs(opArgs)
     {
@@ -79,7 +78,6 @@ private:
     void *FAMask_;
     void *KVBlockTable_;
     void *KVSeqsLens_;
-    uint64_t max_seq_len_;
     std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr_;
     std::shared_ptr<OpRunnerGatherV2<bfloat16>> embeddingPtr_;
     GroupWorkSpace workSpace_;

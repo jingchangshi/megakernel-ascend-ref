@@ -43,23 +43,18 @@ struct Qwen3MoeInput {
     void* slotMapping;
     void* blockTables;
     void* KVSeqLen;
-    void* maxSeqLen;
-    Qwen3MoeInput(void* inputIds, void* positionIdIn, void* slotMappingIn, void* blockTablesIn, void* KVSeqLenIn,
-              void* maxSeqLenIn)
+    Qwen3MoeInput(void* inputIds, void* positionIdIn, void* slotMappingIn, void* blockTablesIn, void* KVSeqLenIn)
         : inputIds(inputIds),
           positionId(positionIdIn),
           slotMapping(slotMappingIn),
           blockTables(blockTablesIn),
-          KVSeqLen(KVSeqLenIn),
-          maxSeqLen(maxSeqLenIn){};
+          KVSeqLen(KVSeqLenIn){};
     Qwen3MoeInput(){};
 };
 
 struct Qwen3MoeInput allocInput(ModelArgs& ops_args)
 {
     Qwen3MoeInput input;
-    size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     CHECK_ACL(aclrtMalloc((void**)&(input.inputIds), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(
         aclrtMalloc((void**)&(input.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -73,9 +68,6 @@ struct Qwen3MoeInput allocInput(ModelArgs& ops_args)
 
 Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forwardInput)
 {
-    //    std::cout << "UpdateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
-    size_t HiddenStateSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
-    size_t ResidualSize = ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16);
     CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.inputIds), ops_args.num_token * sizeof(int64_t),
                                (uint8_t*)(forwardInput.inputIds), ops_args.num_token * sizeof(int64_t),
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
@@ -91,8 +83,6 @@ Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forw
     CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t),
                                (uint8_t*)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t),
                                ACL_MEMCPY_HOST_TO_DEVICE, stm));
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.maxSeqLen), sizeof(int32_t), (uint8_t*)(forwardInput.maxSeqLen),
-                               sizeof(int32_t), ACL_MEMCPY_HOST_TO_DEVICE, stm));
     return 1;
 }
 
@@ -150,7 +140,7 @@ static std::map<uint32_t, megaLaunchData> tilingCache;
 void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, uint64_t logits_ptr,
                  uint64_t input_ids_ptr, uint64_t position_ptr, uint64_t sin_cos_ptr,
                  std::map<std::string, int64_t> weights, std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache,
-                 uint64_t block_tables, uint64_t slot_mapping, uint64_t kv_seq_len, uint64_t max_kv_seq_len,
+                 uint64_t block_tables, uint64_t slot_mapping, uint64_t kv_seq_len,
                  int32_t num_blocks, int32_t mask_type, int32_t tp_size, int rank_id, bool check_accuracy)
 {
     int batch_size = modelArgs.at("batch_size");
@@ -197,7 +187,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         Qwen3MoeInput input = allocInput(ops_args);
         std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B = std::make_shared<Qwen3_30B<bfloat16>>(
             (int64_t*)input.inputIds, (void*)input.positionId, (void*)sin_cos_ptr, &k_cache, &v_cache,
-            (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, max_kv_seq_len, weight,
+            (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, weight,
             ops_args);
         qwen3_30B->GenerateOutput();
         qwen3_30B->Build(Converter, 0);
@@ -210,7 +200,6 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
                                   offsetof(FATilingData, maxKvSeqlen));
         void* cbData = ctx.serialize();
         std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
-        input.maxSeqLen = ctx.maxKvSeqlen;
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
         megaData.modelCache = qwen3_30B;
@@ -221,10 +210,8 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
     megaLaunchData megaData = tilingCache[batch_size];
     //    TRACE_END_HOST(beforeUpdate)
     //    TRACE_BEGIN_HOST(Update)
-    uint32_t max_kv_seq_len_tmp = max_kv_seq_len;
     UpdateInput(ops_args, megaData.input,
-                {(void*)input_ids_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*)kv_seq_len,
-                 (void*)&max_kv_seq_len_tmp});
+                {(void*)input_ids_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*)kv_seq_len});
 //    TRACE_END_HOST(Update)
 #ifdef ENABLE_PLATFORM_A3
     uint32_t aiCoreCount = 24;
@@ -299,7 +286,6 @@ PYBIND11_MODULE(mega_pybind, m)
         py::arg("block_tables"),
         py::arg("slot_mapping"),
         py::arg("kv_seq_len"),
-        py::arg("max_kv_seq_len"),
         py::arg("num_blocks"),
         py::arg("mask_type"),
         py::arg("tp_size"),

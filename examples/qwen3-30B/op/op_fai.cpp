@@ -93,7 +93,7 @@ Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t la
         faInfo.maskType = static_cast<MaskType>(maskType);
         FATilingData faTilingData;
 
-        FAInferTiling::GetFATilingParam(faInfo, WORKSPACE_NUM, faTilingData, max_seq_len_);
+        FAInferTiling::GetFATilingParam(faInfo, WORKSPACE_NUM, faTilingData, 0);
 
         void *tilingHost = reinterpret_cast<void *>(&faTilingData);
 
