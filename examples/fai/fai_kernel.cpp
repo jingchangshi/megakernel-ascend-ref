@@ -32,6 +32,8 @@ using namespace Catlass;
 template <
     class BlockMmadQK,
     class BlockMmadPV,
+    class BlockMmadQKTail,
+    class BlockMmadPVTail,
     class EpilogueOnlineSoftmax,
     class EpilogueRescaleO,
     bool PAGED_CACHE_FLAG>
@@ -93,29 +95,6 @@ public:
               oUpdate(oUpdate_), tiling(tiling_), batchId(batchId_) {}
     };
 
-//     struct FATilingData
-//     {
-//         uint32_t numHeads = 0;
-//         uint32_t embeddingSize = 0;
-//         uint32_t numBlocks = 0;
-//         uint32_t blockSize = 0;
-// //        uint32_t maxKvSeqlen = 0;
-//         uint32_t kvHeads = 0;
-//         uint32_t batch = 0;
-//         uint32_t maxNumBlocksPerBatch = 0;
-// //        uint32_t firstBatchTaskNum = 0;
-// //        uint32_t totalTaskNum = 0;
-//         uint32_t maskType = 0;
-//         uint64_t mm1OutSize = 0;
-//         uint64_t smOnlineOutSize = 0;
-//         uint64_t mm2OutSize = 0;
-//         uint64_t UpdateSize = 0;
-//         uint64_t workSpaceSize = 0;
-//         float scaleValue = 0.0;
-//         uint32_t numHeadsTotal = 0;
-//         uint32_t kvHeadsTotal = 0;
-//     };
-
     // Methods
     CATLASS_DEVICE
     FAInferKernel() {}
@@ -160,11 +139,14 @@ public:
         AscendC::SetFlag<AscendC::HardEvent::MTE1_MTE2>(EVENT_ID5);
         AscendC::SetFlag<AscendC::HardEvent::MTE1_MTE2>(EVENT_ID6);
         AscendC::SetFlag<AscendC::HardEvent::MTE1_MTE2>(EVENT_ID7);
-        BlockMmadQK blockMmadQK(resource);
         static constexpr uint32_t L1_QK_SIZE = BlockMmadQK::L1TileShape::M * BlockMmadQK::L1TileShape::K * sizeof(ElementQ) +
                                                BlockMmadQK::L1TileShape::N * BlockMmadQK::L1TileShape::K * sizeof(ElementK) * 2;
+        
+        BlockMmadQK blockMmadQK(resource);
         BlockMmadPV blockMmadPV(resource, L1_QK_SIZE);
 
+        BlockMmadQKTail blockMmadQKTail(resource);
+        BlockMmadPVTail blockMmadPVTail(resource, L1_QK_SIZE);
         __gm__ FATilingData *fATilingData = reinterpret_cast<__gm__ FATilingData *>(params.tiling);
         uint64_t mm1OutSize = fATilingData->mm1OutSize;
         uint64_t smOnlineOutSize = fATilingData->smOnlineOutSize;
@@ -175,8 +157,8 @@ public:
         uint32_t kvHeadsTotal = fATilingData->kvHeadsTotal;
         uint32_t embed = fATilingData->embeddingSize;
         uint32_t pagedBlockSize = fATilingData->blockSize;
-//        uint32_t firstBatchTaskNum = fATilingData->firstBatchTaskNum;
-        uint32_t totalTaskNum;// = fATilingData->totalTaskNum;
+        uint32_t curTotalTaskNum;
+        uint32_t totalTaskNum;
         uint32_t blockSize = fATilingData->blockSize;
         uint32_t maskType = fATilingData->maskType;
         float scaleValue = fATilingData->scaleValue;
@@ -203,77 +185,49 @@ public:
         AscendC::GlobalTensor<ElementOTmp> gOTmp;
         gOTmp.SetGlobalBuffer((__gm__ ElementOTmp *)params.oTemp);
 
-        // int maxKvSeqLen = -1;
-        // for(int i = 0; i < batch; i++){
-        //     maxKvSeqLen = maxKvSeqLen > gActualKvseqlen.GetValue(i) ? maxKvSeqLen : gActualKvseqlen.GetValue(i);
-        // }
-        // maxNumBlocksPerBatch = (maxKvSeqLen + blockSize - 1) / blockSize;
-
         uint64_t strideQO = qHeadsTotal * embed;  // ** tile后stride不能变 ** //
         uint64_t strideKV = kvHeadsTotal * embed; // ** tile后stride不能变 ** //
         uint32_t embedRound = RoundUp<BLOCK_SIZE>(embed);
-        // uint32_t groupSize = qHeadsTotal / kvHeadsTotal; // 应该按照每个tile里分到的数量计算而非原始数量计算
-        // TODO: maybe wrong when kvHeads larger than 1
         uint32_t groupSize = qHeads / kvHeads;
 
         uint32_t coreIdx = 0;
         uint32_t coreNum = 1;
-        // uint32_t preTotalTaskNum = 0;
         uint32_t curBatch = params.batchId;
         uint64_t qBOffset = 0;
         uint64_t kBOffset = 0;
         uint64_t vBOffset = 0;
         uint64_t blockBOffset = 0;
+        int64_t qSeqlen = 0;
+        int64_t kvSeqlen = 0;
+        uint32_t curQNBlockTile;
+        uint32_t qNBlockNumPerGroup;
+        uint32_t curQNBlockNum;
+        int64_t curQSBlockTile;
+        uint32_t curQSBlockNum;
+
         for(int i = 0; i < curBatch; i++){
             qBOffset += gActualQseqlen.GetValue(i) * strideQO;
             int kvLen = gActualKvseqlen.GetValue(i);
-            if constexpr (!PAGED_CACHE_FLAG)
-            {
+            if constexpr (!PAGED_CACHE_FLAG) {
                 kBOffset += kvLen * strideKV;
                 vBOffset += kvLen * strideKV;
             }
-            else
-            {
+            else {
                 blockBOffset += maxNumBlocksPerBatch;
             }
         }
 
-        uint32_t qSeqlen = static_cast<uint32_t>(gActualQseqlen.GetValue(curBatch));
-        uint32_t kvSeqlen = static_cast<uint32_t>(gActualKvseqlen.GetValue(curBatch));
-        uint32_t curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
-        uint32_t qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
-        uint32_t curQNBlockNum = qNBlockNumPerGroup * kvHeads;
-        uint32_t curQSBlockTile = GetQSBlockTile(kvSeqlen);
-        uint32_t curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
-        uint32_t curTotalTaskNum = curQNBlockNum * curQSBlockNum;
+        qSeqlen = static_cast<int64_t>(gActualQseqlen.GetValue(curBatch));
+        kvSeqlen = static_cast<int64_t>(gActualKvseqlen.GetValue(curBatch));
+        curQSBlockTile = GetQSBlockTile(kvSeqlen);
+        curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
+        qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
+        curQNBlockNum = qNBlockNumPerGroup * kvHeads;
+        curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
+        curTotalTaskNum = curQNBlockNum * curQSBlockNum;
         totalTaskNum = curTotalTaskNum;
 
-        for (uint32_t taskIdx = coreIdx; taskIdx < totalTaskNum; taskIdx += uint32_t(coreNum))
-        {
-            // while (taskIdx >= curTotalTaskNum)
-            // {
-            //     ++curBatch;
-            //     preTotalTaskNum = curTotalTaskNum;
-            //     qBOffset += qSeqlen * strideQO;
-            //     if constexpr (!PAGED_CACHE_FLAG)
-            //     {
-            //         kBOffset += kvSeqlen * strideKV;
-            //         vBOffset += kvSeqlen * strideKV;
-            //     }
-            //     else
-            //     {
-            //         blockBOffset += maxNumBlocksPerBatch;
-            //     }
-            //     qSeqlen = reinterpret_cast<int64_t>(gActualQseqlen.GetValue(curBatch));
-            //     kvSeqlen = reinterpret_cast<int64_t>(gActualKvseqlen.GetValue(curBatch));
-            //     curQSBlockTile = GetQSBlockTile(kvSeqlen);
-            //     curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
-            //     qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
-            //     curQNBlockNum = qNBlockNumPerGroup * kvHeads;
-            //     curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
-            //     curTotalTaskNum += curQNBlockNum * curQSBlockNum;
-            // }
-            // uint32_t taskIdxCurBatch = taskIdx - preTotalTaskNum;
+        for (uint32_t taskIdx = coreIdx; taskIdx < totalTaskNum; taskIdx += uint32_t(coreNum)) {
             uint32_t taskIdxCurBatch = taskIdx;
             uint32_t qSBlockIdx = taskIdxCurBatch / curQNBlockNum;
             uint32_t qNBlockIdx = taskIdxCurBatch - qSBlockIdx * curQNBlockNum;
@@ -311,53 +265,57 @@ public:
             LayoutK layoutKTemp(strideKV, blockStackNum * pagedBlockSize);
             LayoutV layoutVTemp(blockStackNum * pagedBlockSize, strideKV);
             blockMmadQK.loadQGM(gQ[gmQOffset], layoutQTemp, rowNum, qNBlockSize, qHeadsTotal);
-            for (uint32_t kvSIdx = 0; kvSIdx < kvSLoopNumNoMask; kvSIdx += blockStackNum)
-            {
-                if (kvSIdx < kvSLoopNumNoMask)
-                {
-                    if (kvSIdx + blockStackNum > kvSLoopNumNoMask - 1)
-                    {
+            for (uint32_t kvSIdx = 0; kvSIdx < kvSLoopNumNoMask; kvSIdx += blockStackNum) {
+                if (kvSIdx < kvSLoopNumNoMask) {
+                    if (kvSIdx + blockStackNum > kvSLoopNumNoMask - 1) {
                         stackSeqTile = noMaskKvS - kvSIdx * pagedBlockSize;
                     }
-                    else
-                    {
+                    else {
                         stackSeqTile = pagedBlockSize * blockStackNum;
                     }
                     uint32_t SWorkSpacePingPongFlag = stackSeqCount % (preLaunch + 1);
                     uint64_t gmSOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + SWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
                     GemmCoord actualBlockShapeQK{rowNum, stackSeqTile, embed};
-                    blockMmadQK(gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset],
-                                gBlockTable[blockBOffset], layoutQTemp, layoutKTemp, actualBlockShapeQK,
-                                kvSIdx, kvSLoopNumNoMask, pagedBlockSize, noMaskKvS, strideKV);
-                    if constexpr (!PAGED_CACHE_FLAG)
-                    {
-                        gmKOffset += stackSeqTile * strideKV;
+                    if constexpr (!PAGED_CACHE_FLAG) {
+                        blockMmadQK(
+                            gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset], gBlockTable, layoutQTemp, layoutKTemp,
+                            actualBlockShapeQK, kvSIdx, kvSLoopNumNoMask, pagedBlockSize, noMaskKvS, strideKV
+                        );
+                    } else {
+                        blockMmadQK(
+                            gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset], gBlockTable[blockBOffset], layoutQTemp,
+                            layoutKTemp, actualBlockShapeQK, kvSIdx, kvSLoopNumNoMask, pagedBlockSize, noMaskKvS,
+                            strideKV
+                        );
                     }
                     Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(qkReady);
                 }
-                if (kvSIdx >= preLaunch * blockStackNum)
-                {
+                if (kvSIdx >= preLaunch * blockStackNum) {
                     uint32_t nowkvSIdx = kvSIdx - preLaunch * blockStackNum;
-                    if (nowkvSIdx + blockStackNum > kvSLoopNumNoMask - 1)
-                    {
+                    if (nowkvSIdx + blockStackNum > kvSLoopNumNoMask - 1) {
                         stackSeqTile = noMaskKvS - nowkvSIdx * pagedBlockSize;
                     }
-                    else
-                    {
+                    else {
                         stackSeqTile = pagedBlockSize * blockStackNum;
                     }
-                    Arch::CrossCoreWaitFlag(softmaxReady);
+                    // Arch::CrossCoreWaitFlag(softmaxReady);
                     uint32_t PVWorkSpacePingPongFlag = (stackSeqCount - preLaunch) % (preLaunch + 1);
                     uint64_t gmPOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + PVWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
                     uint64_t gmOTmpOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + PVWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
                     LayoutP layoutPTemp(rowNum, stackSeqTileRound);
                     GemmCoord actualBlockShapePV{rowNum, embed, stackSeqTile};
-                    blockMmadPV(gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset],
-                                gBlockTable[blockBOffset], layoutPTemp, layoutVTemp, actualBlockShapePV,
-                                nowkvSIdx, kvSLoopNumNoMask, pagedBlockSize, noMaskKvS, strideKV, softmaxReady);
-                    if constexpr (!PAGED_CACHE_FLAG)
-                    {
-                        gmVOffset += stackSeqTile * strideKV;
+                    if constexpr (!PAGED_CACHE_FLAG) {
+                        blockMmadPV(
+                            gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset], gBlockTable, layoutPTemp, layoutVTemp,
+                            actualBlockShapePV, nowkvSIdx, kvSLoopNumNoMask, pagedBlockSize, noMaskKvS, strideKV,
+                            softmaxReady
+                        );
+                    } else {
+                        blockMmadPV(
+                            gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset], gBlockTable[blockBOffset], layoutPTemp,
+                            layoutVTemp, actualBlockShapePV, nowkvSIdx, kvSLoopNumNoMask, pagedBlockSize, noMaskKvS,
+                            strideKV, softmaxReady
+                        );
                     }
                     Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(pvReady);
                 }
@@ -376,39 +334,36 @@ public:
             uint32_t preLaunchStackNum = (maskType != 0) ? ((preLaunch - 1) * blockStackNum + noMaskTailInteStackNum) : (preLaunch * blockStackNum);
 
             // masked kvSeqlen loop
-            for (uint32_t kvSIdx = maskedStartIdx; kvSIdx < kvSLoopNumTotal + preLaunchStackNum;)
-            {
-                if ((kvSIdx < kvSLoopNumTotal) && (stackSeqCount <= totalStackSeqNum - 1))
-                {
+            for (uint32_t kvSIdx = maskedStartIdx; kvSIdx < kvSLoopNumTotal + preLaunchStackNum;) {
+                if ((kvSIdx < kvSLoopNumTotal) && (stackSeqCount <= totalStackSeqNum - 1)) {
                     stackSeqTile = maskedKvS;
                     uint32_t SWorkSpacePingPongFlag = stackSeqCount % (preLaunch + 1);
                     uint64_t gmSOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + SWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
                     GemmCoord actualBlockShapeQK{rowNum, stackSeqTile, embed};
-                    if constexpr (PAGED_CACHE_FLAG)
-                    {
-                        blockMmadQK(gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset],
-                                    gBlockTable[blockBOffset], layoutQTemp, layoutKTemp, actualBlockShapeQK,
-                                    kvSIdx, kvSLoopNumTotal, pagedBlockSize, noSkipKvS, strideKV, noMaskTailS, 1);
-                    }
-                    else
-                    {
-                        gmKOffset += stackSeqTile * strideKV;
+                    if constexpr (!PAGED_CACHE_FLAG) {
+                        blockMmadQKTail(
+                            gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset], gBlockTable, layoutQTemp, layoutKTemp,
+                            actualBlockShapeQK, kvSIdx, kvSLoopNumTotal, pagedBlockSize, noSkipKvS, strideKV,
+                            noMaskTailS, 1
+                        );
+                    } else {
+                        blockMmadQKTail(
+                            gQ[gmQOffset], gK[gmKOffset], gS[gmSOffset], gBlockTable[blockBOffset], layoutQTemp,
+                            layoutKTemp, actualBlockShapeQK, kvSIdx, kvSLoopNumTotal, pagedBlockSize, noSkipKvS,
+                            strideKV, noMaskTailS, 1
+                        );
                     }
                     Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(qkReady);
                 }
-                if (kvSIdx >= preLaunchStackNum)
-                {
+                if (kvSIdx >= preLaunchStackNum) {
                     uint32_t delayedKvSIdx = kvSIdx - preLaunchStackNum;
-                    if (delayedKvSIdx + blockStackNum > kvSLoopNumTotal - 1 && (maskType != 0))
-                    {
+                    if (delayedKvSIdx + blockStackNum > kvSLoopNumTotal - 1 && (maskType != 0)) {
                         stackSeqTile = maskedKvS;
                     }
-                    else if (delayedKvSIdx + blockStackNum > kvSLoopNumNoMask - 1)
-                    {
+                    else if (delayedKvSIdx + blockStackNum > kvSLoopNumNoMask - 1) {
                         stackSeqTile = noMaskKvS - delayedKvSIdx * pagedBlockSize;
                     }
-                    else
-                    {
+                    else {
                         stackSeqTile = pagedBlockSize * blockStackNum;
                     }
                     uint32_t PVWorkSpacePingPongFlag = (stackSeqCount - preLaunch) % (preLaunch + 1);
@@ -416,36 +371,44 @@ public:
                     uint64_t gmOTmpOffset = coreIdx * WORKSPACE_BLOCK_SIZE_DB * (preLaunch + 1) + PVWorkSpacePingPongFlag * WORKSPACE_BLOCK_SIZE_DB;
                     LayoutP layoutPTemp(rowNum, stackSeqTileRound);
                     GemmCoord actualBlockShapePV{rowNum, embed, stackSeqTile};
-                    Arch::CrossCoreWaitFlag(softmaxReady);
+                    // Arch::CrossCoreWaitFlag(softmaxReady);
 
-                    if ((stackSeqCount - preLaunch == totalStackSeqNum - 1) && (maskType != 0))
-                    {
-                        blockMmadPV(gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset],
-                                    gBlockTable[blockBOffset], layoutPTemp, layoutVTemp, actualBlockShapePV,
-                                    delayedKvSIdx, kvSLoopNumTotal, pagedBlockSize, noSkipKvS, strideKV, softmaxReady, noMaskTailS, 1);
-                        if constexpr (!PAGED_CACHE_FLAG)
-                        {
-                            gmVOffset += stackSeqTile * strideKV;
+                    if ((stackSeqCount - preLaunch == totalStackSeqNum - 1) && (maskType != 0)) {
+                        if constexpr (!PAGED_CACHE_FLAG) {
+                            blockMmadPVTail(
+                                gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset], gBlockTable, layoutPTemp,
+                                layoutVTemp, actualBlockShapePV, delayedKvSIdx, kvSLoopNumTotal, pagedBlockSize,
+                                noSkipKvS, strideKV, softmaxReady, noMaskTailS, 1
+                            );
+                        } else {
+                            blockMmadPVTail(
+                                gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset], gBlockTable[blockBOffset],
+                                layoutPTemp, layoutVTemp, actualBlockShapePV, delayedKvSIdx, kvSLoopNumTotal,
+                                pagedBlockSize, noSkipKvS, strideKV, softmaxReady, noMaskTailS, 1
+                            );
                         }
                     }
-                    else
-                    {
-                        blockMmadPV(gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset],
-                                    gBlockTable[blockBOffset], layoutPTemp, layoutVTemp, actualBlockShapePV,
-                                    delayedKvSIdx, kvSLoopNumNoMask, pagedBlockSize, noMaskKvS, strideKV, softmaxReady);
-                        if constexpr (!PAGED_CACHE_FLAG)
-                        {
-                            gmVOffset += stackSeqTile * strideKV;
+                    else {
+                        if constexpr (!PAGED_CACHE_FLAG) {
+                            blockMmadPV(
+                                gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset], gBlockTable, layoutPTemp,
+                                layoutVTemp, actualBlockShapePV, delayedKvSIdx, kvSLoopNumNoMask, pagedBlockSize,
+                                noMaskKvS, strideKV, softmaxReady
+                            );
+                        } else {
+                            blockMmadPV(
+                                gP[gmPOffset], gV[gmVOffset], gOTmp[gmOTmpOffset], gBlockTable[blockBOffset],
+                                layoutPTemp, layoutVTemp, actualBlockShapePV, delayedKvSIdx, kvSLoopNumNoMask,
+                                pagedBlockSize, noMaskKvS, strideKV, softmaxReady
+                            );
                         }
                     }
                     Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(pvReady);
                 }
-                if ((maskType != 0) && (stackSeqCount - preLaunch == totalStackSeqNum - 2))
-                {
+                if ((maskType != 0) && (stackSeqCount - preLaunch == totalStackSeqNum - 2)) {
                     kvSIdx += noMaskTailInteStackNum;
                 }
-                else
-                {
+                else {
                     kvSIdx += blockStackNum;
                 }
                 stackSeqCount++;
@@ -502,9 +465,8 @@ public:
         uint32_t kvHeadsTotal = fATilingData->kvHeadsTotal;
         uint32_t embed = fATilingData->embeddingSize;
         uint32_t pagedBlockSize = fATilingData->blockSize;
-        uint32_t maxNumBlocksPerBatch = fATilingData->maxNumBlocksPerBatch;
-//        uint32_t firstBatchTaskNum = fATilingData->firstBatchTaskNum;
-        uint32_t totalTaskNum;// = fATilingData->totalTaskNum;
+        uint32_t maxNumBlocksPerBatch = (fATilingData->maxKvSeqlen + pagedBlockSize - 1) / pagedBlockSize;
+        uint32_t totalTaskNum;
         uint32_t maskType = fATilingData->maskType;
         float scaleValue = fATilingData->scaleValue;
         // Get the memory offset address of the input on Global Memory
@@ -525,15 +487,12 @@ public:
         AscendC::GlobalTensor<ElementOTmp> gOUpdate;
         gOUpdate.SetGlobalBuffer((__gm__ ElementOTmp *)params.oUpdate);
 
-        // uint32_t groupSize = qHeadsTotal / kvHeadsTotal;
         uint32_t groupSize = qHeads / kvHeads;
         uint32_t embedRound = RoundUp(embed, BLOCK_SIZE);
 
         EpilogueOnlineSoftmax epilogueOnlineSoftmax(resource, scaleValue);
         EpilogueRescaleO epilogueRescaleO(resource);
 
-        // uint32_t curTotalTaskNum = 0;
-        // uint32_t preTotalTaskNum = 0;
         uint32_t curBatch = params.batchId;
         uint32_t oBatchOffset = 0;
         for(int i = 0; i < curBatch; i++){
@@ -552,24 +511,7 @@ public:
         uint32_t coreIdx = 0;
         uint32_t coreNum = 1;
         // Go through each task.
-        for (uint32_t taskIdx = coreIdx; taskIdx < totalTaskNum; taskIdx += uint32_t(coreNum))
-        {
-            // Get the offset of each core on the GM.
-            // while (taskIdx >= curTotalTaskNum)
-            // {
-            //     curBatch++;
-            //     oBatchOffset += qSeqlen * qHeadsTotal * embed;
-            //     preTotalTaskNum = curTotalTaskNum;
-            //     qSeqlen = static_cast<uint32_t>(gActualQseqlen.GetValue(curBatch));
-            //     kvSeqlen = static_cast<uint32_t>(gActualKvseqlen.GetValue(curBatch));
-            //     curQNBlockTile = GetQNBlockTile(qSeqlen, groupSize);
-            //     qNBlockNumPerGroup = CeilDiv(groupSize, curQNBlockTile);
-            //     curQNBlockNum = qNBlockNumPerGroup * kvHeads;
-            //     curQSBlockTile = GetQSBlockTile(kvSeqlen);
-            //     curQSBlockNum = CeilDiv(qSeqlen, curQSBlockTile);
-            //     curTotalTaskNum += curQNBlockNum * curQSBlockNum;
-            // }
-            // uint32_t taskIdxCurBatch = taskIdx - preTotalTaskNum;
+        for (uint32_t taskIdx = coreIdx; taskIdx < totalTaskNum; taskIdx += uint32_t(coreNum)) {
             uint32_t taskIdxCurBatch = taskIdx;
             uint32_t qSBlockIdx = taskIdxCurBatch / curQNBlockNum;
             uint32_t qNBlockIdx = taskIdxCurBatch % curQNBlockNum;
@@ -589,8 +531,7 @@ public:
             uint32_t noSkipKvS = kvSeqlen;
             uint32_t noMaskKvS = kvSeqlen;
             uint32_t noMaskTailS = 0;
-            if (maskType != 0)
-            {
+            if (maskType != 0) {
                 uint32_t diffS = kvSeqlen - qSeqlen;
                 noSkipKvS = (qSBlockIdx + 1) * curQSBlockTile + diffS;
                 noSkipKvS = Min(kvSeqlen, noSkipKvS);
@@ -608,17 +549,12 @@ public:
             int32_t stackSeqCount = 0;
 
             // no mask kvSeqlen loop
-            for (uint32_t kvSIdx = 0;
-                 kvSIdx < kvSLoopNumNoMask;
-                 kvSIdx += blockStackNum)
-            {
+            for (uint32_t kvSIdx = 0; kvSIdx < kvSLoopNumNoMask; kvSIdx += blockStackNum) {
 
-                if (kvSIdx + blockStackNum > kvSLoopNumNoMask - 1)
-                {
+                if (kvSIdx + blockStackNum > kvSLoopNumNoMask - 1) {
                     stackSeqTile = noMaskKvS - kvSIdx * pagedBlockSize;
                 }
-                else
-                {
+                else {
                     stackSeqTile = pagedBlockSize * blockStackNum;
                 }
                 uint32_t stackSeqTileRound = RoundUp(stackSeqTile, BLOCK_SIZE);
@@ -645,15 +581,12 @@ public:
                     curStackTileMod);
                 Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(softmaxReady);
 
-                if (kvSIdx >= preLaunch * blockStackNum)
-                {
+                if (kvSIdx >= preLaunch * blockStackNum) {
                     uint32_t delayedKvSIdx = kvSIdx - preLaunch * blockStackNum;
-                    if (delayedKvSIdx + blockStackNum > kvSLoopNumNoMask - 1)
-                    {
+                    if (delayedKvSIdx + blockStackNum > kvSLoopNumNoMask - 1) {
                         stackSeqTile = noMaskKvS - kvSIdx * pagedBlockSize;
                     }
-                    else
-                    {
+                    else {
                         stackSeqTile = pagedBlockSize * blockStackNum;
                     }
                     LayoutO layoutO(qSeqlen, embed * qHeadsTotal, embed * qHeadsTotal);
@@ -689,11 +622,8 @@ public:
             noMaskTailInteStackNum = (noMaskTailInteStackNum != 0) ? noMaskTailInteStackNum : ((noMaskTailS != 0) ? 0 : blockStackNum);
             uint32_t preLaunchStackNum = (maskType != 0) ? ((preLaunch - 1) * blockStackNum + noMaskTailInteStackNum) : (preLaunch * blockStackNum);
             // masked kvSeqlen loop
-            for (uint32_t kvSIdx = maskedStartIdx;
-                 kvSIdx < kvSLoopNumTotal + preLaunchStackNum;)
-            {
-                if ((kvSIdx < kvSLoopNumTotal) && (stackSeqCount <= totalStackSeqNum - 1))
-                {
+            for (uint32_t kvSIdx = maskedStartIdx; kvSIdx < kvSLoopNumTotal + preLaunchStackNum;) {
+                if ((kvSIdx < kvSLoopNumTotal) && (stackSeqCount <= totalStackSeqNum - 1)) {
                     stackSeqTile = maskedKvS;
                     uint32_t stackSeqTileRound = RoundUp(stackSeqTile, BLOCK_SIZE);
                     LayoutS layOutS(rowNum, stackSeqTile, stackSeqTilePad);
@@ -721,19 +651,15 @@ public:
                         qkReady);
                     Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(softmaxReady);
                 }
-                if (kvSIdx >= preLaunchStackNum)
-                {
+                if (kvSIdx >= preLaunchStackNum) {
                     uint32_t delayedKvSIdx = kvSIdx - preLaunchStackNum;
-                    if (delayedKvSIdx + blockStackNum > kvSLoopNumTotal - 1 && (maskType != 0))
-                    {
+                    if (delayedKvSIdx + blockStackNum > kvSLoopNumTotal - 1 && (maskType != 0)) {
                         stackSeqTile = maskedKvS;
                     }
-                    else if (delayedKvSIdx + blockStackNum > kvSLoopNumNoMask - 1)
-                    {
+                    else if (delayedKvSIdx + blockStackNum > kvSLoopNumNoMask - 1) {
                         stackSeqTile = noMaskKvS - delayedKvSIdx * pagedBlockSize;
                     }
-                    else
-                    {
+                    else {
                         stackSeqTile = pagedBlockSize * blockStackNum;
                     }
                     LayoutO layoutO(qSBlockSize, embed * qHeadsTotal, embed * qHeadsTotal);
@@ -756,12 +682,10 @@ public:
                         (stackSeqCount - preLaunch == totalStackSeqNum - 1),
                         curStackTileMod);
                 }
-                if ((maskType != 0) && (stackSeqCount - preLaunch == totalStackSeqNum - 2))
-                {
+                if ((maskType != 0) && (stackSeqCount - preLaunch == totalStackSeqNum - 2)) {
                     kvSIdx += noMaskTailInteStackNum;
                 }
-                else
-                {
+                else {
                     kvSIdx += blockStackNum;
                 }
                 stackSeqCount++;
@@ -802,8 +726,7 @@ CATLASS_GLOBAL void FAInferFp16(uint64_t fftsAddr,
                                 GM_ADDR p,
                                 GM_ADDR oTemp,
                                 GM_ADDR oUpdate,
-                                GM_ADDR tiling)
-{
+                                GM_ADDR tiling) {
     // Set FFTS address
     AscendC::SetSyncBaseAddr(fftsAddr);
 
@@ -830,35 +753,51 @@ CATLASS_GLOBAL void FAInferFp16(uint64_t fftsAddr,
     using L1TileShape = GemmShape<128, 128, 128>;
     using L0TileShape = L1TileShape;
     // GEMM Block模块，实现Flash Attention Infer的Q * K^T
-    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
+    // using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
+    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true, false>;
     using QType = Gemm::GemmType<ElementQ, LayoutQ>;
     using KType = Gemm::GemmType<ElementK, LayoutK>;
     using SType = Gemm::GemmType<ElementS, LayoutS>;
     using BlockMmadQK = Gemm::Block::BlockMmad<DispatchPolicyQK, L1TileShape, L0TileShape, QType, KType, SType>;
+
+    using DispatchPolicyQKTail = Gemm::MmadAtlasA2FAITailQK<true, false>;
+    using QType = Gemm::GemmType<ElementQ, LayoutQ>;
+    using KType = Gemm::GemmType<ElementK, LayoutK>;
+    using SType = Gemm::GemmType<ElementS, LayoutS>;
+    using BlockMmadQKTail = Gemm::Block::BlockMmad<DispatchPolicyQKTail, L1TileShape, L0TileShape, QType, KType, SType>;
+
     // Epilogue Block模块，实现Flash Attention Infer中当前S基块的softmax
     using DispatchPolicyOnlineSoftmax = Epilogue::EpilogueAtlasA2OnlineSoftmax;
     using PType = Gemm::GemmType<ElementP, LayoutP>;
     using maskType = Gemm::GemmType<ElementMask, LayoutMask>;
-    using EpilogueOnlineSoftmax =
-        Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
+    using EpilogueOnlineSoftmax = Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
 
     // GEMM Block模块，实现Flash Attention Infer的P * V
-    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
+    // using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
+    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true, false>;
     using VType = Gemm::GemmType<ElementV, LayoutV>;
     using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
     using BlockMmadPV = Gemm::Block::BlockMmad<DispatchPolicyPV, L1TileShape, L0TileShape, PType, VType, OTmpType>;
+
+    using DispatchPolicyPVTail = Gemm::MmadAtlasA2FAITailPV<true, false>;
+    using VType = Gemm::GemmType<ElementV, LayoutV>;
+    using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
+    using BlockMmadPVTail =
+        Gemm::Block::BlockMmad<DispatchPolicyPVTail, L1TileShape, L0TileShape, PType, VType, OTmpType>;
 
     // Epilogue Block模块，实现Flash Attention Infer中当前O基块的更新
     using DispatchPolicyRescaleO = Epilogue::EpilogueAtlasA2RescaleO;
     using OType = Gemm::GemmType<ElementO, LayoutO>;
     using OUpdateType = Gemm::GemmType<ElementUpdate, LayoutUpdate>;
-    using EpilogueRescaleO =
-        Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
+    using EpilogueRescaleO = Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
 
     // Kernel level
-    using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+    // using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+    using FAInferKernel = FAInferKernel<
+        BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMmadPVTail, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+
     typename FAInferKernel::Params params{q, k, v, mask, blockTables,
-                                          actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0}; // just to compile, this function is not called in mk
+         actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0};
 
     // call kernel
     FAInferKernel flashAttnInfer;
@@ -878,9 +817,7 @@ CATLASS_GLOBAL void FAInferBf16(uint64_t fftsAddr,
                                 GM_ADDR p,
                                 GM_ADDR oTemp,
                                 GM_ADDR oUpdate,
-                                GM_ADDR tiling)
-{
-    // Set FFTS address
+                                GM_ADDR tiling) {
     AscendC::SetSyncBaseAddr(fftsAddr);
 
     using ArchTag = Arch::AtlasA2;
@@ -906,33 +843,51 @@ CATLASS_GLOBAL void FAInferBf16(uint64_t fftsAddr,
     using L1TileShape = GemmShape<128, 128, 128>;
     using L0TileShape = L1TileShape;
     // GEMM Block模块，实现Flash Attention Infer的Q * K^T
-    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
+    // using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
+    using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true, false>;
     using QType = Gemm::GemmType<ElementQ, LayoutQ>;
     using KType = Gemm::GemmType<ElementK, LayoutK>;
     using SType = Gemm::GemmType<ElementS, LayoutS>;
     using BlockMmadQK = Gemm::Block::BlockMmad<DispatchPolicyQK, L1TileShape, L0TileShape, QType, KType, SType>;
+
+    using DispatchPolicyQKTail = Gemm::MmadAtlasA2FAITailQK<true, false>;
+    using QType = Gemm::GemmType<ElementQ, LayoutQ>;
+    using KType = Gemm::GemmType<ElementK, LayoutK>;
+    using SType = Gemm::GemmType<ElementS, LayoutS>;
+    using BlockMmadQKTail = Gemm::Block::BlockMmad<DispatchPolicyQKTail, L1TileShape, L0TileShape, QType, KType, SType>;
+
     // Epilogue Block模块，实现Flash Attention Infer中当前S基块的softmax
     using DispatchPolicyOnlineSoftmax = Epilogue::EpilogueAtlasA2OnlineSoftmax;
     using PType = Gemm::GemmType<ElementP, LayoutP>;
     using maskType = Gemm::GemmType<ElementMask, LayoutMask>;
-    using EpilogueOnlineSoftmax =
-        Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
+    using EpilogueOnlineSoftmax = Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
+
     // GEMM Block模块，实现Flash Attention Infer的P * V
-    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
+    // using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
+    using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true, false>;
     using VType = Gemm::GemmType<ElementV, LayoutV>;
     using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
     using BlockMmadPV = Gemm::Block::BlockMmad<DispatchPolicyPV, L1TileShape, L0TileShape, PType, VType, OTmpType>;
+
+    using DispatchPolicyPVTail = Gemm::MmadAtlasA2FAITailPV<true, false>;
+    using VType = Gemm::GemmType<ElementV, LayoutV>;
+    using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
+    using BlockMmadPVTail =
+        Gemm::Block::BlockMmad<DispatchPolicyPVTail, L1TileShape, L0TileShape, PType, VType, OTmpType>;
+
     // Epilogue Block模块，实现Flash Attention Infer中当前O基块的更新
     using DispatchPolicyRescaleO = Epilogue::EpilogueAtlasA2RescaleO;
     using OType = Gemm::GemmType<ElementO, LayoutO>;
     using OUpdateType = Gemm::GemmType<ElementUpdate, LayoutUpdate>;
-    using EpilogueRescaleO =
-        Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
+    using EpilogueRescaleO = Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
 
-    // Kernel Level
-    using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+    // Kernel level
+    // using FAInferKernel = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+    using FAInferKernel = FAInferKernel<
+        BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMmadPVTail, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
     typename FAInferKernel::Params params{q, k, v, mask, blockTables,
-                                          actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0}; // just to compile, this function is not called in mk
+         actualQseqlen, actualKvseqlen, o, s, p, oTemp, oUpdate, tiling, 0};
+
     // call kernel
     FAInferKernel flashAttnInfer;
     flashAttnInfer(params);

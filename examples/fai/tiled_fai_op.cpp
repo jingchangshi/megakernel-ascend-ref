@@ -15,19 +15,19 @@
 using namespace Catlass;
 
 using ArchTag = Arch::AtlasA2;
-using ElementQ = bfloat16_t;
+using ElementQ = half;
 using LayoutQ = layout::RowMajor;
-using ElementK = bfloat16_t;
+using ElementK = half;
 using LayoutK = layout::ColumnMajor;
-using ElementV = bfloat16_t;
+using ElementV = half;
 using LayoutV = layout::RowMajor;
 using ElementS = float;
 using LayoutS = layout::RowMajor;
-using ElementP = bfloat16_t;
+using ElementP = half;
 using LayoutP = layout::RowMajor;
-using ElementO = bfloat16_t;
+using ElementO = half;
 using LayoutO = layout::RowMajor;
-using ElementMask = bfloat16_t;
+using ElementMask = half;
 using LayoutMask = layout::RowMajor;
 using ElementOTmp = float;
 using LayoutOTmp = layout::RowMajor;
@@ -37,33 +37,46 @@ using LayoutUpdate = layout::RowMajor;
 using L1TileShape = GemmShape<128, 128, 128>;
 using L0TileShape = L1TileShape;
 // GEMM Block模块，实现Flash Attention Infer的Q * K^T
-using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
+// using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true>;
+using DispatchPolicyQK = Gemm::MmadAtlasA2FAIQK<true, false>;
 using QType = Gemm::GemmType<ElementQ, LayoutQ>;
 using KType = Gemm::GemmType<ElementK, LayoutK>;
 using SType = Gemm::GemmType<ElementS, LayoutS>;
 using BlockMmadQK = Gemm::Block::BlockMmad<DispatchPolicyQK, L1TileShape, L0TileShape, QType, KType, SType>;
+
+using DispatchPolicyQKTail = Gemm::MmadAtlasA2FAITailQK<true, false>;
+using QType = Gemm::GemmType<ElementQ, LayoutQ>;
+using KType = Gemm::GemmType<ElementK, LayoutK>;
+using SType = Gemm::GemmType<ElementS, LayoutS>;
+using BlockMmadQKTail = Gemm::Block::BlockMmad<DispatchPolicyQKTail, L1TileShape, L0TileShape, QType, KType, SType>;
+
 // Epilogue Block模块，实现Flash Attention Infer中当前S基块的softmax
 using DispatchPolicyOnlineSoftmax = Epilogue::EpilogueAtlasA2OnlineSoftmax;
 using PType = Gemm::GemmType<ElementP, LayoutP>;
 using maskType = Gemm::GemmType<ElementMask, LayoutMask>;
-using EpilogueOnlineSoftmax =
-        Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
+using EpilogueOnlineSoftmax = Epilogue::Block::BlockEpilogue<DispatchPolicyOnlineSoftmax, PType, SType, maskType>;
 
 // GEMM Block模块，实现Flash Attention Infer的P * V
-using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
+// using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true>;
+using DispatchPolicyPV = Gemm::MmadAtlasA2FAIPV<true, false>;
 using VType = Gemm::GemmType<ElementV, LayoutV>;
 using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
 using BlockMmadPV = Gemm::Block::BlockMmad<DispatchPolicyPV, L1TileShape, L0TileShape, PType, VType, OTmpType>;
+
+using DispatchPolicyPVTail = Gemm::MmadAtlasA2FAITailPV<true, false>;
+using VType = Gemm::GemmType<ElementV, LayoutV>;
+using OTmpType = Gemm::GemmType<ElementOTmp, LayoutOTmp>;
+using BlockMmadPVTail =
+    Gemm::Block::BlockMmad<DispatchPolicyPVTail, L1TileShape, L0TileShape, PType, VType, OTmpType>;
 
 // Epilogue Block模块，实现Flash Attention Infer中当前O基块的更新
 using DispatchPolicyRescaleO = Epilogue::EpilogueAtlasA2RescaleO;
 using OType = Gemm::GemmType<ElementO, LayoutO>;
 using OUpdateType = Gemm::GemmType<ElementUpdate, LayoutUpdate>;
-using EpilogueRescaleO =
-        Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
+using EpilogueRescaleO = Epilogue::Block::BlockEpilogue<DispatchPolicyRescaleO, OType, OTmpType, OUpdateType>;
 
 // Kernel level
-using FAInfer = FAInferKernel<BlockMmadQK, BlockMmadPV, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
+using FAInfer = FAInferKernel<BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMmadPVTail, EpilogueOnlineSoftmax, EpilogueRescaleO, true>;
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
         __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileCnt
@@ -85,9 +98,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     unsigned int numHeadsInTile    = (unsigned int)(args_ptr[13]);
     unsigned int kvHeadsInTile     = (unsigned int)(args_ptr[14]);
     unsigned int embeddingSize     = (unsigned int)(args_ptr[15]);
-    // unsigned int numSeqlenInTile   = (unsigned int)(args_ptr[16]);
-    unsigned int numHTilePerGroup  = (unsigned int)(args_ptr[16]);
-    unsigned int batch  = (unsigned int)(args_ptr[17]);
+    unsigned int batch  = (unsigned int)(args_ptr[16]);
+    // unsigned int numHeads = (unsigned int)(args_ptr[17]);
 
     __gm__ FATilingData* faTilingData = (__gm__ FATilingData*)(tiling);
     unsigned int totalQOHead = faTilingData->numHeadsTotal;
@@ -97,16 +109,9 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_impl(
     int batchId = tileIdx / tilePerBatch;
     int headTId  = tileIdx % tilePerBatch;
 
-    // suppose each tile contain at least one group
-    // need to use tiling key to distinguish it
     unsigned int kvHeadIdx = headTId * kvHeadsInTile;
     unsigned int qoHeadIdx = headTId * numHeadsInTile;
 
-    // unsigned int kvHeadIdx = headTId / numHTilePerGroup;
-    // unsigned int qoHeadIdx = kvHeadIdx * groupSize + (headTId % numHTilePerGroup) * numHeadsInTile;
-    // if((headTId % numHTilePerGroup) == (numHTilePerGroup - 1)) {
-    //     faTilingData->numHeads = groupSize - (numHTilePerGroup - 1) * numHeadsInTile;
-    // }
     AscendC::GlobalTensor<int32_t> gActualKvseqlen;
     gActualKvseqlen.SetGlobalBuffer((__gm__ int32_t *)(actualKvseqlen));
     int maxKvSeqLen = -1;

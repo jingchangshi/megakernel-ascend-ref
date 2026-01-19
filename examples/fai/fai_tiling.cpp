@@ -25,7 +25,6 @@
  {
      uint32_t maxNumBlocksPerBatch = (maxSeqlen + faInfo.blockSize - 1) / faInfo.blockSize;
      float scaleValue = static_cast<float>(1.0 / std::sqrt(1.0 * faInfo.embeddingSize));
-    //  faTilingData.numSeqlenTilesTotal = static_cast<uint32_t>(faInfo.numSeqlenTilesTotal);
      faTilingData.batch = static_cast<uint32_t>(faInfo.batch);
      faTilingData.numHeads = static_cast<uint32_t>(faInfo.numHeads);
      faTilingData.numHeadsTotal = static_cast<uint32_t>(faInfo.numHeadsTotal);
@@ -94,23 +93,13 @@
      faTilingData.workSpaceSize = workSpaceSize;
  }
  
- int32_t GetFATilingParam(const FAInfo &faInfo, uint32_t blockDim, FATilingData &faTilingData, int64_t maxSeqlen)
+ int32_t GetFATilingParam(const FAInfo &faInfo, uint32_t blockDim, FATilingData &faTilingData, int64_t maxKvSeqlen)
  {
-//     if (faInfo.qSeqlenList == nullptr || faInfo.kvSeqlenList == nullptr) {
-//         cerr << "[ERROR] pointer tilingData or seq is nullptr." << endl;
-//         return -1;
-//     }
      if (faInfo.blockSize != NUM128) {
          cerr << "[ERROR] blockSize != 128 is not supported." << endl;
          return -1;
      }
-//     int64_t maxKvSeqlen = 0;
-//     for (int32_t batchIdx = 0; batchIdx < faInfo.batch; batchIdx++) {
-//         int64_t qSeqlen = *(faInfo.qSeqlenList + batchIdx);
-//         int64_t kvSeqlen = *(faInfo.kvSeqlenList + batchIdx);
-//         maxKvSeqlen = std::max(maxKvSeqlen, kvSeqlen);
-//     }
-     FillBasicTilingData(faInfo, faTilingData, maxSeqlen);
+     FillBasicTilingData(faInfo, faTilingData, maxKvSeqlen);
      FillSplitCoreTilingData(faInfo, faTilingData);
      FillWorkSpaceTilingData(blockDim, faTilingData);
      return 0;
