@@ -238,10 +238,10 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
 
 void megaFinalize()
 {
+    std::cout << "MK Finalize" << std::endl;
     ShmemUninit();
     CHECK_ACL(aclrtDestroyStream(stm));
     CHECK_ACL(aclrtResetDevice(deviceId));
-    CHECK_ACL(aclFinalize());
 }
 
 std::string megaDumpTensorPath(bool is_mk, int layer_id, int tp_size, int rank_id)
