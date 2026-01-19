@@ -36,7 +36,8 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint32_t layerId)
+template <typename DataType>
+Result OpRunnerComputeExpertTokens<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     size_t Num_rows = OpArgs.num_token;
     size_t Topk = OpArgs.topk;
@@ -91,7 +92,8 @@ Result OpRunnerComputeExpertTokens::Build(OpGraphTileConverter &Converter, uint3
     return 0;
 }
 
-Result OpRunnerComputeExpertTokens::GenerateOutput()
+template <typename DataType>
+Result OpRunnerComputeExpertTokens<DataType>::GenerateOutput()
 {
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
@@ -111,23 +113,19 @@ Result OpRunnerComputeExpertTokens::GenerateOutput()
     return 0;
 }
 
-Result OpRunnerComputeExpertTokens::Check(){
-//    size_t InputSize = OpArgs.num_token * OpArgs.topk * sizeof(uint32_t);
-//    size_t OutputSize = OpArgs.num_expert * sizeof(uint32_t);
-//    std::vector<uint32_t>expertIdx(OpArgs.num_token * OpArgs.topk * 2);
-//    CHECK_ACL(aclrtMemcpy(expertIdx.data(), InputSize, OpInput_[0], InputSize, ACL_MEMCPY_DEVICE_TO_HOST));
-//    std::vector<uint32_t>Output(OpArgs.num_expert);
-//    CHECK_ACL(aclrtMemcpy(Output.data(), OutputSize, OpOutput_[0], OutputSize, ACL_MEMCPY_DEVICE_TO_HOST));
-//    int cur = 0;
-//    int last = 0;
-//    for(int i=0; i<OpArgs.num_expert; ++i){
-//        for(int j=last; j<Output[i]; ++j){
-//            if(expertIdx[cur++] != i)return 1;
-//        }
-//        assert(cur <= OpArgs.num_token * OpArgs.topk);
-//        last = Output[i];
-//    }
-//    assert(cur == OpArgs.num_token * OpArgs.topk);
+template <typename DataType>
+Result OpRunnerComputeExpertTokens<DataType>::Check(){
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
+
+    try{
+        DUMP(expert_tokens, GetName(), 0, OpArgs.num_expert * sizeof(uint32_t));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
+    }
     return 0;
 }
+template class OpRunnerComputeExpertTokens<bfloat16>; // 实例化整个类
 }

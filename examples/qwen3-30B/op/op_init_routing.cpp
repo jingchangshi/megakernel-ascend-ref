@@ -36,7 +36,8 @@ using fp16_t = op::fp16_t;
 #include "helper_func.hpp"
 namespace Mega {
 using namespace TileOps;
-bool OpRunnerInitRouting::prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdxDevice_,
+template <typename DataType>
+bool OpRunnerInitRouting<DataType>::prepare_data(std::vector<uint8_t> &tilingHost, void *xDevice_, void *rowIdxDevice_,
                   void *expertIdxDevice_)
 {
     const char *OpName = "moe_init_routing";
@@ -86,30 +87,18 @@ bool OpRunnerInitRouting::prepare_data(std::vector<uint8_t> &tilingHost, void *x
 
     tiling->expandedX = OpOutput_[0];
 
-    // output: expandedRowIdx
-//    void *expandedRowIdxDevice;
-//    CHECK_ACL(aclrtMalloc(&expandedRowIdxDevice, expandedRowIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     tiling->expandedRowIdx = OpOutput_[1];
 
-    // output: expandedExpertIdx
-//    void *expandedExpertIdxDevice;
-//    CHECK_ACL(aclrtMalloc(&expandedExpertIdxDevice, expandedExpertIdx_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     tiling->expandedExpertIdx = OpOutput_[2];
 
-    // workspace
-//    void *workspaceDevice;
-//    CHECK_ACL(aclrtMalloc(&workspaceDevice, workspace_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
     tiling->workspace = OpWorkSpace_[0];
 
-//    void *assistDevice;
-//    size_t assistSize = assist.size() * sizeof(int32_t);
-//    CHECK_ACL(aclrtMalloc(&assistDevice, assistSize, ACL_MEM_MALLOC_HUGE_FIRST));
-//    CHECK_ACL(aclrtMemcpy(assistDevice, assistSize, assist.data(), assistSize, ACL_MEMCPY_HOST_TO_DEVICE));
     tiling->assist = OpWorkSpace_[1];
 
     return true;
 }
-Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t layerId)
+template <typename DataType>
+Result OpRunnerInitRouting<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare data ---- moe_init_routing
     int active_rows = OpArgs.active_rows;
@@ -127,15 +116,6 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
         tilingData_ = routing_args;
     }
     MoeInitRoutingTilingData *routing_args = (MoeInitRoutingTilingData *)tilingData_;
-//    print_tiling(routing_args);
-
-    //----------------------- moe_init_routing node
-//    auto inputXNode =
-//        std::make_shared<InputNode>(routing_args->x, std::vector<int>{int(routing_args->n), int(routing_args->cols)});
-//    auto inputRowIdxNode =
-//        std::make_shared<InputNode>(routing_args->rowIdx, std::vector<int>{int(routing_args->n), int(routing_args->k)});
-//    auto inputExpertIdxNode = std::make_shared<InputNode>(routing_args->expertIdx,
-//                                                          std::vector<int>{int(routing_args->n), int(routing_args->k)});
     std::string op_path = "moe_init_routing";
     auto InitRoutingNode = std::make_shared<OpNode>(layerId,
                                                     OpOutput_,
@@ -152,18 +132,14 @@ Result OpRunnerInitRouting::Build(OpGraphTileConverter &Converter, uint32_t laye
 
     Converter.addOp(InitRoutingNode);
 
-//    OpOutput_.push_back(routing_args->expandedX);
-//    OpOutput_.push_back(routing_args->expandedRowIdx);
-//    OpOutput_.push_back(routing_args->expandedExpertIdx);
     return 0;
 }
 
-Result OpRunnerInitRouting::GenerateOutput()
+template <typename DataType>
+Result OpRunnerInitRouting<DataType>::GenerateOutput()
 {
-    // void *InputX2_device;
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-//        std::cout << "OpRunnerInitRouting GenerateOutput" << std::endl;
         void *expandedXDevice;
         CHECK_ACL(aclrtMalloc(&expandedXDevice, expandedX_FileSize, ACL_MEM_MALLOC_HUGE_FIRST));
 
@@ -190,66 +166,29 @@ Result OpRunnerInitRouting::GenerateOutput()
         OpWorkSpace_.push_back(assistDevice);
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-//        std::cout << "OpRunnerInitRouting GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }
     return MEGA_OK;
 }
 
-    Result OpRunnerInitRouting::Check(){
-        int num_rows = OpArgs.num_token;
-        int topk = OpArgs.topk;
-        int active_rows = OpArgs.active_rows;
-        int hidden_size = OpArgs.hidden_size;
-        int real_rows = (num_rows < active_rows ? num_rows : active_rows) * topk;
+template <typename DataType>
+Result OpRunnerInitRouting<DataType>::Check()
+{
+    std::string dataPath;
+    GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
+    p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
-        std::vector<bfloat16>InputX(num_rows * hidden_size);
-        std::vector<uint32_t>rowIdx(num_rows * topk);
-        std::vector<uint32_t>expertIdx(num_rows * topk);
-
-        std::vector<bfloat16>expandedX(real_rows * hidden_size);
-        std::vector<uint32_t>expandedRowIdx(num_rows * topk);
-        std::vector<uint32_t>expandedExpertIdx(num_rows * topk);
-
-        uint64_t InputXSize = num_rows * hidden_size * sizeof(bfloat16);
-        uint64_t expandedXSize = real_rows * hidden_size * sizeof(bfloat16);
-        uint64_t IdxSize = num_rows * topk * sizeof(uint32_t);
-
-        CHECK_ACL(aclrtMemcpy(InputX.data(), InputXSize, OpInput_[0], InputXSize, ACL_MEMCPY_DEVICE_TO_HOST));
-        CHECK_ACL(aclrtMemcpy(rowIdx.data(), IdxSize, OpInput_[1], IdxSize, ACL_MEMCPY_DEVICE_TO_HOST));
-        CHECK_ACL(aclrtMemcpy(expertIdx.data(), IdxSize, OpInput_[2], IdxSize, ACL_MEMCPY_DEVICE_TO_HOST));
-        CHECK_ACL(aclrtMemcpy(expandedX.data(), expandedXSize, OpOutput_[0], expandedXSize, ACL_MEMCPY_DEVICE_TO_HOST));
-        CHECK_ACL(aclrtMemcpy(expandedRowIdx.data(), IdxSize, OpOutput_[1], IdxSize, ACL_MEMCPY_DEVICE_TO_HOST));
-        CHECK_ACL(aclrtMemcpy(expandedExpertIdx.data(), IdxSize, OpOutput_[2], IdxSize, ACL_MEMCPY_DEVICE_TO_HOST));
-
-        std::vector<uint32_t> expertIdxIdx(num_rows * topk);
-        std::iota(expertIdxIdx.begin(), expertIdxIdx.end(), 0);
-        sort(expertIdxIdx.begin(), expertIdxIdx.end(), [&](const uint32_t &a, const uint32_t &b){return expertIdx[a] < expertIdx[b];});
-        for(int i=0; i<num_rows * topk; ++i){
-            if(expertIdx[expertIdxIdx[i]] != expandedExpertIdx[i]){
-                std::cout<<"expandedExpertIdx #"<<i<<": expect "<<expertIdx[expertIdxIdx[i]]<<" , got "<<expandedExpertIdx[i]<<std::endl;
-                return 1;
-            }
-        }
-
-        for(int i=0; i<num_rows * topk; ++i){
-            if(expandedRowIdx[rowIdx[expertIdxIdx[i]]] != i){
-                std::cout<<"expandedRowIdx #"<<rowIdx[expertIdxIdx[i]]<<": expect "<<i<<" , got "<<expandedRowIdx[rowIdx[expertIdxIdx[i]]]<<std::endl;
-                return 2;
-            }
-        }
-        int cnt=0;
-
-        for(int i=0; i<real_rows; ++i){
-            int idx = rowIdx[expertIdxIdx[i]] % num_rows;
-            for(int j=0; j<hidden_size; ++j){
-                if(expandedX[i * hidden_size + j] != InputX[idx * hidden_size + j]){
-                    std::cout<<"expandedX #"<<i * hidden_size + j<<": expect "<<InputX[idx * hidden_size + j]<<" , got "<<expandedX[i * hidden_size + j]<<std::endl;
-                    if(++cnt >= 50)break;
-                }
-            }
-        }
-        return 0;
+    try{
+        DUMP(output, GetName(), 0, OpArgs.num_token * OpArgs.topk * OpArgs.hidden_size * sizeof(DataType));
+        DUMP(expanded_row_idx, GetName(), 1, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
+        DUMP(expanded_expert_idx, GetName(), 2, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
+    } catch (const std::exception& e) {
+        std::cerr << "写入失败：" << e.what() << std::endl;
+        return 1;
     }
+
+    return 0;
+}
+template class OpRunnerInitRouting<bfloat16>; // 实例化整个类
 }

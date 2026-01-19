@@ -21,10 +21,11 @@
 using std::cout;
 using std::endl;
 
+#define AICORE_NUM 24
+
 int main(int argc, char *argv[])
 {
-    if (argc != 8)
-    {
+    if (argc != 8) {
         fprintf(stderr, "error, number of arguments is wrong!\n");
         fprintf(stderr, "用法: %s <path to kernel obj file> <path of cb so file>\n", argv[0]);
 
@@ -113,8 +114,7 @@ int main(int argc, char *argv[])
     // 存储mask信息
     uint8_t *maskHost;
     uint8_t *maskDevice;
-    if (maskType == 1)
-    {
+    if (maskType == 1) {
         AllocMem(&maskHost, &maskDevice, maskSize);
         ReadFile(dataPath + "/mask.bin", maskHost, maskSize);
         ACL_CHECK(aclrtMemcpy(maskDevice, maskSize, maskHost, maskSize, ACL_MEMCPY_HOST_TO_DEVICE));
@@ -125,18 +125,12 @@ int main(int argc, char *argv[])
     uint8_t *blockTableDevice;
     AllocMem(&blockTableHost, &blockTableDevice, blockTableSize);
     ReadFile(dataPath + "/block_table.bin", blockTableHost, blockTableSize);
-    // std::cout << "block_table\n";
-    // for(int i = 0; i < batch * (maxKvSeqlen + 127) / 128; i++){
-    //     std::cout << i << ", " << ((int32_t*)blockTableHost)[i] << "\n";
-    // }
     ACL_CHECK(aclrtMemcpy(blockTableDevice, blockTableSize, blockTableHost, blockTableSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
-    // maybe should change 20 to tlie num
-    // but the priority is low
-    uint64_t mm1OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
-    uint64_t smOnlineOutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
-    uint64_t mm2OutSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
-    uint64_t UpdateSize = 20 * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+    uint64_t mm1OutSize = AICORE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+    uint64_t smOnlineOutSize = AICORE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3;
+    uint64_t mm2OutSize = AICORE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
+    uint64_t UpdateSize = AICORE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3;
     uint64_t workSpaceSize = mm1OutSize + smOnlineOutSize + mm2OutSize + UpdateSize;
 
     uint8_t *sDevice;
@@ -163,12 +157,8 @@ int main(int argc, char *argv[])
     assert(numHeadsInTile % group == 0 &&
            "Currently only support evenly division. "
            "Will support arbitrary numHeadsInTile after defined processFAI funcs in tile graph");
-    // uint32_t numHTilePerGroup = (numHeadsInTile + group - 1) / numHeadsInTile; // 每组的Head Tile数量
     uint32_t kvHeadsInTile = (numHeadsInTile + group - 1) / group;
-    // uint32_t numSeqlenInTile = 128;
-    // uint32_t numSeqlenTilesTotal = (qSeqlen + numSeqlenInTile - 1) / numSeqlenInTile;
     FAInfo faInfo;
-    // faInfo.numSeqlenTilesTotal = numSeqlenTilesTotal;
     faInfo.numTokens = numTokens;
     faInfo.numHeads = numHeadsInTile;
     faInfo.numHeadsTotal = numHeads;
@@ -179,12 +169,10 @@ int main(int argc, char *argv[])
     faInfo.kvHeadsTotal = kvHeads;
     faInfo.batch = batch;
     faInfo.maskType = static_cast<MaskType>(maskType);
-    // faInfo.qSeqlenList = reinterpret_cast<int64_t *>(qSeqHost);
-    // faInfo.kvSeqlenList = reinterpret_cast<int64_t *>(kvSeqHost);
 
     FATilingData faTilingData;
 
-    FAInferTiling::GetFATilingParam(faInfo, 20, faTilingData, maxKvSeqlen);
+    FAInferTiling::GetFATilingParam(faInfo, AICORE_NUM, faTilingData, maxKvSeqlen);
 
     tilingHost = reinterpret_cast<void *>(&faTilingData);
 
@@ -194,8 +182,7 @@ int main(int argc, char *argv[])
                   maskDevice, blockTableDevice,
                   qSeqDevice, kvSeqDevice, sDevice, pDevice, oTempDevice,
                   oUpdateDevice, tilingDevice,
-                  numHeadsInTile, kvHeadsInTile, (uint64_t)embeddingSize}; // ,
-                //   numHTilePerGroup};
+                  numHeadsInTile, kvHeadsInTile, (uint64_t)embeddingSize, (uint64_t)batch, (uint64_t)numHeads};
 
     auto inputQNode = std::make_shared<InputNode>((void *)qDevice,
                                                   std::vector<int>{int(numTokens), int(numHeads), int(embeddingSize)});
@@ -204,10 +191,9 @@ int main(int argc, char *argv[])
     auto inputVNode = std::make_shared<InputNode>((void *)vDevice,
                                                   std::vector<int>{int(numBlocks), int(blockSize), int(kvHeads), int(embeddingSize)});
 
-    auto faiNode = std::make_shared<OpNode>(std::vector<void *>{oDevice},                                                       // output
-                                            std::vector<void *>{qDevice, kDevice, vDevice},                                     // input
-                                            std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}}, // output shape
-                                            // std::vector<TileInfo>{TileInfo({int(numTokens), int(numHeadsInTile), int(embeddingSize)})}, // tile info
+    auto faiNode = std::make_shared<OpNode>(std::vector<void *>{oDevice},  // output
+                                            std::vector<void *>{qDevice, kDevice, vDevice}, // input
+                                            std::vector<std::vector<int>>{{int(numTokens), int(numHeads), int(embeddingSize)}}, 
                                             (numHeads / numHeadsInTile) * batch,
                                             fn.c_str(), target_obj.c_str(),
                                             &args, sizeof(fai_args), 2);
@@ -222,30 +208,16 @@ int main(int argc, char *argv[])
 
     faiConverter.process();
 
-    // std::vector<OpHandle> op = faiConverter.generateOpHandles();
-    std::vector<OpHandle> op;
-    op.push_back(OpHandle(fn, target_obj, &args, sizeof(fai_args), 2));
+    OpHandle *opDataPtr = nullptr;
+    uint32_t opSize = faiConverter.generateOpHandles(&opDataPtr);
+
     auto ctx = faiConverter.buildDepCbCtx();
     void *cbData = ctx.serialize();
 
-    ACL_CHECK(aclrtLaunchMega(op.data(), op.size(), 20, 1, stm, libcb_path,
+    ACL_CHECK(aclrtLaunchMega(opDataPtr, opSize, AICORE_NUM, 4, stm, libcb_path,
                               cbData, ctx.getSerializedSize(), 0));
-    std::cout << "mega done" << std::endl;
     ACL_CHECK(aclrtSynchronizeStream(stm));
-    std::cout << "mega sync done" << std::endl;
-
-    FATilingData faTilingDataHost;
-
-    ACL_CHECK(aclrtMemcpy(&faTilingDataHost, tilingSize, tilingDevice, tilingSize, ACL_MEMCPY_DEVICE_TO_HOST));
-
-    std::cout << "faTilingData " << faTilingData.maxKvSeqlen << "\n";
-    std::cout << "faTilingDataHost " << faTilingDataHost.maxKvSeqlen << "\n";
-
-    std::cout << "faTilingData " << faTilingData.numHeads << "\n";
-    std::cout << "faTilingDataHost " << faTilingDataHost.numHeads << "\n";
-
-    std::cout << "faTilingData " << faTilingData.batch << "\n";
-    std::cout << "faTilingDataHost " << faTilingDataHost.batch << "\n";
+    std::cout << "mega done" << std::endl;
 
     std::vector<fp16_t> oHostHalf(qoSize / sizeof(fp16_t));
     ACL_CHECK(aclrtMemcpy(oHostHalf.data(), qoSize, oDevice, qoSize, ACL_MEMCPY_DEVICE_TO_HOST));
@@ -256,12 +228,10 @@ int main(int argc, char *argv[])
 
     std::vector<uint64_t> errorIndices = CompareData(oHostHalf, goldenHost, kvSeqlen);
 
-    if (errorIndices.empty())
-    {
+    if (errorIndices.empty()) {
         std::cout << "Compare success." << std::endl;
     }
-    else
-    {
+    else {
         std::cerr << "Compare failed. Error count: " << errorIndices.size() << std::endl;
     }
 

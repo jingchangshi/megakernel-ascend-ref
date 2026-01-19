@@ -108,9 +108,9 @@ Result OpRunnerGroupMatmul<DataType>::Check()
     GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());        
     try{
-        DUMP_INPUT(input, GetName(), 0, int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk* OpArgs.hidden_size)*sizeof(DataType));
-        DUMP_INPUT(expert_tokens, GetName(), 1,  OpArgs.num_expert*sizeof(uint32_t));
-        DUMP_INPUT(expert_weight, GetName(), 2,  OpArgs.num_expert*sizeof(DataType));
+        // DUMP_INPUT(input, GetName(), 0, int(std::min(OpArgs.num_token, OpArgs.active_rows) * OpArgs.topk* OpArgs.hidden_size)*sizeof(DataType));
+        // DUMP_INPUT(expert_tokens, GetName(), 1,  OpArgs.num_expert*sizeof(uint32_t));
+        // DUMP_INPUT(expert_weight, GetName(), 2,  OpArgs.num_expert*sizeof(DataType));
         DUMP(output, GetName(), 0,  m_ * n_* sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;

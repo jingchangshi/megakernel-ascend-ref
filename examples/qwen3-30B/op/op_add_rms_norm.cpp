@@ -130,8 +130,8 @@ Result OpRunnerAddRmsNorm <DataType>::Check(){
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP_INPUT(hidden_states, GetName(), 0, InputXSize_);
-        DUMP_INPUT(residual, GetName(), 1, InputXSize_);
+        // DUMP_INPUT(hidden_states, GetName(), 0, InputXSize_);
+        // DUMP_INPUT(residual, GetName(), 1, InputXSize_);
 
         DUMP(output, GetName(), 0, InputXSize_);
     } catch (const std::exception& e) {

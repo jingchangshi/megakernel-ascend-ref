@@ -103,7 +103,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
                           FAMask_,
                           KVBlockTable_,
                           KVSeqsLens_};
-    auto faiOp = std::make_shared<OpRunnerFAI<bfloat16>>(opName, InputFai, workSpace_, OpArgs);
+    auto faiOp = std::make_shared<OpRunnerFAI<DataType>>(opName, InputFai, workSpace_, OpArgs);
     faiOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, faiOp);
 
@@ -177,7 +177,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     opName = "initRoutingOp";
     OpsInputAddr InputInitRouting{addRmsNormPrepareMLPOp->GetOutput()[0], topkOp->GetOutput()[2],
                                   topkOp->GetOutput()[1]};
-    auto initRoutingOp = std::make_shared<OpRunnerInitRouting>(opName, InputInitRouting, workSpace_, OpArgs);
+    auto initRoutingOp = std::make_shared<OpRunnerInitRouting<DataType>>(opName, InputInitRouting, workSpace_, OpArgs);
     initRoutingOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, initRoutingOp);
 
@@ -187,7 +187,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     opName = "computeTokensOp";
     OpsInputAddr InputComputeTokens{initRoutingOp->GetOutput()[2]};
     auto computeTokensOp =
-        std::make_shared<OpRunnerComputeExpertTokens>(opName, InputComputeTokens, workSpace_, OpArgs);
+        std::make_shared<OpRunnerComputeExpertTokens<DataType>>(opName, InputComputeTokens, workSpace_, OpArgs);
     computeTokensOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, computeTokensOp);
 
@@ -211,7 +211,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     /**************************************************************************/
     opName = "swigluOp";
     OpsInputAddr InputSwiglu{groupMatmulOp1->GetOutput()[0], computeTokensOp->GetOutput()[0]};
-    auto swigluOp = std::make_shared<OpRunnerSwiglu>(opName, InputSwiglu, workSpace_, OpArgs);
+    auto swigluOp = std::make_shared<OpRunnerSwiglu<DataType>>(opName, InputSwiglu, workSpace_, OpArgs);
     swigluOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, swigluOp);
 
@@ -236,7 +236,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     OpsInputAddr InputFinalize{groupMatmulOp2->GetOutput()[0], topkOp->GetOutput()[0], initRoutingOp->GetOutput()[1],
                                topkOp->GetOutput()[1]};
     auto finalizeOp =
-        std::make_shared<OpRunnerFinalizeRouting>(opName, InputFinalize, workSpace_, OpArgs, OpArgs.ranks > 1);
+        std::make_shared<OpRunnerFinalizeRouting<DataType>>(opName, InputFinalize, workSpace_, OpArgs, OpArgs.ranks > 1);
     finalizeOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, finalizeOp);
 
