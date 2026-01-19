@@ -7,10 +7,11 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
+template <typename DataType>
 class OpRunnerComputeExpertTokens : public OpRunner {
 public:
     OpRunnerComputeExpertTokens(std::string &name, OpsInputAddr& OpInput, LayerWorkSpace *workSpace, ModelArgs& opArgs) :
-    OpRunner(name), OpArgs(opArgs) {
+    OpRunner(name, opArgs) {
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
         tilingData_ = nullptr;
@@ -23,7 +24,6 @@ public:
     Result Check() override;
 
 private:
-    ModelArgs OpArgs;
     int32_t inputExpertNum_;
     int64_t userWorkspaceSize_;
     void *tilingData_;

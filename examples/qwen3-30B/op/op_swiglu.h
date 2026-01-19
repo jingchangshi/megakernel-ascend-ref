@@ -7,9 +7,10 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
+template <typename DataType>
 class OpRunnerSwiglu : public OpRunner {
 public:
-    OpRunnerSwiglu(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name), OpArgs(opArgs) {
+    OpRunnerSwiglu(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) : OpRunner(name, opArgs) {
         OpInput_ = OpInput;
         LayerWorkSpace_ = workSpace;
     }
@@ -19,9 +20,6 @@ public:
     Result GenerateOutput() override;
 
     Result Check() override;
-
-private:
-    ModelArgs OpArgs;
 };
 }
 #endif  //MEGAKERNEL_OP_SWIGLU_H

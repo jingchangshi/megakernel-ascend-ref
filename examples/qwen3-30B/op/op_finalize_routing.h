@@ -7,10 +7,11 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
+template <typename DataType>
 class OpRunnerFinalizeRouting : public OpRunner {
 public:
     OpRunnerFinalizeRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs, bool isShmem = false) :
-    OpRunner(name), OpArgs(opArgs), allocShmem(isShmem)
+    OpRunner(name, opArgs), allocShmem(isShmem)
 
     {
         OpInput_ = OpInput;
@@ -25,7 +26,6 @@ public:
     Result Check() override;
 
 private:
-    ModelArgs OpArgs;
     uint64_t out_hidden_state_size_;
     int64_t workSpaceSize_;
     bool allocShmem;

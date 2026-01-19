@@ -7,7 +7,7 @@
 #include "common.h"
 #include "op_runner.h"
 namespace Mega {
-//template <typename DataType>
+template <typename DataType>
 class OpRunnerInitRouting : public OpRunner {
 public:
     OpRunnerInitRouting(std::string &name, OpsInputAddr &OpInput, LayerWorkSpace *workSpace, ModelArgs &opArgs) 
