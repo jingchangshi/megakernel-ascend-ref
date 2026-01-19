@@ -1,11 +1,11 @@
+set(CATLASS_SRC_DIR ${3RDPARTY_SRD_DIR}/catlass)
 set(ATTN_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
         -I${ASCEND_TOOLKIT_HOME}/acllib/include
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/flash_attention_infer_tile
+        -I${CATLASS_SRC_DIR}/include
 )
 function(build_fai target_name install_path)
 set(FAI_KERNEL_SRC ${MK_SOURCE_DIR}/examples/fai/tiled_fai_op.cpp)

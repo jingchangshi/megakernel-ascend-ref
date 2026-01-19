@@ -15,19 +15,19 @@
 using namespace Catlass;
 
 using ArchTag = Arch::AtlasA2;
-using ElementQ = half;
+using ElementQ = bfloat16_t;
 using LayoutQ = layout::RowMajor;
-using ElementK = half;
+using ElementK = bfloat16_t;
 using LayoutK = layout::ColumnMajor;
-using ElementV = half;
+using ElementV = bfloat16_t;
 using LayoutV = layout::RowMajor;
 using ElementS = float;
 using LayoutS = layout::RowMajor;
-using ElementP = half;
+using ElementP = bfloat16_t;
 using LayoutP = layout::RowMajor;
-using ElementO = half;
+using ElementO = bfloat16_t;
 using LayoutO = layout::RowMajor;
-using ElementMask = half;
+using ElementMask = bfloat16_t;
 using LayoutMask = layout::RowMajor;
 using ElementOTmp = float;
 using LayoutOTmp = layout::RowMajor;
