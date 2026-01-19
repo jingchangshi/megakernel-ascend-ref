@@ -1,4 +1,3 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
 set(EMB_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(emb_cb SHARED ${EMB_CB_SRC})
@@ -73,8 +72,6 @@ set(GATHER_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
 )
 
 set(GATHER_KERNEL_OBJ ${EMB_BUILD_DIR}/gather_v2.o)

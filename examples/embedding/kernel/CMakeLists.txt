@@ -17,8 +17,6 @@ set(GATHER_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
 )
 
 set(GATHER_KERNEL_OBJ ${EMB_BUILD_DIR}/${target_name}.o)

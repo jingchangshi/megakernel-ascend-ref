@@ -1,4 +1,4 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_SRC_DIR ${3RDPARTY_SRD_DIR}/catlass)
 set(FFN_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(ffn_cb SHARED ${FFN_CB_SRC})
@@ -71,8 +71,7 @@ set(SWIGLUKERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
+        -I${CATLASS_SRC_DIR}/include
 )
 
 set(SWIGLUKERNEL_OBJ ${FFN_BUILD_DIR}/swiglu_forward.o)
@@ -103,8 +102,7 @@ set(PROJ_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
+        -I${CATLASS_SRC_DIR}/include
 )
 
 set(PROJ_KERNEL_OBJ ${FFN_BUILD_DIR}/tile_up_proj_op.o)

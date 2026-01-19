@@ -19,8 +19,6 @@ function(build_all_reduce target_name install_path)
             -I${ASCEND_TOOLKIT_HOME}/
             -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
             -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-            -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-            -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
             -I${SHMEM_INSTALL_DIR}/shmem/include
             -I${SHMEM_INSTALL_DIR}/shmem/include/host
             -I${SHMEM_INSTALL_DIR}/shmem/include/host_device
