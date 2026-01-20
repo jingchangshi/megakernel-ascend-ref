@@ -1,7 +1,26 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+set(CATLASS_SRC_DIR ${3RDPARTY_SRD_DIR}/catlass)
 set(MATMUL_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(matmul_cb SHARED ${MATMUL_CB_SRC})
+target_compile_options(matmul_cb PRIVATE
+        -O2
+        -DENABLE_PROFILE
+        ${LIBMEGA_EXTRA_FLAGS}
+)
+
+target_include_directories(matmul_cb PRIVATE
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
+        "${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn"
+        "${ASCEND_TOOLKIT_HOME}/include"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/runtime"
+        "${ASCEND_TOOLKIT_HOME}/include/experiment/msprof"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
+        "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
+)
 
 install(TARGETS matmul_cb
     LIBRARY DESTINATION ${MK_OUTPUT_DIR}/examples/matmul
@@ -67,8 +86,7 @@ set(MATMUL_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
+        -I${CATLASS_SRC_DIR}/include
 )
 
 set(MATMUL_KERNEL_OBJ ${MATMUL_BUILD_DIR}/tiled_matmul_op.o)

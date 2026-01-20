@@ -5,7 +5,7 @@
 #include "catlass/gemm/dispatch_policy.hpp"
 #include "catlass/gemm/gemm_type.hpp"
 #include "catlass/layout/layout.hpp"
-#include "basic_matmul_tile_kernel.hpp"
+#include "matmul_kernel.h"
 
 #include "catlass/status.hpp"
 #include "catlass/gemm/device/device_gemm.hpp"
