@@ -52,7 +52,7 @@ inline __aicore__ void CopyGMToGM(
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID);
         // [ReduceScatter] 3. Start shmem_mte_get_mem_nbi
         AscendC::DataCopyExtParams dataCopyParams(
-        1,
+            1,
             curProcessNum * sizeof(T),
             0,
             0,
@@ -81,33 +81,42 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     // 总共2*rankSize个flag，前rankSize个flag是remoteflag，后rankSize个flag是localFlag
     __gm__ int32_t* flag_ptr = (__gm__ int32_t*)(shmemPtr + flag_offset);
     __gm__ int32_t* local_flag_ptr = flag_ptr + (i + rankSize) * FLAG_STRIDE;
+    __gm__ int32_t* local_wait_flag_ptr = flag_ptr + (rank + rankSize) * FLAG_STRIDE;
     int32_t local_flag_value = *local_flag_ptr;
+    __gm__ int32_t* set_flag_ptr = nullptr;
+    __gm__ int32_t* wait_flag_ptr = nullptr;
 
     local_flag_value += 1;
-    *local_flag_ptr = local_flag_value;
-    // 更新自己的第i个local flag
-    shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
-
-    // set第i卡的第rank个flag，
-    __gm__ int32_t* set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;
-    __gm__ int32_t* wait_flag_ptr = flag_ptr + i * FLAG_STRIDE;
-    shmemx_signal_op(set_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, i);
-    // wait 本卡的第i个remote flag
-    shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
+    //*local_flag_ptr = local_flag_value;
     GM_ADDR interData = shmemPtr + len * sizeof(T);
-    // 从第i个卡搬运data
-    AscendC::SetAtomicAdd<T>();
-    AscendC::PipeBarrier<PIPE_ALL>();
     __gm__ T* src_ptr = reinterpret_cast<__gm__ T*>(shmem_ptr(inData, i));
     __gm__ T* dst_ptr = reinterpret_cast<__gm__ T*>(interData);
     AscendC::GlobalTensor<T> src;
     src.SetGlobalBuffer(src_ptr + rank * len / rankSize);
     AscendC::GlobalTensor<T> dst;
     dst.SetGlobalBuffer(dst_ptr);
-    CopyGMToGM(dst, src, len / rankSize, len / rankSize);
-    AscendC::PipeBarrier<PIPE_ALL>();
-    AscendC::SetAtomicNone();
+    // 第rank个core：更新自己的第i个local flag，并copy自己的部分到shmem
+    if (i == rank) {
+        CopyGMToGM(dst, src, len / rankSize, len / rankSize);
+        shmemx_signal_op(local_wait_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
+    } else {        // 其他core：先等第i个core的本地copy，再通知其他卡，等待其他卡的信号，再从其他卡搬运data
+//        shmem_signal_wait_until(local_wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
+        shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
+        // set第i卡的第rank个flag，
+        set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;
+        wait_flag_ptr = flag_ptr + i * FLAG_STRIDE;
+        shmemx_signal_op(set_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, i);
+        // wait 本卡的第i个remote flag
+        shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
 
+        // 从第i个卡搬运data
+        AscendC::SetAtomicAdd<T>();
+        AscendC::PipeBarrier<PIPE_ALL>();
+
+        CopyGMToGM(dst, src, len / rankSize, len / rankSize);
+        AscendC::PipeBarrier<PIPE_ALL>();
+        AscendC::SetAtomicNone();
+    }
 
     // 完成RS，本卡卡内同步保证结果完整
     flag_ptr = (__gm__ int32_t*)(shmemPtr + flag_offset);

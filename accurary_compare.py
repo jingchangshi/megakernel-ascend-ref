@@ -22,7 +22,7 @@ def compare_bf16_files(file_a_path: str, file_b_path: str) -> tuple[bool, str]:
             return False, f"文件大小不是 bfloat16 (2字节) 的整数倍。A: {len(buf_a)}, B: {len(buf_b)}"
 
         tensor_a = torch.frombuffer(buf_a, dtype=torch.bfloat16, count=len(buf_b)//2).clone()
-        tensor_b = torch.frombuffer(buf_a, dtype=torch.bfloat16, count=len(buf_b)//2).clone()
+        tensor_b = torch.frombuffer(buf_b, dtype=torch.bfloat16, count=len(buf_b)//2).clone()
         if tensor_a.shape != tensor_b.shape:
             return False, f"张量大小不匹配。{file_a_path}: {tensor_a.shape}, {file_b_path}: {tensor_b.shape}"
 

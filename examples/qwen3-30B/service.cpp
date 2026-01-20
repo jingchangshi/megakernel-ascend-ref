@@ -219,6 +219,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
     uint32_t aiCoreCount = 20;
 #endif
     //    TRACE_BEGIN_HOST(aclrtLaunchMega)
+    CHECK_ACL(aclrtSynchronizeStream(stm));
     CHECK_ACL(aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, aiCoreCount, aicpuDim, stm, libcb_path,
                               megaData.cbDataPtr, megaData.cbDataSize, 0));
     //    TRACE_END_HOST(aclrtLaunchMega)
