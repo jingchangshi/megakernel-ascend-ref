@@ -538,6 +538,12 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
         g_lazyTileInfo[tid].mixCnts = 0;
     }
 }
+// 使用MIX_COUNTER_SIZE(65536)个计数器，
+// 根据算子opid和tileid计算 hindex = opId<<12 + tileId，
+// 这种hash计算方法可以保证同时运行16个算子，每个算子tile数不超过4096时无hash冲突
+#define MIX_COUNTER_SIZE 65536
+#define OP_ID_SHIFT_BITS 12
+uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 
 uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb)
 {
@@ -579,8 +585,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
         //     asm volatile("dc cvau, %[ptr]" : : [ptr] "r"(cl) : "memory");  // ivau
         //     lastcl = cl;
         // }
-
-        if (likely(g_lctx.opCtx[ci.al->ring[idx].opId].type != OP_TYPE_MIX || cid < g_lctx.blockDim)) {
+        if (likely(g_lctx.opCtx[ci.al->ring[idx].opId].type != OP_TYPE_MIX)) {
             if (std::get<0>(lastCb) == ci.al->ring[idx].opId) {
                 std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
             } else {
@@ -592,7 +597,23 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
                 std::get<1>(lastCb) = ci.al->ring[idx].tileCnt;
                 std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
             }
-            //cb(cbCtx, ci.al->ring[idx].opId, ci.al->ring[idx].tileId, ci.al->ring[idx].tileCnt);
+        } else {
+            uint16_t hindex = ci.al->ring[idx].opId << OP_ID_SHIFT_BITS + ci.al->ring[idx].tileId;
+            g_mix_counter[hindex]++;
+            if (g_mix_counter[hindex] == 1 + g_lctx.vdc) {
+                g_mix_counter[hindex] = 0;
+                if (std::get<0>(lastCb) == ci.al->ring[idx].opId) {
+                    std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
+                } else {
+                    cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
+                    lazyTileEnque(ci.threadID, true);
+                    lazyTileEnque(ci.threadID, false);
+                    std::get<2>(lastCb).clear();
+                    std::get<0>(lastCb) = ci.al->ring[idx].opId;
+                    std::get<1>(lastCb) = ci.al->ring[idx].tileCnt;
+                    std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
+                }
+            }
         }
     }
 
