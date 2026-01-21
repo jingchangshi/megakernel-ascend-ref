@@ -100,7 +100,7 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
         CopyGMToGM(dst, src, len / rankSize, len / rankSize);
         shmemx_signal_op(local_wait_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
     } else {        // 其他core：先等第i个core的本地copy，再通知其他卡，等待其他卡的信号，再从其他卡搬运data
-//        shmem_signal_wait_until(local_wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
+        // shmem_signal_wait_until(local_wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
         shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
         // set第i卡的第rank个flag，
         set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;

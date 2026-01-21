@@ -1,4 +1,3 @@
-# set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
 set(NORM_ROPE_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(norm_rope_cb SHARED ${NORM_ROPE_CB_SRC})
@@ -71,8 +70,6 @@ set(NORMROPE_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
 )
 
 set(NORMROPE_KERNEL_OBJ ${NORM_ROPE_BUILD_DIR}/norm_rope.o)

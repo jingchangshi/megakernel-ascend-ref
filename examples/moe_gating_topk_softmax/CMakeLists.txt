@@ -1,4 +1,3 @@
-set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
 set(MOE_GATING_TOPK_SOFTMAX_CB_SRC ${MK_SOURCE_DIR}/src/cb.cpp)
 
 add_library(moe_gating_topk_softmax_cb SHARED ${MOE_GATING_TOPK_SOFTMAX_CB_SRC})
@@ -84,8 +83,6 @@ set(MOE_GATING_TOPK_SOFTMAX_KERNEL_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
 )
 
 set(MOE_GATING_TOPK_SOFTMAX_KERNEL_OBJ ${MK_DEMO_BUILD_DIR}/moe_gating_topk_softmax.o)

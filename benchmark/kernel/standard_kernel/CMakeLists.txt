@@ -16,7 +16,7 @@ function(add_standard_kernel OP_NAME OP_TYPE)
 
   set(KERNEL_BUILD_DIR ${MK_BUILD_DIR}/benchmark)
 
-  set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+  set(CATLASS_SRC_DIR ${3RDPARTY_SRD_DIR}/catlass)
 
   set(STANDARD_KERNEL_FLAGS
       -O2
@@ -37,8 +37,7 @@ function(add_standard_kernel OP_NAME OP_TYPE)
       -I${ASCEND_TOOLKIT_HOME}/
       -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
       -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-      -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-      -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
+      -I${CATLASS_SRC_DIR}/include
       -I${MK_INCLUDE_DIR}
   )
 
@@ -150,7 +149,7 @@ function(add_standard_op KERNEL_NAME OP_NAME OP_TYPE OP_SRC)
         ${_AICORE_ARCH}
     )
 
-    set(CATLASS_MK_SRC_DIR ${3RDPARTY_SRD_DIR}/test/tileops)
+    set(CATLASS_SRC_DIR ${3RDPARTY_SRD_DIR}/catlass)
     set(OP_INCLUDE_DIR
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
@@ -158,8 +157,7 @@ function(add_standard_op KERNEL_NAME OP_NAME OP_TYPE OP_SRC)
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_MK_SRC_DIR}/3rdparty/catlass/include
-        -I${CATLASS_MK_SRC_DIR}/tileops/basic_matmul_tile
+        -I${CATLASS_SRC_DIR}/3rdparty/catlass/include
         -I${MK_INCLUDE_DIR}
     )
 
