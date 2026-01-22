@@ -542,7 +542,7 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
 // 根据算子opid和tileid计算 hindex = opId<<12 + tileId，
 // 这种hash计算方法可以保证同时运行16个算子，每个算子tile数不超过4096时无hash冲突
 #define MIX_COUNTER_SIZE 65536
-#define OP_ID_SHIFT_BITS 12
+#define OP_ID_SHIFT_BITS 6
 uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 
 uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb)
@@ -598,7 +598,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
                 std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
             }
         } else {
-            uint16_t hindex = ci.al->ring[idx].opId << OP_ID_SHIFT_BITS + ci.al->ring[idx].tileId;
+            uint16_t hindex = (ci.al->ring[idx].opId << OP_ID_SHIFT_BITS) + ci.al->ring[idx].tileId;
             g_mix_counter[hindex]++;
             if (g_mix_counter[hindex] == 1 + g_lctx.vdc) {
                 g_mix_counter[hindex] = 0;
