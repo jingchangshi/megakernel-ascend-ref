@@ -52,7 +52,7 @@ inline __aicore__ void CopyGMToGM(
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID);
         // [ReduceScatter] 3. Start shmem_mte_get_mem_nbi
         AscendC::DataCopyExtParams dataCopyParams(
-        1,
+            1,
             curProcessNum * sizeof(T),
             0,
             0,
@@ -108,11 +108,11 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
         shmemx_signal_op(set_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, i);
         // wait 本卡的第i个remote flag
         shmem_signal_wait_until(wait_flag_ptr, SHMEM_CMP_EQ, local_flag_value);
-        
+
         // 从第i个卡搬运data
         AscendC::SetAtomicAdd<T>();
         AscendC::PipeBarrier<PIPE_ALL>();
-        
+
         CopyGMToGM(dst, src, len / rankSize, len / rankSize);
         AscendC::PipeBarrier<PIPE_ALL>();
         AscendC::SetAtomicNone();
