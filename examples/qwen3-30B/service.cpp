@@ -89,8 +89,8 @@ Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forw
 Result UpdateOutput(ModelArgs& ops_args, void *logits, void *mkLogits)
 {
     //    std::cout << "UpdateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.num_token * ops_args.vocab_size * sizeof(bfloat16),
-                               (uint8_t*)(mkLogits), ops_args.num_token * ops_args.vocab_size * sizeof(bfloat16),
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
+                               (uint8_t*)(mkLogits), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
     return 1;
 }
@@ -137,7 +137,8 @@ struct megaLaunchData {
     }
 };
 static std::map<uint32_t, megaLaunchData> tilingCache;
-void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, uint64_t logits_ptr,
+void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, std::vector<uint64_t> layers_to_capture,
+                 std::vector<uint64_t> aux_hidden_states, std::vector<uint64_t> aux_residuals, uint64_t hidden_states_ptr,
                  uint64_t input_ids_ptr, uint64_t position_ptr, uint64_t sin_cos_ptr,
                  std::map<std::string, int64_t> weights, std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache,
                  uint64_t block_tables, uint64_t slot_mapping, uint64_t kv_seq_len,
@@ -184,6 +185,15 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
 
         // TODO:增加输入读入
         void* FAMask = nullptr;
+         aclrtMalloc(&FAMask, 1024 * 1024 * sizeof(bfloat16), ACL_MEM_MALLOC_HUGE_FIRST);
+         // create a 1024 * 1024 mask
+         std::vector<bfloat16> hostMask(1024 * 1024, (bfloat16)(0.0));
+         for(int mi = 0; mi < 1024; mi++){
+             for(int nj = mi + 1; nj < 1024; nj++){
+                 hostMask[mi * 1024 + nj] = (bfloat16)(1.0);
+             }
+         }
+         aclrtMemcpy(FAMask, 1024 * 1024 * sizeof(bfloat16), hostMask.data(), 1024 * 1024 * sizeof(bfloat16), ACL_MEMCPY_HOST_TO_DEVICE);
         Qwen3MoeInput input = allocInput(ops_args);
         std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B = std::make_shared<Qwen3_30B<bfloat16>>(
             (int64_t*)input.inputIds, (void*)input.positionId, (void*)sin_cos_ptr, &k_cache, &v_cache,
@@ -225,7 +235,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
     //    TRACE_END_HOST(aclrtLaunchMega)
     //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
     CHECK_ACL(aclrtSynchronizeStream(stm));
-    UpdateOutput(ops_args, (void *)logits_ptr, megaData.modelCache->GetOutput()[0]);
+    UpdateOutput(ops_args, (void *)hidden_states_ptr, megaData.modelCache->GetOutput()[0]);
     CHECK_ACL(aclrtSynchronizeStream(stm));
     if (check_accuracy) {
         if (ops_args.layerCount != 1) {
@@ -277,7 +287,10 @@ PYBIND11_MODULE(mega_pybind, m)
     m.def("forward", &megaForward, "forward for megakernel mq",
         py::arg("modelArgs"),
         py::arg("aicpuDim"),
-        py::arg("logits_ptr"),
+        py::arg("layers_to_capture"),
+        py::arg("aux_hidden_states"),
+        py::arg("aux_residuals"),
+        py::arg("hidden_states_ptr"),
         py::arg("input_ids_ptr"),
         py::arg("position_ptr"),
         py::arg("sin_cos_ptr"),
