@@ -299,7 +299,8 @@ int main(int argc, char* argv[])
 
     std::map<std::string, bfloat16*> weight = GenerateQwen30BWeight<bfloat16>(ops_args, ops_args.ranks);
     uint32_t layerId = 0;
-    Qwen3_30B<bfloat16> qwen3_30B((int64_t*)InputIds, positionId, cosSinCache, &KCache, &VCache, KVSlotMapping, FAMask,
+    std::vector<uint64_t> layers_to_capture;
+    Qwen3_30B<bfloat16> qwen3_30B((int64_t*)InputIds, positionId, layers_to_capture, cosSinCache, &KCache, &VCache, KVSlotMapping, FAMask,
                                   KVBlockTable, KVSeqsLens, weight, ops_args);
     qwen3_30B.Build(Converter, 0);
     Converter.process();

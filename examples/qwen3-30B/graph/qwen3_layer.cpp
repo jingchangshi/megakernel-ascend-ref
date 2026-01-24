@@ -144,7 +144,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     auto input = layerId == 0 ? HiddenState_ : (DataType*)addRmsNormPrepareATTNOp->GetOutput()[1];
     auto addRmsNormPrepareMLPOp = std::make_shared<OpRunnerAddRmsNorm<DataType>>(
         opName, addRmsNormPrepareMLPOpInput, input, weight_[weightName],
-        workSpace_, OpArgs);
+        nullptr, OpArgs);
     addRmsNormPrepareMLPOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, addRmsNormPrepareMLPOp);
     //    Ops_Runner_AddRmsNorm(Converter, InputPrepareMLP, OutputPrepareMLP, OpArgs);
@@ -236,7 +236,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     OpsInputAddr InputFinalize{groupMatmulOp2->GetOutput()[0], topkOp->GetOutput()[0], initRoutingOp->GetOutput()[1],
                                topkOp->GetOutput()[1]};
     auto finalizeOp =
-        std::make_shared<OpRunnerFinalizeRouting<DataType>>(opName, InputFinalize, workSpace_, OpArgs, OpArgs.ranks > 1);
+        std::make_shared<OpRunnerFinalizeRouting<DataType>>(opName, InputFinalize, OpArgs.ranks > 1 ? workSpace_ : nullptr, OpArgs, OpArgs.ranks > 1);
     finalizeOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, finalizeOp);
 
@@ -247,7 +247,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     if (OpArgs.ranks > 1) {
         opName = "moeAllReduceOp";
         auto moeAllReduceOp = std::make_shared<OpAllReduce<DataType>>(
-            opName, (DataType*)finalizeOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, workSpace_, OpArgs);
+            opName, (DataType*)finalizeOp->GetOutput()[0], OpArgs.num_token * OpArgs.hidden_size, nullptr, OpArgs);
         moeAllReduceOp->Build(Converter, layerId);
         OpRunners_.emplace(opName, moeAllReduceOp);
         layerOutput = moeAllReduceOp->GetOutput();

@@ -60,6 +60,10 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
         residual = (DataType*)(layer->GetOutput()[1]);
         auto fakeNode = std::make_shared<OpNode>(i, i + 1, std::vector<void*>{hiddenState, residual});
         Converter.addOp(fakeNode);
+        if (std::find(layersToCapture_.begin(), layersToCapture_.end(), layerId) != layersToCapture_.end()) {
+            auxHiddenStates_.push_back(hiddenState);
+            auxResiduals_.push_back(residual);
+        }
     }
     /**************************************************************************/
     /********************************norm************************************/

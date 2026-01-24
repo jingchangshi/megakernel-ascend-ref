@@ -18,11 +18,12 @@ template <typename DataType>
 class Qwen3_30B : public OpRunner {
 public:
     Qwen3_30B() = default;
-    Qwen3_30B(int64_t *InputIds, void *positionId, void *cosSinCache,
+    Qwen3_30B(int64_t *InputIds, void *positionId, std::vector<uint64_t> layers_to_capture, void *cosSinCache,
               std::vector<uint64_t> *KCache, std::vector<uint64_t> *VCache, void *KVSlotMapping, void *FAMask,
               void *KVBlockTable, void *KVSeqsLens, std::map<std::string, DataType *> &weight, ModelArgs &opArgs)
         : InputIds_(InputIds),
           positionId_(positionId),
+          layersToCapture_(layers_to_capture),
           cosSinCache_(cosSinCache),
           KCache_(KCache),
           VCache_(VCache),
@@ -64,6 +65,16 @@ public:
 
     Result Check() override;
 
+    OpsOutputAddr &GetAuxHiddenStates()
+    {
+        return auxHiddenStates_;
+    }
+
+    OpsOutputAddr &GetAuxResiduals()
+    {
+        return auxResiduals_;
+    }
+
 private:
     ModelArgs OpArgs;
     std::map<std::string, DataType *> weight_;
@@ -81,6 +92,9 @@ private:
     std::vector<std::shared_ptr<Qwen3Layer<bfloat16>>> layersPtr_;
     std::shared_ptr<OpRunnerGatherV2<bfloat16>> embeddingPtr_;
     GroupWorkSpace workSpace_;
+    std::vector<uint64_t> layersToCapture_;
+    OpsOutputAddr auxHiddenStates_;
+    OpsOutputAddr auxResiduals_;
 };
 }
 #endif  //MEGAKERNEL_QWEN3_30B_H

@@ -120,25 +120,28 @@ Result OpRunnerFinalizeRouting<DataType>::Build(OpGraphTileConverter &Converter,
 template <typename DataType>
 Result OpRunnerFinalizeRouting<DataType>::GenerateOutput()
 {
-    auto iter = LayerWorkSpace_->find(name_);
-    if (iter == LayerWorkSpace_->end()) {
-        void* Output_device;
-        void* ws_device;
+    void* Output_device;
+    void* ws_device;
+    auto iter = LayerWorkSpace_ ? LayerWorkSpace_->find(name_) : LayerWorkSpace_->end();
+    if (LayerWorkSpace_ == nullptr || iter == LayerWorkSpace_->end()) {
         if (allocShmem) {
             Output_device = AllocShmem();
             std::cout << "op " << GetName() << " alloc shmem ptr " << Output_device << " out_hidden_state_size_ " << out_hidden_state_size_ << std::endl;
-//            CHECK_ACL(aclrtMemset(Output_device, out_hidden_state_size_, 0, out_hidden_state_size_));
+            // CHECK_ACL(aclrtMemset(Output_device, out_hidden_state_size_, 0, out_hidden_state_size_));
         } else {
-            CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+            CHECK_ACL(aclrtMalloc(&Output_device, out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
         }
         CHECK_ACL(aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(Output_device);
         OpWorkSpace_.push_back(ws_device);
-        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+        if (LayerWorkSpace_ != nullptr) {
+            LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+        }
     } else {
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }
+
     return MEGA_OK;
 }
 
