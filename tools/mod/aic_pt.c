@@ -3,6 +3,7 @@
 #include <linux/module.h>
 #include <linux/mm.h>
 #include <asm/io.h>
+#include <linux/version.h>
 
 #define AICORE_REG_BASE (0x900000000ULL)    // AICore物理基地址
 #define CHIP_ADDR_OFFSET (0x80000000000ULL) // 单卡物理地址偏移，卡N对应的物理地址为 N * CHIP_ADDR_OFFSET + AICORE_REG_BASE
@@ -17,7 +18,13 @@ static int aicore_mmap(struct file *file, struct vm_area_struct *vma)
 {
     u64 physical_addr = AICORE_REG_BASE + G_CHIP_ID * CHIP_ADDR_OFFSET;
     printk("aicore_mmap physical_addr %llx\n", physical_addr);
-    vma->vm_flags |= VM_IO | VM_DONTEXPAND | VM_DONTDUMP;
+    unsigned long flags = VM_IO | VM_DONTEXPAND | VM_DONTDUMP;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
+    vm_flags_set(vma, flags);
+#else
+    vma->vm_flags |= flags;
+#endif
+
     vma->vm_page_prot = pgprot_device(vma->vm_page_prot);
     return remap_pfn_range(vma, vma->vm_start, physical_addr >> PAGE_SHIFT, MMAP_SIZE * MB, pgprot_noncached(vma->vm_page_prot));
 }
