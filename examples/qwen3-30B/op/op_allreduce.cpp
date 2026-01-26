@@ -64,20 +64,20 @@ Result OpAllReduce<DataType>::Build(OpGraphTileConverter& Converter, uint32_t la
 template<typename DataType>
 Result OpAllReduce<DataType>::GenerateOutput()
 {
-    auto iter = LayerWorkSpace_->find(name_);
-    if (iter == LayerWorkSpace_->end()) {
-//            std::cout << "OpAllReduce GenerateOutput rank " << rank_id << std::endl;
-        void *output_ptr;
-        // todo why * 2
-        size_t output_size = trans_size_ * n_ranks * sizeof(DataType) * 2;
+    void *output_ptr;
+    size_t output_size = trans_size_ * n_ranks * sizeof(DataType) * 2;
+    auto iter = LayerWorkSpace_ ? LayerWorkSpace_->find(name_) : LayerWorkSpace_->end();
+    if (LayerWorkSpace_ == nullptr || iter == LayerWorkSpace_->end()) {
         CHECK_ACL(aclrtMalloc(&output_ptr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(output_ptr);
-        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+        if (LayerWorkSpace_ != nullptr) {
+            LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
+        }
     } else {
-//            std::cout << "OpAllReduce GetOutput rank " << rank_id << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }
+
     return MEGA_OK;
 }
 
