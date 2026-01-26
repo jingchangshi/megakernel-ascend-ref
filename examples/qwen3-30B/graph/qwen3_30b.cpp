@@ -20,7 +20,7 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
     int64_t* inputIds = InputIds_;
     DataType* vocab_weight = (DataType*)weight_["model.embed_tokens.weight"];
     auto inputTokensNode =
-        std::make_shared<InputNode>(inputIds, std::vector<int>{int(OpArgs.num_token), int(OpArgs.seq_len)});
+        std::make_shared<InputNode>(inputIds, std::vector<int>{int(OpArgs.batch_size), int(OpArgs.seq_len)});
     auto inputEmbWeightNode =
         std::make_shared<InputNode>(vocab_weight, std::vector<int>{int(OpArgs.vocab_size), int(OpArgs.hidden_size)});
     Converter.addInputNode(inputEmbWeightNode);
@@ -39,14 +39,14 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
     GenerateOutput();
     DataType* residual = (DataType*)Residual_;
     auto inputResidualNode =
-        std::make_shared<InputNode>(0, residual, std::vector<int>{int(OpArgs.num_token), int(OpArgs.hidden_size)});
+        std::make_shared<InputNode>(0, residual, std::vector<int>{int(OpArgs.batch_size * OpArgs.seq_len), int(OpArgs.hidden_size)});
     workSpace_[0] = {};
     for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
         // 组建tileGraph
-        auto inputPositionIdNode = std::make_shared<InputNode>(i, positionId_, std::vector<int>{int(OpArgs.num_token)});
+        auto inputPositionIdNode = std::make_shared<InputNode>(i, positionId_, std::vector<int>{int(OpArgs.batch_size * OpArgs.seq_len)});
 
         auto inputCosSinCacheNode = std::make_shared<InputNode>(
-            i, cosSinCache_, std::vector<int>{int(OpArgs.num_token), int(OpArgs.rotaryDim)});
+            i, cosSinCache_, std::vector<int>{int(OpArgs.max_position_embeddings), int(OpArgs.rotaryDim)});
 
         Converter.addInputNode(inputPositionIdNode);
         Converter.addInputNode(inputCosSinCacheNode);
@@ -108,7 +108,7 @@ template <typename DataType>
 Result Qwen3_30B<DataType>::GenerateOutput()
 {
     DataType* residual = nullptr;
-    size_t ResidualSize = OpArgs.num_token * OpArgs.hidden_size * sizeof(DataType);
+    size_t ResidualSize = OpArgs.batch_size * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType);
     aclrtMalloc((void**)&(residual), ResidualSize, ACL_MEM_MALLOC_HUGE_FIRST);
     Residual_ = residual;
     return 0;

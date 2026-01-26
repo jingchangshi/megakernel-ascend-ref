@@ -39,11 +39,10 @@ using namespace TileOps;
 template <typename DataType>
 Result OpRunnerSwiglu<DataType>::Build(OpGraphTileConverter& Converter, uint32_t layerId)
 {
-    size_t Num_rows = OpArgs.num_token;
+    size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
     size_t Topk = OpArgs.topk;
     uint64_t expert_weight_dim = OpArgs.expert_weight_dim * 2 / OpArgs.ranks;
-    size_t active_rows = OpArgs.active_rows;
-    uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
+    uint64_t real_row = num_tokens * Topk;
     void* upProject = OpInput_[0];
     GenerateOutput();
     void* swigluOut_device = OpOutput_[0];
@@ -69,11 +68,10 @@ Result OpRunnerSwiglu<DataType>::GenerateOutput()
 {
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
-        size_t Num_rows = OpArgs.num_token;
+        size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
         size_t Topk = OpArgs.topk;
         uint64_t outDim = OpArgs.expert_weight_dim / OpArgs.ranks;
-        size_t active_rows = OpArgs.active_rows;
-        uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
+        uint64_t real_row = num_tokens * Topk;
         void* swigluOut_device;
         std::vector<DataType> swigluOut_host(real_row * outDim);
         CHECK_ACL(aclrtMalloc(&swigluOut_device, real_row * outDim * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -94,7 +92,8 @@ Result OpRunnerSwiglu<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP(output, GetName(), 0, OpArgs.num_token * OpArgs.topk * OpArgs.expert_weight_dim / OpArgs.ranks * sizeof(DataType));
+        size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP(output, GetName(), 0, num_tokens * OpArgs.topk * OpArgs.expert_weight_dim / OpArgs.ranks * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

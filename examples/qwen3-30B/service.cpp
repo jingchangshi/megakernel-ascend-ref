@@ -57,33 +57,33 @@ struct Qwen3MoeInput {
 struct Qwen3MoeInput allocInput(ModelArgs& ops_args)
 {
     Qwen3MoeInput input;
-    CHECK_ACL(aclrtMalloc((void**)&(input.inputIds), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void**)&(input.inputIds), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(
-        aclrtMalloc((void**)&(input.positionId), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
+        aclrtMalloc((void**)&(input.positionId), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(
-        aclrtMalloc((void**)&(input.slotMapping), ops_args.num_token * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+        aclrtMalloc((void**)&(input.slotMapping), ops_args.batch_size * ops_args.seq_len * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(
         aclrtMalloc((void**)&(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc((void**)&(input.KVSeqLen), ops_args.num_token * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc((void**)&(input.KVSeqLen), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t), ACL_MEM_MALLOC_HUGE_FIRST));
     return input;
 }
 
 Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forwardInput)
 {
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.inputIds), ops_args.num_token * sizeof(int64_t),
-                               (uint8_t*)(forwardInput.inputIds), ops_args.num_token * sizeof(int64_t),
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.inputIds), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t),
+                               (uint8_t*)(forwardInput.inputIds), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t),
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.positionId), ops_args.num_token * sizeof(int64_t),
-                               (uint8_t*)(forwardInput.positionId), ops_args.num_token * sizeof(int64_t),
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.positionId), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t),
+                               (uint8_t*)(forwardInput.positionId), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t),
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.slotMapping), ops_args.num_token * sizeof(int32_t),
-                               (uint8_t*)(forwardInput.slotMapping), ops_args.num_token * sizeof(int32_t),
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.slotMapping), ops_args.batch_size * ops_args.seq_len * sizeof(int32_t),
+                               (uint8_t*)(forwardInput.slotMapping), ops_args.batch_size * ops_args.seq_len * sizeof(int32_t),
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
     CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks,
                                (uint8_t*)(forwardInput.blockTables), sizeof(int32_t) * ops_args.KVNumBlocks,
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.KVSeqLen), ops_args.num_token * sizeof(int64_t),
-                               (uint8_t*)(forwardInput.KVSeqLen), ops_args.num_token * sizeof(int64_t),
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(input.KVSeqLen), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t),
+                               (uint8_t*)(forwardInput.KVSeqLen), ops_args.batch_size * ops_args.seq_len * sizeof(int64_t),
                                ACL_MEMCPY_HOST_TO_DEVICE, stm));
     return MEGA_OK;
 }
@@ -93,18 +93,18 @@ Result UpdateOutput(ModelArgs& ops_args, void* logits, std::vector<uint64_t> &au
                     std::vector<void *> &mk_aux_residuals)
 {
     //    std::cout << "UpdateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
-                               (uint8_t*)(mkLogits), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
+                               (uint8_t*)(mkLogits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
     if (aux_hidden_states.size() != mk_aux_hidden_states.size() || aux_residuals.size() != mk_aux_residuals.size()) {
         return MEGA_ERROR;
     }
     for (uint32_t i = 0; i < aux_hidden_states.size(); i++) {
-        CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(aux_hidden_states[i]), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
-                                   (uint8_t*)(mk_aux_hidden_states[i]), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
+        CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(aux_hidden_states[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
+                                   (uint8_t*)(mk_aux_hidden_states[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                    ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
-        CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(aux_residuals[i]), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
-                                   (uint8_t*)(mk_aux_residuals[i]), ops_args.num_token * ops_args.hidden_size * sizeof(bfloat16),
+        CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(aux_residuals[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
+                                   (uint8_t*)(mk_aux_residuals[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                    ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
     }
 
@@ -158,7 +158,7 @@ struct megaLaunchData {
 
 static std::map<uint32_t, megaLaunchData> tilingCache;
 
-void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, std::vector<uint64_t> layers_to_capture,
+void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, int32_t q_seq_lens, std::vector<uint64_t> layers_to_capture,
                  std::vector<uint64_t> aux_hidden_states, std::vector<uint64_t> aux_residuals,
                  uint64_t hidden_states_ptr, uint64_t input_ids_ptr, uint64_t position_ptr, uint64_t sin_cos_ptr,
                  std::map<std::string, int64_t> weights, std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache,
@@ -167,8 +167,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
 {
     int batch_size = modelArgs.at("batch_size");
     ModelArgs ops_args = {
-        .num_token = modelArgs.at("batch_size"),
-        .active_rows = modelArgs.at("batch_size"),
+        .batch_size = modelArgs.at("batch_size"),
         .max_position_embeddings = modelArgs.at("max_position_embeddings"),
         .topk = modelArgs.at("topk"),
         .hidden_size = modelArgs.at("hidden_size"),
@@ -187,7 +186,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         .ranks = tp_size,
         .OpPath = OpPath,
         .vocab_size = 151936,
-        .seq_len = 1};
+        .seq_len = q_seq_lens};
 
     //    TRACE_BEGIN_HOST(forward)
     //    TRACE_BEGIN_HOST(beforeUpdate)
@@ -311,6 +310,7 @@ PYBIND11_MODULE(mega_pybind, m)
     m.def("forward", &megaForward, "forward for megakernel mq",
         py::arg("modelArgs"),
         py::arg("aicpuDim"),
+        py::arg("q_seq_lens"),
         py::arg("layers_to_capture"),
         py::arg("aux_hidden_states"),
         py::arg("aux_residuals"),
