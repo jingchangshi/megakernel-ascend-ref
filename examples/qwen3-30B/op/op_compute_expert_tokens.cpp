@@ -39,9 +39,9 @@ using namespace TileOps;
 template <typename DataType>
 Result OpRunnerComputeExpertTokens<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
-    size_t Num_rows = OpArgs.num_token;
+    size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
     size_t Topk = OpArgs.topk;
-    int64_t M = Num_rows * Topk;
+    int64_t M = num_tokens * Topk;
     inputExpertNum_ = OpArgs.num_expert;
 
     // prepare input data ---- moe_compute_expert_tokens

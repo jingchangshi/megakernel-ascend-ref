@@ -39,7 +39,7 @@ using namespace TileOps;
 template <typename DataType>
 Result OpRunnerTopkSoftmax<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
-    size_t Num_rows = OpArgs.num_token;
+    size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
     size_t Topk = OpArgs.topk;
     int inputExpertNum = OpArgs.num_expert;
 
@@ -48,7 +48,7 @@ Result OpRunnerTopkSoftmax<DataType>::Build(OpGraphTileConverter &Converter, uin
     void *gate_out = OpInput_[0];
     GenerateOutput();
 
-    MoeGatingTopKSoftmaxPerfTilingData tilingData_topk = DoOpTiling(Num_rows, inputExpertNum, Topk, 98304, 20);
+    MoeGatingTopKSoftmaxPerfTilingData tilingData_topk = DoOpTiling(num_tokens, inputExpertNum, Topk, 98304, 20);
     MoeGatingTopKSoftmaxPerfParamsHost *params_topk =
         (MoeGatingTopKSoftmaxPerfParamsHost *)malloc(sizeof(MoeGatingTopKSoftmaxPerfParamsHost));
     
@@ -71,12 +71,12 @@ Result OpRunnerTopkSoftmax<DataType>::Build(OpGraphTileConverter &Converter, uin
     //----------------------- moe_gating_topk_softmax
 
     std::vector<std::vector<int>> outputShapes_topk = {
-        {int(Num_rows), int(Topk)}, {int(Num_rows), int(Topk)}, {int(Num_rows), int(Topk)}};
+        {int(num_tokens), int(Topk)}, {int(num_tokens), int(Topk)}, {int(num_tokens), int(Topk)}};
 
     std::string op_path = "moe_gating_topk_softmax";
     auto moeTopkNode = std::make_shared<OpNode>(layerId,
                                                 OpOutput_, OpInput_, outputShapes_topk,
-        int((Num_rows + tilingData_topk.blockFormer - 1) / tilingData_topk.blockFormer),
+        int((num_tokens + tilingData_topk.blockFormer - 1) / tilingData_topk.blockFormer),
         // std::vector<TileInfo>{TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
         //                       TileInfo{int(tilingData_topk.blockFormer), int(Topk)},
         //                       TileInfo{int(tilingData_topk.blockFormer), int(Topk)}},
@@ -91,14 +91,14 @@ Result OpRunnerTopkSoftmax<DataType>::Build(OpGraphTileConverter &Converter, uin
 template <typename DataType>
 Result OpRunnerTopkSoftmax<DataType>::GenerateOutput()
 {
-    size_t Num_rows = OpArgs.num_token;
+    size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
     size_t Topk = OpArgs.topk;
     int inputExpertNum = OpArgs.num_expert;
     void *topk_weight_, *expertIdx_, *rowIdx_;
 
-    uint64_t topk_weights_size_ = Num_rows * Topk * sizeof(DataType);
-    size_t rowIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
-    size_t expertIdx_Size_ = Num_rows * Topk * sizeof(int32_t);
+    uint64_t topk_weights_size_ = num_tokens * Topk * sizeof(DataType);
+    size_t rowIdx_Size_ = num_tokens * Topk * sizeof(int32_t);
+    size_t expertIdx_Size_ = num_tokens * Topk * sizeof(int32_t);
 
     CHECK_ACL(aclrtMalloc(&topk_weight_, topk_weights_size_, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMalloc(&rowIdx_, rowIdx_Size_, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -118,10 +118,10 @@ Result OpRunnerTopkSoftmax<DataType>::Check()
 
     try {
         // DUMP_INPUT(input, GetName(), 0, OpArgs.num_token * OpArgs.num_expert * sizeof(DataType));
-
-        DUMP(topkWeight, GetName(), 0, OpArgs.num_token * OpArgs.topk * sizeof(DataType));
-        DUMP(expertIdx, GetName(), 1, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
-        DUMP(rowIdx, GetName(), 2, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
+        size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP(topkWeight, GetName(), 0, num_tokens * OpArgs.topk * sizeof(DataType));
+        DUMP(expertIdx, GetName(), 1, num_tokens * OpArgs.topk * sizeof(int32_t));
+        DUMP(rowIdx, GetName(), 2, num_tokens * OpArgs.topk * sizeof(int32_t));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

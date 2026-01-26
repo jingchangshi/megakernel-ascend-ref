@@ -40,11 +40,11 @@ template <typename DataType>
 Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare input data
-    int32_t batch = OpArgs.num_token;
+    int32_t batch = OpArgs.batch_size;
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
-    int32_t numTokens = OpArgs.num_token;
+    int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
 
     int32_t headSize = embeddingSize;
 
@@ -111,7 +111,7 @@ Result OpRunnerFAI<DataType>::Build(OpGraphTileConverter &Converter, uint32_t la
                         sDevice, pDevice, oTempDevice, oUpdateDevice,
                         tilingDevice, numHeadsInTile, kvHeadsInTile, 
                         (uint64_t)embeddingSize, (uint64_t)batch,
-                        (uint64_t)numHeads};
+                        (uint64_t)numHeads, OpArgs.seq_len};
 
         auto args = (fai_args *) malloc(sizeof(fai_args));
         *args = args_;
@@ -142,14 +142,14 @@ Result OpRunnerFAI<DataType>::GenerateOutput()
     auto iter = LayerWorkSpace_->find(name_);
     if (iter == LayerWorkSpace_->end()) {
 //        std::cout << "OpRunnerFAI GenerateOutput" << std::endl;
-        int32_t batch = OpArgs.num_token;
-        int32_t numTokens = OpArgs.num_token;
+        int32_t batch = OpArgs.batch_size;
+        int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
         int32_t numHeads = OpArgs.num_head;
         int32_t kvHeads = OpArgs.kvHeads;
         int32_t embeddingSize = OpArgs.head_dim;
         uint64_t qoSize = (uint64_t)numTokens * (uint64_t)numHeads * (uint64_t)embeddingSize * sizeof(fp16_t);
 
-        std::vector<int32_t> host_q_seq (batch, (int32_t)1);  // batch为1的场景 24
+        std::vector<int32_t> host_q_seq (batch, (int32_t)OpArgs.seq_len);  // batch为1的场景 24
         void *qSeqDevice;
         allocateTensor(host_q_seq, qSeqDevice, batch);
         ACL_CHECK(aclrtMemcpy(qSeqDevice, batch * sizeof(int32_t), host_q_seq.data(), batch * sizeof(int32_t),
@@ -199,9 +199,10 @@ Result OpRunnerFAI<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP_INPUT(q, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP_INPUT(q, GetName(), 0, numTokens * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
 
-        DUMP(output, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        DUMP(output, GetName(), 0, numTokens * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

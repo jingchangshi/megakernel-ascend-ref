@@ -119,18 +119,18 @@ void swiglu_forward(const std::vector<TA>& input,  // 输入张量指针
 
 void GenerateInput(ModelArgs& ops_args, void** InputIds, void** position_id, void** cosSinCache, std::string& dataPath)
 {
-    size_t InputIdsSize = ops_args.num_token * ops_args.seq_len * sizeof(int64_t);
-    std::vector<int64_t> InputIds_host(ops_args.num_token * ops_args.seq_len);
+    size_t InputIdsSize = ops_args.batch_size * ops_args.seq_len * sizeof(int64_t);
+    std::vector<int64_t> InputIds_host(ops_args.batch_size * ops_args.seq_len);
     fill_random<int64_t>(InputIds_host, 0.0f, static_cast<float>(ops_args.vocab_size));
 
     CHECK_ACL(aclrtMalloc((void**)InputIds, InputIdsSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(*InputIds, InputIdsSize, InputIds_host.data(), InputIdsSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
-    std::vector<int64_t> host_position(ops_args.num_token);
+    std::vector<int64_t> host_position(ops_args.batch_size * ops_args.seq_len);
     int32_t rotaryDim = 32;
-    std::vector<fp16_t> host_cos_sin_cache(ops_args.num_token * rotaryDim);
-    allocateTensor(host_position, *position_id, ops_args.num_token);
-    allocateTensor(host_cos_sin_cache, *cosSinCache, ops_args.num_token * rotaryDim);
+    std::vector<fp16_t> host_cos_sin_cache(ops_args.max_position_embeddings * rotaryDim);
+    allocateTensor(host_position, *position_id, ops_args.batch_size * ops_args.seq_len);
+    allocateTensor(host_cos_sin_cache, *cosSinCache, ops_args.max_position_embeddings * rotaryDim);
     // readFile(dataPath + "/position.bin", host_position.data(), host_position.size() * sizeof(int64_t));
     copyTensorH2D(host_position, *position_id);
     // readFile(dataPath + "/cos_sin_cache.bin", host_cos_sin_cache.data(),
@@ -151,7 +151,7 @@ void GenerateKVCache(ModelArgs& ops_args, std::vector<uint64_t>* KCache, std::ve
     int32_t embeddingSize = ops_args.head_dim;
     int32_t blockSize = ops_args.KVBlockSize;
     int32_t numBlocks = ops_args.KVNumBlocks;
-    int32_t numTokens = ops_args.num_token;
+    int32_t numTokens = ops_args.batch_size * ops_args.seq_len;
 
     int32_t headSize = embeddingSize;
 
@@ -253,8 +253,7 @@ int main(int argc, char* argv[])
                                                         {"allreduce", "allreduce.o"},
                                                         {"embed", "gather_v2.o"},
                                                         {"allgather", "allreduce.o"}};
-    ModelArgs ops_args = {.num_token = std::stoi(argv[3]),
-                          .active_rows = std::stoi(argv[3]),
+    ModelArgs ops_args = {.batch_size = std::stoi(argv[3]),
                           .topk = std::stoi(argv[4]),
                           .hidden_size = std::stoi(argv[5]),
                           .num_expert = 128,

@@ -74,7 +74,7 @@ Result OpAllGather<DataType>::Build(OpGraphTileConverter& Converter, uint32_t la
         layerId,
         std::vector<void*>{(void*)argsPtr->outData},
         std::vector<void*>{(void*)argsPtr->inData},
-        std::vector<std::vector<int>>{std::vector<int>{OpArgs.num_token, int(OpArgs.vocab_size / OpArgs.ranks)}},
+        std::vector<std::vector<int>>{std::vector<int>{OpArgs.batch_size * OpArgs.seq_len, int(OpArgs.vocab_size / OpArgs.ranks)}},
         //std::vector<std::vector<int>>{std::vector<int>{int(OpArgs.num_token), int(argsPtr->vocab_size / 2)}},
         (int)argsPtr->rankSize,
         "all_gather_kernel",

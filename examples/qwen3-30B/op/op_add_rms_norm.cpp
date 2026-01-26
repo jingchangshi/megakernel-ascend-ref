@@ -36,7 +36,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
     void *InputX1_device = OpInput_[0];
     void *InputX2_device = OpInput_[1];
     const float epsilon = 1e-6;
-    uint32_t num_token = OpArgs.num_token;
+    uint32_t num_token = OpArgs.batch_size * OpArgs.seq_len;
     uint32_t hidden_size = OpArgs.hidden_size;
 
     xShape = Mega::TilingTensor(2, {num_token, hidden_size});

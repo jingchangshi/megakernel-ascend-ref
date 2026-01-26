@@ -1118,10 +1118,11 @@ private:
             void *oUpdate, *tiling;
             uint64_t numHeadsInTile, kvHeadsInTile, embeddingSize; // , numSeqlenInTile, numHTilePerGroup;
             uint64_t batch, numHeadsTotal;
+            uint64_t q_seq_len;
         };
 
         fai_args *tileInfo = (fai_args*)opNode->args;
-        int m = tileInfo->batch;
+        int m = tileInfo->batch * tileInfo->q_seq_len;
         int headsInTile = tileInfo->numHeadsInTile;
         int headDim = tileInfo->embeddingSize;
         int tilePerBatch = tileInfo->numHeadsTotal / tileInfo->numHeadsInTile;
@@ -1134,8 +1135,8 @@ private:
             std::vector<int> inputIdxs;
             int rowIdx = tileIdx / tilePerBatch;
             int headTileIdx = tileIdx % tilePerBatch;
-            int mStart = rowIdx;
-            int mEnd   = mStart + 1;
+            int mStart = rowIdx * tileInfo->q_seq_len;
+            int mEnd   = mStart + tileInfo->q_seq_len;
 
             std::vector<TileRegion> currTileRegions;
             int nStart = headTileIdx * headsInTile * headDim;
