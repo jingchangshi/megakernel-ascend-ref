@@ -45,7 +45,7 @@ Result OpAllReduce<DataType>::Build(OpGraphTileConverter& Converter, uint32_t la
         argsPtr->inData = (uint64_t *) OpInput_[0];
         argsPtr->outData = (uint64_t *) OpOutput_[0];
         argsPtr->shmemPtr = (uint64_t *) OpInput_[0];
-        argsPtr->len = trans_size_ * sizeof(DataType);
+        argsPtr->len = trans_size_;
         argsPtr->rank = rank_id;
         argsPtr->rankSize = n_ranks;
         tilingData_ = argsPtr;
@@ -64,15 +64,24 @@ Result OpAllReduce<DataType>::Build(OpGraphTileConverter& Converter, uint32_t la
 template<typename DataType>
 Result OpAllReduce<DataType>::GenerateOutput()
 {
-    void *output_ptr;
-    size_t output_size = trans_size_ * n_ranks * sizeof(DataType) * 2;
-    auto iter = LayerWorkSpace_ ? LayerWorkSpace_->find(name_) : LayerWorkSpace_->end();
-    if (LayerWorkSpace_ == nullptr || iter == LayerWorkSpace_->end()) {
+    // 分配内存的函数
+    auto allocateMemory = [&]() {
+        void *output_ptr;
+        size_t output_size = trans_size_ * n_ranks * sizeof(DataType) * 2;
         CHECK_ACL(aclrtMalloc(&output_ptr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(output_ptr);
-        if (LayerWorkSpace_ != nullptr) {
-            LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
-        }
+    };
+
+    // 检查 LayerWorkSpace_ 是否为空
+    if (LayerWorkSpace_ == nullptr) {
+        allocateMemory();
+        return MEGA_OK;
+    }
+
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        allocateMemory();
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;

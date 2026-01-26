@@ -119,10 +119,10 @@ Result OpRunnerFinalizeRouting<DataType>::Build(OpGraphTileConverter &Converter,
 template <typename DataType>
 Result OpRunnerFinalizeRouting<DataType>::GenerateOutput()
 {
-    void* Output_device;
-    void* ws_device;
-    auto iter = LayerWorkSpace_ ? LayerWorkSpace_->find(name_) : LayerWorkSpace_->end();
-    if (LayerWorkSpace_ == nullptr || iter == LayerWorkSpace_->end()) {
+    // 分配内存的函数
+    auto allocateMemory = [&]() {
+        void* Output_device;
+        void* ws_device;
         if (allocShmem) {
             Output_device = AllocShmem();
             std::cout << "op " << GetName() << " alloc shmem ptr " << Output_device << " out_hidden_state_size_ " << out_hidden_state_size_ << std::endl;
@@ -133,9 +133,18 @@ Result OpRunnerFinalizeRouting<DataType>::GenerateOutput()
         CHECK_ACL(aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(Output_device);
         OpWorkSpace_.push_back(ws_device);
-        if (LayerWorkSpace_ != nullptr) {
-            LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
-        }
+    };
+
+    // 检查 LayerWorkSpace_ 是否为空
+    if (LayerWorkSpace_ == nullptr) {
+        allocateMemory();
+        return MEGA_OK;
+    }
+
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        allocateMemory();
+        LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
