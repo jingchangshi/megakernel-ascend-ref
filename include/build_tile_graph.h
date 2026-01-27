@@ -38,10 +38,12 @@
 
 inline std::string opTypeToString(OpType type) {
     switch (type) {
+        case OpType::AddRMSNorm: return "AddRmsNorm";
         case OpType::MATMUL:     return "matmul";
         case OpType::ELEMENTWISE:return "elementwise";
         case OpType::SWIGLU:     return "swiglu";
         case OpType::MoeInitRouting:    return "MoeInitRouting";
+        case OpType::GROUPEDMATMUL:    return "Gmm";
         case OpType::RMSNorm:    return "RMSNorm";
         case OpType::Rope:       return "Rope";
         case OpType::Reshape:    return "Reshape";
