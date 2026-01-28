@@ -802,6 +802,7 @@ private:
         SwiGluForwardTilingData *tileInfo = (SwiGluForwardTilingData*)opNode->args;
         int m = tileInfo->rowLen;
         int n = tileInfo->colLen;
+        int oriN = 2 * tileInfo->colLen;
 
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
@@ -816,9 +817,17 @@ private:
             // 按照行号构建tile region
             std::vector<TileRegion> currTileRegion{TileRegion(mStart, mEnd, nStart, nEnd, m, n)};
 
+            auto requiredATileRegion = TileRegion(mStart, mEnd, 0, oriN, m, oriN);
             if(!aIsInput){
                 int baseIdx = getOpBaseTileIndex(aId);
-                inputIdxs.push_back(baseIdx + tileIdx);
+                for(auto tid = 0; tid < tileCountByOpId_[aId]; ++tid){
+                    auto &tileOp = tileOps_[baseIdx + tid];
+                    auto &tileRegion = tileOp->tileRegions[aOutputIdx];
+                    if(tileRegion.overlaps(requiredATileRegion)){
+                        inputIdxs.push_back(tileOp->scoreboardIndex);
+                        continue;
+                    }
+                }
             }
 //            if(!bIsInput){
 //                int baseIdx = getOpBaseTileIndex(bId);
