@@ -225,6 +225,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         ctx.groupList = qwen3_30B->GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
         ctx.maxKvSeqlen = (void*)((uint64_t)(qwen3_30B->GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5]) +
                                   offsetof(FATilingData, maxKvSeqlen));
+        ctx.expertNum = ops_args.num_expert;
         void* cbData = ctx.serialize();
         std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());

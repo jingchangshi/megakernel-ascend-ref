@@ -259,6 +259,7 @@ inline T alignUp(T input, uint32_t align)
 struct DepCbCtx {
     uint64_t opNum;
     uint64_t layerOps;
+    uint64_t expertNum;
     void* groupList;
     void* maxKvSeqlen;
 
@@ -292,7 +293,7 @@ struct DepCbCtx {
     int* readyTiles;
     size_t readyTilesSize;
     
-    DepCbCtx() : opNum(0), groupList(nullptr), maxKvSeqlen(nullptr),
+    DepCbCtx() : opNum(0), groupList(nullptr), maxKvSeqlen(nullptr), expertNum(0),
                  layerOps(0), opTableSize(0), opTable(nullptr),
                  opRanges(nullptr), opRangesSize(0),
                  opTypes(nullptr), opTypesSize(0),
@@ -305,7 +306,7 @@ struct DepCbCtx {
                  readyTiles(nullptr), readyTilesSize(0) {}
     
     size_t getSerializedSize() const {
-        return sizeof(uint64_t) * 2 + sizeof(void*) * 2 + sizeof(size_t) * 7 +
+        return sizeof(uint64_t) * 3 + sizeof(void*) * 2 + sizeof(size_t) * 7 +
                sizeof(OpRange_) * opRangesSize + sizeof(OpType) * opTypesSize + sizeof(uint16_t) * opTableSize + 100 /* 100 is used for the memory safety */ +
 #ifdef ENDLESS
                sizeof(int) * (row_ptrSize + col_indicesSize + scoreboardSize + scoreboardSize + readyTilesSize);
@@ -325,6 +326,7 @@ struct DepCbCtx {
         // 写入基本数据
         *(uint64_t*)ptr = opNum; ptr += sizeof(uint64_t);
         *(uint64_t*)ptr = layerOps; ptr += sizeof(uint64_t);
+        *(uint64_t*)ptr = expertNum; ptr += sizeof(uint64_t);
         *(uint64_t*)ptr = (uint64_t)groupList; ptr += sizeof(int32_t*); // to check whether void* is okay
         *(uint64_t*)ptr = (uint64_t)maxKvSeqlen; ptr += sizeof(int32_t*);
 
@@ -418,6 +420,7 @@ struct DepCbCtx {
         // 读取基本数据
         opNum = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
         layerOps = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
+        expertNum = *(uint64_t*)ptr; ptr += sizeof(uint64_t);
         // groupList = (void*)(*(uint64_t*)ptr); ptr += sizeof(void*);
         groupList = *(void**)ptr; ptr += sizeof(void*);
         maxKvSeqlen = *(void**)ptr; ptr += sizeof(void*);

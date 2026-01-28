@@ -80,9 +80,10 @@ struct MapVal{
 std::vector<MapVal> g_subVec[MAX_CPU_DIM];
 int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
     int32_t *groupList = (int32_t*)cbCtx.groupList;
-    // for(uint64_t i = 0; i < tileIds.size(); i++) {
-    //     p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileIds[i], tileCnt);
-    // }
+    uint64_t expertNum = cbCtx.expertNum;
+//    for(uint64_t i = 0; i < tileIds.size(); i++) {
+//        p_debug("cbFunc op %d ti %d tCnt %d", opCode, tileIds[i], tileCnt);
+//    }
 	if(opCode == -1) {
         cbCtx.deserializeInPlace(ctx);
         int tileId;
@@ -143,11 +144,12 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
             int nullExpert1 = 0;
             int nullExpert2 = 0;
             int nullExpert = 0;
+            uint64_t nullTile = 0;
             if(cbCtx.opTypes[opCode] == OpType::GROUPEDMATMUL && cbCtx.opTypes[opId] == OpType::UNKNOWN){
                 // 统计空的数量
                 int tmp1 = 0;
                 int tmp2 = groupList[0];
-                for(int i = 0; i < tileCnt; i+= 2){ // tileCnt是专家数
+                for(int i = 0; i < expertNum; i+= 2){
                     int currRow1 = tmp2 - tmp1;
                     tmp1 = groupList[i + 1];
                     int currRow2 = tmp1 - tmp2;
@@ -156,11 +158,10 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
                     nullExpert2 += (currRow2 == 0);
                 }
                 nullExpert = nullExpert1 + nullExpert2;
+                int tilesPerExpert = cbCtx.opRanges[opCode].totalTiles / expertNum;
+                nullTile = nullExpert * tilesPerExpert;
             }
-            else{
-                nullExpert = 0;
-            }
-            if(atomic_sub(cbCtx.scoreboard + toTileId, 1) == nullExpert){
+            if(atomic_sub(cbCtx.scoreboard + toTileId, 1) == nullTile){
                 // p_debug("    and entered opId: %d tileI: %d 's launch workspace", opId, realTileId);
                 if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::MATMUL)){ // 按照op存储，需要launch所有tile
                     // p_debug("launch in batch op: %d totalTiles: %d", opId, totalTiles);
@@ -168,12 +169,16 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
                         lazyTileLaunch(opId, i, totalTiles, nullptr);
                     }
                 } else if (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
+                    int tilesPerExpert = cbCtx.opRanges[opId].totalTiles / expertNum;
                     int tmp = 0;
-                    for(int i = 0; i < totalTiles; i++){
-                        int currRow = groupList[i] - tmp;
-                        tmp = groupList[i];
+                    for(int i = 0; i < totalTiles; i += tilesPerExpert){
+                        int expertIdx = i / tilesPerExpert;
+                        int currRow = groupList[expertIdx] - tmp;
+                        tmp = groupList[expertIdx];
                         if(currRow != 0){
-                            lazyTileLaunch(opId, i, totalTiles, nullptr);
+                            for (int localTileIdx = 0; localTileIdx < tilesPerExpert; ++localTileIdx) {
+                                lazyTileLaunch(opId, i + localTileIdx, totalTiles, nullptr);
+                            }
                         }
                     }
                 } else{
