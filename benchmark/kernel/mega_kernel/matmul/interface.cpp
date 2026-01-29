@@ -58,16 +58,14 @@ void LaunchMegamatmulfloat16(
 {
     void *A = devicePtrs[0], *B = devicePtrs[1], *C = devicePtrs[2]; 
 
-    uint64_t m = shapes[0], n = shapes[1], k = shapes[2], l1m = shapes[3], l1n = shapes[4];
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
     uint64_t tm = tileShapes[0], tn = tileShapes[1];
 
     CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
 
     //--- 初始化megakernel上下文 ---//
     
-    std::string s = "tiled_matmul_" +
-                    std::to_string(l1m) + "_" +
-                    std::to_string(l1n);
+    std::string s = "tiled_matmul";
     const char *fn = strdup(s.c_str());
     std::string exeDir = GetExecutableDir();
     std::string target_obj = exeDir + "/../examples/matmul/tiled_matmul_op.o";
@@ -109,11 +107,35 @@ void LaunchMegamatmulfloat16(
     //--- 测试性能 ---//
     std::string libcb_path = exeDir + "/../examples/matmul/libmatmul_cb.so";
 
+    void *cleanCacheA, *cleanCacheB, *cleanCacheC, *cleanCacheGroupList;
+    CHECK_ACL(aclrtMalloc(&cleanCacheA, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(cleanCacheA, m * k * sizeof(uint16_t), A,
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&cleanCacheB,  k * n  * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(cleanCacheB, k * n * sizeof(uint16_t), B,
+                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&cleanCacheC,  m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemset(cleanCacheC, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
+        // clean the l2 cache
+        CHECK_ACL(aclrtMemcpy(A, m * k * sizeof(uint16_t), cleanCacheA,
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(B, k * n * sizeof(uint16_t), cleanCacheB,
+                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), cleanCacheC,
+                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
         CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
         CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 24, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
+
+    CHECK_ACL(aclrtFree(cleanCacheA));
+    CHECK_ACL(aclrtFree(cleanCacheB));
+    CHECK_ACL(aclrtFree(cleanCacheC));
 }
 
 void CheckResultMegamatmulfloat16(
@@ -136,7 +158,13 @@ void CheckResultMegamatmulfloat16(
     check_gemm_sampled<fp16_t>(hostA, hostB, hostC, m, n, k);
 }
 
-
+bool CheckTileShapeMegamatmulfloat16(
+    const std::vector<uint64_t>& shape,
+    const std::vector<uint64_t>& tileShape
+)
+{
+    return true;
+}
 
 
 void AllocateSpaceMegamatmulbfloat16(
@@ -184,16 +212,14 @@ void LaunchMegamatmulbfloat16(
 {
     void *A = devicePtrs[0], *B = devicePtrs[1], *C = devicePtrs[2]; 
 
-    uint64_t m = shapes[0], n = shapes[1], k = shapes[2], l1m = shapes[3], l1n = shapes[4];
+    uint64_t m = shapes[0], n = shapes[1], k = shapes[2];
     uint64_t tm = tileShapes[0], tn = tileShapes[1];
 
     CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
 
     //--- 初始化megakernel上下文 ---//
 
-    std::string s = "tiled_matmul_" +
-                    std::to_string(l1m) + "_" +
-                    std::to_string(l1n);
+    std::string s = "tiled_matmul";
     const char *fn = strdup(s.c_str());
     std::string exeDir = GetExecutableDir();
     std::string target_obj = exeDir + "/../examples/matmul/tiled_matmul_op.o";
@@ -235,11 +261,35 @@ void LaunchMegamatmulbfloat16(
     //--- 测试性能 ---//
     std::string libcb_path = exeDir + "/../examples/matmul/libmatmul_cb.so";
 
+    void *cleanCacheA, *cleanCacheB, *cleanCacheC, *cleanCacheGroupList;
+    CHECK_ACL(aclrtMalloc(&cleanCacheA, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(cleanCacheA, m * k * sizeof(uint16_t), A,
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&cleanCacheB,  k * n  * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(cleanCacheB, k * n * sizeof(uint16_t), B,
+                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&cleanCacheC,  m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemset(cleanCacheC, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
+        // clean the l2 cache
+        CHECK_ACL(aclrtMemcpy(A, m * k * sizeof(uint16_t), cleanCacheA,
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(B, k * n * sizeof(uint16_t), cleanCacheB,
+                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), cleanCacheC,
+                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
         CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
         CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 24, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
+
+    CHECK_ACL(aclrtFree(cleanCacheA));
+    CHECK_ACL(aclrtFree(cleanCacheB));
+    CHECK_ACL(aclrtFree(cleanCacheC));
 }
 
 void CheckResultMegamatmulbfloat16(
@@ -260,6 +310,14 @@ void CheckResultMegamatmulbfloat16(
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     check_gemm_sampled<bfloat16>(hostA, hostB, hostC, m, n, k);
+}
+
+bool CheckTileShapeMegamatmulbfloat16(
+    const std::vector<uint64_t>& shape,
+    const std::vector<uint64_t>& tileShape
+)
+{
+    return true;
 }
 
 REGISTER_MEGA_KERNEL_FUNCS(matmul, float16);

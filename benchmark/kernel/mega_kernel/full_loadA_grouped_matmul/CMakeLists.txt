@@ -15,4 +15,4 @@ file(GLOB_RECURSE _tiling_srcs
 )
 list(APPEND _op_srcs ${_kernel_srcs} ${_tiling_srcs})
 
-# add_mega_kernel(${OP_NAME} ${_op_srcs})
+add_mega_kernel(${OP_NAME} ${_op_srcs})
