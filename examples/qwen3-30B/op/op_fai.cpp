@@ -200,7 +200,7 @@ Result OpRunnerFAI<DataType>::Check()
 
     try{
         int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
-        DUMP_INPUT(q, GetName(), 0, numTokens * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        DUMP_INPUT(input_q, GetName(), 0, numTokens * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
 
         DUMP(output, GetName(), 0, numTokens * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
     } catch (const std::exception& e) {

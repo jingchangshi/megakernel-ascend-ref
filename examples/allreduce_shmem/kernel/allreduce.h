@@ -87,7 +87,8 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     __gm__ int32_t* wait_flag_ptr = nullptr;
 
     local_flag_value += 1;
-    //*local_flag_ptr = local_flag_value;
+    *local_flag_ptr = local_flag_value;
+    dcci((__gm__ int32_t *)local_flag_ptr, SINGLE_CACHE_LINE, CACHELINE_OUT);
     GM_ADDR interData = shmemPtr + len * sizeof(T);
     __gm__ T* src_ptr = reinterpret_cast<__gm__ T*>(shmem_ptr(inData, i));
     __gm__ T* dst_ptr = reinterpret_cast<__gm__ T*>(interData);
@@ -124,6 +125,7 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
 
     local_flag_value += 1;
     *local_flag_ptr = local_flag_value;
+    dcci((__gm__ int32_t *)local_flag_ptr, SINGLE_CACHE_LINE, CACHELINE_OUT);
     shmemx_signal_op(local_flag_ptr, local_flag_value, SHMEM_SIGNAL_SET, rank);
     for (int local_flag_id = 0; local_flag_id < rankSize; local_flag_id++) {
         if (local_flag_id == i) {
@@ -145,7 +147,7 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     dst_ptr = reinterpret_cast<__gm__ T*>(outData) + i * len / rankSize;
     src.SetGlobalBuffer(src_ptr);
     dst.SetGlobalBuffer(dst_ptr);
-    CopyGMToGM(dst, src, len, len);
+    CopyGMToGM(dst, src, len / rankSize, len / rankSize);
     AscendC::PipeBarrier<PIPE_ALL>();
 }
 #endif //MEGAKERNEL_ALLREDUCE_H
