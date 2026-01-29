@@ -98,6 +98,7 @@ Result OpRunnerMatmul<DataType>::Check(){
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
+        DUMP_INPUT(input, GetName(), 0, m * k * sizeof(DataType));
         DUMP(output, GetName(), 0, m * n * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;

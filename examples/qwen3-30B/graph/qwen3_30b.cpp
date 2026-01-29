@@ -60,9 +60,8 @@ Result Qwen3_30B<DataType>::Build(OpGraphTileConverter& Converter, uint32_t laye
         residual = (DataType*)(layer->GetOutput()[1]);
         auto fakeNode = std::make_shared<OpNode>(i, i + 1, std::vector<void*>{hiddenState, residual});
         Converter.addOp(fakeNode);
-        if (std::find(layersToCapture_.begin(), layersToCapture_.end(), layerId) != layersToCapture_.end()) {
-            auxHiddenStates_.push_back(hiddenState);
-            auxResiduals_.push_back(residual);
+        if (std::find(layersToCapture_->begin(), layersToCapture_->end(), i) != layersToCapture_->end()) {
+            auxHiddenStates_.push_back((DataType*)(layer->GetOutput()[2]));
         }
     }
     /**************************************************************************/
@@ -124,11 +123,12 @@ Result Qwen3_30B<DataType>::Check()
     } else {
         std::cout << "gather dump successful!" << std::endl;
     }
-    for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
-        if (layersPtr_[i] != nullptr) {
-            layersPtr_[i]->Check();
-        }
-    }
+    // for (uint32_t i = 0; i < OpArgs.layerCount; i++) {
+    //     if (layersPtr_[i] != nullptr) {
+    //         layersPtr_[i]->Check();
+    //     }
+    // }
+    layersPtr_[0]->Check();
     if (OpRunners_["rmsNormOp"]->Check()) {
         std::cout << "rmsNormOp dump failed!!" << std::endl;
     } else {

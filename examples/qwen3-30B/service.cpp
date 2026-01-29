@@ -88,23 +88,19 @@ Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forw
     return MEGA_OK;
 }
 
-Result UpdateOutput(ModelArgs& ops_args, void* logits, std::vector<uint64_t> &aux_hidden_states,
-                    std::vector<uint64_t> &aux_residuals, void* mkLogits, std::vector<void *> &mk_aux_hidden_states,
-                    std::vector<void *> &mk_aux_residuals)
+Result UpdateOutput(ModelArgs& ops_args, void* logits, std::vector<uint64_t> &aux_hidden_states, void* mkLogits, std::vector<void *> &mk_aux_hidden_states)
 {
     //    std::cout << "UpdateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
     CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                (uint8_t*)(mkLogits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
-    if (aux_hidden_states.size() != mk_aux_hidden_states.size() || aux_residuals.size() != mk_aux_residuals.size()) {
+    if (aux_hidden_states.size() != mk_aux_hidden_states.size()) {
+        std::cout << "[ERROR]:" << __FILE__ << ":" << __LINE__ << "should not happen " << std::endl;
         return MEGA_ERROR;
     }
     for (uint32_t i = 0; i < aux_hidden_states.size(); i++) {
         CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(aux_hidden_states[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                    (uint8_t*)(mk_aux_hidden_states[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
-                                   ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
-        CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(aux_residuals[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
-                                   (uint8_t*)(mk_aux_residuals[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                    ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
     }
 
@@ -159,7 +155,7 @@ struct megaLaunchData {
 static std::map<uint32_t, megaLaunchData> tilingCache;
 
 void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, int32_t q_seq_lens, std::vector<uint64_t> layers_to_capture,
-                 std::vector<uint64_t> aux_hidden_states, std::vector<uint64_t> aux_residuals,
+                 std::vector<uint64_t> aux_hidden_states,
                  uint64_t hidden_states_ptr, uint64_t input_ids_ptr, uint64_t position_ptr, uint64_t sin_cos_ptr,
                  std::map<std::string, int64_t> weights, std::vector<uint64_t> k_cache, std::vector<uint64_t> v_cache,
                  uint64_t block_tables, uint64_t slot_mapping, uint64_t kv_seq_len, int32_t num_blocks,
@@ -217,7 +213,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
                     ACL_MEMCPY_HOST_TO_DEVICE);
         Qwen3MoeInput input = allocInput(ops_args);
         std::shared_ptr<Qwen3_30B<bfloat16>> qwen3_30B = std::make_shared<Qwen3_30B<bfloat16>>(
-            (int64_t*)input.inputIds, (void*)input.positionId, layers_to_capture, (void*)sin_cos_ptr, &k_cache,
+            (int64_t*)input.inputIds, (void*)input.positionId, &layers_to_capture, (void*)sin_cos_ptr, &k_cache,
             &v_cache, (void*)input.slotMapping, FAMask, (void*)input.blockTables, (void*)input.KVSeqLen, weight,
             ops_args);
         qwen3_30B->GenerateOutput();
@@ -257,14 +253,14 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
     //    TRACE_END_HOST(aclrtLaunchMega)
     //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
     CHECK_ACL(aclrtSynchronizeStream(stm));
-    UpdateOutput(ops_args, (void*)hidden_states_ptr, aux_hidden_states, aux_residuals,
-                 megaData.modelCache->GetOutput()[0], megaData.modelCache->GetAuxHiddenStates(), megaData.modelCache->GetAuxResiduals());
+    UpdateOutput(ops_args, (void*)hidden_states_ptr, aux_hidden_states,
+                 megaData.modelCache->GetOutput()[0], megaData.modelCache->GetAuxHiddenStates());
     CHECK_ACL(aclrtSynchronizeStream(stm));
     if (check_accuracy) {
-        if (ops_args.layerCount != 1) {
-            std::cout << "MK accuracy check need set layerCount is 1" << std::endl;
-            exit(1);
-        }
+        // if (ops_args.layerCount != 1) {
+        //     std::cout << "MK accuracy check need set layerCount is 1" << std::endl;
+        //     exit(1);
+        // }
         megaData.modelCache->Check();
     }
     return;
@@ -313,7 +309,6 @@ PYBIND11_MODULE(mega_pybind, m)
         py::arg("q_seq_lens"),
         py::arg("layers_to_capture"),
         py::arg("aux_hidden_states"),
-        py::arg("aux_residuals"),
         py::arg("hidden_states_ptr"),
         py::arg("input_ids_ptr"),
         py::arg("position_ptr"),

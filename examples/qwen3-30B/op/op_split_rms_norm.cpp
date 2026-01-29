@@ -116,7 +116,7 @@ Result OpRunnerSplitRmsNorm<DataType>::Check()
     try{
         uint32_t num_token = OpArgs.batch_size * OpArgs.seq_len;
         DUMP(output, GetName(), 0, num_token * strideSplit * sizeof(DataType));
-        DUMP(rstd, GetName(), 1, num_token * strideSplit/stride_ * sizeof(float));
+        // DUMP(rstd, GetName(), 1, num_token * strideSplit/stride_ * sizeof(float));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

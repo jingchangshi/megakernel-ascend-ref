@@ -81,6 +81,7 @@ private:
     void *KVBlockTable_;
     void *KVSeqsLens_;
     LayerWorkSpace *workSpace_;
+    void *aux_hidden_states;
 };
 }
 #endif  //MEGAKERNEL_QWEN3_LAYER_H

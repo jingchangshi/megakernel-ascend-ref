@@ -120,6 +120,7 @@ Result OpRunnerGatherV2<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
+        DUMP_INPUT(input, GetName(), 1, OpArgs.batch_size * OpArgs.seq_len * sizeof(int64_t));
         DUMP(output, GetName(), 0, OpArgs.batch_size * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
