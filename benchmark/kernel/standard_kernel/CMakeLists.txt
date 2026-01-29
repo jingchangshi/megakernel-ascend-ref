@@ -157,7 +157,7 @@ function(add_standard_op KERNEL_NAME OP_NAME OP_TYPE OP_SRC)
         -I${ASCEND_TOOLKIT_HOME}/
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${CATLASS_SRC_DIR}/3rdparty/catlass/include
+        -I${CATLASS_SRC_DIR}/include
         -I${MK_INCLUDE_DIR}
     )
 

@@ -149,6 +149,7 @@ int main(int argc, char* argv[])
         auto allocateSpaceFuncForSK = KernelDispatcher::GetAllocateSpaceFunc(opType, dataType);
         auto launchFuncForSK = KernelDispatcher::GetLaunchFunc(opType, dataType);
         auto checkResultFuncForSK = KernelDispatcher::GetCheckResultFunc(opType, dataType);
+        auto checkTileShapeFuncForSK = KernelDispatcher::GetCheckTileShapeFunc(opType, dataType);
 
         for (const auto &shape : shapeCombinations) {
             HostDatasType hostDatas;
@@ -158,55 +159,8 @@ int main(int argc, char* argv[])
             // 适配msprof op
             for (const auto &tileShape : tileShapeCombinations) {
 
-                // basic matmul和full loadA matmul的限制条件
-                uint64_t m = shape[0], n = shape[1], k = shape[2];
-                uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2], uintflag = tileShape[3];
-
-                static const std::unordered_map<int, int> L1K_TO_L0K = {
-                    {2048, 512},
-                    {1024, 256},
-                    {768,  128},
-                    {512,  128},
-                    {256,  64},
-                    {128,  32},
-                    {64,   16},
-                };
-
-                uint64_t l0m = l1m, l0n = l1n, l0k = L1K_TO_L0K.at(l1k);
-
-                if (2*(l1m*l1k+l1k*l1n)*sizeof(uint16_t) > 512 * 1024 ||
-                    2*l0m*l0k*sizeof(uint16_t) > 64*1024 ||
-                    2*l0k*l0n*sizeof(uint16_t) > 64*1024 ||
-                    2*l0m*l0n*sizeof(uint16_t) > 128*1024 ||
-                    l1m > m || l1n > n || l1k > k
-                ) 
+                if(!checkTileShapeFuncForSK(shape, tileShape))
                     continue;
-
-                // preload async matmul的限制条件
-                // uint64_t m = shape[0], n = shape[1], k = shape[2];
-                // uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2], uintflag = tileShape[3], shufflek = tileShape[4];
-                // uint64_t preloadstages = tileShape[5], l1stages = tileShape[6], l0astages = tileShape[7], l0bstages = tileShape[8], l0cstages = tileShape[9];
-
-                // static const std::unordered_map<int, int> L1K_TO_L0K = {
-                //     {2048, 512},
-                //     {1024, 256},
-                //     {768,  128},
-                //     {512,  128},
-                //     {256,  64},
-                //     {128,  32},
-                //     {64,   16},
-                // };
-
-                // uint64_t l0m = l1m, l0n = l1n, l0k = L1K_TO_L0K.at(l1k);
-
-                // if (preloadstages > l1stages ||
-                //     l1stages*(l1m*l1k+l1k*l1n)*sizeof(uint16_t) > 512 * 1024 ||
-                //     l0astages*l0m*l0k*sizeof(uint16_t) > 64*1024 ||
-                //     l0bstages*l0k*l0n*sizeof(uint16_t) > 64*1024 ||
-                //     l0cstages*l0m*l0n*sizeof(float) > 128*1024 ||
-                //     l1m > m || l1n > n || l1k > k
-                // ) 
-                //     continue;
 
                 // 写入 header + row
                 parser.writeShapeTileCsvRow(csvOut, shape, tileShape);

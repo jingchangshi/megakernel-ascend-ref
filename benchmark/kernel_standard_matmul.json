@@ -10,7 +10,7 @@
         {
             "name": "n",
             "range_type": "list",
-            "range": [2048]
+            "range": [1024,2048]
         },
         {
             "name": "k",
@@ -29,7 +29,7 @@
             "name": "l1n",
             "type": "primary",
             "range_type": "list",
-            "range": [256]
+            "range": [128,256]
         },
         {
             "name": "l1k",

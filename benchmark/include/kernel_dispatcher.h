@@ -101,7 +101,8 @@ public:
                     #kernelName, #dataType,                                                         \
                     &AllocateSpace##kernelName##dataType,                                           \
                     &Launch##kernelName##dataType,                                                  \
-                    &CheckResult##kernelName##dataType);                                            \
+                    &CheckResult##kernelName##dataType,                                         \
+                    &CheckTileShape##kernelName##dataType);                                     \
             }                                                                                       \
         } s_autoRegister##kernelName##dataType;                                                     \
     }
