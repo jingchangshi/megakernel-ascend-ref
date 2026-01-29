@@ -127,7 +127,7 @@ bash build.sh
 # 运行benchmark
 ```shell
 cd benchmark
-mv kernel_xxx.json kernel.json # 其中xxx是算子名称
+mv kernel_<op_type>_<op_name>.json kernel.json # 其中op_type标识算子是mega算子还是常规算子，op_name标识算子名称
 ```
 ## 1. 测试mega算子
 测试mega算子，需要在benchmark/scripts/run.sh中把下面这条指令打开：
