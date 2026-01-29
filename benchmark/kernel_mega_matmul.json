@@ -1,0 +1,35 @@
+{
+    "operator": "matmul",
+    "dtype": "bfloat16",
+    "shape": [
+        {
+            "name": "m",
+            "range_type": "list",
+            "range": [16]
+        },
+        {
+            "name": "n",
+            "range_type": "list",
+            "range": [2048, 4096]
+        },
+        {
+            "name": "k",
+            "range_type": "list",
+            "range": [2048]
+        }
+    ],
+    "tile_shape": [
+        {
+            "name": "tm",
+            "type": "primary",
+            "range_type": "list",
+            "range": [16]
+        },
+        {
+            "name": "tn",
+            "type": "primary",
+            "range_type": "list",
+            "range": [256,512]
+        }
+    ]
+}
