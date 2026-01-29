@@ -66,7 +66,7 @@ Result OpRunnerGroupMatmul<DataType>::Build(OpGraphTileConverter &Converter, uin
                                                        inputV,
         std::vector<std::vector<int>>{std::vector<int>{int(m_), int(n_)}},
         int(mask_ * ((n_ + tn_ - 1) / tn_)),
-        "tiled_grouped_matmul",
+        kernelName_.c_str(),
         kernelPath_.c_str(), group_matmul_args, sizeof(GroupedMatmulArgs), 0);
 
 
