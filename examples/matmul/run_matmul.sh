@@ -12,7 +12,10 @@ source ${PROJECT_DIR}/mega_env.sh
 
 sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/lib/libaicpu_manager.so HwHiAiUser@${DEVICE_IP}:~/
 
-if npu-smi info 2>&1 | grep -q "910B"; then
+if npu-smi info 2>&1 | grep -qi "25.6"; then
+  echo "Found HDK25.6.rc1.b010"
+  sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/tools/mod/aic_pt_sig_25_6.ko HwHiAiUser@${DEVICE_IP}:~/aic_pt_sig.ko
+elif npu-smi info 2>&1 | grep -q "910B"; then
   echo "Found Ascend 910B"
   sshpass -p Huawei2012# scp -O -o StrictHostKeyChecking=no ${PROJECT_DIR}/output/tools/mod/aic_pt_sig_a2.ko HwHiAiUser@${DEVICE_IP}:~/aic_pt_sig.ko
 else
