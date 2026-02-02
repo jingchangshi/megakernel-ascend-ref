@@ -309,6 +309,7 @@ int main(int argc, char* argv[])
     auto ctx = Converter.buildDepCbCtx();
     ctx.groupList = qwen3_30B.GetLayers(0)->GetOpOutputs()["computeTokensOp"]->GetOutput()[0];
     ctx.maxKvSeqlen = (void *)((uint64_t)qwen3_30B.GetLayers(0)->GetOpOutputs()["faiOp"]->GetWorkspace()[5] + offsetof(FATilingData, maxKvSeqlen));
+    ctx.expertNum = ops_args.num_expert;
     for (uint32_t i = 0; i < ctx.readyTilesSize; i++) {
         std::cout << "ctx  readyTile " << ctx.readyTiles[i] << std::endl;
     }

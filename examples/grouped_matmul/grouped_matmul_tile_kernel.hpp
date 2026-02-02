@@ -203,6 +203,7 @@ public:
 
         // Determine the starting loopIdx of the current core under the current groupIdx
         // Loop through the matmul of each groupIdx
+        int64_t gmOffsetAPreload{0};
         for (uint32_t loopIdx = 0; loopIdx < coreLoops; loopIdx += 1) {
             // Compute block location
             GemmCoord blockCoord = blockScheduler.GetBlockCoord(loopIdx);
@@ -216,12 +217,25 @@ public:
             int64_t gmOffsetB = layoutB.GetOffset(offsetB);
             int64_t gmOffsetC = layoutC.GetOffset(offsetC);
 
+            // Judge whether the current blockA is already on L1Cache
+            bool isFirstBlock = (loopIdx == 0);
+            bool needLoadL1 = true;
+            if (isFirstBlock) {
+                gmOffsetAPreload = gmOffsetA;
+            } else {
+                if (gmOffsetA == gmOffsetAPreload) {
+                    needLoadL1 = false;
+                } else {
+                    gmOffsetAPreload = gmOffsetA;
+                }
+            }
+
             // Compute block-scoped matrix multiply-add
             blockMmad(
                 gmA[gmGroupOffsetA + gmOffsetA], layoutA,
                 gmB[gmOffsetB], layoutB,
                 gmC[gmGroupOffsetC + gmOffsetC], layoutC,
-                actualBlockShape
+                actualBlockShape, needLoadL1
             );
         }
 
