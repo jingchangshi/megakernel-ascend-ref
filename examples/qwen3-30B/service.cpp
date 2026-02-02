@@ -107,14 +107,10 @@ Result UpdateOutput(ModelArgs& ops_args, void* logits, std::vector<uint64_t> &au
     return MEGA_OK;
 }
 
-void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size,
+void megaInit(uint64_t stream_address, std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size,
               int32_t rank_id)
 {
-    deviceId = deviceID;
-    printf("set device %d\n", deviceId);
-    CHECK_ACL(aclrtSetDevice(deviceId));
-    printf("create stream \n");
-    CHECK_ACL(aclrtCreateStream(&stm));
+    stm = (aclrtStream)stream_address;
     libcb_path = lib_cb_path;
     OpPath = op_path;
 
@@ -184,9 +180,6 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         .vocab_size = 151936,
         .seq_len = q_seq_lens};
 
-    //    TRACE_BEGIN_HOST(forward)
-    //    TRACE_BEGIN_HOST(beforeUpdate)
-
     if (weight.empty()) {
         std::cout << "format weight " << std::endl;
         for (map<string, int64_t>::iterator it = weights.begin(); it != weights.end(); ++it) {
@@ -227,41 +220,27 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
                                   offsetof(FATilingData, maxKvSeqlen));
         ctx.expertNum = ops_args.num_expert;
         void* cbData = ctx.serialize();
-        std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
         megaData.modelCache = qwen3_30B;
         tilingCache[batch_size] = megaData;
-        // TRACE_END_HOST(tiling)
-        // TRACE_PRINT(tiling);
     }
     megaLaunchData megaData = tilingCache[batch_size];
-    //    TRACE_END_HOST(beforeUpdate)
-    //    TRACE_BEGIN_HOST(Update)
     UpdateInput(
         ops_args, megaData.input,
         {(void*)input_ids_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*)kv_seq_len});
-//    TRACE_END_HOST(Update)
 #ifdef ENABLE_PLATFORM_A3
     uint32_t aiCoreCount = 24;
 #else
     uint32_t aiCoreCount = 20;
 #endif
-    //    TRACE_BEGIN_HOST(aclrtLaunchMega)
-    CHECK_ACL(aclrtSynchronizeStream(stm));
     CHECK_ACL(aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, aiCoreCount, aicpuDim, stm, libcb_path,
                               megaData.cbDataPtr, megaData.cbDataSize, 0));
-    //    TRACE_END_HOST(aclrtLaunchMega)
-    //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
-    CHECK_ACL(aclrtSynchronizeStream(stm));
+//    CHECK_ACL(aclrtSynchronizeStream(stm));
     UpdateOutput(ops_args, (void*)hidden_states_ptr, aux_hidden_states,
                  megaData.modelCache->GetOutput()[0], megaData.modelCache->GetAuxHiddenStates());
     CHECK_ACL(aclrtSynchronizeStream(stm));
     if (check_accuracy) {
-        // if (ops_args.layerCount != 1) {
-        //     std::cout << "MK accuracy check need set layerCount is 1" << std::endl;
-        //     exit(1);
-        // }
         megaData.modelCache->Check();
     }
     return;
@@ -271,8 +250,6 @@ void megaFinalize()
 {
     std::cout << "MK Finalize" << std::endl;
     ShmemUninit();
-    CHECK_ACL(aclrtDestroyStream(stm));
-    CHECK_ACL(aclrtResetDevice(deviceId));
 }
 
 std::string megaDumpTensorPath(bool is_mk, int layer_id, int tp_size, int rank_id)
@@ -298,6 +275,7 @@ PYBIND11_MODULE(mega_pybind, m)
     m.doc() = "Python binding for mega_mq functions";
 
     m.def("init", &megaInit, "init for megakernel mq",
+        py::arg("stream_address"),
         py::arg("lib_cb_path"),
         py::arg("op_path"),
         py::arg("deviceID"),

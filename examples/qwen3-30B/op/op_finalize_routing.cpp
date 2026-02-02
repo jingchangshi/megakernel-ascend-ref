@@ -125,7 +125,7 @@ Result OpRunnerFinalizeRouting<DataType>::GenerateOutput()
         void* ws_device;
         if (allocShmem) {
             Output_device = AllocShmem();
-            std::cout << "op " << GetName() << " alloc shmem ptr " << Output_device << " out_hidden_state_size_ " << out_hidden_state_size_ << std::endl;
+//            std::cout << "op " << GetName() << " alloc shmem ptr " << Output_device << " out_hidden_state_size_ " << out_hidden_state_size_ << std::endl;
             // CHECK_ACL(aclrtMemset(Output_device, out_hidden_state_size_, 0, out_hidden_state_size_));
         } else {
             CHECK_ACL(aclrtMalloc(&Output_device, out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
