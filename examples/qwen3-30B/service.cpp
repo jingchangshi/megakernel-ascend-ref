@@ -107,14 +107,10 @@ Result UpdateOutput(ModelArgs& ops_args, void* logits, std::vector<uint64_t> &au
     return MEGA_OK;
 }
 
-void megaInit(std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size,
+void megaInit(uint64_t stream_address, std::string lib_cb_path, std::map<std::string, std::string> op_path, int32_t deviceID, int32_t tp_size,
               int32_t rank_id)
 {
-    deviceId = deviceID;
-    printf("set device %d\n", deviceId);
-    CHECK_ACL(aclrtSetDevice(deviceId));
-    printf("create stream \n");
-    CHECK_ACL(aclrtCreateStream(&stm));
+    stm = (aclrtStream)stream_address;
     libcb_path = lib_cb_path;
     OpPath = op_path;
 
@@ -248,20 +244,13 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
     uint32_t aiCoreCount = 20;
 #endif
     //    TRACE_BEGIN_HOST(aclrtLaunchMega)
-    CHECK_ACL(aclrtSynchronizeStream(stm));
     CHECK_ACL(aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, aiCoreCount, aicpuDim, stm, libcb_path,
                               megaData.cbDataPtr, megaData.cbDataSize, 0));
     //    TRACE_END_HOST(aclrtLaunchMega)
     //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
-    CHECK_ACL(aclrtSynchronizeStream(stm));
     UpdateOutput(ops_args, (void*)hidden_states_ptr, aux_hidden_states,
                  megaData.modelCache->GetOutput()[0], megaData.modelCache->GetAuxHiddenStates());
-    CHECK_ACL(aclrtSynchronizeStream(stm));
     if (check_accuracy) {
-        // if (ops_args.layerCount != 1) {
-        //     std::cout << "MK accuracy check need set layerCount is 1" << std::endl;
-        //     exit(1);
-        // }
         megaData.modelCache->Check();
     }
     return;
@@ -271,8 +260,6 @@ void megaFinalize()
 {
     std::cout << "MK Finalize" << std::endl;
     ShmemUninit();
-    CHECK_ACL(aclrtDestroyStream(stm));
-    CHECK_ACL(aclrtResetDevice(deviceId));
 }
 
 std::string megaDumpTensorPath(bool is_mk, int layer_id, int tp_size, int rank_id)
@@ -298,6 +285,7 @@ PYBIND11_MODULE(mega_pybind, m)
     m.doc() = "Python binding for mega_mq functions";
 
     m.def("init", &megaInit, "init for megakernel mq",
+        py::arg("stream_address"),
         py::arg("lib_cb_path"),
         py::arg("op_path"),
         py::arg("deviceID"),
