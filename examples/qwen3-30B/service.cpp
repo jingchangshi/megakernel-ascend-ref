@@ -180,9 +180,6 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
         .vocab_size = 151936,
         .seq_len = q_seq_lens};
 
-    //    TRACE_BEGIN_HOST(forward)
-    //    TRACE_BEGIN_HOST(beforeUpdate)
-
     if (weight.empty()) {
         std::cout << "format weight " << std::endl;
         for (map<string, int64_t>::iterator it = weights.begin(); it != weights.end(); ++it) {
@@ -223,31 +220,23 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
                                   offsetof(FATilingData, maxKvSeqlen));
         ctx.expertNum = ops_args.num_expert;
         void* cbData = ctx.serialize();
-        std::cout << "aclrtLaunchMega ctx size " << ctx.getSerializedSize() << std::endl;
         megaLaunchData megaData(opDataPtr, opSize, cbData, ctx.getSerializedSize());
         megaData.input = input;
         megaData.modelCache = qwen3_30B;
         tilingCache[batch_size] = megaData;
-        // TRACE_END_HOST(tiling)
-        // TRACE_PRINT(tiling);
     }
     megaLaunchData megaData = tilingCache[batch_size];
-    //    TRACE_END_HOST(beforeUpdate)
-    //    TRACE_BEGIN_HOST(Update)
     UpdateInput(
         ops_args, megaData.input,
         {(void*)input_ids_ptr, (void*)position_ptr, (void*)slot_mapping, (void*)block_tables, (void*)kv_seq_len});
-//    TRACE_END_HOST(Update)
 #ifdef ENABLE_PLATFORM_A3
     uint32_t aiCoreCount = 24;
 #else
     uint32_t aiCoreCount = 20;
 #endif
-    //    TRACE_BEGIN_HOST(aclrtLaunchMega)
     CHECK_ACL(aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, aiCoreCount, aicpuDim, stm, libcb_path,
                               megaData.cbDataPtr, megaData.cbDataSize, 0));
-    //    TRACE_END_HOST(aclrtLaunchMega)
-    //    TRACE_BEGIN_HOST(aclrtSynchronizeStream)
+//    CHECK_ACL(aclrtSynchronizeStream(stm));
     UpdateOutput(ops_args, (void*)hidden_states_ptr, aux_hidden_states,
                  megaData.modelCache->GetOutput()[0], megaData.modelCache->GetAuxHiddenStates());
     if (check_accuracy) {

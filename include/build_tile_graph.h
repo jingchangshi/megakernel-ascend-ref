@@ -1192,7 +1192,7 @@ private:
 
     void processMoeInitRoutingOpOutput(const std::shared_ptr<OpNode>& opNode){
         assert(opNode->outputs.size() == 3 && "InitRouting operation must have exactly 1 output");
-        assert(opNode->inputs.size() == 3 && "InitRouting should only have exactly 1 input");
+        assert(opNode->inputs.size() == 1 && "InitRouting should only have exactly 1 input");
         /*
         此时args类型为MoeInitRoutingTilingData
         struct MoeInitRoutingTilingData {
@@ -1235,7 +1235,7 @@ private:
         int64_t tilingkey = *(ptr5 + GatherOutTilingNum);
 
         const int numOutputs = static_cast<int>(opNode->getOutputCount());
-
+//        printf("processMoeInitRoutingOpOutput tilingkey is %d\n", tilingkey);
 
         if(tilingkey == 0){
             /*
@@ -1243,14 +1243,14 @@ private:
             只根据第三阶段gatherout部分做tile切分
             所有tile依赖完整三个输入
             */
-            std::vector<int> inPlaceConsumers;
-            for (int outIdx = 0; outIdx < numOutputs; ++outIdx) {
-                if (opNode->isOutputInPlace(outIdx)) {
-                    const std::string& name = opNode->getOutput(outIdx);
-                    auto consumers = findConsumerTiles(name, opNode->opId);
-                    inPlaceConsumers.insert(inPlaceConsumers.end(), consumers.begin(), consumers.end());
-                }
-            }
+//            std::vector<int> inPlaceConsumers;
+//            for (int outIdx = 0; outIdx < numOutputs; ++outIdx) {
+//                if (opNode->isOutputInPlace(outIdx)) {
+//                    const std::string& name = opNode->getOutput(outIdx);
+//                    auto consumers = findConsumerTiles(name, opNode->opId);
+//                    inPlaceConsumers.insert(inPlaceConsumers.end(), consumers.begin(), consumers.end());
+//                }
+//            }
 
             for(int i=0; i<*ptr5; ++i){// gatherOut->needCoreNum个tile
                 std::vector<TileRegion> tileRegions;
@@ -1258,7 +1258,7 @@ private:
                 for (int j = 0; j < opNode->outputs.size(); j++) {
                     tileRegions.push_back(TileRegion(opNode->outputShapes[j]));
                 }
-                std::vector<int> InputIdxs = inPlaceConsumers;
+                std::vector<int> InputIdxs;
                 for(int idx=0; idx<opNode->inputs.size(); ++idx){
                     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
                     if(isInput)continue;

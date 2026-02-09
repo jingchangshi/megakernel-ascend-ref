@@ -127,7 +127,7 @@ inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, v
         if(xShape[i] != gammaShape[i - startDim])return puts("gamma shape invalid!"), WRONG_STATUS;
     }
     uint32_t numRow = static_cast<uint32_t>(numRowTmp);
-    uint32_t numCore = numRow;
+    uint32_t numCore = std::min(numRow, (uint32_t)16); // max tile count is 16
     uint32_t blockFactor = 1;
     uint32_t tileNum = CeilDiv(numRow, numCore * blockFactor);
     blockFactor *= tileNum;
@@ -161,7 +161,7 @@ inline Status AddRmsNormTiling(void* InputX1, void* InputX2, void* InputGamma, v
         rowFactor = static_cast<uint32_t>(ubSize) /
                     (numColAlign * static_cast<uint32_t>(numColAlignWeight) + static_cast<uint32_t>(DIV_FACTOR));
         ubFactor = rowFactor * numColAlign;
-    } else if (dataType == TENSOR_DTYPE_BF16 && numCol == numColAlign) {
+    } else if (dataType == DTYPE_KEY_FP16 && numCol == numColAlign) {
         modeKey = MODE_MULTI_N;
         rowFactor = (static_cast<uint32_t>(ubSize) - static_cast<uint32_t>(USE_SIZE) -
                      numColAlign * static_cast<uint32_t>(NUM)) /

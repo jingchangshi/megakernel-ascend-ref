@@ -90,7 +90,7 @@ using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 0>;
 
 DEFINE_TILED_MATMUL(gate, 0, 1, 1, 2, 2, 4, 2, 16,  16, 1024);
 DEFINE_TILED_MATMUL(o   , 1, 1, 1, 2, 2, 2, 2, 16,  96,  512);
-DEFINE_TILED_MATMUL(qkv , 0, 1, 1, 2, 4, 2, 2, 16, 112,  512);
+DEFINE_TILED_MATMUL(qkv , 0, 1, 1, 2, 4, 2, 2, 32, 128,  512);
 DEFINE_TILED_MATMUL(lm  , 0, 1, 1, 4, 4, 2, 2, 16, 128,  256);
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(

@@ -78,7 +78,7 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
         if (allocShmem) {
             outputPtr= AllocShmem();
 //            CHECK_ACL(aclrtMemset(outputPtr, output_size, 0, output_size));
-            std::cout << "op " << GetName() << " alloc shmem ptr " << outputPtr << " m " << m << " n " << n << std::endl;
+//            std::cout << "op " << GetName() << " alloc shmem ptr " << outputPtr << " m " << m << " n " << n << std::endl;
         } else {
             CHECK_ACL(aclrtMalloc(&outputPtr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
         }

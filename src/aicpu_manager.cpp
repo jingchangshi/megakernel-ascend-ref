@@ -939,7 +939,7 @@ extern "C" int testFunc(void* _args)
         if (!(ci.unUsedAic == 0 && (ci.runningAic > aicThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle*),
-                                                         std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
+                                                         std::max(1U, ci.unUsedAic), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
@@ -989,7 +989,7 @@ extern "C" int testFunc(void* _args)
         if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle*),
-                                                         std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
+                                                         std::max(1U, ci.unUsedAiv), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
