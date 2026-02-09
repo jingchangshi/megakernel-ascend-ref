@@ -236,7 +236,7 @@ void megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, 
 #endif
     CHECK_ACL(aclrtLaunchMega(megaData.opHandlerPtr, megaData.opHandlerSize, aiCoreCount, aicpuDim, stm, libcb_path,
                               megaData.cbDataPtr, megaData.cbDataSize, 0));
-//    CHECK_ACL(aclrtSynchronizeStream(stm));
+    CHECK_ACL(aclrtSynchronizeStream(stm));
     UpdateOutput(ops_args, (void*)hidden_states_ptr, aux_hidden_states,
                  megaData.modelCache->GetOutput()[0], megaData.modelCache->GetAuxHiddenStates());
     if (check_accuracy) {
