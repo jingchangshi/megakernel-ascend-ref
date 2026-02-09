@@ -39,7 +39,7 @@ Result OpRunnerReshapeCache<DataType>::Build(OpGraphTileConverter &Converter, ui
     // prepare input data
     uint64_t dataType = 1;  // fp16
     int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
-    uint32_t tileNum = OpArgs.batch_size;
+    uint32_t tileNum = OpArgs.batch_size * 2;
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
