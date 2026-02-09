@@ -44,12 +44,13 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
     InputYSize_ = yShape.GetNumel() * sizeof(DataType);
     RstdSize_ = rstdShape.GetNumel() * sizeof(float);
     GenerateOutput();
- 
+    
+    auto tileSize = std::min(num_token,static_cast<uint32_t>(tileSize_));
     auto rms_norm_args = (Mega::RmsNormForwardTilingData *)malloc(sizeof(Mega::RmsNormForwardTilingData));
  
  
     if (Mega::RmsNormTiling((void *)((DataType *)OpInput_[0] + Offset), OpInput_[1], OpOutput_[0], OpOutput_[1], xShape,
-                            gammaShape, epsilon, rms_norm_args, 2, strideQKV, Offset, strideSplit/stride_)) {
+                            gammaShape, epsilon, rms_norm_args, 2, strideQKV, Offset, tileSize, (strideSplit/stride_)*tileSize)) {
         p_err("RmsNormTiling Tiling fault!");
         return MEGA_ERROR;
     }

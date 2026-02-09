@@ -31,6 +31,7 @@ struct RmsNormForwardTilingData {
     float avgFactor;
     uint32_t tilingkey;
     uint32_t offset;    // the input offset to distinguish Q and K
+    uint32_t tileSize;  
 };
 
 using Status = uint32_t;
@@ -80,7 +81,7 @@ inline T CeilDiv(T x, T y)
 inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void* OutputRstd,
                         TilingTensor xTensor,TilingTensor gammaTensor,
                         const float epsilon, RmsNormForwardTilingData *tiling_, int dtype, 
-                        uint32_t strideIn /* QKV stride */, uint32_t offset /* input tensor offset */, uint32_t blockFactor=1)
+                        uint32_t strideIn /* QKV stride */, uint32_t offset, uint32_t tileSize /* tileSize */, uint32_t blockFactor=1)
 {
     if (tiling_ == nullptr) return puts("tiling ptr is null"), WRONG_STATUS;
     auto xShape = xTensor.GetShape(); 
@@ -122,6 +123,7 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
     tiling_->epsilon = epsilon;
     tiling_->avgFactor = avgFactor;
     tiling_->tilingkey = tilingKey;
+    tiling_->tileSize = tileSize;
     tiling_->InputX = InputX;
     tiling_->InputGamma = InputGamma;
     tiling_->OutputY = OutputY;

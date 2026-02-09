@@ -920,6 +920,7 @@ private:
             float avgFactor;
             uint32_t tilingkey;
             uint32_t offset;    // the input offset to distinguish Q and K
+            uint32_t tileSize;  
         };
 
         RmsNormForwardTilingData *tileInfo = (RmsNormForwardTilingData*)opNode->args;
@@ -932,8 +933,8 @@ private:
             std::vector<int> inputIdxs;
             int rowIdx = tileIdx;
             // can use blockFactor for tiling arbitrary tiling
-            int mStart = rowIdx;
-            int mEnd   = mStart + 1; // assert each tile process one token
+            int mStart = rowIdx* tileInfo->tileSize;
+            int mEnd   = std::min((mStart + tileInfo->tileSize), tileInfo->numRow); // assert each tile process one token// assert each tile process one token
 
              std::vector<TileRegion> currTileRegions;
             // the hidden states
