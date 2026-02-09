@@ -1004,12 +1004,11 @@ private:
         int m = tileInfo->num_tokens;
         int qn = tileInfo->num_q_heads * tileInfo->head_size;
         int kn = tileInfo->num_kv_heads * tileInfo->head_size;
-
+        int rowPerTile = tileInfo->num_tokens / tileCount;
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int rowIdx = tileIdx;
-            int mStart = rowIdx;
-            int mEnd   = rowIdx + 1;
+            int mStart = tileIdx * rowPerTile;
+            int mEnd = std::min(mStart + rowPerTile, (int)tileInfo->num_tokens);
 
             std::vector<TileRegion> currTileRegions;
             currTileRegions.push_back(TileRegion(mStart, mEnd, 0, qn, m, qn));
@@ -1075,11 +1074,11 @@ private:
         int vn = tileInfo->numHeads * tileInfo->headSizeV;
 
         // this is not a real tile region, use batchId as key
+        int rowPerTile = tileInfo->numTokens / tileCount;
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int rowIdx = tileIdx;
-            int mStart = rowIdx;
-            int mEnd = rowIdx + 1;
+            int mStart = tileIdx * rowPerTile;
+            int mEnd = std::min(mStart + rowPerTile, (int)tileInfo->numTokens);
             
             std::vector<TileRegion> currTileRegions;
             currTileRegions.push_back(TileRegion(mStart, mEnd, 0, kn, m, kn)); // key
