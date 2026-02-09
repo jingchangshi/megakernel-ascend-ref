@@ -3,10 +3,10 @@
 #     WORKING_DIRECTORY ${MK_SOURCE_DIR}
 # )
 
-set(AIC_PT_KO ${MK_SOURCE_DIR}/tools/mod/aic_pt.ko)
-install(FILES ${AIC_PT_KO}
-    DESTINATION ${MK_OUTPUT_DIR}/tools/mod/
-)
+# set(AIC_PT_KO ${MK_SOURCE_DIR}/tools/mod/aic_pt.ko)
+# install(FILES ${AIC_PT_KO}
+#     DESTINATION ${MK_OUTPUT_DIR}/tools/mod/
+# )
 
 # install pre-built aic_pt_sig.ko
 set(AIC_PT_SIG_KO_A2 ${MK_SOURCE_DIR}/tools/mod/aic_pt_sig_a2.ko)
