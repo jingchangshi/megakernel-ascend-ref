@@ -20,7 +20,7 @@ template <typename T>
 class KernelRmsNormSplitD {
 public:
     __aicore__ inline KernelRmsNormSplitD() {}
-    __aicore__ inline void Init(GM_ADDR x, GM_ADDR gamma,
+     __aicore__ inline void Init(GM_ADDR x, GM_ADDR gamma,
                                 GM_ADDR y, GM_ADDR rstd,
                                 uint32_t numRow_,
                                 uint32_t numCol_,
@@ -30,6 +30,7 @@ public:
                                 uint32_t ubFactor_,
                                 float epsilon_,
                                 float avgFactor_,
+                                uint32_t tileSize_,
                                 int64_t current_work_idx_,
                                 int64_t total_row_num_)
     {
