@@ -868,12 +868,11 @@ private:
         int m = tileInfo->numRow;
         int n = tileInfo->numCol;
         // std::cout << "In addrmsnorm " << "aId: " << aId << " aOutputIdx: " << aOutputIdx << " m: " << m << " n: " << n << std::endl;
-
+        int rowPerTile = tileInfo->numRow / tileCount;
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int rowIdx = tileIdx;
-            int mStart = rowIdx;
-            int mEnd = mStart + 1;
+            int mStart = tileIdx * rowPerTile;
+            int mEnd = std::min(mStart + rowPerTile, (int)tileInfo->numRow);
 
             std::vector<TileRegion> currTileRegions;
             currTileRegions.push_back(TileRegion(mStart, mEnd, 0, n, m, n));
