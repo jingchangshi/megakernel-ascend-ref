@@ -23,7 +23,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
         opName = "addRmsNormPrepareATTNOp";
         addRmsNormPrepareATTNOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(
             opName, HiddenState_, weight_[weightName], workSpace_, OpArgs, 0, OpArgs.hidden_size, OpArgs.hidden_size,
-            OpArgs.hidden_size);
+            OpArgs.hidden_size, 4);
         addRmsNormPrepareATTNOp->Build(Converter, layerId);
         OpRunners_.emplace(opName, addRmsNormPrepareATTNOp);
     } else {
@@ -57,7 +57,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     auto splitRmsNormQOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(
         opName, (DataType*)qkvProjMatmulOp->GetOutput()[0], weight_[weightName], workSpace_, OpArgs, 0 /* offset */,
         (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim, OpArgs.num_head * OpArgs.head_dim /*STRIDE */,
-        OpArgs.head_dim);
+        OpArgs.head_dim, 2);
     splitRmsNormQOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, splitRmsNormQOp);
 
@@ -69,7 +69,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     auto splitRmsNormKOp = std::make_shared<OpRunnerSplitRmsNorm<DataType>>(
         opName, (DataType*)qkvProjMatmulOp->GetOutput()[0], weight_[weightName], workSpace_, OpArgs,
         OpArgs.num_head * OpArgs.head_dim /* offset */, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
-        OpArgs.kvHeads * OpArgs.head_dim, OpArgs.head_dim);
+        OpArgs.kvHeads * OpArgs.head_dim, OpArgs.head_dim, 8);
     splitRmsNormKOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, splitRmsNormKOp);
     //Ops_Runner_Split_RmsNorm(Converter, InputRmsNorm, OutputRmsNormK, OpArgs, 4096, 5120, 512);
