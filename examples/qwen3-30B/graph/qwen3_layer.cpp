@@ -40,12 +40,12 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     /**************************************************************************/
 
     MatmulArgs qkvProjMatmulArgs(OpArgs.batch_size * OpArgs.seq_len, (OpArgs.num_head + OpArgs.kvHeads * 2) * OpArgs.head_dim,
-                                 OpArgs.hidden_size, (OpArgs.batch_size * OpArgs.seq_len + 1) / 2, 128);
+                                 OpArgs.hidden_size, OpArgs.batch_size, 128 * OpArgs.seq_len);
     weightName = weightHead + "self_attn.qkv_proj.weight";
     opName = "qkvProjMatmulOp";
     auto qkvProjMatmulOp = std::make_shared<OpRunnerMatmul<DataType>>(
         opName, (DataType*)addRmsNormPrepareATTNOp->GetOutput()[0], weight_[weightName], workSpace_, qkvProjMatmulArgs,
-        OpArgs.OpPath["matmul"], "tiled_matmul", OpArgs, false, true);
+        OpArgs.OpPath["matmul"], "tiled_matmul_qkv", OpArgs, false, true);
     qkvProjMatmulOp->Build(Converter, layerId);
     OpRunners_.emplace(opName, qkvProjMatmulOp);
 
@@ -200,7 +200,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     weightName = weightHead + "mlp.experts.w13_weight";
     GroupedMatmulArgs groupMatmulArgs1(int(OpArgs.batch_size * OpArgs.seq_len * OpArgs.topk),
                                        OpArgs.expert_weight_dim * 2 / OpArgs.ranks, OpArgs.hidden_size,
-                                       (OpArgs.expert_weight_dim * 2 / OpArgs.ranks) / 2);
+                                       (OpArgs.expert_weight_dim * 2 / OpArgs.ranks));
     auto groupMatmulOp1 = std::make_shared<OpRunnerGroupMatmul<DataType>>(
         opName, InputGroupMatmul1, weight_[weightName], groupMatmulArgs1, OpArgs.num_expert,
         OpArgs.OpPath["group_matmul"], "tiled_grouped_matmul_up_gate", workSpace_, OpArgs);
@@ -223,7 +223,7 @@ Result Qwen3Layer<DataType>::Build(OpGraphTileConverter& Converter, uint32_t lay
     OpsInputAddr InputGroupMatmul2{swigluOp->GetOutput()[0], computeTokensOp->GetOutput()[0]};
     weightName = weightHead + "mlp.experts.w2_weight";
     GroupedMatmulArgs groupMatmulArgs2(int(OpArgs.batch_size * OpArgs.seq_len * OpArgs.topk),
-                                       OpArgs.hidden_size, OpArgs.expert_weight_dim / OpArgs.ranks, OpArgs.hidden_size / 2);
+                                       OpArgs.hidden_size, OpArgs.expert_weight_dim / OpArgs.ranks, OpArgs.hidden_size);
     auto groupMatmulOp2 = std::make_shared<OpRunnerGroupMatmul<DataType>>(
         opName, InputGroupMatmul2, weight_[weightName], groupMatmulArgs2, OpArgs.num_expert,
         OpArgs.OpPath["group_matmul"], "tiled_grouped_matmul_down", workSpace_, OpArgs, false);

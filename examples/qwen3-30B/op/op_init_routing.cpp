@@ -117,7 +117,7 @@ Result OpRunnerInitRouting<DataType>::Build(OpGraphTileConverter &Converter, uin
     std::string op_path = "moe_init_routing";
     auto InitRoutingNode = std::make_shared<OpNode>(layerId,
                                                     OpOutput_,
-        std::vector<void *>{routing_args->x, routing_args->rowIdx, routing_args->expertIdx},
+        std::vector<void *>{routing_args->expertIdx},
         std::vector<std::vector<int>>{
             {int(routing_args->n) * routing_args->k, int(routing_args->cols)},
             {int(routing_args->n * routing_args->k)},
