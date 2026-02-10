@@ -113,7 +113,7 @@ target_link_libraries(${TARGET_NAME} PRIVATE
         tiling_api
         register
         ascendalog
-        securec
+        # securec
         mf_smem
         mf_hybm_core
         shmem
