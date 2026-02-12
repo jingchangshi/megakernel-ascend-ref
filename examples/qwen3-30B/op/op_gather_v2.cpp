@@ -38,7 +38,7 @@ Result OpRunnerGatherV2<DataType>::Build(OpGraphTileConverter& Converter, uint32
     GenerateOutput();
 
     // ----- 模型参数
-    batchSize_ = OpArgs.num_token;
+    batchSize_ = OpArgs.batch_size;
     seqLen_ = OpArgs.seq_len;
     indicesSize_ = batchSize_ * seqLen_; // 1
     vocabSize_ = OpArgs.vocab_size; //129280;
@@ -105,7 +105,7 @@ template<typename DataType>
 Result OpRunnerGatherV2<DataType>::GenerateOutput()
 {
     void *output_ptr;
-    size_t output_size = OpArgs.num_token * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType);
+    size_t output_size = OpArgs.batch_size * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType);
     
     CHECK_ACL(aclrtMalloc(&output_ptr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
     OpOutput_.push_back(output_ptr);
@@ -120,7 +120,8 @@ Result OpRunnerGatherV2<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP(output, GetName(), 0, OpArgs.num_token * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType));
+        DUMP_INPUT(input, GetName(), 1, OpArgs.batch_size * OpArgs.seq_len * sizeof(int64_t));
+        DUMP(output, GetName(), 0, OpArgs.batch_size * OpArgs.seq_len * OpArgs.hidden_size * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

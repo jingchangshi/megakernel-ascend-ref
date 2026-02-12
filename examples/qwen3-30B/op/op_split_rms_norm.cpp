@@ -29,7 +29,7 @@ namespace Mega {
 template <typename DataType>
 Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
-    uint32_t num_token = OpArgs.num_token;
+    uint32_t num_token = OpArgs.batch_size * OpArgs.seq_len;
  
     Mega::TilingTensor xShape, gammaShape, yShape, rstdShape;
  
@@ -44,12 +44,13 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
     InputYSize_ = yShape.GetNumel() * sizeof(DataType);
     RstdSize_ = rstdShape.GetNumel() * sizeof(float);
     GenerateOutput();
- 
+    
+    auto tileSize = std::min(num_token,static_cast<uint32_t>(tileSize_));
     auto rms_norm_args = (Mega::RmsNormForwardTilingData *)malloc(sizeof(Mega::RmsNormForwardTilingData));
  
  
     if (Mega::RmsNormTiling((void *)((DataType *)OpInput_[0] + Offset), OpInput_[1], OpOutput_[0], OpOutput_[1], xShape,
-                            gammaShape, epsilon, rms_norm_args, 2, strideQKV, Offset, strideSplit/stride_)) {
+                            gammaShape, epsilon, rms_norm_args, 2, strideQKV, Offset, tileSize, (strideSplit/stride_)*tileSize)) {
         p_err("RmsNormTiling Tiling fault!");
         return MEGA_ERROR;
     }
@@ -114,8 +115,9 @@ Result OpRunnerSplitRmsNorm<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP(output, GetName(), 0, OpArgs.num_token * strideSplit * sizeof(DataType));
-        DUMP(rstd, GetName(), 1, OpArgs.num_token * strideSplit/stride_ * sizeof(float));
+        uint32_t num_token = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP(output, GetName(), 0, num_token * strideSplit * sizeof(DataType));
+        // DUMP(rstd, GetName(), 1, num_token * strideSplit/stride_ * sizeof(float));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

@@ -36,7 +36,7 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
     void *InputX1_device = OpInput_[0];
     void *InputX2_device = OpInput_[1];
     const float epsilon = 1e-6;
-    uint32_t num_token = OpArgs.num_token;
+    uint32_t num_token = OpArgs.batch_size * OpArgs.seq_len;
     uint32_t hidden_size = OpArgs.hidden_size;
 
     xShape = Mega::TilingTensor(2, {num_token, hidden_size});
@@ -101,26 +101,35 @@ Result OpRunnerAddRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, uint
 template <typename DataType>
 Result OpRunnerAddRmsNorm<DataType>::GenerateOutput()
 {
-    // void *InputX2_device;
-    auto iter = LayerWorkSpace_->find(name_);
-    if (iter == LayerWorkSpace_->end()) {
-//        std::cout << "OpRunnerAddRmsNorm GenerateOutput" << std::endl;
-        DataType* OutputX_device;
-        DataType* OutputY_device;
-        float* OutputRstd_device;
+    DataType* OutputX_device;
+    DataType* OutputY_device;
+    float* OutputRstd_device;
 
+    // 分配内存的函数
+    auto allocateMemory = [&]() {
         CHECK_ACL(aclrtMalloc((void**) &OutputX_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMalloc((void**) &OutputY_device, InputXSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         CHECK_ACL(aclrtMalloc((void**) &OutputRstd_device, RstdSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(OutputY_device);
         OpOutput_.push_back(OutputX_device);
         OpOutput_.push_back(OutputRstd_device);
+    };
+
+    // 检查 LayerWorkSpace_ 是否为空
+    if (LayerWorkSpace_ == nullptr) {
+        allocateMemory();
+        return MEGA_OK;
+    }
+
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        allocateMemory();
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
-//        std::cout << "OpRunnerAddRmsNorm GetOutput" << std::endl;
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }
+
     return MEGA_OK;
 }
 template <typename DataType>
@@ -130,8 +139,8 @@ Result OpRunnerAddRmsNorm <DataType>::Check(){
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        // DUMP_INPUT(hidden_states, GetName(), 0, InputXSize_);
-        // DUMP_INPUT(residual, GetName(), 1, InputXSize_);
+        DUMP_INPUT(input, GetName(), 0, InputXSize_);
+        DUMP_INPUT(residual, GetName(), 1, InputXSize_);
 
         DUMP(output, GetName(), 0, InputXSize_);
     } catch (const std::exception& e) {

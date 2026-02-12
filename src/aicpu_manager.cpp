@@ -117,7 +117,9 @@ void sigHandler(int signum)
 }
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
-    g_logfp = fopen("/tmp/pk_log.log", "a+");
+    int cpu = sched_getcpu();
+    std::string log_path = "/tmp/pk_log_" + std::to_string(cpu) + ".log";
+    g_logfp = fopen(log_path.c_str(), "a+");
     //if(g_logfp == NULL)abort();
     p_info("\n\n\n");
     p_info("preload start %s", argv[0]);
@@ -421,9 +423,9 @@ thread_local int curTid = 0;
 int doLaunch(int cid, const TaskEle& ele)
 {
     //    g_lctx.tileLaunching--;
-    //    if(ele.opId != QUIT_OPCODE){
-    //        p_debug("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
-    //    }
+    // if(ele.opId != QUIT_OPCODE){
+    //     p_debug("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
+    // }
     PROFILE_BEGIN_L(writeTask, LOG_LEVEL_3)
     auto& ci = g_lctx.coreInfo[cid];
     ci.runningTaskCnt++;
@@ -937,7 +939,7 @@ extern "C" int testFunc(void* _args)
         if (!(ci.unUsedAic == 0 && (ci.runningAic > aicThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle*),
-                                                         std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
+                                                         std::max(1U, ci.unUsedAic), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
@@ -987,7 +989,7 @@ extern "C" int testFunc(void* _args)
         if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle*),
-                                                         std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
+                                                         std::max(1U, ci.unUsedAiv), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {

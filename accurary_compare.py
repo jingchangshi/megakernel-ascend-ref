@@ -51,7 +51,7 @@ def compare_bf16_files(file_a_path: str, file_b_path: str) -> tuple[bool, str]:
             max_abs_err = torch.max(abs_error).item()
             max_rel_err = torch.max(rel_error).item()
             
-            message = (f"张量在数值上不相近。 "
+            message = (f"{file_a_path.split('/')[-1]:<15} 在数值上不相近。 "
                     f"最大绝对误差: {max_abs_err:.6f}, "
                     f"最大相对误差: {max_rel_err:.6f},"
                     )

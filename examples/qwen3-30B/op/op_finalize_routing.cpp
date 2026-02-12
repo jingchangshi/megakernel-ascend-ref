@@ -40,12 +40,11 @@ using namespace TileOps;
 template <typename DataType>
 Result OpRunnerFinalizeRouting<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
-    size_t Num_rows = OpArgs.num_token;
+    size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
     size_t Topk = OpArgs.topk;
     size_t Hidden_size = OpArgs.hidden_size;
-    size_t active_rows = OpArgs.active_rows;
     int inputExpertNum = OpArgs.num_expert;
-    uint64_t real_row = std::min(Num_rows, active_rows) * Topk;
+    uint64_t real_row = num_tokens * Topk;
 
     //-----------------------moe_finalize_routing prepare data
 
@@ -54,12 +53,12 @@ Result OpRunnerFinalizeRouting<DataType>::Build(OpGraphTileConverter &Converter,
     void *expandedRowIdx = OpInput_[2];
     void *expertIdx = OpInput_[3];
 
-    uint64_t hidden_state_size = Topk * Num_rows * Hidden_size * sizeof(DataType);
-    uint64_t topk_weights_size = Topk * Num_rows * sizeof(DataType);
-    uint64_t expanded_row_idx_size = Topk * Num_rows * sizeof(uint32_t);
-    uint64_t topk_ids_size = Num_rows * Topk * sizeof(uint32_t);
+    uint64_t hidden_state_size = Topk * num_tokens * Hidden_size * sizeof(DataType);
+    uint64_t topk_weights_size = Topk * num_tokens * sizeof(DataType);
+    uint64_t expanded_row_idx_size = Topk * num_tokens * sizeof(uint32_t);
+    uint64_t topk_ids_size = num_tokens * Topk * sizeof(uint32_t);
 
-    out_hidden_state_size_ = Num_rows * Hidden_size * sizeof(DataType);
+    out_hidden_state_size_ = num_tokens * Hidden_size * sizeof(DataType);
 
     // malloc gm and perform memcpy
     if (tilingData_ == nullptr) {
@@ -73,15 +72,15 @@ Result OpRunnerFinalizeRouting<DataType>::Build(OpGraphTileConverter &Converter,
 
         TileOps::MoeFinalizeRoutingV2InputShapes inputs_MoeFinalize;
         inputs_MoeFinalize.expandedXShape = {
-            int(Topk * Num_rows),
+            int(Topk * num_tokens),
             int(Hidden_size)};  // Input, MoeF的FN输出，2D tensor; 数据类型是 FLOAT16、BFLOAT16、FLOAT32
-        inputs_MoeFinalize.expandedRowIdxShape = {int(Topk * Num_rows)};         // Input, 1D tensor
+        inputs_MoeFinalize.expandedRowIdxShape = {int(Topk * num_tokens)};         // Input, 1D tensor
         inputs_MoeFinalize.x1OptionalShape = {};                                 // Input, 2D tensor
         inputs_MoeFinalize.x2OptionalShape = {};                                 // Input, 2D tensor
         inputs_MoeFinalize.biasOptionalShape = {};                               // Input, 2D tensor
-        inputs_MoeFinalize.scalesOptionalShape = {int(Num_rows), int(Topk)};     // Input, 2D tensor
-        inputs_MoeFinalize.expertIdxOptionalShape = {int(Num_rows), int(Topk)};  // Input, 2D tensor
-        inputs_MoeFinalize.outShape = {int(Num_rows), int(Hidden_size)};         // Output, out, 2D tensor
+        inputs_MoeFinalize.scalesOptionalShape = {int(num_tokens), int(Topk)};     // Input, 2D tensor
+        inputs_MoeFinalize.expertIdxOptionalShape = {int(num_tokens), int(Topk)};  // Input, 2D tensor
+        inputs_MoeFinalize.outShape = {int(num_tokens), int(Hidden_size)};         // Output, out, 2D tensor
         inputs_MoeFinalize.workspaceSizeShape = {0};  // Output, 需要在Device侧申请的workspace大小
         inputs_MoeFinalize.dropPadModeOptional = 0;  //  Input, int64数据类型，表示是否支持丢弃模式，取值范围为0，默认值为0
 
@@ -107,8 +106,8 @@ Result OpRunnerFinalizeRouting<DataType>::Build(OpGraphTileConverter &Converter,
     auto moeFinalizeRoutingNode = std::make_shared<OpNode>(layerId,
         std::vector<void *>{tilingData_finalize->out},
         std::vector<void *>{tilingData_finalize->expandedPermutedRows},
-        std::vector<std::vector<int>>{std::vector<int>{int(Num_rows), int(Hidden_size)}},
-        int((Num_rows + tilingData_finalize->normalCoreHandleNum - 1) / tilingData_finalize->normalCoreHandleNum) *
+        std::vector<std::vector<int>>{std::vector<int>{int(num_tokens), int(Hidden_size)}},
+        int((num_tokens + tilingData_finalize->normalCoreHandleNum - 1) / tilingData_finalize->normalCoreHandleNum) *
         int((Hidden_size + tilingData_finalize->normalH - 1) / tilingData_finalize->normalH),
         "moe_finalize_routing_v2", OpArgs.OpPath[op_path].c_str(), tilingData_finalize, sizeof(*tilingData_finalize),
         1);  // (2, 1632)
@@ -120,25 +119,37 @@ Result OpRunnerFinalizeRouting<DataType>::Build(OpGraphTileConverter &Converter,
 template <typename DataType>
 Result OpRunnerFinalizeRouting<DataType>::GenerateOutput()
 {
-    auto iter = LayerWorkSpace_->find(name_);
-    if (iter == LayerWorkSpace_->end()) {
+    // 分配内存的函数
+    auto allocateMemory = [&]() {
         void* Output_device;
         void* ws_device;
         if (allocShmem) {
             Output_device = AllocShmem();
-            std::cout << "op " << GetName() << " alloc shmem ptr " << Output_device << " out_hidden_state_size_ " << out_hidden_state_size_ << std::endl;
-//            CHECK_ACL(aclrtMemset(Output_device, out_hidden_state_size_, 0, out_hidden_state_size_));
+//            std::cout << "op " << GetName() << " alloc shmem ptr " << Output_device << " out_hidden_state_size_ " << out_hidden_state_size_ << std::endl;
+            // CHECK_ACL(aclrtMemset(Output_device, out_hidden_state_size_, 0, out_hidden_state_size_));
         } else {
-            CHECK_ACL(aclrtMalloc(&(Output_device), out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
+            CHECK_ACL(aclrtMalloc(&Output_device, out_hidden_state_size_, ACL_MEM_MALLOC_HUGE_FIRST));
         }
         CHECK_ACL(aclrtMalloc(&ws_device, workSpaceSize_, ACL_MEM_MALLOC_HUGE_FIRST));
         OpOutput_.push_back(Output_device);
         OpWorkSpace_.push_back(ws_device);
+    };
+
+    // 检查 LayerWorkSpace_ 是否为空
+    if (LayerWorkSpace_ == nullptr) {
+        allocateMemory();
+        return MEGA_OK;
+    }
+
+    auto iter = LayerWorkSpace_->find(name_);
+    if (iter == LayerWorkSpace_->end()) {
+        allocateMemory();
         LayerWorkSpace_->insert({name_, {OpWorkSpace_, OpOutput_}});
     } else {
         OpWorkSpace_ = iter->second.workSpace_;
         OpOutput_ = iter->second.outputAddr_;
     }
+
     return MEGA_OK;
 }
 
@@ -149,7 +160,8 @@ Result OpRunnerFinalizeRouting<DataType>::Check()
     GetCheckResultPath(dataPath, true, OpArgs.ranks, OpArgs.rankId, OpArgs.layerCount);
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
     try{
-        DUMP(output, GetName(), 0,  OpArgs.num_token * OpArgs.hidden_size * sizeof(DataType));
+        size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP(output, GetName(), 0,  num_tokens * OpArgs.hidden_size * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

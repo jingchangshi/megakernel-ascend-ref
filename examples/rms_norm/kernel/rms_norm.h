@@ -27,8 +27,9 @@ public:
                                 uint32_t ubFactor_,
                                 float epsilon_,
                                 float avgFactor_,
-                                int64_t current_work_idx_, 
-                                int64_t total_row_num_) // batch_size
+                                uint32_t tileSize_,
+                                int64_t current_work_idx_, //tileId
+                                int64_t total_row_num_) // tileCnt
     {
         this->numRow = numRow_; // batch_size*head_num
         this->numCol = numCol_; // head_dim
@@ -38,17 +39,20 @@ public:
         this->ubFactor = ubFactor_; 
         this->epsilon = epsilon_;
         this->avgFactor = (numCol == 0) ? 0.0f : 1.0f / numCol;
-
-        if (current_work_idx_ < total_row_num_ - 1) {
-            this->row_work = blockFactor;
+        this->tileSize = tileSize_;
+        this->head_num = blockFactor_ / tileSize_;
+        if (current_work_idx_ < total_row_num_ - 1) { 
+            this->row_work = blockFactor; //head_num*tileSize
         } else if (current_work_idx_ == total_row_num_ - 1) {
-            this->row_work = numRow - (total_row_num_ - 1) * blockFactor;
+            this->row_work = numRow - (total_row_num_ - 1) * blockFactor; //这个就是不到一个tileSize: 最后的几个batch*head_num
+             //最后的几个tile_size
         } else {}
+        this->tileSize_final = this->row_work / head_num; 
         // get start index for current core, core parallel
-        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ * stride, row_work * numCol);
+        xGm.SetGlobalBuffer((__gm__ T*)x + current_work_idx_ * stride * tileSize, stride * tileSize_final); //这个就是需要全部的信息 4*5120
         gammaGm.SetGlobalBuffer((__gm__ T*)gamma, numCol); 
         yGm.SetGlobalBuffer((__gm__ T*)y + current_work_idx_ * blockFactor * numCol, row_work * numCol);
-        rstdGm.SetGlobalBuffer((__gm__ float*)rstd + current_work_idx_ * blockFactor, blockFactor);
+        rstdGm.SetGlobalBuffer((__gm__ float*)rstd + current_work_idx_ * blockFactor, tileSize_final * head_num);
 
         // pipe alloc memory to queue, the unit is Bytes
         pipe.InitBuffer(inQueueX, BUFFER_NUM, ubFactor * sizeof(T));
@@ -65,29 +69,41 @@ public:
 
     __aicore__ inline void Process()
     {
+        //row_work ： 当前需要计算的行数， rowFactor ： 并行计算的行数 ： 原先是row_work是需要处理的headNum。然后rowFactor = 64 。原先是16/64=0 = io_max
+        // 这里需要现在最外面包一层按照每个4个batch来进行实现。x0 = 每个就是stride来进行实现。
         CopyInGamma();
         LocalTensor<T> gammaLocal = inQueueGamma.DeQue<T>();
-        //row_work ： 当前需要计算的行数， rowFactor ： 并行计算的行数
-        uint32_t i_o_max = CeilDiv(row_work, rowFactor); 
-        uint32_t row_tail = row_work - (i_o_max - 1) * rowFactor; 
-
-        for (uint64_t i_o = 0; i_o < i_o_max - 1; i_o++) {
-            SubProcess(i_o, rowFactor, gammaLocal);
+        for (uint64_t i_i = 0; i_i < tileSize_final; i_i++){ //针对每个batch
+            uint64_t batch_biasX = i_i * stride; //每个batch的偏移：这里就是需要进行确定的内容。: 每个batch之间偏移2560
+            uint64_t batch_biasY = i_i * int(row_work*numCol/tileSize_final); //每个处理的就是：每个batch之间偏移： headNum   
+            HeadProcess(batch_biasX, batch_biasY, gammaLocal);
         }
-        SubProcess(i_o_max - 1, row_tail, gammaLocal); 
         inQueueGamma.FreeTensor(gammaLocal);
     }
 
-    __aicore__ inline void SubProcess(uint64_t i_o, uint32_t calc_row_num, LocalTensor<T>& gammaLocal)
+    __aicore__ inline void HeadProcess(uint64_t batch_biasX, uint64_t batch_biasY, LocalTensor<T>& gammaLocal) 
+    { //这个是每个batch的处理
+        
+        uint32_t i_o_max = CeilDiv((row_work/tileSize_final), rowFactor); //16 ， 64 之间进行结果是1
+        uint32_t row_tail = int(row_work /tileSize_final) - (i_o_max - 1) * rowFactor;  // head_num : 16
+        for (uint64_t i_o = 0; i_o < i_o_max - 1; i_o++) {
+            SubProcess(i_o, rowFactor, gammaLocal, batch_biasX, batch_biasY);
+        }
+        SubProcess(i_o_max - 1, row_tail, gammaLocal, batch_biasX, batch_biasY);  //所以就是处理16个head的值：
+    }
+
+    __aicore__ inline void SubProcess(uint64_t i_o, uint32_t calc_row_num, LocalTensor<T>& gammaLocal, uint64_t batch_biasX, uint64_t batch_biasY)
     {
         LocalTensor<float> rstdLocal = outQueueRstd.AllocTensor<float>();
-        for (uint64_t i_i = 0; i_i < calc_row_num; i_i++) { 
-            uint64_t gm_biasX = (i_o * rowFactor + i_i) * numCol;
-            uint64_t gm_biasY = (i_o * rowFactor + i_i) * numCol;
+        outQueueRstd.EnQue(rstdLocal);
+        for (uint64_t i_i = 0; i_i < calc_row_num; i_i++) {  //这个是reduce里面每个头去做实现。calc_row_num = 16. 然后：rowFactor =64 . i_o = 0: 也就是每个头的numCol：这里就是按照每个头进行实际的计算
+            uint64_t gm_biasX = batch_biasX + (i_o * rowFactor + i_i) * numCol;
+            uint64_t gm_biasY = batch_biasY + (i_o * rowFactor + i_i) * numCol;
             CopyIn(gm_biasX);
             Compute(i_i, gammaLocal, rstdLocal);
             CopyOutY(gm_biasY);
         }
+        CopyOutRstd();
     }
 private:
     __aicore__ inline void CopyIn(uint64_t gm_bias)
@@ -246,12 +262,10 @@ private:
         outQueueY.FreeTensor(yLocal);
     }
 
-    __aicore__ inline void CopyOutRstd(uint32_t outer_progress, uint32_t num)
+     __aicore__ inline void CopyOutRstd()
     {
         LocalTensor<float> rstdLocal = outQueueRstd.DeQue<float>();
-#if __CCE_AICORE__ == 220
-            DataCopyCustom<float>(rstdGm[outer_progress * rowFactor], rstdLocal, num);
-#endif
+        DataCopyCustom<float>(rstdGm, rstdLocal, blockFactor/tileSize_final);
         outQueueRstd.FreeTensor(rstdLocal);
     }
 
@@ -278,6 +292,7 @@ private:
     uint32_t ubFactor;
     float epsilon;
     float avgFactor;
+    uint32_t tileSize, tileSize_final, head_num;
     uint32_t row_work = 1;
 };
 #endif // ASCEND_OPS_RMS_NORM_FORWARD_RMS_NORM_H_

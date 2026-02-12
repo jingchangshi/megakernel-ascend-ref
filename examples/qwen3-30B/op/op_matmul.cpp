@@ -78,7 +78,7 @@ Result OpRunnerMatmul<DataType>::GenerateOutput()
         if (allocShmem) {
             outputPtr= AllocShmem();
 //            CHECK_ACL(aclrtMemset(outputPtr, output_size, 0, output_size));
-            std::cout << "op " << GetName() << " alloc shmem ptr " << outputPtr << " m " << m << " n " << n << std::endl;
+//            std::cout << "op " << GetName() << " alloc shmem ptr " << outputPtr << " m " << m << " n " << n << std::endl;
         } else {
             CHECK_ACL(aclrtMalloc(&outputPtr, output_size, ACL_MEM_MALLOC_HUGE_FIRST));
         }
@@ -98,6 +98,7 @@ Result OpRunnerMatmul<DataType>::Check(){
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
+        DUMP_INPUT(input, GetName(), 0, m * k * sizeof(DataType));
         DUMP(output, GetName(), 0, m * n * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;

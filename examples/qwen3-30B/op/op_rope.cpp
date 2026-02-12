@@ -38,11 +38,11 @@ Result OpRunnerRope<DataType>::Build(OpGraphTileConverter &Converter, uint32_t l
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
-    uint32_t tileNum = OpArgs.num_token;
+    int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
+    uint32_t tileNum = std::min(OpArgs.batch_size * 2, numTokens);
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
-    int32_t numTokens = OpArgs.num_token;
     int32_t headSize = embeddingSize;
     int32_t rotaryDim = OpArgs.rotaryDim;
     int32_t qStride = numHeads * headSize;
@@ -97,7 +97,7 @@ Result OpRunnerRope<DataType>::GenerateOutput()
         int32_t numHeads = OpArgs.num_head;
         int32_t kvHeads = OpArgs.kvHeads;
         int32_t embeddingSize = OpArgs.head_dim;
-        int32_t numTokens = OpArgs.num_token;
+        int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
         int32_t headSize = embeddingSize;
         void *queryOut, *keyOut;
         std::vector<bfloat16> host_query_out(numTokens * numHeads * headSize);
@@ -133,9 +133,9 @@ Result OpRunnerRope<DataType>::Check()
         // DUMP_INPUT(key, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
         // DUMP_INPUT(positions, GetName(), 2, OpArgs.num_token * sizeof(int64_t));
         // DUMP_INPUT(cos_sin, GetName(), 3, OpArgs.max_position_embeddings * OpArgs.rotaryDim * sizeof(DataType));
-
-        DUMP(query, GetName(), 0, OpArgs.num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
-        DUMP(key, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        uint32_t num_token = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP(query, GetName(), 0, num_token * OpArgs.num_head * OpArgs.head_dim * sizeof(DataType));
+        DUMP(key, GetName(), 1, num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;

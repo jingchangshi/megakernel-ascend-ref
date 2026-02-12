@@ -38,13 +38,13 @@ Result OpRunnerReshapeCache<DataType>::Build(OpGraphTileConverter &Converter, ui
 {
     // prepare input data
     uint64_t dataType = 1;  // fp16
-    uint32_t tileNum = OpArgs.num_token;
+    int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
+    uint32_t tileNum = std::min(OpArgs.batch_size, numTokens);
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
     int32_t blockSize = OpArgs.KVBlockSize;
     int32_t numBlocks = OpArgs.KVNumBlocks;
-    int32_t numTokens = OpArgs.num_token;
 
     int32_t headDim = embeddingSize;
 
@@ -110,8 +110,9 @@ Result OpRunnerReshapeCache<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP_INPUT(key, GetName(), 0, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
-        DUMP_INPUT(value, GetName(), 1, OpArgs.num_token * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP_INPUT(key, GetName(), 0, numTokens * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
+        DUMP_INPUT(value, GetName(), 1, numTokens * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));
 
 
         DUMP(key_cache, GetName(), 0, OpArgs.KVNumBlocks * OpArgs.KVBlockSize * OpArgs.kvHeads * OpArgs.head_dim * sizeof(DataType));

@@ -38,10 +38,12 @@
 
 inline std::string opTypeToString(OpType type) {
     switch (type) {
+        case OpType::AddRMSNorm: return "AddRmsNorm";
         case OpType::MATMUL:     return "matmul";
         case OpType::ELEMENTWISE:return "elementwise";
         case OpType::SWIGLU:     return "swiglu";
         case OpType::MoeInitRouting:    return "MoeInitRouting";
+        case OpType::GROUPEDMATMUL:    return "Gmm";
         case OpType::RMSNorm:    return "RMSNorm";
         case OpType::Rope:       return "Rope";
         case OpType::Reshape:    return "Reshape";
@@ -866,12 +868,11 @@ private:
         int m = tileInfo->numRow;
         int n = tileInfo->numCol;
         // std::cout << "In addrmsnorm " << "aId: " << aId << " aOutputIdx: " << aOutputIdx << " m: " << m << " n: " << n << std::endl;
-
+        int rowPerTile = tileInfo->numRow / tileCount;
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int rowIdx = tileIdx;
-            int mStart = rowIdx;
-            int mEnd = mStart + 1;
+            int mStart = tileIdx * rowPerTile;
+            int mEnd = std::min(mStart + rowPerTile, (int)tileInfo->numRow);
 
             std::vector<TileRegion> currTileRegions;
             currTileRegions.push_back(TileRegion(mStart, mEnd, 0, n, m, n));
@@ -918,6 +919,7 @@ private:
             float avgFactor;
             uint32_t tilingkey;
             uint32_t offset;    // the input offset to distinguish Q and K
+            uint32_t tileSize;  
         };
 
         RmsNormForwardTilingData *tileInfo = (RmsNormForwardTilingData*)opNode->args;
@@ -930,8 +932,8 @@ private:
             std::vector<int> inputIdxs;
             int rowIdx = tileIdx;
             // can use blockFactor for tiling arbitrary tiling
-            int mStart = rowIdx;
-            int mEnd   = mStart + 1; // assert each tile process one token
+            int mStart = rowIdx* tileInfo->tileSize;
+            int mEnd   = std::min((mStart + tileInfo->tileSize), tileInfo->numRow); // assert each tile process one token// assert each tile process one token
 
              std::vector<TileRegion> currTileRegions;
             // the hidden states
@@ -1002,12 +1004,11 @@ private:
         int m = tileInfo->num_tokens;
         int qn = tileInfo->num_q_heads * tileInfo->head_size;
         int kn = tileInfo->num_kv_heads * tileInfo->head_size;
-
+        int rowPerTile = tileInfo->num_tokens / tileCount;
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int rowIdx = tileIdx;
-            int mStart = rowIdx;
-            int mEnd   = rowIdx + 1;
+            int mStart = tileIdx * rowPerTile;
+            int mEnd = std::min(mStart + rowPerTile, (int)tileInfo->num_tokens);
 
             std::vector<TileRegion> currTileRegions;
             currTileRegions.push_back(TileRegion(mStart, mEnd, 0, qn, m, qn));
@@ -1073,11 +1074,11 @@ private:
         int vn = tileInfo->numHeads * tileInfo->headSizeV;
 
         // this is not a real tile region, use batchId as key
+        int rowPerTile = tileInfo->numTokens / tileCount;
         for(int tileIdx = 0; tileIdx < tileCount; tileIdx++){
             std::vector<int> inputIdxs;
-            int rowIdx = tileIdx;
-            int mStart = rowIdx;
-            int mEnd = rowIdx + 1;
+            int mStart = tileIdx * rowPerTile;
+            int mEnd = std::min(mStart + rowPerTile, (int)tileInfo->numTokens);
             
             std::vector<TileRegion> currTileRegions;
             currTileRegions.push_back(TileRegion(mStart, mEnd, 0, kn, m, kn)); // key
@@ -1127,10 +1128,11 @@ private:
             void *oUpdate, *tiling;
             uint64_t numHeadsInTile, kvHeadsInTile, embeddingSize; // , numSeqlenInTile, numHTilePerGroup;
             uint64_t batch, numHeadsTotal;
+            uint64_t q_seq_len;
         };
 
         fai_args *tileInfo = (fai_args*)opNode->args;
-        int m = tileInfo->batch;
+        int m = tileInfo->batch * tileInfo->q_seq_len;
         int headsInTile = tileInfo->numHeadsInTile;
         int headDim = tileInfo->embeddingSize;
         int tilePerBatch = tileInfo->numHeadsTotal / tileInfo->numHeadsInTile;
@@ -1143,8 +1145,8 @@ private:
             std::vector<int> inputIdxs;
             int rowIdx = tileIdx / tilePerBatch;
             int headTileIdx = tileIdx % tilePerBatch;
-            int mStart = rowIdx;
-            int mEnd   = mStart + 1;
+            int mStart = rowIdx * tileInfo->q_seq_len;
+            int mEnd   = mStart + tileInfo->q_seq_len;
 
             std::vector<TileRegion> currTileRegions;
             int nStart = headTileIdx * headsInTile * headDim;
@@ -1189,7 +1191,7 @@ private:
 
     void processMoeInitRoutingOpOutput(const std::shared_ptr<OpNode>& opNode){
         assert(opNode->outputs.size() == 3 && "InitRouting operation must have exactly 1 output");
-        assert(opNode->inputs.size() == 3 && "InitRouting should only have exactly 1 input");
+        assert(opNode->inputs.size() == 1 && "InitRouting should only have exactly 1 input");
         /*
         此时args类型为MoeInitRoutingTilingData
         struct MoeInitRoutingTilingData {
@@ -1232,7 +1234,7 @@ private:
         int64_t tilingkey = *(ptr5 + GatherOutTilingNum);
 
         const int numOutputs = static_cast<int>(opNode->getOutputCount());
-
+//        printf("processMoeInitRoutingOpOutput tilingkey is %d\n", tilingkey);
 
         if(tilingkey == 0){
             /*
@@ -1240,14 +1242,14 @@ private:
             只根据第三阶段gatherout部分做tile切分
             所有tile依赖完整三个输入
             */
-            std::vector<int> inPlaceConsumers;
-            for (int outIdx = 0; outIdx < numOutputs; ++outIdx) {
-                if (opNode->isOutputInPlace(outIdx)) {
-                    const std::string& name = opNode->getOutput(outIdx);
-                    auto consumers = findConsumerTiles(name, opNode->opId);
-                    inPlaceConsumers.insert(inPlaceConsumers.end(), consumers.begin(), consumers.end());
-                }
-            }
+//            std::vector<int> inPlaceConsumers;
+//            for (int outIdx = 0; outIdx < numOutputs; ++outIdx) {
+//                if (opNode->isOutputInPlace(outIdx)) {
+//                    const std::string& name = opNode->getOutput(outIdx);
+//                    auto consumers = findConsumerTiles(name, opNode->opId);
+//                    inPlaceConsumers.insert(inPlaceConsumers.end(), consumers.begin(), consumers.end());
+//                }
+//            }
 
             for(int i=0; i<*ptr5; ++i){// gatherOut->needCoreNum个tile
                 std::vector<TileRegion> tileRegions;
@@ -1255,7 +1257,7 @@ private:
                 for (int j = 0; j < opNode->outputs.size(); j++) {
                     tileRegions.push_back(TileRegion(opNode->outputShapes[j]));
                 }
-                std::vector<int> InputIdxs = inPlaceConsumers;
+                std::vector<int> InputIdxs;
                 for(int idx=0; idx<opNode->inputs.size(); ++idx){
                     auto [isInput, inputId, inputOutputIdx] = resolveInput(opNode->inputs[idx]);
                     if(isInput)continue;

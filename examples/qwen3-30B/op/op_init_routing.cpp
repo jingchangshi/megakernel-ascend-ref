@@ -41,31 +41,30 @@ bool OpRunnerInitRouting<DataType>::prepare_data(std::vector<uint8_t> &tilingHos
                   void *expertIdxDevice_)
 {
     const char *OpName = "moe_init_routing";
-    size_t Num_rows = OpArgs.num_token;
+    size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
     size_t Hidden_size = OpArgs.hidden_size;
     size_t Topk = OpArgs.topk;
-    size_t active_rows = OpArgs.active_rows;
     std::vector<MoeInitRoutingTensorShape> Input;
     MoeInitRoutingTensorShape input_x, input_rowIdx, input_expertIdx;
-    input_x.DimInfo.push_back(Num_rows), input_x.DimInfo.push_back(Hidden_size);
-    input_rowIdx.DimInfo.push_back(Num_rows), input_rowIdx.DimInfo.push_back(Topk);
-    input_expertIdx.DimInfo.push_back(Num_rows), input_expertIdx.DimInfo.push_back(Topk);
+    input_x.DimInfo.push_back(num_tokens), input_x.DimInfo.push_back(Hidden_size);
+    input_rowIdx.DimInfo.push_back(num_tokens), input_rowIdx.DimInfo.push_back(Topk);
+    input_expertIdx.DimInfo.push_back(num_tokens), input_expertIdx.DimInfo.push_back(Topk);
     Input.push_back(input_x);
     Input.push_back(input_rowIdx);
     Input.push_back(input_expertIdx);
 
     std::vector<MoeInitRoutingTensorShape> Output;
     MoeInitRoutingTensorShape expanded_activations, expanded_src_to_dst_row, new_expert_for_source_row;
-    expanded_activations.DimInfo.push_back(std::min(Num_rows, active_rows) * Topk),
+    expanded_activations.DimInfo.push_back(num_tokens * Topk),
         expanded_activations.DimInfo.push_back(Hidden_size);
-    expanded_src_to_dst_row.DimInfo.push_back(Num_rows * Topk);
-    new_expert_for_source_row.DimInfo.push_back(Num_rows * Topk);
+    expanded_src_to_dst_row.DimInfo.push_back(num_tokens * Topk);
+    new_expert_for_source_row.DimInfo.push_back(num_tokens * Topk);
     Output.push_back(expanded_activations);
     Output.push_back(expanded_src_to_dst_row);
     Output.push_back(new_expert_for_source_row);
 
     MoeInitRoutingTilingBase tiling_;
-    if (tiling_.DoTiling((MoeInitRoutingTilingData *)tilingHost.data(), OpName, active_rows, Input, Output) ==
+    if (tiling_.DoTiling((MoeInitRoutingTilingData *)tilingHost.data(), OpName, num_tokens, Input, Output) ==
         TilingStatus::TILING_FAILED)
         puts("tiling failed");
     auto tiling = (MoeInitRoutingTilingData *)tilingHost.data();
@@ -73,7 +72,7 @@ bool OpRunnerInitRouting<DataType>::prepare_data(std::vector<uint8_t> &tilingHos
     size_t num_rows = tiling->n;
     size_t k = tiling->k;
     size_t cols = tiling->cols;
-    size_t out_row = num_rows > active_rows ? active_rows : num_rows;
+    size_t out_row = num_rows;
 
     expandedX_FileSize = out_row * k * cols * sizeof(bfloat16);
     expandedRowIdx_FileSize = num_rows * k * sizeof(int32_t);
@@ -101,7 +100,6 @@ template <typename DataType>
 Result OpRunnerInitRouting<DataType>::Build(OpGraphTileConverter &Converter, uint32_t layerId)
 {
     // prepare data ---- moe_init_routing
-    int active_rows = OpArgs.active_rows;
 
     void *hidden_states = OpInput_[0];
     void *rowIdx_ = OpInput_[1];
@@ -119,9 +117,9 @@ Result OpRunnerInitRouting<DataType>::Build(OpGraphTileConverter &Converter, uin
     std::string op_path = "moe_init_routing";
     auto InitRoutingNode = std::make_shared<OpNode>(layerId,
                                                     OpOutput_,
-        std::vector<void *>{routing_args->x, routing_args->rowIdx, routing_args->expertIdx},
+        std::vector<void *>{routing_args->expertIdx},
         std::vector<std::vector<int>>{
-            {int(std::min(int(active_rows), int(routing_args->n)) * routing_args->k), int(routing_args->cols)},
+            {int(routing_args->n) * routing_args->k, int(routing_args->cols)},
             {int(routing_args->n * routing_args->k)},
             {int(routing_args->n * routing_args->k)}},
         0,
@@ -180,9 +178,10 @@ Result OpRunnerInitRouting<DataType>::Check()
     p_debug("Data path of op %s for check: %s\n", GetName().c_str(), dataPath.c_str());
 
     try{
-        DUMP(output, GetName(), 0, OpArgs.num_token * OpArgs.topk * OpArgs.hidden_size * sizeof(DataType));
-        DUMP(expanded_row_idx, GetName(), 1, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
-        DUMP(expanded_expert_idx, GetName(), 2, OpArgs.num_token * OpArgs.topk * sizeof(int32_t));
+        size_t num_tokens = OpArgs.batch_size * OpArgs.seq_len;
+        DUMP(output, GetName(), 0, num_tokens * OpArgs.topk * OpArgs.hidden_size * sizeof(DataType));
+        DUMP(expanded_row_idx, GetName(), 1, num_tokens * OpArgs.topk * sizeof(int32_t));
+        DUMP(expanded_expert_idx, GetName(), 2, num_tokens * OpArgs.topk * sizeof(int32_t));
     } catch (const std::exception& e) {
         std::cerr << "写入失败：" << e.what() << std::endl;
         return 1;
