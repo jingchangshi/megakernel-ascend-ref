@@ -11,7 +11,7 @@
 
 using bfloat16 = op::bfloat16;
 
-void AllocateSpaceMegagrouped_matmulbfloat16(
+void AllocateSpaceMegafull_loadA_grouped_matmulbfloat16(
     HostDatasType &hostDatas,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes
@@ -56,7 +56,7 @@ void AllocateSpaceMegagrouped_matmulbfloat16(
     devicePtrs.push_back(C);
 }
 
-void LaunchMegagrouped_matmulbfloat16(
+void LaunchMegafull_loadA_grouped_matmulbfloat16(
     aclrtStream stm,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes,
@@ -68,12 +68,20 @@ void LaunchMegagrouped_matmulbfloat16(
     void *A = devicePtrs[0], *B = devicePtrs[1], *groupList = devicePtrs[2], *C = devicePtrs[3];
 
     uint64_t m = shapes[0], n = shapes[1], k = shapes[2], problemCnt = shapes[3];
-    uint64_t tn = tileShapes[0];
+    uint64_t tn = n; // 测试1个tile的情况
 
-    CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+    uint64_t l1m = tileShapes[0], l1n = tileShapes[1], l1k = tileShapes[2];
+    uint64_t uintflag = tileShapes[3];
+    std::string s = "tiled_grouped_matmul_" +
+                    std::string("l1m") + std::to_string(l1m) + "_" +
+                    std::string("l1n") + std::to_string(l1n) + "_" +
+                    std::string("l1k") + std::to_string(l1k) + "_" +
+                    std::string("unitflag") + (uintflag == 1 ? "true" : "false");
 
     //--- 初始化megakernel上下文 ---//
-    const char *fn = "tiled_grouped_matmul";
+
+    std::cout << "kernel name: " << s << std::endl;
+    const char *fn = strdup(s.c_str());
     std::string exeDir = GetExecutableDir();
     std::string target_obj = exeDir + "/../examples/grouped_matmul/tiled_grouped_matmul_op.o";
 
@@ -112,23 +120,53 @@ void LaunchMegagrouped_matmulbfloat16(
 
     converter.process();
 
-    std::vector<OpHandle> op = converter.generateOpHandles();
+    OpHandle *opDataPtr = nullptr;
+    uint32_t opSize = converter.generateOpHandles(&opDataPtr);
     auto ctx = converter.buildDepCbCtx();
+    // ctx.groupList = groupList;
     void* cbData = ctx.serialize();
 
     // perform
     std::string libcb_path = exeDir + "/../examples/grouped_matmul/libcb.so";
 
+    void *cleanCacheA, *cleanCacheB, *cleanCacheC, *cleanCacheGroupList;
+    CHECK_ACL(aclrtMalloc(&cleanCacheA, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(cleanCacheA, m * k * sizeof(uint16_t), A,
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&cleanCacheB,  k * n * problemCnt * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(cleanCacheB, k * n * problemCnt * sizeof(uint16_t), B,
+                          k * n * problemCnt * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
+    CHECK_ACL(aclrtMalloc(&cleanCacheC,  m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemset(cleanCacheC, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
+
+    CHECK_ACL(aclrtMalloc(&cleanCacheGroupList, problemCnt * sizeof(int32_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(cleanCacheGroupList, problemCnt * sizeof(int32_t), groupList,
+                          problemCnt * sizeof(int32_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
     for (uint32_t i = 0; i < testCycleTimes; ++i) {
-        CHECK_ACL(aclrtMemset(C, m * n * sizeof(uint16_t), 0, m * n * sizeof(uint16_t)));
-        CHECK_ACL(aclrtLaunchMega(op.data(), op.size(), 20, 3, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
+        // clean the l2 cache
+        CHECK_ACL(aclrtMemcpy(A, m * k * sizeof(uint16_t), cleanCacheA,
+                          m * k * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(B, k * n * problemCnt * sizeof(uint16_t), cleanCacheB,
+                          k * n * problemCnt * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(C, m * n * sizeof(uint16_t), cleanCacheC,
+                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+        CHECK_ACL(aclrtMemcpy(groupList, problemCnt * sizeof(int32_t), cleanCacheGroupList,
+                          problemCnt * sizeof(int32_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_DEVICE));
+
+        CHECK_ACL(aclrtLaunchMega(opDataPtr, opSize, 24, 4, stm, libcb_path, cbData, ctx.getSerializedSize(), 0));
         CHECK_ACL(aclrtSynchronizeStream(stm));
     }
 
-    
+    CHECK_ACL(aclrtFree(cleanCacheA));
+    CHECK_ACL(aclrtFree(cleanCacheB));
+    CHECK_ACL(aclrtFree(cleanCacheC));
+    CHECK_ACL(aclrtFree(cleanCacheGroupList));
 }
 
-void CheckResultMegagrouped_matmulbfloat16(
+void CheckResultMegafull_loadA_grouped_matmulbfloat16(
     HostDatasType &hostDatas,
     std::vector<void *> &devicePtrs,
     const std::vector<uint64_t> &shapes
@@ -158,4 +196,41 @@ void CheckResultMegagrouped_matmulbfloat16(
     }
 }
 
-REGISTER_MEGA_KERNEL_FUNCS(grouped_matmul, bfloat16);
+bool CheckTileShapeMegafull_loadA_grouped_matmulbfloat16(
+    const std::vector<uint64_t>& shape,
+    const std::vector<uint64_t>& tileShape
+)
+{
+    uint64_t m = shape[0], n = shape[1], k = shape[2];
+    uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2];
+    uint64_t unitflag = tileShape[3];
+    uint64_t l1stages = 2, l0astages = 2, l0bstages = 2, l0cstages = 1;
+
+    if(n == 384 && k == 384) return false;
+    if(n == 1024 && k == 2048) return false;
+
+    static const std::unordered_map<int, int> L1K_TO_L0K = {
+        {2048, 512},
+        {1024, 256},
+        {768,  192},
+        {512,  128},
+        {384,  96},
+        {256,  64},
+        {128,  32},
+        {64,   16},
+    };
+
+    uint64_t l0m = l1m, l0n = l1n, l0k = L1K_TO_L0K.at(l1k);
+
+    if ((l1m * k + l1k * l1n * l1stages)*sizeof(uint16_t) > 512 * 1024 ||
+        l0astages*l0m*l0k*sizeof(uint16_t) > 64*1024 ||
+        l0bstages*l0k*l0n*sizeof(uint16_t) > 64*1024 ||
+        l0cstages*l0m*l0n*sizeof(float) > 128*1024 ||
+        l1m > m || l1n > n || l1k > k
+    ) 
+        return false;
+
+    return true;
+}
+
+REGISTER_MEGA_KERNEL_FUNCS(full_loadA_grouped_matmul, bfloat16);

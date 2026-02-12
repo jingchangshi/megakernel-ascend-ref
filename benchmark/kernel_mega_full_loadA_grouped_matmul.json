@@ -1,21 +1,26 @@
 {
-    "operator": "matmul",
+    "operator": "full_loadA_grouped_matmul",
     "dtype": "bfloat16",
     "shape": [
         {
             "name": "m",
             "range_type": "list",
-            "range": [16]
+            "range": [128]
         },
         {
             "name": "n",
             "range_type": "list",
-            "range": [2048]
+            "range": [768,1024]
         },
         {
             "name": "k",
             "range_type": "list",
-            "range": [2048]
+            "range": [384]
+        },
+        {
+            "name": "inputExpertNum",
+            "range_type": "list",
+            "range": [128]
         }
     ],
     "tile_shape": [
@@ -29,19 +34,19 @@
             "name": "l1n",
             "type": "primary",
             "range_type": "list",
-            "range": [256]
+            "range": [64,128,256]
         },
         {
             "name": "l1k",
             "type": "primary",
             "range_type": "list",
-            "range": [256]
+            "range": [384,512]
         },
         {
             "name": "unitflag",
             "type": "primary",
             "range_type": "list",
-            "range": [0,1]
+            "range": [1]
         }
     ]
 }

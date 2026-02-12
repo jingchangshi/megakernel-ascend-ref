@@ -1,5 +1,9 @@
 #!/bin/bash
 #set -x
+export LC_ALL=C.UTF-8
+export LANG=C.UTF-8
+
+sed -i '/^[^#]/s/GSSAPIAuthentication\s*yes/GSSAPIAuthentication no/' /etc/ssh/ssh_config
 
 readonly CURRENT_PATH=$(cd "$(dirname "$0")"; pwd)
 source ${CURRENT_PATH}/mega_env.sh
