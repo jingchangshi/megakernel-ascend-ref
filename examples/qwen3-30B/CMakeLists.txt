@@ -113,7 +113,7 @@ target_link_libraries(${TARGET_NAME} PRIVATE
         tiling_api
         register
         ascendalog
-        securec
+        # securec
         mf_smem
         mf_hybm_core
         shmem
@@ -201,7 +201,7 @@ target_link_libraries(${EXE_NAME} PRIVATE
         tiling_api
         register
         ascendalog
-        securec
+        #securec
         qwen3_30B_mk
 )
 
@@ -283,7 +283,7 @@ target_link_libraries(mega_pybind PRIVATE
         tiling_api
         register
         ascendalog
-        securec
+        #securec
         qwen3_30B_mk
 )
 add_dependencies(mega_pybind build_libmega)

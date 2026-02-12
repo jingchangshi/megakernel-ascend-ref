@@ -22,12 +22,8 @@ std::string exec(const char* cmd) {
 
 int main(int argc, char *argv[], char *envp[]) {
     if(argc > 1 && strcmp(argv[1], "/var/aicpu_scheduler") == 0){
-#ifndef ENABLE_PLATFORM_A3
-        printf("5acc26630c5ea11fb7bd716b3cf0817bcf58a9d690b95fbc39aaee0643e3b5ee  /var/aicpu_scheduler");
-#else
         std::string hash = exec("sha256sum /var/aicpu_scheduler.exe");
         printf("%s  /var/aicpu_scheduler", hash.c_str());
-#endif
         return 0;
     }
     int ret = execve("/usr/sbin/sha256sum.exe", argv, envp);

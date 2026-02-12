@@ -1,4 +1,5 @@
 #!/bin/bash
+ifconfig endvnic 192.168.1.100 #开启虚拟网口
 if gcc --version | grep -q "10.3."; then
   echo "Found gcc 10.3."
 else

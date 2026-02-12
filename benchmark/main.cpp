@@ -73,29 +73,51 @@ int main(int argc, char* argv[])
             }
         }
     };
-
+    
     //--- 通过kernel_dispatcher选择执行mega算子，收集性能数据并分析 ---//
     if (kernelType == 0) {
         // 收集性能数据
         auto allocateSpaceFunc = KernelDispatcher::GetAllocateSpaceFunc("mega" + opType, dataType);
         auto launchFunc = KernelDispatcher::GetLaunchFunc("mega" + opType, dataType);
         auto checkResultFunc = KernelDispatcher::GetCheckResultFunc("mega" + opType, dataType);
+        auto checkTileShapeFunc = KernelDispatcher::GetCheckTileShapeFunc("mega" + opType, dataType);
+
+        std::vector<std::vector<uint64_t>> executedShapeCombinations;
+        std::vector<std::vector<std::vector<uint64_t>>> executedTileShapesPerShape;
+        std::vector<int> tilesPerShape;
 
         for (const auto &shape : shapeCombinations) {
+
+            std::vector<std::vector<uint64_t>> validTileShapes;
+            validTileShapes.reserve(tileShapeCombinations.size());
+            for (const auto& tileShape : tileShapeCombinations) {
+                if (checkTileShapeFunc(shape, tileShape)) {
+                    validTileShapes.push_back(tileShape);
+                }
+            }
+
+            if (validTileShapes.empty()) {
+                continue;
+            }
+
             HostDatasType hostDatas;
             std::vector<void *> devicePtrs;
             allocateSpaceFunc(hostDatas, devicePtrs, shape);
 
             // warmup
-            launchFunc(stm, devicePtrs, shape, tileShapeCombinations[0], warmUpTimes);
+            launchFunc(stm, devicePtrs, shape, validTileShapes[0], warmUpTimes);
 
             // 正式测试
-            for (const auto &tileShape : tileShapeCombinations) {
+            for (const auto &tileShape : validTileShapes) {
                 launchFunc(stm, devicePtrs, shape, tileShape, testCycleTimes);
                 checkResultFunc(hostDatas, devicePtrs, shape);
             }
 
             freeSpaceFunc(devicePtrs);
+
+            executedShapeCombinations.push_back(shape);
+            executedTileShapesPerShape.push_back(std::move(validTileShapes));
+            tilesPerShape.push_back((int)executedTileShapesPerShape.back().size());
         }
 
         // 在device侧获取性能数据
@@ -105,26 +127,29 @@ int main(int argc, char* argv[])
         RunShellCommand(cmd);
 
         // 分析性能数据
-        TraceAnalyzer ta(warmUpTimes, testCycleTimes, tileShapeCombinations.size());
+        TraceAnalyzer ta(warmUpTimes, testCycleTimes, tilesPerShape);
         ta.loadFromFile(GetMaxJsonFilenameInDir(projectPath + "/benchmark/perf_output/data"));
         ta.analyze();
-        ta.dumpToCsv(projectPath + "/benchmark/perf_output/result.csv", shapeHeader, shapeCombinations, tileShapeCombinations);
+        ta.dumpToCsv(projectPath + "/benchmark/perf_output/result.csv",
+                    shapeHeader,
+                    executedShapeCombinations,
+                    executedTileShapesPerShape);
     }
     
 
     //--- 通过kernel_dispatcher选择执行常规算子，收集性能数据并分析 ---//
-
-    std::string csvPath = projectPath + "/benchmark/perf_output/result.csv";
-    std::ofstream csvOut(csvPath, std::ios::out | std::ios::trunc);
-    if (!csvOut.is_open()) {
-        throw std::runtime_error("无法打开 CSV 文件: " + csvPath);
-    }
-
     if (kernelType == 1) {
+        std::string csvPath = projectPath + "/benchmark/perf_output/result.csv";
+        std::ofstream csvOut(csvPath, std::ios::out | std::ios::trunc);
+        if (!csvOut.is_open()) {
+            throw std::runtime_error("无法打开 CSV 文件: " + csvPath);
+        }
+
         // 收集性能数据
         auto allocateSpaceFuncForSK = KernelDispatcher::GetAllocateSpaceFunc(opType, dataType);
         auto launchFuncForSK = KernelDispatcher::GetLaunchFunc(opType, dataType);
         auto checkResultFuncForSK = KernelDispatcher::GetCheckResultFunc(opType, dataType);
+        auto checkTileShapeFuncForSK = KernelDispatcher::GetCheckTileShapeFunc(opType, dataType);
 
         for (const auto &shape : shapeCombinations) {
             HostDatasType hostDatas;
@@ -134,55 +159,8 @@ int main(int argc, char* argv[])
             // 适配msprof op
             for (const auto &tileShape : tileShapeCombinations) {
 
-                // basic matmul和full loadA matmul的限制条件
-                uint64_t m = shape[0], n = shape[1], k = shape[2];
-                uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2], uintflag = tileShape[3];
-
-                static const std::unordered_map<int, int> L1K_TO_L0K = {
-                    {2048, 512},
-                    {1024, 256},
-                    {768,  128},
-                    {512,  128},
-                    {256,  64},
-                    {128,  32},
-                    {64,   16},
-                };
-
-                uint64_t l0m = l1m, l0n = l1n, l0k = L1K_TO_L0K.at(l1k);
-
-                if (2*(l1m*l1k+l1k*l1n)*sizeof(uint16_t) > 512 * 1024 ||
-                    2*l0m*l0k*sizeof(uint16_t) > 64*1024 ||
-                    2*l0k*l0n*sizeof(uint16_t) > 64*1024 ||
-                    2*l0m*l0n*sizeof(uint16_t) > 128*1024 ||
-                    l1m > m || l1n > n || l1k > k
-                ) 
+                if(!checkTileShapeFuncForSK(shape, tileShape))
                     continue;
-
-                // preload async matmul的限制条件
-                // uint64_t m = shape[0], n = shape[1], k = shape[2];
-                // uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2], uintflag = tileShape[3], shufflek = tileShape[4];
-                // uint64_t preloadstages = tileShape[5], l1stages = tileShape[6], l0astages = tileShape[7], l0bstages = tileShape[8], l0cstages = tileShape[9];
-
-                // static const std::unordered_map<int, int> L1K_TO_L0K = {
-                //     {2048, 512},
-                //     {1024, 256},
-                //     {768,  128},
-                //     {512,  128},
-                //     {256,  64},
-                //     {128,  32},
-                //     {64,   16},
-                // };
-
-                // uint64_t l0m = l1m, l0n = l1n, l0k = L1K_TO_L0K.at(l1k);
-
-                // if (preloadstages > l1stages ||
-                //     l1stages*(l1m*l1k+l1k*l1n)*sizeof(uint16_t) > 512 * 1024 ||
-                //     l0astages*l0m*l0k*sizeof(uint16_t) > 64*1024 ||
-                //     l0bstages*l0k*l0n*sizeof(uint16_t) > 64*1024 ||
-                //     l0cstages*l0m*l0n*sizeof(float) > 128*1024 ||
-                //     l1m > m || l1n > n || l1k > k
-                // ) 
-                //     continue;
 
                 // 写入 header + row
                 parser.writeShapeTileCsvRow(csvOut, shape, tileShape);

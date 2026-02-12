@@ -129,6 +129,37 @@ void CheckResultmatmulfloat16(
     check_gemm_sampled<fp16_t>(hostA, hostB, hostC, m, n, k);
 }
 
+bool CheckTileShapematmulfloat16(
+    const std::vector<uint64_t>& shape,
+    const std::vector<uint64_t>& tileShape
+)
+{
+    uint64_t m = shape[0], n = shape[1], k = shape[2];
+    uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2], uintflag = tileShape[3];
+
+    static const std::unordered_map<int, int> L1K_TO_L0K = {
+        {2048, 512},
+        {1024, 256},
+        {768,  128},
+        {512,  128},
+        {256,  64},
+        {128,  32},
+        {64,   16},
+    };
+
+    uint64_t l0m = l1m, l0n = l1n, l0k = L1K_TO_L0K.at(l1k);
+
+    if (2*(l1m*l1k+l1k*l1n)*sizeof(uint16_t) > 512 * 1024 ||
+        2*l0m*l0k*sizeof(uint16_t) > 64*1024 ||
+        2*l0k*l0n*sizeof(uint16_t) > 64*1024 ||
+        2*l0m*l0n*sizeof(uint16_t) > 128*1024 ||
+        l1m > m || l1n > n || l1k > k
+    ) 
+        return false;
+    
+    return true;
+}
+
 void AllocateSpacematmulbfloat16(
     HostDatasType &hostDatas,
     std::vector<void *> &devicePtrs,
@@ -241,6 +272,37 @@ void CheckResultmatmulbfloat16(
                           m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
 
     check_gemm_sampled<bfloat16>(hostA, hostB, hostC, m, n, k); // TODO(lxj): 记得在prof_utils.h里修改为col major
+}
+
+bool CheckTileShapematmulbfloat16(
+    const std::vector<uint64_t>& shape,
+    const std::vector<uint64_t>& tileShape
+)
+{
+    uint64_t m = shape[0], n = shape[1], k = shape[2];
+    uint64_t l1m = tileShape[0], l1n = tileShape[1], l1k = tileShape[2], uintflag = tileShape[3];
+
+    static const std::unordered_map<int, int> L1K_TO_L0K = {
+        {2048, 512},
+        {1024, 256},
+        {768,  128},
+        {512,  128},
+        {256,  64},
+        {128,  32},
+        {64,   16},
+    };
+
+    uint64_t l0m = l1m, l0n = l1n, l0k = L1K_TO_L0K.at(l1k);
+
+    if (2*(l1m*l1k+l1k*l1n)*sizeof(uint16_t) > 512 * 1024 ||
+        2*l0m*l0k*sizeof(uint16_t) > 64*1024 ||
+        2*l0k*l0n*sizeof(uint16_t) > 64*1024 ||
+        2*l0m*l0n*sizeof(uint16_t) > 128*1024 ||
+        l1m > m || l1n > n || l1k > k
+    ) 
+        return false;
+    
+    return true;
 }
 
 REGISTER_STANDARD_KERNEL_FUNCS(matmul, float16);
