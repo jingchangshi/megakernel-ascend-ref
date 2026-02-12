@@ -35,6 +35,11 @@ void* g_profile_base = nullptr;
 unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
 int g_cpu_dim = 0;
 profile_level_t g_profile_filter_level = LOG_LEVEL_0;
+struct alignas(64) bool_aligned64 {
+    bool value;
+};
+bool_aligned64 g_thread_has_ide_aic[MAX_CPU_DIM] = {true};
+bool_aligned64 g_thread_has_ide_aiv[MAX_CPU_DIM] = {true};
 
 #define rmb() asm volatile("dmb ishld" : : : "memory")
 #define wmb() asm volatile("dmb ishst" : : : "memory")
@@ -435,9 +440,9 @@ int doLaunch(int cid, const TaskEle& ele)
     tInfo.threadTileLaunchCnt++;
     if (ci.runningTaskCnt == 1) {
         if (ci.globalBlockID < g_lctx.blockDim) {
-            tInfo.unUsedAic--;
+            if (--tInfo.unUsedAic == 0) g_thread_has_ide_aic[ci.threadID].value = false;
         } else {
-            tInfo.unUsedAiv--;
+            if (--tInfo.unUsedAiv == 0) g_thread_has_ide_aiv[ci.threadID].value = false;
         }
     }
 
@@ -567,9 +572,9 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
     ci.runningTaskCnt -= finishCnt;
     if (ci.runningTaskCnt == 0) {
         if (cid < g_lctx.blockDim) {
-            tInfo.unUsedAic++;
+            if (tInfo.unUsedAic++ == 0) g_thread_has_ide_aic[ci.threadID].value = true;
         } else {
-            tInfo.unUsedAiv++;
+            if (tInfo.unUsedAiv++ == 0) g_thread_has_ide_aiv[ci.threadID].value = true;
         }
     }
     if (cid < g_lctx.blockDim) {
@@ -868,6 +873,8 @@ extern "C" int testFunc(void* _args)
                 g_lazyTileInfo[i].indexAiv.reserve(LAZY_SIZE_MAX);
                 g_lazyTileInfo[i].indexAic.reserve(LAZY_SIZE_MAX);
                 g_lazyTileInfo[i].mixCnts = 0;
+                g_thread_has_ide_aic[i].value = true;
+                g_thread_has_ide_aiv[i].value = true;
             }
         }
     }
@@ -933,10 +940,24 @@ extern "C" int testFunc(void* _args)
             g_lctx.tileFinishedCnt.fetch_add(finishCnt, std::memory_order_release);
         }
 
+        auto hasIdeAic = [&] {
+            for (int i = 0; i < g_lctx.cpuDim; ++i) {
+                if (g_thread_has_ide_aic[i].value) return true;
+            }
+            return false;
+        };
+        auto hasIdeAiv = [&] {
+            for (int i = 0; i < g_lctx.cpuDim; ++i) {
+                if (g_thread_has_ide_aiv[i].value) return true;
+            }
+            return false;
+        };
+
         PROFILE_END_L(checkComplete, LOG_LEVEL_1, curTid)
         PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
         TaskEle* ele[DEQUEUE_MAX] = {nullptr};
-        if (!(ci.unUsedAic == 0 && (ci.runningAic > aicThresh))) {
+        if (ci.unUsedAic != 0 || (!hasIdeAic() && ci.runningAic <= aicThresh)) {
+        // if (!(ci.unUsedAic == 0 && (ci.runningAic > aicThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle*),
                                                          std::max(1U, ci.unUsedAic), &available);
@@ -986,7 +1007,8 @@ extern "C" int testFunc(void* _args)
                 PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
             }
         }
-        if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivThresh))) {
+        if (ci.unUsedAiv != 0 || (!hasIdeAiv() && ci.runningAiv <= aivThresh)) {
+        // if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle*),
                                                          std::max(1U, ci.unUsedAiv), &available);
