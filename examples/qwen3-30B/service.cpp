@@ -91,9 +91,9 @@ Result UpdateInput(ModelArgs& ops_args, Qwen3MoeInput& input, Qwen3MoeInput forw
 Result UpdateOutput(ModelArgs& ops_args, void* logits, std::vector<uint64_t> &aux_hidden_states, void* mkLogits, std::vector<void *> &mk_aux_hidden_states)
 {
     //    std::cout << "UpdateInput " << input.Residual << " " << input.HiddenState << " " << input.slotMapping  << " "<< input.slotMapping << std::endl;
-    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
-                               (uint8_t*)(mkLogits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
-                               ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
+//    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
+//                               (uint8_t*)(mkLogits), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
+//                               ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
     if (aux_hidden_states.size() != mk_aux_hidden_states.size()) {
         std::cout << "[ERROR]:" << __FILE__ << ":" << __LINE__ << "should not happen " << std::endl;
         return MEGA_ERROR;
@@ -103,6 +103,10 @@ Result UpdateOutput(ModelArgs& ops_args, void* logits, std::vector<uint64_t> &au
                                    (uint8_t*)(mk_aux_hidden_states[i]), ops_args.batch_size * ops_args.seq_len * ops_args.hidden_size * sizeof(bfloat16),
                                    ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
     }
+
+    CHECK_ACL(aclrtMemcpyAsync((uint8_t*)(logits), ops_args.batch_size * ops_args.seq_len * ops_args.vocab_size * sizeof(bfloat16),
+                               (uint8_t*)(mkLogits), ops_args.batch_size * ops_args.seq_len * ops_args.vocab_size * sizeof(bfloat16),
+                               ACL_MEMCPY_DEVICE_TO_DEVICE, stm));
 
     return MEGA_OK;
 }

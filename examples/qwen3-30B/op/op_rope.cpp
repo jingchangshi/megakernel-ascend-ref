@@ -39,7 +39,7 @@ Result OpRunnerRope<DataType>::Build(OpGraphTileConverter &Converter, uint32_t l
     // prepare input data
     uint64_t dataType = 1;  // fp16
     int32_t numTokens = OpArgs.batch_size * OpArgs.seq_len;
-    uint32_t tileNum = OpArgs.batch_size * 2;
+    uint32_t tileNum = std::min(OpArgs.batch_size * 2, numTokens);
     int32_t numHeads = OpArgs.num_head;
     int32_t kvHeads = OpArgs.kvHeads;
     int32_t embeddingSize = OpArgs.head_dim;
