@@ -29,19 +29,24 @@ install(TARGETS matmul_cb
 set(MATMUL_SRC ${MK_SOURCE_DIR}/examples/matmul/mega_tiled_matmul.cpp)
 set(MATMUL_FLAGS
     -O2
-#     -g
-#     -x cce
+    -g
+    -xcce
     -std=c++17
-#     --cce-aicore-arch=dav-c220-vec
+    --cce-aicore-arch=dav-c220-vec
 )
 
 set(MATMUL_INCLUDE_DIR
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
-        -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
-        -I${MK_INCLUDE_DIR}
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+    -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
+    -I${MK_INCLUDE_DIR}
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
+    -I${ASCEND_TOOLKIT_HOME}/acllib/include
+    -I${ASCEND_TOOLKIT_HOME}
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
 )
 
 set(MATMUL_LINK_DIR
