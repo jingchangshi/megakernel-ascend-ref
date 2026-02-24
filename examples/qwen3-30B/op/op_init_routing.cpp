@@ -122,11 +122,11 @@ Result OpRunnerInitRouting<DataType>::Build(OpGraphTileConverter &Converter, uin
             {int(routing_args->n) * routing_args->k, int(routing_args->cols)},
             {int(routing_args->n * routing_args->k)},
             {int(routing_args->n * routing_args->k)}},
-        0,
+            routing_args->gatherOutComputeParamsOp.needCoreNum,
         // std::vector<TileInfo>{TileInfo({}), TileInfo({}), TileInfo({})},
         "moe_init_routing", OpArgs.OpPath[op_path].c_str(),
         routing_args, sizeof(MoeInitRoutingTilingData), 1);
-    InitRoutingNode->opType = OpType::MoeInitRouting;
+    InitRoutingNode->opType = OpType::UNKNOWN;
 
     Converter.addOp(InitRoutingNode);
 

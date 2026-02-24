@@ -82,7 +82,11 @@ TilingStatus MoeInitRoutingTilingBase::GetPlatformInfo() {
 //                   return ge::GRAPH_FAILED);
 //   auto ascendcPlatform = platform_ascendc::PlatformAscendC(platformInfo);
 //  aivNum = ascendcPlatform->GetCoreNumAiv();
-    aivNum =40;
+#ifdef ENABLE_PLATFORM_A3
+    aivNum = 48;
+#else
+    aivNum = 40;
+#endif
     aicoreParams_.blockDim = aivNum;
 //    std::cout<< "aivNum "<<  aivNum <<std::endl;
   uint64_t ubSizePlatForm = 196352;
