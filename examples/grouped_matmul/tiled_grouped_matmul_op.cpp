@@ -59,5 +59,5 @@ void tiled_grouped_matmul_##NAME() { \
     tiled_grouped_matmul_##NAME##_impl(nullptr, 0, 0); \
 }
 
-DEFINE_TILED_GROUPEDMATMUL(up_gate, 16, 256, 256, true)
-DEFINE_TILED_GROUPEDMATMUL(down, 16, 64, 384, true)
+DEFINE_TILED_GROUPEDMATMUL(up_gate, 64, 256, 256, true)
+DEFINE_TILED_GROUPEDMATMUL(down, 64, 64, 384, true)
