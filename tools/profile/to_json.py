@@ -49,6 +49,7 @@ class ToJSONConverter:
                         pos = kvs["name"].find("_")
                         if pos != -1:
                             op_id = int(kvs["name"][:pos])
+                            # kvs["name"] = str(op_id%19) + "_" + kvs["name"]
                             if len(self._op_names) > op_id:
                                 kvs["name"] = self._op_names[op_id] + kvs["name"]
                         kvs["tid"] = int(kvs["tid"])

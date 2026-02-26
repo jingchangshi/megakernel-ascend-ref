@@ -21,6 +21,16 @@ __attribute__((weak)) int lazyTileLaunch(int opCode, int tileId, int tileCnt, vo
     return 0;
 }
 
+__attribute__((weak)) int preTileLaunch(int opCode, int tileId, int tileCnt, int baseIndex, void* scoreboardPtr)
+{
+    return 0;
+}
+
+__attribute__((weak)) int notifyPreTileRun(int cid, int opId, int tileId, int* sb)
+{
+    return 0;
+}
+
 static inline int atomic_dec(int* ptr) {
     int ret;
     int tmp_result; // 替代 w0
@@ -72,11 +82,12 @@ DepCbCtx cbCtx;
 
 extern thread_local int curTid;
 
+
 struct MapVal{
     int toTileId;
     int opId, totTiles;
 };
-
+#define LOG_LEVEL_0_2 2
 std::vector<MapVal> g_subVec[MAX_CPU_DIM];
 int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
     int32_t *groupList = (int32_t*)cbCtx.groupList;
@@ -86,6 +97,7 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
 //    }
 	if(opCode == -1) {
         cbCtx.deserializeInPlace(ctx);
+        memset(cbCtx.scoreboardBackup, -1, sizeof(int)*cbCtx.scoreboardSize);
         int tileId;
         int opId;
         // 第一次launch，调用所有的ready tile
@@ -105,6 +117,7 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
         auto &subVec = g_subVec[curTid];
         subVec.clear();
         int lastOpId = 0;
+        PROFILE_BEGIN_L(findAffectedOp, LOG_LEVEL_0_2)
         for(const auto &tileI : tileIds){
             int tileIdGlobal = opRange.baseIndex + tileI;
             int col_start = cbCtx.row_ptr[tileIdGlobal];
@@ -134,8 +147,9 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
                 }
             }
         }
+        PROFILE_END_L(findAffectedOp, LOG_LEVEL_0_2, curTid)
         
-        //PROFILE_BEGIN_L(final_cb2, LOG_LEVEL_0)
+        // PROFILE_BEGIN_L(final_cb2, 0)
         for(const auto &x : subVec){
             int opId = x.opId;
             int totalTiles = x.totTiles;
@@ -145,6 +159,7 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
             int nullExpert2 = 0;
             int nullExpert = 0;
             uint64_t nullTile = 0;
+            PROFILE_BEGIN_L(nullExpert, LOG_LEVEL_0_2)
             if(cbCtx.opTypes[opCode] == OpType::GROUPEDMATMUL && cbCtx.opTypes[opId] == OpType::UNKNOWN){
                 // 统计空的数量
                 int tmp1 = 0;
@@ -161,32 +176,71 @@ int cbFunc(void *ctx, int opCode, const std::vector<int> &tileIds, int tileCnt){
                 int tilesPerExpert = cbCtx.opRanges[opCode].totalTiles / expertNum;
                 nullTile = nullExpert * tilesPerExpert;
             }
+            PROFILE_END_L(nullExpert, LOG_LEVEL_0_2, curTid)
+            PROFILE_BEGIN_L(atomic_sub, LOG_LEVEL_0_2)
+            int opMod = opId % QWEN_OP_CNTS;
             if(atomic_sub(cbCtx.scoreboard + toTileId, 1) == nullTile){
-                // p_debug("    and entered opId: %d tileI: %d 's launch workspace", opId, realTileId);
-                if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::MATMUL)){ // 按照op存储，需要launch所有tile
-                    // p_debug("launch in batch op: %d totalTiles: %d", opId, totalTiles);
-                    for(int i = 0; i < totalTiles; i++){
-                        lazyTileLaunch(opId, i, totalTiles, nullptr);
-                    }
-                } else if (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
-                    int tilesPerExpert = cbCtx.opRanges[opId].totalTiles / expertNum;
-                    int tmp = 0;
-                    for(int i = 0; i < totalTiles; i += tilesPerExpert){
-                        int expertIdx = i / tilesPerExpert;
-                        int currRow = groupList[expertIdx] - tmp;
-                        tmp = groupList[expertIdx];
-                        if(currRow != 0){
-                            for (int localTileIdx = 0; localTileIdx < tilesPerExpert; ++localTileIdx) {
-                                lazyTileLaunch(opId, i + localTileIdx, totalTiles, nullptr);
+                // p_debug("    and entered opId: %d tileI: %d 's launch workspace preop %d toTileId %d", opId, realTileId, opCode, toTileId);
+                // PROFILE_END_L(atomic_sub, LOG_LEVEL_0_2, curTid)
+                // preload任务无需重复下发
+                // if (!g_PreloadDesc[opMod].needPreload/*|| !cbCtx.opRanges[opId].needPreload */) { 
+                if (!cbCtx.opRanges[opId].needPreload) {     
+                    PROFILE_BEGIN_L(lazyTileLaunch, LOG_LEVEL_0_2)
+                    if(cbCtx.opTypes[opId] == OpType::UNKNOWN || (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::MATMUL)){ // 按照op存储，需要launch所有tile
+                        // p_debug("launch in batch op: %d totalTiles: %d", opId, totalTiles);
+                        for(int i = 0; i < totalTiles; i++){
+                            lazyTileLaunch(opId, i, totalTiles, nullptr);
+                        }
+                    } else if (cbCtx.opTypes[opCode] == OpType::UNKNOWN && cbCtx.opTypes[opId] == OpType::GROUPEDMATMUL){
+                        int tilesPerExpert = cbCtx.opRanges[opId].totalTiles / expertNum;
+                        int tmp = 0;
+                        for(int i = 0; i < totalTiles; i += tilesPerExpert){
+                            int expertIdx = i / tilesPerExpert;
+                            int currRow = groupList[expertIdx] - tmp;
+                            tmp = groupList[expertIdx];
+                            if(currRow != 0){
+                                for (int localTileIdx = 0; localTileIdx < tilesPerExpert; ++localTileIdx) {
+                                    lazyTileLaunch(opId, i + localTileIdx, totalTiles, nullptr);
+                                }
                             }
                         }
-                    }
-                } else{
+                    } else{
                         lazyTileLaunch(opId, realTileId, totalTiles, nullptr);
+                    }
+                    PROFILE_END_L(lazyTileLaunch, LOG_LEVEL_0_2, curTid)
+                } else {
+                    // PROFILE_BEGIN_L(cacheClean, 0)
+                    // if (!g_NotifyAll[opId % g_opCnts]) {
+                    // if (opId == 2 || !g_PreloadDesc[opMod].notifyAll) {
+                    if (!cbCtx.opRanges[opId].notifyAll) {
+                        int cid = *(cbCtx.scoreboardBackup + toTileId);
+                        notifyPreTileRun(cid, opId, toTileId - cbCtx.opRanges[opId].baseIndex, cbCtx.scoreboardBackup + toTileId);
+                    } else {
+                        uint64_t tileCnt = cbCtx.opRanges[opId].totalTiles;
+                        for (uint64_t i = 0; i < tileCnt; ++i) {
+                            // PROFILE_BEGIN_L(c, 0)
+                            int cid = *(cbCtx.scoreboardBackup + cbCtx.opRanges[opId].baseIndex + i);  
+                            // PROFILE_END_L(c, 0, curTid)
+                            notifyPreTileRun(cid, opId,  i, cbCtx.scoreboardBackup + cbCtx.opRanges[opId].baseIndex + i);
+                        }
+                    }                    
+                    // PROFILE_END_L(cacheClean, 0, curTid)
+                }
+                // 下发preload任务
+                // if (g_nextPreload[opId % g_opCnts] && realTileId == 0) {
+                // if (g_PreloadDesc[opMod].nextPreload && realTileId == 0) {
+                if (cbCtx.opRanges[opId].nextPreload && realTileId == 0) {
+                    PROFILE_BEGIN_L(preTileLaunch, LOG_LEVEL_0_2)
+                    // uint64_t preloadOpId = opId + g_PreloadDesc[opMod].nextPreload;
+                    uint64_t preloadOpId = opId + cbCtx.opRanges[opId].nextPreload;
+                    uint64_t preloadTileCnt = cbCtx.opRanges[preloadOpId].totalTiles;
+                    preTileLaunch(preloadOpId, -1, preloadTileCnt, cbCtx.opRanges[preloadOpId].baseIndex, (void *)(cbCtx.scoreboardBackup));
+                    PROFILE_END_L(preTileLaunch, LOG_LEVEL_0_2, curTid)
                 }
             }
+            PROFILE_END_L(atomic_sub, LOG_LEVEL_0_2, curTid)
         }
-        //PROFILE_END_L(final_cb2, LOG_LEVEL_0, curTid)
+        // PROFILE_END_L(final_cb2, 0, curTid)
 
         return 0;
     }

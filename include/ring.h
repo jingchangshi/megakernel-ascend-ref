@@ -373,6 +373,32 @@ static inline struct rte_ring *rte_ring_create(uint32_t count, uint32_t flags)
     return r;
 }
 
+static inline struct rte_ring *rte_ring_create(uint32_t count, uint32_t flags, int8_t* pool)
+{
+    int64_t ring_size;
+    struct rte_ring *r;
+    count = rte_align32pow2(count + 1);
+    ring_size = rte_ring_get_memsize_elem(count);
+    if (ring_size < 0)
+        return NULL;
+    //r = (struct rte_ring *)allocator.alloc(ring_size, numa_id);
+    // r = (struct rte_ring *)aligned_alloc(128, ring_size);
+    if (ring_size > MAX_BYTE_SIZE) {
+        p_debug("ring_size %d MAX_BYTE_SIZE %d", ring_size, MAX_BYTE_SIZE);
+        exit(-1);
+    } 
+    r = (struct rte_ring *)(pool);
+    if (r)
+    {
+        rte_ring_init(r, count, flags);
+    }
+    else
+    {
+        p_err("Cannot reserve memory\n");
+    }
+    return r;
+}
+
 static MCAT_ALWAYS_INLINE void
 rte_wait_until_equal_32(volatile uint32_t *addr, uint32_t expected,
                         int memorder)

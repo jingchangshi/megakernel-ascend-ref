@@ -444,6 +444,15 @@ private:
     int opNum_ = 0;
     std::unordered_map<std::string, std::pair<int, int>> nameToOpOutput_;
 
+    // std::unordered_map<预加载算子，<前置算子，通知粒度>>
+    std::unordered_map<int, std::pair<int, bool>> prelaunchWhiteList_ = {
+        {2, {1, false}},
+        {10, {9, true}},
+        {12, {11, true}},
+        {13, {12, true}},
+        {14, {13, true}},
+    };
+
     std::vector<std::shared_ptr<InputNode>> inputNodes_;
     std::unordered_map<std::string, int> inputNameToIndex_;
 
@@ -1693,9 +1702,27 @@ public:
         // std::cout << "opNum: " << opNum_ << std::endl;
         ctx.opRangesSize = ctx.opNum;
         ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opNum);
+        int opsCnt = layerOps - 1;
         for(int i = 0; i < ctx.opNum; ++i){
             ctx.opRanges[i].baseIndex = opBaseTileIndex_[i];
             ctx.opRanges[i].totalTiles = tileCountByOpId_[i];
+            // ctx.opRanges[i].needPreload = 0;
+            // ctx.opRanges[i].notifyAll = 0;
+            // ctx.opRanges[i].nextPreload = 0;
+            auto it = prelaunchWhiteList_.find(i % opsCnt);
+            if (it != prelaunchWhiteList_.end()) {
+                ctx.opRanges[i].needPreload = 1;
+                ctx.opRanges[i].notifyAll = it->second.second;
+                ctx.opRanges[i].nextPreload = 0;
+                auto delta = (i % opsCnt) - it->second.first;
+                ctx.opRanges[i - delta].nextPreload = delta;
+                // std::cout << "prelaunch op " << i << " notifyAll " << it->second.second <<
+                //  " preop " << i - delta << " nextPreload " << delta << std::endl;
+            } else {
+                ctx.opRanges[i].needPreload = 0;
+                ctx.opRanges[i].notifyAll = 0;
+                ctx.opRanges[i].nextPreload = 0;
+            }
         }
         ctx.opTypes = (OpType*)malloc(sizeof(int) * ctx.opNum);
         int idx = 0;
@@ -1708,9 +1735,9 @@ public:
         }
         ctx.scoreboard = scoreboard_.data();
         ctx.scoreboardSize = scoreboard_.size();
-#ifdef ENDLESS
+// #ifdef ENDLESS
         ctx.scoreboardBackup = scoreboard_.data();
-#endif
+// #endif
         ctx.row_ptr = dependencyGraph_.row_ptr.data();
         ctx.row_ptrSize = dependencyGraph_.row_ptr.size();
         ctx.col_indices = dependencyGraph_.col_indices.data();
