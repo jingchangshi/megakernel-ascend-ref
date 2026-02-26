@@ -122,11 +122,17 @@ __global__ __aicore__ void add_custom(GM_ADDR x, GM_ADDR y, GM_ADDR z, AddCustom
 
 int main(int argc, char* argv[])
 {
+    if(argc != 7){
+        fprintf(stderr, "Error usage, It should be\n");
+        fprintf(stderr, "./%s mm_impl m n k tm tn\n", argv[0]);
+        return 1;
+    }
+
     int ret = 0;
     std::string matmul_obj = "tiled_matmul_op.o";
     std::string swiglu_obj = "swiglu_forward.o";
     std::string libcb_path = "libnet_cb.so";
-    std::string matmul_fn = "tiled_matmul";
+    std::string matmul_fn = argv[1];
     std::string swiglu_fn = "swiglu_forward";
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = std::stoi(devIdEnv);
@@ -141,38 +147,39 @@ int main(int argc, char* argv[])
     CHECK_ACL(aclrtCreateStream(&stm));
 
     // prepare input data
-    uint64_t m = 64, n = 5120, tm = 16, tn = 512;
+    uint64_t m = std::stoi(argv[2]), n = std::stoi(argv[3]), k = std::stoi(argv[4]);
+    uint64_t tm = std::stoi(argv[5]), tn = std::stoi(argv[6]);
     void *inData, *outData; // swiglu1
-    void *weight1, *interData1; // matmul1
+    void *weight, *output; // matmul1
 
     uint8_t *cleanCache1, *cleanCache2, *cleanCache3;
     uint64_t cleanCacheSize = 192 * MB;
 
-    std::vector<DataType> hostInData(m * n), hostOutData(m * n / 2);
-    std::vector<DataType> hostWeight1(n / 2 * n / 2), hostInterData1(m * n / 2);
+    std::vector<DataType> hostInData(m * k * 2), hostOutData(m * k);
+    std::vector<DataType> hostWeight(k * n), hostOutput(m * n);
 
     // fill matrix with random values
     fill_random<DataType>(hostInData, -1.0f, 1.0f);
     fill_random<DataType>(hostOutData, 0.0f, 0.0f);
 
-    fill_random<DataType>(hostWeight1, -1.0f, 1.0f);
-    fill_random<DataType>(hostInterData1, 0.0f, 0.0f);
+    fill_random<DataType>(hostWeight, -1.0f, 1.0f);
+    fill_random<DataType>(hostOutput, 0.0f, 0.0f);
 
     std::vector<float> hostCleanCache1(cleanCacheSize / sizeof(float), 1);
     std::vector<float> hostCleanCache2(cleanCacheSize / sizeof(float), 2);
     std::vector<float> hostCleanCache3(cleanCacheSize / sizeof(float), 0);
 
     // malloc gm and perform memcpy
-    CHECK_ACL(aclrtMalloc(&inData, m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(inData, m * n * sizeof(uint16_t), hostInData.data(),
-                          m * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&inData, m * k * 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(inData, m * k * 2 * sizeof(uint16_t), hostInData.data(),
+                          m * k * 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    CHECK_ACL(aclrtMalloc(&weight1,  n / 2 * n / 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(weight1, n / 2 * n / 2 * sizeof(uint16_t), hostWeight1.data(),
-                          n / 2 * n / 2 * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    CHECK_ACL(aclrtMalloc(&weight,  k * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(weight, k * n * sizeof(uint16_t), hostWeight.data(),
+                          k * n * sizeof(uint16_t), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
-    CHECK_ACL(aclrtMalloc(&outData, m * n / 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMalloc(&interData1, m * n / 2 * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&outData, m * k * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMalloc(&output, m * n * sizeof(uint16_t), ACL_MEM_MALLOC_HUGE_FIRST));
 
     CHECK_ACL(aclrtMalloc((void**)&cleanCache1, cleanCacheSize, ACL_MEM_MALLOC_HUGE_FIRST));
     CHECK_ACL(aclrtMemcpy(cleanCache1, cleanCacheSize, hostCleanCache1.data(),
@@ -193,40 +200,40 @@ int main(int argc, char* argv[])
     };
     
     const uint32_t dataType = TENSOR_DTYPE_BF16;
-    TileOps::SwiGluForwardTilingData swigluTilingData1;
-    std::vector<int64_t> inShape1{(int64_t)m, (int64_t)n};
-    TileOps::SwiGluForwardTiling(inShape1, inData, outData, dataType, swigluTilingData1, 48, -1);
+    TileOps::SwiGluForwardTilingData swigluTilingData;
+    std::vector<int64_t> inShape1{(int64_t)m, (int64_t)(k * 2)};
+    TileOps::SwiGluForwardTiling(inShape1, inData, outData, dataType, swigluTilingData, 48, -1);
     
-    MatmulArgs matmulTilingData1{outData, weight1, interData1, m, n / 2, n / 2, tm, tn};
+    MatmulArgs matmulTilingData{outData, weight, output, m, n, k, tm, tn};
 
     auto inputInDataNode = std::make_shared<InputNode>(inData,
-                      std::vector<int>{int(m), int(n)});
+                      std::vector<int>{int(m), int(k * 2)});
 
-    auto inputWeight1Node = std::make_shared<InputNode>(weight1,
-                      std::vector<int>{int(n / 2), int(n / 2)});
+    auto inputWeightNode = std::make_shared<InputNode>(weight,
+                      std::vector<int>{int(k), int(n)});
 
-    auto swiglu1Node = std::make_shared<OpNode>(std::vector<void*>{outData},
+    auto swigluNode = std::make_shared<OpNode>(std::vector<void*>{outData},
                        std::vector<void*>{inData},
-                       std::vector<std::vector<int>>{{int(m), int(n / 2)}},
-                       CeilDiv(m, (uint64_t)swigluTilingData1.rowLenPerTile) * 
-                       CeilDiv(n / 2, (uint64_t)swigluTilingData1.colLenPerTile), 
+                       std::vector<std::vector<int>>{{int(m), int(k)}},
+                       TileOps::CeilDiv(m, (uint64_t)swigluTilingData.rowLenPerTile) * 
+                       TileOps::CeilDiv(k, (uint64_t)swigluTilingData.colLenPerTile), 
                        swiglu_fn.c_str(), swiglu_obj.c_str(), 
-                       &swigluTilingData1, sizeof(swigluTilingData1), 1);
+                       &swigluTilingData, sizeof(swigluTilingData), 1);
 
-    auto matmul1Node = std::make_shared<OpNode>(std::vector<void*>{interData1},
-                      std::vector<void*>{outData, weight1},
-                      std::vector<std::vector<int>>{{int(m), int(n / 2)}},
-                      CeilDiv(m, tm) * CeilDiv(n / 2, tn),
+    auto matmulNode = std::make_shared<OpNode>(std::vector<void*>{output},
+                      std::vector<void*>{outData, weight},
+                      std::vector<std::vector<int>>{{int(m), int(n)}},
+                      TileOps::CeilDiv(m, tm) * TileOps::CeilDiv(n, tn),
                       matmul_fn.c_str(), matmul_obj.c_str(),
-                      &matmulTilingData1, sizeof(matmulTilingData1), 0);
+                      &matmulTilingData, sizeof(matmulTilingData), 0);
 
     OpGraphTileConverter converter;
 
     converter.addInputNode(inputInDataNode);
-    converter.addInputNode(inputWeight1Node);
+    converter.addInputNode(inputWeightNode);
 
-    converter.addOp(swiglu1Node);
-    converter.addOp(matmul1Node);
+    converter.addOp(swigluNode);
+    converter.addOp(matmulNode);
 
     converter.process();
 
