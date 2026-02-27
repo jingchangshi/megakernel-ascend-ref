@@ -446,8 +446,9 @@ private:
 
     // std::unordered_map<预加载算子，<前置算子，通知粒度>>
     std::unordered_map<int, std::pair<int, bool>> prelaunchWhiteList_ = {
-        {2, {1, false}},
+        {2, {1, true}},
         {10, {9, true}},
+        {11, {10, true}},
         {12, {11, true}},
         {13, {12, true}},
         {14, {13, true}},
@@ -1703,6 +1704,13 @@ public:
         ctx.opRangesSize = ctx.opNum;
         ctx.opRanges = (DepCbCtx::OpRange_*)malloc(sizeof(DepCbCtx::OpRange_) * ctx.opNum);
         int opsCnt = layerOps - 1;
+        int layerCnt = 0;
+        for(auto node: opGraphById_){
+            // fake类型的节点不统计在内
+            if(node->opType == OpType::FAKE){
+                layerCnt++;
+            }
+        }
         for(int i = 0; i < ctx.opNum; ++i){
             ctx.opRanges[i].baseIndex = opBaseTileIndex_[i];
             ctx.opRanges[i].totalTiles = tileCountByOpId_[i];
@@ -1710,7 +1718,7 @@ public:
             // ctx.opRanges[i].notifyAll = 0;
             // ctx.opRanges[i].nextPreload = 0;
             auto it = prelaunchWhiteList_.find(i % opsCnt);
-            if (it != prelaunchWhiteList_.end()) {
+            if ((i < layerCnt * opsCnt) && (it != prelaunchWhiteList_.end())) {
                 ctx.opRanges[i].needPreload = 1;
                 ctx.opRanges[i].notifyAll = it->second.second;
                 ctx.opRanges[i].nextPreload = 0;
