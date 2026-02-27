@@ -13,14 +13,15 @@ class OpRunnerSplitRmsNorm : public OpRunner {
 public:
     OpRunnerSplitRmsNorm(std::string &name, DataType *input, DataType *weight, LayerWorkSpace *workSpace,
                          ModelArgs &opArgs, uint32_t OffsetIn,
-                         uint32_t strideQKVIn, uint32_t strideSplit, uint32_t strideIn, uint32_t tileSize)
+                         uint32_t strideQKVIn, uint32_t strideSplit, uint32_t strideIn, uint32_t tileSize, bool isTile = true)
         : OpRunner(name, opArgs),
           weight_(weight),
           Offset(OffsetIn),
           strideQKV(strideQKVIn),
           strideSplit(strideSplit),
           stride_(strideIn),
-          tileSize_(tileSize)
+          tileSize_(tileSize),
+          isTile_(isTile)
     {
         OpInput_.push_back(input);
         OpInput_.push_back(weight);
@@ -42,6 +43,7 @@ private:
     uint64_t InputYSize_;
     uint64_t RstdSize_;
     uint32_t tileSize_;
+    bool isTile_;
 };
 }
 #endif  //MEGAKERNEL_OP_SPLIT_RMS_NORM_H

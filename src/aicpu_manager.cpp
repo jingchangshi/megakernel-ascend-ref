@@ -950,7 +950,7 @@ extern "C" int testFunc(void* _args)
                 auto& ci = g_lctx.coreInfo[i];
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
             }
-
+            memset(g_rings_pool, 0, sizeof(int8_t)*NUM_RINGS*MAX_BYTE_SIZE);
             g_taskQueueAic = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[0]);
             g_taskQueueAiv = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[1]);
             g_taskPrefetchQueueAiv = rte_ring_create(128, 0, g_rings_pool[2]);

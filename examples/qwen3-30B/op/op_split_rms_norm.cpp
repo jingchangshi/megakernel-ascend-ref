@@ -75,7 +75,7 @@ Result OpRunnerSplitRmsNorm<DataType>::Build(OpGraphTileConverter &Converter, ui
     //MockInputFile("input", OpInput_[0], InputYSize_);
     //MockInputFile("rtsd", OpInput_[1], RstdSize_);
     RmsNormNode = std::make_shared<OpNode>(layerId,
-                                            OpOutput_, OpType::RMSNorm, OpInput_,
+                                            OpOutput_, isTile_ ? OpType::RMSNorm : OpType::UNKNOWN, OpInput_,
     std::vector<std::vector<int>>{std::vector<int>(yShape.info.begin(), yShape.info.end()), 
     std::vector<int>(rstdShape.info.begin(), rstdShape.info.end())},
     int((yShape.GetNumel() / gammaShape.GetNumel() + rms_norm_args->blockFactor - 1) / rms_norm_args->blockFactor),

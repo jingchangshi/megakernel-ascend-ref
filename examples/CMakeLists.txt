@@ -20,5 +20,6 @@
 # add_subdirectory(reshape_and_cache_nd)
 # add_subdirectory(attn_gqa)
 add_subdirectory(qwen3-30B)
+#add_subdirectory(simpleNet)
 # add_subdirectory(embedding)
 #add_subdirectory(allreduce_shmem)

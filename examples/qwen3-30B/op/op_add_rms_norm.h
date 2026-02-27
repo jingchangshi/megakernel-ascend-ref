@@ -12,11 +12,12 @@ template <typename DataType>
 class OpRunnerAddRmsNorm : public OpRunner {
 public:
     OpRunnerAddRmsNorm(std::string &name, DataType *hiddenState, DataType *residual, DataType *weight,
-                       LayerWorkSpace *workSpace, ModelArgs &opArgs)
+                       LayerWorkSpace *workSpace, ModelArgs &opArgs, bool isTile = true)
         : OpRunner(name, opArgs),
           hiddenState_(hiddenState),
           residual_(residual),
-          weight_(weight)
+          weight_(weight),
+          isTile_(isTile)
     {
         OpInput_.push_back((void *)hiddenState);
         OpInput_.push_back((void *)residual);
@@ -38,6 +39,7 @@ private:
     uint64_t InputXSize_;
     uint64_t InputGammaSize_;
     uint64_t RstdSize_;
+    bool isTile_;
 
 };
 }
