@@ -37,7 +37,7 @@ unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
 int g_cpu_dim = 0;
 profile_level_t g_profile_filter_level = LOG_LEVEL_0;
 PreloadTaskInfo g_preload_tileinfo[MAX_CPU_DIM];
-const char *g_ko_filename = "/dev/aic-pt4";
+const char *g_ko_filename = "/dev/aic-pt";
 struct alignas(64) bool_aligned64 {
     bool value;
 };
