@@ -1,0 +1,21 @@
+add_library(mk_system_atrt
+    buffer/buffer_manager.cpp
+    compiler.cpp
+    graph/graph.cpp
+    graph_cache.cpp
+    memory_planner.cpp
+    optimizer/op_graph_optimizer.cpp
+    optimizer/tile_graph_optimizer.cpp
+    registry/op_registry.cpp
+    registry/op_schema.cpp
+    runtime/callback.cpp
+    runtime/cb_ctx.cpp
+    tiling/tile_graph_builder.cpp
+    tiling/tile_graph_debug.cpp
+    tiling/tiler.cpp
+)
+
+target_include_directories(mk_system_atrt
+    PUBLIC
+        "${PROJECT_SOURCE_DIR}/system/include"
+)
