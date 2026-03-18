@@ -17,5 +17,5 @@ add_library(mk_system_atrt
 
 target_include_directories(mk_system_atrt
     PUBLIC
-        "${PROJECT_SOURCE_DIR}/system/include"
+        "${MK_SOURCE_DIR}/system/include"
 )

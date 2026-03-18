@@ -63,6 +63,10 @@ struct CbCtxBase {
         }
         return std::strcmp(opTypeAt(op_id), expected) == 0;
     }
+
+    size_t serialized_size() const;
+    std::vector<uint8_t> serialize() const;
+    bool deserialize(const void *blob);
 };
 
 // Host-side storage for the default callback ABI buffers. This is not itself part
@@ -80,19 +84,6 @@ struct CbCtxStorage {
     uint32_t op_type_stride{0};
 };
 
-struct SerializedCbCtxHeader {
-    uint32_t row_ptr_count{0};
-    uint32_t col_indices_count{0};
-    uint32_t scoreboard_count{0};
-    uint32_t indegree_count{0};
-    uint32_t op_ranges_count{0};
-    uint32_t tile2op_count{0};
-    uint32_t tile2local_count{0};
-    uint32_t ready_tiles_count{0};
-    uint32_t op_types_bytes{0};
-    uint32_t op_type_stride{0};
-};
-
 struct SerializedCbCtx {
     std::vector<uint8_t> blob;
 
@@ -105,10 +96,14 @@ static_assert(std::is_standard_layout_v<OpRange>, "OpRange must be standard layo
 static_assert(std::is_trivially_copyable_v<OpRange>, "OpRange must be trivially copyable");
 static_assert(std::is_standard_layout_v<CbCtxBase>, "CbCtxBase must be standard layout");
 static_assert(std::is_trivially_copyable_v<CbCtxBase>, "CbCtxBase must be trivially copyable");
-static_assert(std::is_standard_layout_v<SerializedCbCtxHeader>,
-    "SerializedCbCtxHeader must be standard layout");
-static_assert(std::is_trivially_copyable_v<SerializedCbCtxHeader>,
-    "SerializedCbCtxHeader must be trivially copyable");
+
+inline size_t serialized_cb_ctx_align_up(size_t value, size_t alignment) {
+    if (alignment <= 1) {
+        return value;
+    }
+    const size_t mask = alignment - 1;
+    return (value + mask) & ~mask;
+}
 
 inline CbCtxBase make_cb_ctx_host_view(const CbCtxStorage &storage) {
     CbCtxBase view;
@@ -159,7 +154,6 @@ inline void bind_cb_ctx_device(Ctx &dst, const CbCtxBase &device_view) {
     bind_cb_ctx(dst, device_view);
 }
 
-const SerializedCbCtxHeader *serialized_cb_ctx_header(const void *blob);
 size_t serialized_cb_ctx_bytes(const void *blob);
 bool bind_cb_ctx_from_serialized_blob(CbCtxBase &dst, const void *blob);
 SerializedCbCtx serialize_cb_ctx(const CbCtxStorage &storage);

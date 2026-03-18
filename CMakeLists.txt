@@ -1,22 +1,31 @@
-cmake_minimum_required(VERSION 3.20.0)
+cmake_minimum_required(VERSION 3.15)
 project(megakernel)
-option(BUILD_KERNELS "build kernel or not" ON)
 
-if (NOT ASCEND_TOOLKIT_HOME)
-    message(FATAL_ERROR "ASCEND_TOOLKIT_HOME is not specified!!")
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT DEFINED ASCEND_TOOLKIT_HOME)
+    if(DEFINED ENV{ASCEND_TOOLKIT_HOME})
+        set(ASCEND_TOOLKIT_HOME "$ENV{ASCEND_TOOLKIT_HOME}" CACHE PATH "Ascend toolkit path")
+    endif()
 endif()
-# megkernel source code directory
+
+if(NOT ASCEND_TOOLKIT_HOME)
+    message(FATAL_ERROR "ASCEND_TOOLKIT_HOME is not set. Please export ASCEND_TOOLKIT_HOME or pass -DASCEND_TOOLKIT_HOME=...")
+endif()
+
+message(STATUS "ASCEND_TOOLKIT_HOME = ${ASCEND_TOOLKIT_HOME}")
+
 set(MK_SOURCE_DIR ${CMAKE_SOURCE_DIR})
-# megakernel build directory
+set(MK_INCLUDE_DIR ${MK_SOURCE_DIR}/system/include)
 set(MK_BUILD_DIR ${MK_SOURCE_DIR}/build)
-# megakernel output directory
 set(MK_OUTPUT_DIR ${MK_SOURCE_DIR}/output)
+
+set(3RDPARTY_SRD_DIR ${MK_SOURCE_DIR}/3rdparty)
 
 set(CCEC ${ASCEND_TOOLKIT_HOME}/compiler/ccec_compiler/bin/ccec)
 set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/compiler/ccec_compiler/bin/ld.lld)
-set(MK_INCLUDE_DIR ${MK_SOURCE_DIR}/include)
-
-set(3RDPARTY_SRD_DIR ${MK_SOURCE_DIR}/3rdparty)
 
 set(LIBMEGA_EXTRA_FLAGS "")
 if ($ENV{ENABLE_PROFILE} MATCHES "ON")
@@ -33,7 +42,8 @@ if ($ENV{ENABLE_PLATFORM_A3} MATCHES "ON")
     set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DENABLE_PLATFORM_A3)
 endif()
 
-add_subdirectory(src)
-add_subdirectory(tools)
+add_subdirectory(system/src/atrt)
+add_subdirectory(system/src/core)
+add_subdirectory(operators)
+add_subdirectory(callbacks)
 add_subdirectory(examples)
-# add_subdirectory(benchmark)

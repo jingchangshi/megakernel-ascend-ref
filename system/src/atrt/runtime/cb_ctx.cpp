@@ -1,14 +1,10 @@
 #include "atrt/runtime/cb_ctx.h"
 
 #include <cstring>
-#include <limits>
-#include <stdexcept>
 
 namespace mk {
 
 namespace {
-
-constexpr size_t kBlobAlign = alignof(std::max_align_t);
 
 size_t align_up(size_t value, size_t alignment) {
     if (alignment <= 1) {
@@ -18,228 +14,157 @@ size_t align_up(size_t value, size_t alignment) {
     return (value + mask) & ~mask;
 }
 
-uint32_t narrow_u32(size_t value, const char *what) {
-    if (value > std::numeric_limits<uint32_t>::max()) {
-        throw std::overflow_error(what);
-    }
-    return static_cast<uint32_t>(value);
+template <class T>
+void reserve_scalar(size_t &cursor) {
+    cursor = align_up(cursor, alignof(T));
+    cursor += sizeof(T);
 }
 
 template <class T>
-void reserve_vector_segment(size_t &cursor, const std::vector<T> &buffer) {
-    if (buffer.empty()) {
+void reserve_segment(size_t &cursor, size_t count) {
+    if (count == 0) {
         return;
     }
     cursor = align_up(cursor, alignof(T));
-    cursor += buffer.size() * sizeof(T);
-}
-
-void reserve_bytes_segment(size_t &cursor, const std::vector<char> &buffer) {
-    if (buffer.empty()) {
-        return;
-    }
-    cursor += buffer.size();
-}
-
-bool validate_span(size_t total_bytes, size_t offset, size_t span_bytes) {
-    if (span_bytes == 0) {
-        return true;
-    }
-    if (offset > total_bytes || span_bytes > total_bytes - offset) {
-        return false;
-    }
-    return true;
+    cursor += count * sizeof(T);
 }
 
 template <class T>
-const T *read_segment(const uint8_t *base, size_t total_bytes, size_t &cursor, uint32_t count) {
+void write_scalar(uint8_t *dst, size_t &cursor, const T &value) {
+    cursor = align_up(cursor, alignof(T));
+    std::memcpy(dst + cursor, &value, sizeof(T));
+    cursor += sizeof(T);
+}
+
+template <class T>
+void write_segment(uint8_t *dst, size_t &cursor, const T *src, size_t count) {
+    if (count == 0) {
+        return;
+    }
+    cursor = align_up(cursor, alignof(T));
+    std::memcpy(dst + cursor, src, count * sizeof(T));
+    cursor += count * sizeof(T);
+}
+
+template <class T>
+void read_scalar(const uint8_t *src, size_t &cursor, T &value) {
+    cursor = align_up(cursor, alignof(T));
+    std::memcpy(&value, src + cursor, sizeof(T));
+    cursor += sizeof(T);
+}
+
+template <class T>
+const T *read_segment(const uint8_t *src, size_t &cursor, size_t count) {
     if (count == 0) {
         return nullptr;
     }
     cursor = align_up(cursor, alignof(T));
-    const size_t span_bytes = static_cast<size_t>(count) * sizeof(T);
-    if (!validate_span(total_bytes, cursor, span_bytes)) {
-        return nullptr;
-    }
-    const T *ptr = reinterpret_cast<const T *>(base + cursor);
-    cursor += span_bytes;
-    return ptr;
+    const T *out = reinterpret_cast<const T *>(src + cursor);
+    cursor += count * sizeof(T);
+    return out;
 }
 
-template <class T>
-void copy_vector_segment(uint8_t *dst, size_t &cursor, const std::vector<T> &buffer) {
-    if (buffer.empty()) {
-        return;
+size_t row_ptr_count(const CbCtxBase &ctx) {
+    return ctx.row_ptr ? static_cast<size_t>(ctx.tiles_all) + 1 : 0;
+}
+
+size_t edge_count(const CbCtxBase &ctx) {
+    if (!ctx.row_ptr) {
+        return 0;
     }
-    cursor = align_up(cursor, alignof(T));
-    std::memcpy(dst + cursor, buffer.data(), buffer.size() * sizeof(T));
-    cursor += buffer.size() * sizeof(T);
+    return static_cast<size_t>(ctx.row_ptr[ctx.tiles_all]);
+}
+
+size_t op_types_bytes(const CbCtxBase &ctx) {
+    if (!ctx.op_types_data || ctx.op_type_stride == 0 || ctx.op_num == 0) {
+        return 0;
+    }
+    return static_cast<size_t>(ctx.op_num) * ctx.op_type_stride;
 }
 
 } // namespace
 
-const SerializedCbCtxHeader *serialized_cb_ctx_header(const void *blob) {
+size_t CbCtxBase::serialized_size() const {
+    size_t cursor = 0;
+    reserve_scalar<uint32_t>(cursor); // op_type_stride
+    reserve_scalar<uint32_t>(cursor); // op_num
+    reserve_scalar<uint32_t>(cursor); // tiles_all
+    reserve_scalar<uint32_t>(cursor); // ready_tiles_size
+    reserve_segment<uint32_t>(cursor, row_ptr_count(*this));
+    reserve_segment<uint32_t>(cursor, edge_count(*this));
+    reserve_segment<int32_t>(cursor, tiles_all);
+    reserve_segment<uint32_t>(cursor, tiles_all);
+    reserve_segment<OpRange>(cursor, op_num);
+    reserve_segment<int32_t>(cursor, tiles_all);
+    reserve_segment<int32_t>(cursor, tiles_all);
+    reserve_segment<int32_t>(cursor, ready_tiles_size);
+    reserve_segment<char>(cursor, op_types_bytes(*this));
+    return cursor;
+}
+
+std::vector<uint8_t> CbCtxBase::serialize() const {
+    std::vector<uint8_t> blob(serialized_size(), 0);
+    size_t cursor = 0;
+    write_scalar<uint32_t>(blob.data(), cursor, op_type_stride);
+    write_scalar<uint32_t>(blob.data(), cursor, op_num);
+    write_scalar<uint32_t>(blob.data(), cursor, tiles_all);
+    write_scalar<uint32_t>(blob.data(), cursor, ready_tiles_size);
+    write_segment<uint32_t>(blob.data(), cursor, row_ptr, row_ptr_count(*this));
+    write_segment<uint32_t>(blob.data(), cursor, col_indices, edge_count(*this));
+    write_segment<int32_t>(blob.data(), cursor, scoreboard, tiles_all);
+    write_segment<uint32_t>(blob.data(), cursor, indegree, tiles_all);
+    write_segment<OpRange>(blob.data(), cursor, op_ranges, op_num);
+    write_segment<int32_t>(blob.data(), cursor, tile2op, tiles_all);
+    write_segment<int32_t>(blob.data(), cursor, tile2local, tiles_all);
+    write_segment<int32_t>(blob.data(), cursor, ready_tiles, ready_tiles_size);
+    write_segment<char>(blob.data(), cursor, op_types_data, op_types_bytes(*this));
+    return blob;
+}
+
+bool CbCtxBase::deserialize(const void *blob) {
     if (!blob) {
-        return nullptr;
+        return false;
     }
-    const auto *header = static_cast<const SerializedCbCtxHeader *>(blob);
-    return header;
+
+    const auto *src = static_cast<const uint8_t *>(blob);
+    size_t cursor = 0;
+    read_scalar<uint32_t>(src, cursor, op_type_stride);
+    read_scalar<uint32_t>(src, cursor, op_num);
+    read_scalar<uint32_t>(src, cursor, tiles_all);
+    read_scalar<uint32_t>(src, cursor, ready_tiles_size);
+
+    const size_t row_ptr_items = static_cast<size_t>(tiles_all) + 1;
+    row_ptr = read_segment<uint32_t>(src, cursor, row_ptr_items);
+    const size_t edges = row_ptr ? static_cast<size_t>(row_ptr[tiles_all]) : 0;
+    col_indices = read_segment<uint32_t>(src, cursor, edges);
+    scoreboard =
+        const_cast<int32_t *>(read_segment<int32_t>(src, cursor, static_cast<size_t>(tiles_all)));
+    indegree = read_segment<uint32_t>(src, cursor, static_cast<size_t>(tiles_all));
+    op_ranges = read_segment<OpRange>(src, cursor, static_cast<size_t>(op_num));
+    tile2op = read_segment<int32_t>(src, cursor, static_cast<size_t>(tiles_all));
+    tile2local = read_segment<int32_t>(src, cursor, static_cast<size_t>(tiles_all));
+    ready_tiles = read_segment<int32_t>(src, cursor, static_cast<size_t>(ready_tiles_size));
+    op_types_data = read_segment<char>(
+        src, cursor, static_cast<size_t>(op_num) * op_type_stride);
+    return true;
 }
 
 size_t serialized_cb_ctx_bytes(const void *blob) {
-    const auto *header = serialized_cb_ctx_header(blob);
-    if (!header) {
+    CbCtxBase view{};
+    if (!view.deserialize(blob)) {
         return 0;
     }
-
-    size_t bytes = align_up(sizeof(SerializedCbCtxHeader), kBlobAlign);
-    bytes = align_up(bytes, alignof(CbCtxBase));
-    bytes += sizeof(CbCtxBase);
-    bytes = align_up(bytes, alignof(uint32_t)) +
-        static_cast<size_t>(header->row_ptr_count) * sizeof(uint32_t);
-    bytes = align_up(bytes, alignof(uint32_t)) +
-        static_cast<size_t>(header->col_indices_count) * sizeof(uint32_t);
-    bytes = align_up(bytes, alignof(int32_t)) +
-        static_cast<size_t>(header->scoreboard_count) * sizeof(int32_t);
-    bytes = align_up(bytes, alignof(uint32_t)) +
-        static_cast<size_t>(header->indegree_count) * sizeof(uint32_t);
-    bytes = align_up(bytes, alignof(OpRange)) +
-        static_cast<size_t>(header->op_ranges_count) * sizeof(OpRange);
-    bytes = align_up(bytes, alignof(int32_t)) +
-        static_cast<size_t>(header->tile2op_count) * sizeof(int32_t);
-    bytes = align_up(bytes, alignof(int32_t)) +
-        static_cast<size_t>(header->tile2local_count) * sizeof(int32_t);
-    bytes = align_up(bytes, alignof(int32_t)) +
-        static_cast<size_t>(header->ready_tiles_count) * sizeof(int32_t);
-    bytes += header->op_types_bytes;
-    return bytes;
+    return view.serialized_size();
 }
 
 bool bind_cb_ctx_from_serialized_blob(CbCtxBase &dst, const void *blob) {
-    const auto *header = serialized_cb_ctx_header(blob);
-    if (!header) {
-        return false;
-    }
-
-    const auto *base = static_cast<const uint8_t *>(blob);
-    const size_t bytes = serialized_cb_ctx_bytes(blob);
-    if (bytes == 0) {
-        return false;
-    }
-
-    size_t cursor = align_up(sizeof(SerializedCbCtxHeader), kBlobAlign);
-    cursor = align_up(cursor, alignof(CbCtxBase));
-    if (!validate_span(bytes, cursor, sizeof(CbCtxBase))) {
-        return false;
-    }
-    std::memcpy(&dst, base + cursor, sizeof(CbCtxBase));
-    cursor += sizeof(CbCtxBase);
-
-    dst.row_ptr = read_segment<uint32_t>(base, bytes, cursor, header->row_ptr_count);
-    dst.col_indices = read_segment<uint32_t>(base, bytes, cursor, header->col_indices_count);
-    dst.scoreboard = const_cast<int32_t *>(
-        read_segment<int32_t>(base, bytes, cursor, header->scoreboard_count));
-    dst.indegree = read_segment<uint32_t>(base, bytes, cursor, header->indegree_count);
-    dst.op_ranges = read_segment<OpRange>(base, bytes, cursor, header->op_ranges_count);
-    dst.tile2op = read_segment<int32_t>(base, bytes, cursor, header->tile2op_count);
-    dst.tile2local = read_segment<int32_t>(base, bytes, cursor, header->tile2local_count);
-    dst.ready_tiles = read_segment<int32_t>(base, bytes, cursor, header->ready_tiles_count);
-    if (header->op_types_bytes > 0) {
-        if (!validate_span(bytes, cursor, header->op_types_bytes)) {
-            return false;
-        }
-        dst.op_types_data = reinterpret_cast<const char *>(base + cursor);
-        cursor += header->op_types_bytes;
-    } else {
-        dst.op_types_data = nullptr;
-    }
-    if ((header->row_ptr_count > 0 && !dst.row_ptr) ||
-        (header->col_indices_count > 0 && !dst.col_indices) ||
-        (header->scoreboard_count > 0 && !dst.scoreboard) ||
-        (header->indegree_count > 0 && !dst.indegree) ||
-        (header->op_ranges_count > 0 && !dst.op_ranges) ||
-        (header->tile2op_count > 0 && !dst.tile2op) ||
-        (header->tile2local_count > 0 && !dst.tile2local) ||
-        (header->ready_tiles_count > 0 && !dst.ready_tiles)) {
-        return false;
-    }
-    dst.op_type_stride = header->op_type_stride;
-    dst.op_num = header->op_ranges_count;
-    dst.tiles_all = header->tile2op_count;
-    dst.ready_tiles_size = header->ready_tiles_count;
-    return true;
+    return dst.deserialize(blob);
 }
 
 SerializedCbCtx serialize_cb_ctx(const CbCtxStorage &storage) {
     SerializedCbCtx out;
-    SerializedCbCtxHeader header;
-    header.row_ptr_count = narrow_u32(storage.row_ptr_buf.size(), "serialized cbctx count overflow");
-    header.col_indices_count =
-        narrow_u32(storage.col_idx_buf.size(), "serialized cbctx count overflow");
-    header.scoreboard_count =
-        narrow_u32(storage.scoreboard_buf.size(), "serialized cbctx count overflow");
-    header.indegree_count =
-        narrow_u32(storage.indegree_buf.size(), "serialized cbctx count overflow");
-    header.op_ranges_count =
-        narrow_u32(storage.op_ranges_buf.size(), "serialized cbctx count overflow");
-    header.tile2op_count = narrow_u32(storage.tile2op_buf.size(), "serialized cbctx count overflow");
-    header.tile2local_count =
-        narrow_u32(storage.tile2local_buf.size(), "serialized cbctx count overflow");
-    header.ready_tiles_count =
-        narrow_u32(storage.ready_tiles_buf.size(), "serialized cbctx count overflow");
-    header.op_types_bytes =
-        narrow_u32(storage.op_types_buf.size(), "serialized cbctx byte-size overflow");
-    header.op_type_stride = storage.op_type_stride;
-
-    size_t cursor = align_up(sizeof(SerializedCbCtxHeader), kBlobAlign);
-    cursor = align_up(cursor, alignof(CbCtxBase));
-    cursor += sizeof(CbCtxBase);
-    reserve_vector_segment(cursor, storage.row_ptr_buf);
-    reserve_vector_segment(cursor, storage.col_idx_buf);
-    reserve_vector_segment(cursor, storage.scoreboard_buf);
-    reserve_vector_segment(cursor, storage.indegree_buf);
-    reserve_vector_segment(cursor, storage.op_ranges_buf);
-    reserve_vector_segment(cursor, storage.tile2op_buf);
-    reserve_vector_segment(cursor, storage.tile2local_buf);
-    reserve_vector_segment(cursor, storage.ready_tiles_buf);
-    reserve_bytes_segment(cursor, storage.op_types_buf);
-
-    out.blob.assign(cursor, 0);
-    uint8_t *blob = out.blob.data();
-    std::memcpy(blob, &header, sizeof(header));
-    size_t write_cursor = align_up(sizeof(SerializedCbCtxHeader), kBlobAlign);
-    write_cursor = align_up(write_cursor, alignof(CbCtxBase));
-    const CbCtxBase base_view = make_cb_ctx_host_view(storage);
-    std::memcpy(blob + write_cursor, &base_view, sizeof(base_view));
-
-    auto *serialized_ctx = reinterpret_cast<CbCtxBase *>(blob + write_cursor);
-    serialized_ctx->row_ptr = nullptr;
-    serialized_ctx->col_indices = nullptr;
-    serialized_ctx->scoreboard = nullptr;
-    serialized_ctx->indegree = nullptr;
-    serialized_ctx->op_ranges = nullptr;
-    serialized_ctx->tile2op = nullptr;
-    serialized_ctx->tile2local = nullptr;
-    serialized_ctx->ready_tiles = nullptr;
-    serialized_ctx->op_types_data = nullptr;
-    serialized_ctx->op_type_stride = storage.op_type_stride;
-    serialized_ctx->op_num = static_cast<uint32_t>(storage.op_ranges_buf.size());
-    serialized_ctx->tiles_all = static_cast<uint32_t>(storage.tile2op_buf.size());
-    serialized_ctx->ready_tiles_size = static_cast<uint32_t>(storage.ready_tiles_buf.size());
-    write_cursor += sizeof(CbCtxBase);
-
-    copy_vector_segment(blob, write_cursor, storage.row_ptr_buf);
-    copy_vector_segment(blob, write_cursor, storage.col_idx_buf);
-    copy_vector_segment(blob, write_cursor, storage.scoreboard_buf);
-    copy_vector_segment(blob, write_cursor, storage.indegree_buf);
-    copy_vector_segment(blob, write_cursor, storage.op_ranges_buf);
-    copy_vector_segment(blob, write_cursor, storage.tile2op_buf);
-    copy_vector_segment(blob, write_cursor, storage.tile2local_buf);
-    copy_vector_segment(blob, write_cursor, storage.ready_tiles_buf);
-    if (!storage.op_types_buf.empty()) {
-        std::memcpy(blob + write_cursor, storage.op_types_buf.data(), storage.op_types_buf.size());
-    }
-
+    const CbCtxBase view = make_cb_ctx_host_view(storage);
+    out.blob = view.serialize();
     return out;
 }
 

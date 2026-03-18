@@ -6,6 +6,13 @@
 
 namespace mk {
 
+void DeviceBuffers::reset() {
+    for (void *ptr : base_ptrs) {
+        delete[] static_cast<uint8_t *>(ptr);
+    }
+    base_ptrs.clear();
+}
+
 static size_t pool_size(const MemoryPlan &plan, MemoryPool pool) {
     switch (pool) {
     case MemoryPool::Persistent:
@@ -20,17 +27,14 @@ static size_t pool_size(const MemoryPlan &plan, MemoryPool pool) {
 DeviceBuffers BufferManager::allocate(const LaunchPlan &plan) {
     DeviceBuffers dev;
     constexpr size_t kPoolCount = static_cast<size_t>(MemoryPool::Recyclable) + 1;
-    dev.pools.resize(kPoolCount);
     dev.base_ptrs.resize(kPoolCount, nullptr);
 
-    dev.pools[static_cast<size_t>(MemoryPool::Persistent)].resize(
-        pool_size(plan.memory_plan, MemoryPool::Persistent));
-    dev.pools[static_cast<size_t>(MemoryPool::Recyclable)].resize(
-        pool_size(plan.memory_plan, MemoryPool::Recyclable));
-
-    for (size_t i = 0; i < dev.pools.size(); ++i) {
-        dev.base_ptrs[i] = dev.pools[i].empty() ? nullptr : dev.pools[i].data();
-    }
+    const size_t persistent_bytes = pool_size(plan.memory_plan, MemoryPool::Persistent);
+    const size_t recyclable_bytes = pool_size(plan.memory_plan, MemoryPool::Recyclable);
+    dev.base_ptrs[static_cast<size_t>(MemoryPool::Persistent)] =
+        persistent_bytes > 0 ? new uint8_t[persistent_bytes] : nullptr;
+    dev.base_ptrs[static_cast<size_t>(MemoryPool::Recyclable)] =
+        recyclable_bytes > 0 ? new uint8_t[recyclable_bytes] : nullptr;
     return dev;
 }
 
@@ -51,10 +55,18 @@ BoundTileOpArgs BufferManager::materialize_tile_op_args(const LaunchPlan &plan,
     bound.args_by_op = plan.tile_op_args_by_op;
     bound.input_ptrs_by_op.resize(plan.tile_op_io_by_op.size());
     bound.output_ptrs_by_op.resize(plan.tile_op_io_by_op.size());
+    bound.op_handles = plan.op_handles;
+
+    if (bound.op_handles.size() != bound.args_by_op.size()) {
+        throw std::runtime_error("op_handles and tile_op_args_by_op size mismatch");
+    }
 
     for (size_t op_idx = 0; op_idx < plan.tile_op_io_by_op.size(); ++op_idx) {
         auto &blob = bound.args_by_op[op_idx];
+        auto &handle = bound.op_handles[op_idx];
         if (blob.empty()) {
+            handle.args = nullptr;
+            handle.args_size = 0;
             continue;
         }
         if (blob.size() < sizeof(TileOpArgsBase)) {
@@ -85,6 +97,8 @@ BoundTileOpArgs BufferManager::materialize_tile_op_args(const LaunchPlan &plan,
 
         args->input_ptrs = input_ptrs.empty() ? nullptr : input_ptrs.data();
         args->output_ptrs = output_ptrs.empty() ? nullptr : output_ptrs.data();
+        handle.args = args;
+        handle.args_size = blob.size();
     }
 
     return bound;

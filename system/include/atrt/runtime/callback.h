@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "atrt/runtime/cb_ctx.h"
@@ -109,13 +110,16 @@ struct has_legacy_on_op_complete<Policy, std::void_t<decltype(&Policy::on_op_com
     : std::true_type {};
 
 template <class Ctx, class = void>
-struct has_exact_bind : std::false_type {};
+struct has_adl_deserialize_callback_ctx : std::false_type {};
 
 template <class Ctx>
-struct has_exact_bind<Ctx, std::void_t<decltype(&Ctx::bind)>>
+struct has_adl_deserialize_callback_ctx<Ctx,
+    std::void_t<decltype(deserialize_callback_ctx(
+        std::declval<Ctx &>(), std::declval<const void *>()))>>
     : std::bool_constant<
-          std::is_same_v<decltype(&Ctx::bind), bool (Ctx::*)(const void *)> ||
-          std::is_same_v<decltype(&Ctx::bind), bool (Ctx::*)(const void *) const>> {};
+          std::is_same_v<decltype(deserialize_callback_ctx(
+                             std::declval<Ctx &>(), std::declval<const void *>())),
+              bool>> {};
 
 template <class Ctx>
 struct Runtime {
@@ -131,16 +135,25 @@ struct Runtime {
 };
 
 template <class Ctx>
-inline bool bind_policy_ctx(Ctx &dst, const void *raw_ctx) {
+inline bool deserialize_policy_ctx(Ctx &dst, const void *raw_ctx) {
     static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
     static_assert(std::is_trivially_copyable_v<Ctx>, "Ctx must be trivially copyable");
-    static_assert(has_exact_bind<Ctx>::value, "Ctx must implement bool bind(const void*)");
-    return dst.bind(raw_ctx);
+    if constexpr (std::is_same_v<Ctx, CbCtxBase>) {
+        return dst.deserialize(raw_ctx);
+    } else {
+        static_assert(has_adl_deserialize_callback_ctx<Ctx>::value,
+            "Ctx must provide bool deserialize_callback_ctx(Ctx&, const void*) visible via ADL");
+        if constexpr (has_adl_deserialize_callback_ctx<Ctx>::value) {
+            return deserialize_callback_ctx(dst, raw_ctx);
+        } else {
+            return false;
+        }
+    }
 }
 
 template <class Ctx>
-inline bool bind_runtime(Runtime<Ctx> &runtime, const void *raw_ctx) {
-    if (!bind_policy_ctx(runtime.ctx, raw_ctx)) {
+inline bool deserialize_runtime(Runtime<Ctx> &runtime, const void *raw_ctx) {
+    if (!deserialize_policy_ctx(runtime.ctx, raw_ctx)) {
         return false;
     }
     const auto &base = static_cast<const CbCtxBase &>(runtime.ctx);
@@ -288,7 +301,7 @@ int run_policy_callback(
 
     static thread_local detail::Runtime<Ctx> runtime;
     if (op_code == -1) {
-        if (!detail::bind_runtime(runtime, raw_ctx)) {
+        if (!detail::deserialize_runtime(runtime, raw_ctx)) {
             return -1;
         }
     } else if (!runtime.initialized || runtime.bound_raw_ctx != raw_ctx) {

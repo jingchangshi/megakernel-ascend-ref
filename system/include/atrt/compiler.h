@@ -28,7 +28,7 @@ public:
         LaunchPlan plan = compile(std::move(g), opts);
         LaunchPlanWithCtx<Ctx> out;
         static_cast<LaunchPlan &>(out) = std::move(plan);
-        out.bind_ctx_host();
+        out.bind_base_ctx();
         return out;
     }
 

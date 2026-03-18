@@ -21,6 +21,8 @@ namespace {
 struct ResolvedOpInfo {
     std::string type;
     std::string category;
+    std::string tile_op_library_path;
+    std::string tile_op_function;
     std::optional<LinalgOpInfo> linalg;
     TilePartitionPlan partition;
     std::vector<int64_t> tile_sizes;
@@ -396,6 +398,8 @@ static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
     ResolvedOpInfo resolved;
     resolved.type = op.type;
     resolved.category = entry->category;
+    resolved.tile_op_library_path = entry->tile_op_library_path;
+    resolved.tile_op_function = entry->tile_op_function;
     resolved.resolved_attrs = op.attrs;
 
     std::vector<int64_t> loop_bounds;
@@ -471,15 +475,14 @@ LaunchPlan Compiler::compile(OpGraph g, const CompileOptions &opts) {
     const std::string key = (opts.enable_cache && cache_) ? hash_graph(g) : std::string{};
     if (opts.enable_cache && cache_) {
         if (auto hit = cache_->get(key)) {
-            LaunchPlan plan = *reinterpret_cast<LaunchPlan *>(hit->payload);
-            plan.rebind_cb_ctx_host();
-            return plan;
+            return *reinterpret_cast<LaunchPlan *>(hit->payload);
         }
     }
 
     TilingResult tiling;
     alloc_meta_slots(g, tiling);
     std::vector<std::vector<uint8_t>> tile_op_args_by_op(g.ops.size());
+    std::vector<OpHandle> op_handles(g.ops.size());
     std::vector<TileOpIoPlan> tile_op_io_by_op(g.ops.size());
 
     std::vector<ResolvedOpInfo> resolved_by_op(g.ops.size());
@@ -489,6 +492,9 @@ LaunchPlan Compiler::compile(OpGraph g, const CompileOptions &opts) {
         tiling.tile_partition_by_op[static_cast<size_t>(op.id)] = resolved.partition;
         tiling.tile_meta_by_op[static_cast<size_t>(op.id)] = build_tile_meta(op, resolved);
         tile_op_args_by_op[static_cast<size_t>(op.id)] = resolved.tile_op_args;
+        op_handles[static_cast<size_t>(op.id)] =
+            OpHandle(resolved.tile_op_function, resolved.tile_op_library_path, nullptr,
+                resolved.tile_op_args.size(), 0);
         tile_op_io_by_op[static_cast<size_t>(op.id)] =
             TileOpIoPlan{op.inputs, op.outputs};
         emit_nodes_for_op(op, resolved.partition, tiling);
@@ -505,13 +511,13 @@ LaunchPlan Compiler::compile(OpGraph g, const CompileOptions &opts) {
 
     LaunchPlan plan;
     plan.tile_graph = std::move(tiling.tile_graph);
-    plan.tile_meta_by_op = std::move(tiling.tile_meta_by_op);
-    plan.tile_partition_by_op = std::move(tiling.tile_partition_by_op);
     plan.tile_op_args_by_op = std::move(tile_op_args_by_op);
+    plan.op_handles = std::move(op_handles);
     plan.tile_op_io_by_op = std::move(tile_op_io_by_op);
     plan.memory_plan = std::move(mem);
-    plan.cb_ctx_storage = build_cb_ctx_storage(g, plan.tile_graph, tiling.op_tile_ranges);
-    plan.rebind_cb_ctx_host();
+    plan.serialized_cb_ctx =
+        serialize_cb_ctx(build_cb_ctx_storage(g, plan.tile_graph, tiling.op_tile_ranges));
+    plan.reset_op_handles();
 
     if (opts.enable_cache && cache_) {
         auto *stored = new LaunchPlan(plan);

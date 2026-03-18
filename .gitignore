@@ -1,12 +1,44 @@
-/.idea
-/s_inc
-/.vscode
-output/
+# Build artifacts
 build/
+output/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
 
-# custom add
-benchmark/perf_output/*
-*.bin
+# Compiled objects
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+
+# Executables
+*.exe
+*.out
+
+# Logs
 *.log
-tools/profile/data/*
-examples/qwen3-30B/utils/model.layers*
+
+# IDE/editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Misc
+*.tmp

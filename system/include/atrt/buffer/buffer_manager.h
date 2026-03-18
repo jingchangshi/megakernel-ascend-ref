@@ -1,8 +1,9 @@
 #pragma once
 
 #include <cstddef>
-#include <type_traits>
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "atrt/graph/graph.h"
@@ -20,14 +21,37 @@ struct HostTensor {
 };
 
 struct DeviceBuffers {
-    std::vector<std::vector<uint8_t>> pools;
     std::vector<void *> base_ptrs;
+
+    DeviceBuffers() = default;
+    DeviceBuffers(const DeviceBuffers &) = delete;
+    DeviceBuffers &operator=(const DeviceBuffers &) = delete;
+
+    DeviceBuffers(DeviceBuffers &&other) noexcept
+        : base_ptrs(std::move(other.base_ptrs)) {
+        other.base_ptrs.clear();
+    }
+
+    DeviceBuffers &operator=(DeviceBuffers &&other) noexcept {
+        if (this != &other) {
+            reset();
+            base_ptrs = std::move(other.base_ptrs);
+            other.base_ptrs.clear();
+        }
+        return *this;
+    }
+
+    ~DeviceBuffers() { reset(); }
+
+    void reset();
 };
 
 struct BoundTileOpArgs {
     std::vector<std::vector<uint8_t>> args_by_op;
     std::vector<std::vector<const void *>> input_ptrs_by_op;
     std::vector<std::vector<void *>> output_ptrs_by_op;
+    // Runtime-ready handles. `args` points into `args_by_op`.
+    std::vector<OpHandle> op_handles;
 
     template <class Args = TileOpArgsBase>
     Args *op_args(size_t op_id) {
@@ -43,6 +67,14 @@ struct BoundTileOpArgs {
             "Args must derive from TileOpArgsBase");
         const auto &blob = args_by_op.at(op_id);
         return blob.empty() ? nullptr : reinterpret_cast<const Args *>(blob.data());
+    }
+
+    OpHandle *op_handle(size_t op_id) {
+        return op_id < op_handles.size() ? &op_handles[op_id] : nullptr;
+    }
+
+    const OpHandle *op_handle(size_t op_id) const {
+        return op_id < op_handles.size() ? &op_handles[op_id] : nullptr;
     }
 };
 
