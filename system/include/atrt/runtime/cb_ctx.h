@@ -69,21 +69,6 @@ struct CbCtxBase {
     bool deserialize(const void *blob);
 };
 
-// Host-side storage for the default callback ABI buffers. This is not itself part
-// of the device-copy ABI; callers should bind a CbCtxBase view from it.
-struct CbCtxStorage {
-    std::vector<uint32_t> row_ptr_buf;
-    std::vector<uint32_t> col_idx_buf;
-    std::vector<uint32_t> indegree_buf;
-    std::vector<OpRange> op_ranges_buf;
-    std::vector<int32_t> tile2op_buf;
-    std::vector<int32_t> tile2local_buf;
-    std::vector<int32_t> scoreboard_buf;
-    std::vector<int32_t> ready_tiles_buf;
-    std::vector<char> op_types_buf;
-    uint32_t op_type_stride{0};
-};
-
 struct SerializedCbCtx {
     std::vector<uint8_t> blob;
 
@@ -104,58 +89,5 @@ inline size_t serialized_cb_ctx_align_up(size_t value, size_t alignment) {
     const size_t mask = alignment - 1;
     return (value + mask) & ~mask;
 }
-
-inline CbCtxBase make_cb_ctx_host_view(const CbCtxStorage &storage) {
-    CbCtxBase view;
-    view.row_ptr = storage.row_ptr_buf.empty() ? nullptr : storage.row_ptr_buf.data();
-    view.col_indices = storage.col_idx_buf.empty() ? nullptr : storage.col_idx_buf.data();
-    view.scoreboard =
-        storage.scoreboard_buf.empty() ? nullptr : const_cast<int32_t *>(storage.scoreboard_buf.data());
-    view.indegree = storage.indegree_buf.empty() ? nullptr : storage.indegree_buf.data();
-    view.op_ranges = storage.op_ranges_buf.empty() ? nullptr : storage.op_ranges_buf.data();
-    view.tile2op = storage.tile2op_buf.empty() ? nullptr : storage.tile2op_buf.data();
-    view.tile2local = storage.tile2local_buf.empty() ? nullptr : storage.tile2local_buf.data();
-    view.ready_tiles = storage.ready_tiles_buf.empty() ? nullptr : storage.ready_tiles_buf.data();
-    view.op_types_data = storage.op_types_buf.empty() ? nullptr : storage.op_types_buf.data();
-    view.op_type_stride = storage.op_type_stride;
-    view.op_num = static_cast<uint32_t>(storage.op_ranges_buf.size());
-    view.tiles_all = static_cast<uint32_t>(storage.tile2op_buf.size());
-    view.ready_tiles_size = static_cast<uint32_t>(storage.ready_tiles_buf.size());
-    return view;
-}
-
-inline void bind_cb_ctx(CbCtxBase &dst, const CbCtxBase &src) {
-    dst = src;
-}
-
-template <class Ctx>
-inline void bind_cb_ctx(Ctx &dst, const CbCtxBase &src) {
-    static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
-    static_cast<CbCtxBase &>(dst) = src;
-}
-
-inline void bind_cb_ctx_host(CbCtxBase &dst, const CbCtxStorage &storage) {
-    bind_cb_ctx(dst, make_cb_ctx_host_view(storage));
-}
-
-template <class Ctx>
-inline void bind_cb_ctx_host(Ctx &dst, const CbCtxStorage &storage) {
-    static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
-    bind_cb_ctx(dst, make_cb_ctx_host_view(storage));
-}
-
-inline void bind_cb_ctx_device(CbCtxBase &dst, const CbCtxBase &device_view) {
-    bind_cb_ctx(dst, device_view);
-}
-
-template <class Ctx>
-inline void bind_cb_ctx_device(Ctx &dst, const CbCtxBase &device_view) {
-    static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
-    bind_cb_ctx(dst, device_view);
-}
-
-size_t serialized_cb_ctx_bytes(const void *blob);
-bool bind_cb_ctx_from_serialized_blob(CbCtxBase &dst, const void *blob);
-SerializedCbCtx serialize_cb_ctx(const CbCtxStorage &storage);
 
 } // namespace mk

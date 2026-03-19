@@ -43,6 +43,11 @@ function(mk_add_callback CB_NAME)
             ${MK_CALLBACK_COMMON_INCLUDES}
     )
 
+    target_link_libraries(${CB_TARGET}
+        PRIVATE
+            mk_system_atrt
+    )
+
     install(TARGETS ${CB_TARGET}
         LIBRARY DESTINATION ${MK_CALLBACK_OUTPUT_DIR}
     )

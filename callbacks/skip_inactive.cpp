@@ -7,8 +7,15 @@ namespace {
 
 struct SkipInactivePolicy {
     static void op_prepare(uint32_t op_id, mk::callbacks::SkipInactiveCtx &ctx) {
-        if (!ctx.skip_entire_op || !ctx.inactive_tiles || op_id >= ctx.op_num ||
-            !ctx.opTypeIs(op_id, "custom.op")) {
+        if (op_id >= ctx.op_num) {
+            return;
+        }
+
+        if (ctx.skip_entire_op) {
+            ctx.skip_entire_op[op_id] = 0;
+        }
+
+        if (!ctx.skip_entire_op || !ctx.inactive_tiles || !ctx.opTypeIs(op_id, "custom.op")) {
             return;
         }
 

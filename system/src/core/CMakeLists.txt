@@ -46,6 +46,7 @@ add_custom_target(build_kernel_host ALL
 # this is to build the megakernel
 set(LIBMEGA_FLAGS
     -O2
+    -g
     -fPIC
     -std=c++17 
 )

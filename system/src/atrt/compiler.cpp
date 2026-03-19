@@ -18,6 +18,19 @@ namespace mk {
 
 namespace {
 
+struct BuiltCbCtxData {
+    std::vector<uint32_t> row_ptr_buf;
+    std::vector<uint32_t> col_idx_buf;
+    std::vector<uint32_t> indegree_buf;
+    std::vector<OpRange> op_ranges_buf;
+    std::vector<int32_t> tile2op_buf;
+    std::vector<int32_t> tile2local_buf;
+    std::vector<int32_t> scoreboard_buf;
+    std::vector<int32_t> ready_tiles_buf;
+    std::vector<char> op_types_buf;
+    uint32_t op_type_stride{0};
+};
+
 struct ResolvedOpInfo {
     std::string type;
     std::string category;
@@ -26,14 +39,33 @@ struct ResolvedOpInfo {
     std::optional<LinalgOpInfo> linalg;
     TilePartitionPlan partition;
     std::vector<int64_t> tile_sizes;
-    std::vector<uint8_t> tile_op_args;
+    OpHandle op_handle;
     OpAttributes resolved_attrs;
     bool use_conservative_deps{false};
 };
 
-static CbCtxStorage build_cb_ctx_storage(const OpGraph &g, const TileGraph &tg,
+static CbCtxBase make_cb_ctx_view(BuiltCbCtxData &storage) {
+    CbCtxBase view;
+    view.row_ptr = storage.row_ptr_buf.empty() ? nullptr : storage.row_ptr_buf.data();
+    view.col_indices = storage.col_idx_buf.empty() ? nullptr : storage.col_idx_buf.data();
+    view.scoreboard =
+        storage.scoreboard_buf.empty() ? nullptr : storage.scoreboard_buf.data();
+    view.indegree = storage.indegree_buf.empty() ? nullptr : storage.indegree_buf.data();
+    view.op_ranges = storage.op_ranges_buf.empty() ? nullptr : storage.op_ranges_buf.data();
+    view.tile2op = storage.tile2op_buf.empty() ? nullptr : storage.tile2op_buf.data();
+    view.tile2local = storage.tile2local_buf.empty() ? nullptr : storage.tile2local_buf.data();
+    view.ready_tiles = storage.ready_tiles_buf.empty() ? nullptr : storage.ready_tiles_buf.data();
+    view.op_types_data = storage.op_types_buf.empty() ? nullptr : storage.op_types_buf.data();
+    view.op_type_stride = storage.op_type_stride;
+    view.op_num = static_cast<uint32_t>(storage.op_ranges_buf.size());
+    view.tiles_all = static_cast<uint32_t>(storage.tile2op_buf.size());
+    view.ready_tiles_size = static_cast<uint32_t>(storage.ready_tiles_buf.size());
+    return view;
+}
+
+static BuiltCbCtxData build_cb_ctx_data(const OpGraph &g, const TileGraph &tg,
     const std::vector<std::pair<uint32_t, uint32_t>> &op_ranges) {
-    CbCtxStorage storage;
+    BuiltCbCtxData storage;
     const uint32_t node_count = static_cast<uint32_t>(tg.nodes.size());
     storage.row_ptr_buf.assign(node_count + 1, 0);
     storage.col_idx_buf.resize(tg.edges.size());
@@ -409,10 +441,6 @@ static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
         loop_bounds = get_loop_bounds(inputs, outputs, op.attrs, *resolved.linalg, op.type);
     }
 
-    if (!entry->prepare_fn) {
-        throw std::runtime_error("no type-level prepare function for op type: " + op.type);
-    }
-
     const TileOpPrepareContext args_ctx{
         op.type,
         entry->category,
@@ -423,10 +451,8 @@ static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
     };
     TileOpPrepareResult prepared = entry->prepare_fn(args_ctx);
     resolved.tile_sizes = std::move(prepared.tile_sizes);
-    resolved.tile_op_args = std::move(prepared.args_blob);
-    if (resolved.tile_op_args.size() != entry->args_size) {
-        throw std::runtime_error("TileOpArgs blob size mismatch for op type: " + op.type);
-    }
+    resolved.op_handle = prepared.op_handle;
+    resolved.op_handle.set_kernel_info(resolved.tile_op_function, resolved.tile_op_library_path, 0);
 
     auto &registry = default_tiling_registry();
     const TilerFn *fn = registry.find(entry->category);
@@ -467,7 +493,7 @@ static TileMetaTable build_tile_meta(const OpNode &op, const ResolvedOpInfo &res
 
 Compiler::Compiler(GraphCache *cache) : cache_(cache) {}
 
-LaunchPlan Compiler::compile(OpGraph g, const CompileOptions &opts) {
+LaunchPlan<> Compiler::compile_base(OpGraph g, const CompileOptions &opts) {
     if (opts.enable_op_opt) {
         optimize_op_graph(g);
     }
@@ -475,13 +501,12 @@ LaunchPlan Compiler::compile(OpGraph g, const CompileOptions &opts) {
     const std::string key = (opts.enable_cache && cache_) ? hash_graph(g) : std::string{};
     if (opts.enable_cache && cache_) {
         if (auto hit = cache_->get(key)) {
-            return *reinterpret_cast<LaunchPlan *>(hit->payload);
+            return *reinterpret_cast<LaunchPlan<> *>(hit->payload);
         }
     }
 
     TilingResult tiling;
     alloc_meta_slots(g, tiling);
-    std::vector<std::vector<uint8_t>> tile_op_args_by_op(g.ops.size());
     std::vector<OpHandle> op_handles(g.ops.size());
     std::vector<TileOpIoPlan> tile_op_io_by_op(g.ops.size());
 
@@ -491,10 +516,7 @@ LaunchPlan Compiler::compile(OpGraph g, const CompileOptions &opts) {
         op.attrs = resolved.resolved_attrs;
         tiling.tile_partition_by_op[static_cast<size_t>(op.id)] = resolved.partition;
         tiling.tile_meta_by_op[static_cast<size_t>(op.id)] = build_tile_meta(op, resolved);
-        tile_op_args_by_op[static_cast<size_t>(op.id)] = resolved.tile_op_args;
-        op_handles[static_cast<size_t>(op.id)] =
-            OpHandle(resolved.tile_op_function, resolved.tile_op_library_path, nullptr,
-                resolved.tile_op_args.size(), 0);
+        op_handles[static_cast<size_t>(op.id)] = resolved.op_handle;
         tile_op_io_by_op[static_cast<size_t>(op.id)] =
             TileOpIoPlan{op.inputs, op.outputs};
         emit_nodes_for_op(op, resolved.partition, tiling);
@@ -509,18 +531,17 @@ LaunchPlan Compiler::compile(OpGraph g, const CompileOptions &opts) {
 
     MemoryPlan mem = plan_memory(g);
 
-    LaunchPlan plan;
+    LaunchPlan<> plan;
     plan.tile_graph = std::move(tiling.tile_graph);
-    plan.tile_op_args_by_op = std::move(tile_op_args_by_op);
     plan.op_handles = std::move(op_handles);
     plan.tile_op_io_by_op = std::move(tile_op_io_by_op);
     plan.memory_plan = std::move(mem);
-    plan.serialized_cb_ctx =
-        serialize_cb_ctx(build_cb_ctx_storage(g, plan.tile_graph, tiling.op_tile_ranges));
-    plan.reset_op_handles();
+    auto cb_ctx_data = build_cb_ctx_data(g, plan.tile_graph, tiling.op_tile_ranges);
+    plan.ctx = make_cb_ctx_view(cb_ctx_data);
+    plan.sync_serialized_cb_ctx();
 
     if (opts.enable_cache && cache_) {
-        auto *stored = new LaunchPlan(plan);
+        auto *stored = new LaunchPlan<>(plan);
         cache_->put(key, stored);
     }
 

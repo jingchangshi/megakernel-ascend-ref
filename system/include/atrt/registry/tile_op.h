@@ -8,10 +8,10 @@
 namespace mk {
 
 struct TileOpArgsBase {
-    const void *const *input_ptrs{nullptr};
-    void *const *output_ptrs{nullptr};
-    uint16_t input_count{0};
-    uint16_t output_count{0};
+    void **input_ptrs{nullptr};
+    void **output_ptrs{nullptr};
+    uint64_t input_count{0};
+    uint64_t output_count{0};
 };
 
 struct TileOpIoPlan {

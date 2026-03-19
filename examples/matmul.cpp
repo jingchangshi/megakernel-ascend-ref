@@ -2,6 +2,11 @@
 #include "core/megakernel.h"
 #include <experiment/runtime/runtime/kernel.h>
 
+#include "fp16_t.h"
+#include "bfloat16.h"
+using fp16_t = op::fp16_t;
+using bfloat16 = op::bfloat16;
+
 #include "operators/matmul/register_matmul.h"
 
 #include <iostream>
@@ -13,7 +18,7 @@ int main() {
 
     // prepare the device
     const char* devIdEnv = std::getenv("DEVICE_ID");
-    int32_t deviceId = std::stoi(devIdEnv);
+    int32_t deviceId = 2;
     aclInit(nullptr);
     aclrtSetDevice(deviceId);
     aclrtStream stm = nullptr;
@@ -36,34 +41,63 @@ int main() {
     Compiler compiler;
     LaunchPlan plan = compiler.compile(graph);
 
-    DeviceBuffers dev = BufferManager::allocate(plan); // 改为torch侧申请的显存
-    BoundTileOpArgs bound = BufferManager::materialize_tile_op_args(plan, dev); // 动态管理显存---
-    const auto *handle = bound.op_handle(static_cast<size_t>(mm));
-    const auto *args = static_cast<const TileOpArgsBase *>(handle ? handle->args : nullptr);
-    if (!args) {
+    DeviceBuffers dev = BufferManager::allocate(plan);
+    BufferManager::bind_op_handles(plan, dev);
+    auto *handle = &plan.op_handles[mm];
+    auto *args = static_cast<mk::operators::MatmulOpArgs*>(handle ? handle->args : nullptr);
+    if(!args) {
         throw std::runtime_error("matmul TileOpArgs are missing");
     }
 
-    std::cout << "matmul tiles=" << plan.tile_graph.nodes.size()
-              << " persistent_bytes=" << plan.memory_plan.pool_bytes_persistent
-              << " recyclable_bytes=" << plan.memory_plan.pool_bytes_recyclable
-              << " cb_ctx_bytes=" << plan.serialized_cb_ctx.size()
-              << " kernel=" << handle->kernel_name
-              << " obj=" << handle->obj_name
-              << " args_bytes=" << handle->args_size
-              << " args_ptr=" << handle->args
-              << " tile_args_inputs=" << args->input_count
-              << " tile_args_outputs=" << args->output_count
-              << " output_bytes=" << graph.tensor(out).desc.bytes() << "\n";
-
+    // malloc the cpu memory
+    std::vector<bfloat16> hostA(128 * 256), hostB(256 * 128), hostC(128 * 128);
+    for(int i = 0; i < 128 * 256; i++) {
+        hostA[i] = (bfloat16)1.0;
+        hostB[i] = (bfloat16)2.0;
+    }
     // malloc the npu memory
-    void *A;
-    size_t size = 128 * 128 * sizeof(uint16_t);
+    void *A, *B, *C;
+    size_t size = 128 * 256 * sizeof(uint16_t);
     aclrtMalloc(&A, size, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMemcpy(A, size, hostA.data(), size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
+    aclrtMalloc(&B, size, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMemcpy(B, size, hostB.data(), size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
+    aclrtMalloc(&C, size / 2, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMemcpy(C, size / 2, hostC.data(), size / 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
 
-    aclrtLaunchMega(bound.op_handles.data(), bound.op_handles.size(), 24, 4, stm, 
+    args->A = A;
+    args->B = B;
+    args->C = C;
+
+    std::cout << A << std::endl;
+    std::cout << B << std::endl;
+    std::cout << C << std::endl;
+
+    aclrtLaunchMega(plan.op_handles.data(), plan.op_handles.size(), 24, 1, stm, 
         "/home/l00944123/megakernel_remote/build/callbacks/libdefault_callback.so", 
         plan.serialized_cb_ctx.data(), plan.serialized_cb_ctx.size(), 0);
 
+    aclrtSynchronizeStream(stm);
+
+    aclrtMemcpy(hostC.data(), size / 2, C, size / 2, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST);
+
+    int err_cnt = 0;
+    for(int i = 0; i < 128 * 128; i++){
+        if((float)hostC[i] != 512.0f) {
+            std::cout << "At " << i << " Failed, expected " << 512 << ", got " << (float)hostC[i] << std::endl;
+            err_cnt++;
+        }
+    }
+
+    if(!err_cnt){
+        std::cout << "Successed" << std::endl;
+    }
+    else{
+        std::cout << "Total error count is " << err_cnt << std::endl;
+    }
+
+    aclrtDestroyStream(stm);
+    aclrtResetDevice(deviceId);
+    aclFinalize();
     return 0;
 }

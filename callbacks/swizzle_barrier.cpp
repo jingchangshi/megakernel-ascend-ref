@@ -6,6 +6,20 @@
 namespace {
 
 struct SwizzleBarrierPolicy {
+    static void op_prepare(uint32_t op_id, mk::callbacks::SwizzleBarrierCtx &ctx) {
+        if (op_id >= ctx.op_num || !ctx.opTypeIs(op_id, "matmul") || !ctx.ready_bitmap ||
+            !ctx.ready_count_by_op || !ctx.emitted_by_op) {
+            return;
+        }
+
+        const mk::OpRange &range = ctx.op_ranges[op_id];
+        for (uint32_t i = 0; i < range.total_tiles; ++i) {
+            ctx.ready_bitmap[range.base_index + i] = 0;
+        }
+        ctx.ready_count_by_op[op_id] = 0;
+        ctx.emitted_by_op[op_id] = 0;
+    }
+
     static void tile_ready(mk::callbacks::SwizzleBarrierCtx &ctx,
         const std::vector<mk::TileRef> &ready_tiles,
         std::vector<mk::TileRef> &launch_tiles, std::vector<mk::TileRef> &complete_tiles) {

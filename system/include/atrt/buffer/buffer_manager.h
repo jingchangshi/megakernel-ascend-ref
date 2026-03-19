@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstring>
 #include <cstdint>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -46,64 +48,117 @@ struct DeviceBuffers {
     void reset();
 };
 
-struct BoundTileOpArgs {
-    std::vector<std::vector<uint8_t>> args_by_op;
-    std::vector<std::vector<const void *>> input_ptrs_by_op;
-    std::vector<std::vector<void *>> output_ptrs_by_op;
-    // Runtime-ready handles. `args` points into `args_by_op`.
-    std::vector<OpHandle> op_handles;
-
-    template <class Args = TileOpArgsBase>
-    Args *op_args(size_t op_id) {
-        static_assert(std::is_base_of_v<TileOpArgsBase, Args>,
-            "Args must derive from TileOpArgsBase");
-        auto &blob = args_by_op.at(op_id);
-        return blob.empty() ? nullptr : reinterpret_cast<Args *>(blob.data());
-    }
-
-    template <class Args = TileOpArgsBase>
-    const Args *op_args(size_t op_id) const {
-        static_assert(std::is_base_of_v<TileOpArgsBase, Args>,
-            "Args must derive from TileOpArgsBase");
-        const auto &blob = args_by_op.at(op_id);
-        return blob.empty() ? nullptr : reinterpret_cast<const Args *>(blob.data());
-    }
-
-    OpHandle *op_handle(size_t op_id) {
-        return op_id < op_handles.size() ? &op_handles[op_id] : nullptr;
-    }
-
-    const OpHandle *op_handle(size_t op_id) const {
-        return op_id < op_handles.size() ? &op_handles[op_id] : nullptr;
-    }
-};
-
 class BufferManager {
 public:
-    static DeviceBuffers allocate(const LaunchPlan &plan);
+    template <class Ctx>
+    static DeviceBuffers allocate(const LaunchPlan<Ctx> &plan) {
+        DeviceBuffers dev;
+        constexpr size_t kPoolCount = static_cast<size_t>(MemoryPool::Recyclable) + 1;
+        dev.base_ptrs.resize(kPoolCount, nullptr);
 
-    static BoundTileOpArgs materialize_tile_op_args(const LaunchPlan &plan,
+        const size_t persistent_bytes = pool_size(plan.memory_plan, MemoryPool::Persistent);
+        const size_t recyclable_bytes = pool_size(plan.memory_plan, MemoryPool::Recyclable);
+        dev.base_ptrs[static_cast<size_t>(MemoryPool::Persistent)] =
+            persistent_bytes > 0 ? new uint8_t[persistent_bytes] : nullptr;
+        dev.base_ptrs[static_cast<size_t>(MemoryPool::Recyclable)] =
+            recyclable_bytes > 0 ? new uint8_t[recyclable_bytes] : nullptr;
+        return dev;
+    }
+
+    template <class Ctx>
+    static void bind_op_handles(LaunchPlan<Ctx> &plan,
         const DeviceBuffers &dev,
-        const TensorBindings *bindings = nullptr);
-    static BoundTileOpArgs materialize_tile_op_args(const LaunchPlan &plan,
-        const std::vector<void *> &base_ptrs,
-        const TensorBindings *bindings = nullptr);
+        const TensorBindings *bindings = nullptr) {
+        bind_op_handles(plan, dev.base_ptrs, bindings);
+    }
 
-    static void *device_ptr(const LaunchPlan &plan, const DeviceBuffers &dev, int tensor_id);
-    static void *resolve_device_ptr(const LaunchPlan &plan, const DeviceBuffers &dev,
-        const TensorBindings *bindings, int tensor_id);
-    static void *resolve_device_ptr(const LaunchPlan &plan,
+    template <class Ctx>
+    static void bind_op_handles(LaunchPlan<Ctx> &plan,
+        const std::vector<void *> &base_ptrs,
+        const TensorBindings *bindings = nullptr) {
+        for (size_t op_id = 0; op_id < plan.op_handles.size(); ++op_id) {
+            auto &handle = plan.op_handles[op_id];
+            const auto &io = plan.tile_op_io_by_op[op_id];
+
+            std::vector<void *> input_ptrs(io.input_tensor_ids.size(), nullptr);
+            for (size_t i = 0; i < io.input_tensor_ids.size(); ++i) {
+                input_ptrs[i] = resolve_device_ptr(plan, base_ptrs, bindings, io.input_tensor_ids[i]);
+            }
+
+            std::vector<void *> output_ptrs(io.output_tensor_ids.size(), nullptr);
+            for (size_t i = 0; i < io.output_tensor_ids.size(); ++i) {
+                output_ptrs[i] = resolve_device_ptr(plan, base_ptrs, bindings, io.output_tensor_ids[i]);
+            }
+
+            handle.bind_runtime_ptrs(std::move(input_ptrs), std::move(output_ptrs));
+        }
+    }
+
+    template <class Ctx>
+    static void *device_ptr(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev, int tensor_id) {
+        return resolve_device_ptr(plan, dev.base_ptrs, nullptr, tensor_id);
+    }
+
+    template <class Ctx>
+    static void *resolve_device_ptr(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
+        const TensorBindings *bindings, int tensor_id) {
+        return resolve_device_ptr(plan, dev.base_ptrs, bindings, tensor_id);
+    }
+
+    template <class Ctx>
+    static void *resolve_device_ptr(const LaunchPlan<Ctx> &plan,
         const std::vector<void *> &base_ptrs,
         const TensorBindings *bindings,
-        int tensor_id);
+        int tensor_id) {
+        const auto &addr = plan.memory_plan.addr_by_tensor[static_cast<size_t>(tensor_id)];
 
-    static void upload_inputs(const LaunchPlan &plan, const DeviceBuffers &dev,
+        if (addr.kind == TensorAddrKind::ExternalBinding) {
+            return bindings ? bindings->lookup(tensor_id) : nullptr;
+        }
+
+        auto *base = static_cast<uint8_t *>(base_ptrs[static_cast<size_t>(addr.pool)]);
+        return base + addr.offset;
+    }
+
+    template <class Ctx>
+    static void upload_inputs(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
         const std::vector<HostTensor> &inputs,
-        const TensorBindings *bindings = nullptr);
+        const TensorBindings *bindings = nullptr) {
+        for (const auto &t : inputs) {
+            if (!t.host_ptr || t.bytes == 0)
+                continue;
+            void *dst = resolve_device_ptr(plan, dev, bindings, t.tensor_id);
+            if (!dst)
+                throw std::runtime_error("device buffer not allocated for tensor");
+            std::memcpy(dst, t.host_ptr, t.bytes);
+        }
+    }
 
-    static void download_outputs(const LaunchPlan &plan, const DeviceBuffers &dev,
+    template <class Ctx>
+    static void download_outputs(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
         const std::vector<HostTensor> &outputs,
-        const TensorBindings *bindings = nullptr);
+        const TensorBindings *bindings = nullptr) {
+        for (const auto &t : outputs) {
+            if (!t.host_ptr || t.bytes == 0)
+                continue;
+            void *src = resolve_device_ptr(plan, dev, bindings, t.tensor_id);
+            if (!src)
+                throw std::runtime_error("device buffer not allocated for tensor");
+            std::memcpy(t.host_ptr, src, t.bytes);
+        }
+    }
+
+private:
+    static size_t pool_size(const MemoryPlan &plan, MemoryPool pool) {
+        switch (pool) {
+        case MemoryPool::Persistent:
+            return plan.pool_bytes_persistent;
+        case MemoryPool::Recyclable:
+            return plan.pool_bytes_recyclable;
+        default:
+            return 0;
+        }
+    }
 };
 
 } // namespace mk

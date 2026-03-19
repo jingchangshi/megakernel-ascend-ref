@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <type_traits>
 #include <vector>
-
 #include "atrt/runtime/callback.h"
 
 namespace mk::callbacks {
@@ -76,22 +75,6 @@ struct SwizzleBarrierCtx : CbCtxBase {
         return true;
     }
 };
-
-inline bool deserialize_callback_ctx(SwizzleBarrierCtx &dst, const void *raw_ctx) {
-    return dst.deserialize(raw_ctx);
-}
-
-inline std::vector<uint8_t> serialize_swizzle_barrier_ctx(const mk::CbCtxStorage &storage,
-    uint8_t *ready_bitmap, uint32_t *ready_count_by_op, uint8_t *emitted_by_op,
-    const uint32_t *swizzle_order) {
-    SwizzleBarrierCtx ctx{};
-    bind_cb_ctx_host(ctx, storage);
-    ctx.ready_bitmap = ready_bitmap;
-    ctx.ready_count_by_op = ready_count_by_op;
-    ctx.emitted_by_op = emitted_by_op;
-    ctx.swizzle_order = swizzle_order;
-    return ctx.serialize();
-}
 
 static_assert(std::is_trivially_copyable_v<SwizzleBarrierCtx>,
     "SwizzleBarrierCtx must be trivially copyable");

@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <type_traits>
 #include <vector>
-
 #include "atrt/runtime/callback.h"
 
 namespace mk::callbacks {
@@ -47,19 +46,6 @@ struct SkipInactiveCtx : CbCtxBase {
         return true;
     }
 };
-
-inline bool deserialize_callback_ctx(SkipInactiveCtx &dst, const void *raw_ctx) {
-    return dst.deserialize(raw_ctx);
-}
-
-inline std::vector<uint8_t> serialize_skip_inactive_ctx(
-    const mk::CbCtxStorage &storage, const uint8_t *inactive_tiles, uint8_t *skip_entire_op) {
-    SkipInactiveCtx ctx{};
-    bind_cb_ctx_host(ctx, storage);
-    ctx.inactive_tiles = inactive_tiles;
-    ctx.skip_entire_op = skip_entire_op;
-    return ctx.serialize();
-}
 
 static_assert(std::is_trivially_copyable_v<SkipInactiveCtx>,
     "SkipInactiveCtx must be trivially copyable");

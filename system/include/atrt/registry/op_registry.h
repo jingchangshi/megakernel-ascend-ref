@@ -4,8 +4,6 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <limits>
-#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -15,6 +13,7 @@
 #include "atrt/graph/op.h"
 #include "atrt/graph/tensor.h"
 #include "atrt/registry/tile_op.h"
+#include "atrt/runtime/launch_plan.h"
 
 namespace mk {
 
@@ -29,21 +28,13 @@ struct TileOpPrepareContext {
 
 struct TileOpPrepareResult {
     std::vector<int64_t> tile_sizes;
-    std::vector<uint8_t> args_blob;
+    OpHandle op_handle;
 };
 
 using TileOpPrepareFn = std::function<TileOpPrepareResult(const TileOpPrepareContext &)>;
 
 inline void initialize_tile_op_args_base(
     const TileOpPrepareContext &ctx, TileOpArgsBase &args) {
-    if (ctx.inputs.size() > std::numeric_limits<uint16_t>::max()) {
-        throw std::runtime_error("input tensor count exceeds TileOpArgsBase limit for op type: " +
-                                 ctx.type);
-    }
-    if (ctx.outputs.size() > std::numeric_limits<uint16_t>::max()) {
-        throw std::runtime_error(
-            "output tensor count exceeds TileOpArgsBase limit for op type: " + ctx.type);
-    }
     args.input_ptrs = nullptr;
     args.output_ptrs = nullptr;
     args.input_count = static_cast<uint16_t>(ctx.inputs.size());
@@ -64,7 +55,6 @@ struct OpRegistryEntry {
     std::string category;
     std::string tile_op_library_path;
     std::string tile_op_function;
-    size_t args_size;
     TileOpPrepareFn prepare_fn;
 };
 
@@ -80,24 +70,19 @@ public:
             "Args must derive from TileOpArgsBase");
         static_assert(std::is_trivially_copyable_v<Args>,
             "Args must be trivially copyable");
-        if (!prepare_fn) {
-            throw std::invalid_argument("prepare_fn must be set for type: " + type);
-        }
         TileOpPrepareFn erased_fn = [prepare_fn = std::move(prepare_fn)](
                                         const TileOpPrepareContext &ctx) -> TileOpPrepareResult {
             Args args{};
             initialize_tile_op_args_base(ctx, args);
             std::vector<int64_t> tile_sizes = prepare_fn(ctx, args);
             initialize_tile_op_args_base(ctx, args);
-
-            std::vector<uint8_t> blob(sizeof(Args));
-            std::memcpy(blob.data(), &args, sizeof(Args));
-            return TileOpPrepareResult{std::move(tile_sizes), std::move(blob)};
+            OpHandle handle;
+            handle.assign_args(args);
+            return TileOpPrepareResult{std::move(tile_sizes), handle};
         };
         register_entry(std::string(type),
             OpRegistryEntry{std::move(category), std::move(library_path),
-                std::move(function_name),
-                sizeof(Args), std::move(erased_fn)});
+                std::move(function_name), std::move(erased_fn)});
     }
 
     const OpRegistryEntry *find(const std::string &type) const;

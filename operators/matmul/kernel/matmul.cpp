@@ -98,14 +98,14 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
     __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[0]);
-    __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[1]);
-    __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[2]);
-    unsigned int m = (unsigned int)(args_ptr[3]);
-    unsigned int n = (unsigned int)(args_ptr[4]);
-    unsigned int k = (unsigned int)(args_ptr[5]);
-    unsigned int tm = (unsigned int)(args_ptr[6]);
-    unsigned int tn = (unsigned int)(args_ptr[7]);
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[4]);
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[5]);
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[6]);
+    unsigned int m = (unsigned int)(args_ptr[7]);
+    unsigned int n = (unsigned int)(args_ptr[8]);
+    unsigned int k = (unsigned int)(args_ptr[9]);
+    unsigned int tm = (unsigned int)(args_ptr[10]);
+    unsigned int tn = (unsigned int)(args_ptr[11]);
 
     unsigned int numRows = (m + tm - 1) / tm;
     unsigned int numCols = (n + tn - 1) / tn;
@@ -162,14 +162,14 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajor_im
     __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[0]);
-    __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[1]);
-    __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[2]);
-    unsigned int m = (unsigned int)(args_ptr[3]);
-    unsigned int n = (unsigned int)(args_ptr[4]);
-    unsigned int k = (unsigned int)(args_ptr[5]);
-    unsigned int tm = (unsigned int)(args_ptr[6]);
-    unsigned int tn = (unsigned int)(args_ptr[7]);
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[4]);
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[5]);
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[6]);
+    unsigned int m = (unsigned int)(args_ptr[7]);
+    unsigned int n = (unsigned int)(args_ptr[8]);
+    unsigned int k = (unsigned int)(args_ptr[9]);
+    unsigned int tm = (unsigned int)(args_ptr[10]);
+    unsigned int tn = (unsigned int)(args_ptr[11]);
 
     unsigned int numRows = (n + tn - 1) / tn;
     unsigned int numCols = (m + tm - 1) / tm;

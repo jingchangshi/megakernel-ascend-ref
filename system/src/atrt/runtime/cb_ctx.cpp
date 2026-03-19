@@ -1,4 +1,5 @@
 #include "atrt/runtime/cb_ctx.h"
+#include "core/logger.h"
 
 #include <cstring>
 
@@ -147,25 +148,6 @@ bool CbCtxBase::deserialize(const void *blob) {
     op_types_data = read_segment<char>(
         src, cursor, static_cast<size_t>(op_num) * op_type_stride);
     return true;
-}
-
-size_t serialized_cb_ctx_bytes(const void *blob) {
-    CbCtxBase view{};
-    if (!view.deserialize(blob)) {
-        return 0;
-    }
-    return view.serialized_size();
-}
-
-bool bind_cb_ctx_from_serialized_blob(CbCtxBase &dst, const void *blob) {
-    return dst.deserialize(blob);
-}
-
-SerializedCbCtx serialize_cb_ctx(const CbCtxStorage &storage) {
-    SerializedCbCtx out;
-    const CbCtxBase view = make_cb_ctx_host_view(storage);
-    out.blob = view.serialize();
-    return out;
 }
 
 } // namespace mk

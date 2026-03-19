@@ -68,7 +68,6 @@ struct DevEnv{
 
 int mega_register_kernel(void **hdl){
     int ret;
-//    printf("%s start\n", __func__);
     void *bin = _binary_kernel_o_start;
     size_t binSize = _binary_kernel_o_end - _binary_kernel_o_start;
     rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF, .version = 0, .data = bin, .length = binSize};
@@ -77,7 +76,6 @@ int mega_register_kernel(void **hdl){
         printf("mega register kernel failed %d\n", ret);
         return ret;
     }
-//    printf("mega register kernel success\n");
     return 0;
 }
 
@@ -103,7 +101,6 @@ int mega_init_device(uint32_t devId){
     p_assert(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
     p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
-//    printf("Device %d aic %d aiv %d\n", devId, env.aicDim, env.aivDim);
     p_assert(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
 #ifdef ENABLE_PROFILE
     p_assert(0 == aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -119,8 +116,6 @@ int mega_launch_aicpu(
     const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags) {
     int ret = 0;
     p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
-    //ret = aclrtResetEvent(env.ev, aicpuStream);
-    //p_err_assert(0 == ret, "ret %d", ret);
     AicpuCtxArgs args;
     strcpy(args.kernelName, "testFunc");
     strcpy(args.soName, "libaicpu_manager.so");
@@ -135,7 +130,6 @@ int mega_launch_aicpu(
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
-//    printf("mega launch aicpu done\n");
     if(ret){
         printf("%s aicpu launch error\n", __func__);
         return ret;
@@ -190,7 +184,6 @@ bool parse_nm_result(const std::string &nmStr, const std::string &baseName, cons
     }
 
     offset = targetAddr - baseAddr;
-//    std::cout << targetName << " offset " << offset << std::endl;
     return true;
 }
 
@@ -213,7 +206,6 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAi
         std::cerr << "No output received from nm command." << std::endl;
         return false;
     }
-//    std::cout << result << std::endl;
 
     auto ret = true;
     auto name = std::string(handle.kernel_name);
@@ -273,7 +265,6 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
     if (buf != nullptr) {
         free(buf);
     }
-//    printf("kernel %s stub %lx addr %lx \n", handle.kernel_name, stubFunc, (unsigned long)baseAddr);
     return 0;
 }
 
@@ -291,14 +282,10 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 {
     int ret;
     // cbData copy
-//    TRACE_BEGIN_HOST(aclrtMemcpyAsync);
     if (cbData != nullptr) {
         p_assert(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize, 
         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     }
-//    TRACE_END_HOST(aclrtMemcpyAsync);
-//    TRACE_PRINT(aclrtMemcpyAsync);
-//    TRACE_BEGIN_HOST(rtGetC2cCtrlAddr);
     if (!g_aicCopyBuf) {
         aclrtMallocHost(&g_aicCopyBuf, MEGA_MAX_AIC_CTX_SIZE);
     }
@@ -322,14 +309,9 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
     char *args_start = (char *)&ctx->opCtx[opLen];
     args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
-//    TRACE_END_HOST(rtGetC2cCtrlAddr);
-//    TRACE_PRINT(rtGetC2cCtrlAddr);
-//    TRACE_BEGIN_HOST(findOpBin);
     for (size_t i = 0; i < opLen; i++) {
         const OpHandle &x = oh[i];
         OpCtx &y = ctx->opCtx[i];
-//        uint64_t tS= GetTimeNs();
-        // p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
         auto it = env.opMap.find(x.kernel_name);
         if(it != env.opMap.end()){
             y.addr = env.opMap[x.kernel_name].addr;
@@ -346,27 +328,15 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         args_start += x.args_size;
         args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
     }
-//    TRACE_END_HOST(findOpBin);
-//    TRACE_PRINT(findOpBin);
-//    TRACE_BEGIN_HOST(aclrtMemsetAsync);
     size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
-//    p_assert(0 == aclrtMemsetAsync(env.aicLocal, clearSize, 0, clearSize, env.aicStream));
-//    TRACE_END_HOST(aclrtMemsetAsync);
-//    TRACE_PRINT(aclrtMemsetAsync);
+
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-//    TRACE_BEGIN_HOST(ENABLE_PROFILE);
     clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
     p_assert(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
-//    TRACE_END_HOST(ENABLE_PROFILE);
-//    TRACE_PRINT(ENABLE_PROFILE);
 #endif
-//    TRACE_BEGIN_HOST(aclrtRecordEvent);
     p_assert(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
                                    ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     p_assert(0 == aclrtRecordEvent(env.ev, env.aicStream));
-//    TRACE_END_HOST(aclrtRecordEvent);
-//    TRACE_PRINT(aclrtRecordEvent);
-//    TRACE_BEGIN_HOST(findcb);
     if(env.cbMap.find(cb) == env.cbMap.end()){
         // 第一次调用
         FILE *fp = fopen(cb.c_str(), "r");
@@ -393,8 +363,6 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         free(args);
         env.cbMap.insert(cb);
     }
-//    TRACE_END_HOST(findcb);
-//    TRACE_PRINT(findcb);
     return 0;
 }
 
@@ -402,47 +370,34 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
                     size_t cbDataSize, uint32_t flags){
-//    INIT_TRACE
-//    TRACE_BEGIN_HOST(aclrtLaunchMega);
     int ret;
-//    TRACE_BEGIN_HOST(aclrtLaunchMega_lk);
     std::lock_guard<std::mutex> lk(g_mutex);
-//    TRACE_END_HOST(aclrtLaunchMega_lk);
     int32_t devId;
-//    TRACE_BEGIN_HOST(aclrtGetDevice);
     if((ret = aclrtGetDevice(&devId))){
         printf("mega get devID wrong\n");
         return ret;
     }
-//    TRACE_END_HOST(aclrtGetDevice);
 
-    //init device
-//    TRACE_BEGIN_HOST(mega_init_device);
+    // init device
     if((ret = mega_init_device(devId))){
         printf("mega init device wrong\n");
         return ret;
     }
-//    TRACE_END_HOST(mega_init_device);
     DevEnv &env = g_devEnv[devId];
 
-    //init ctx
-//    TRACE_BEGIN_HOST(mega_init_ctx);
+    // init ctx
     if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream))){
         printf("mega init ctx wrong\n");
         return ret;
     }
-//    TRACE_END_HOST(mega_init_ctx);
-//    TRACE_END_HOST(aclrtLaunchMega);
-//    TRACE_BEGIN_HOST(mega_launch_aicore);
-    //launch aicore
+
+    // launch aicore
     if((ret = mega_launch_aicore(env, blockDim))){
         printf("mega launch aicore error\n");
         return ret;
     }
-//    TRACE_END_HOST(mega_launch_aicore);
 
-    //launch aicpu
-//    TRACE_BEGIN_HOST(mega_launch_aicpu);
+    // launch aicpu
     if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
         printf("mega launch aicpu error\n");
         return ret;
@@ -450,27 +405,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
 
     p_assert(0 == aclrtRecordEvent(env.ev, aicpuStream));
     p_assert(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
-//    TRACE_END_HOST(mega_launch_aicpu);
-//
-//    TRACE_PRINT(aclrtLaunchMega);
-//    TRACE_PRINT(aclrtLaunchMega_lk);
-//    TRACE_PRINT(aclrtGetDevice);
-//    TRACE_PRINT(mega_init_device);
-//    TRACE_PRINT(mega_init_ctx);
-//    TRACE_PRINT(mega_launch_aicore);
-//    TRACE_PRINT(mega_launch_aicpu);
 
-#if 0
-    {
-        ret = aclrtSynchronizeStream(g_devEnv[devId].aicStream);
-        AicLocal tmp[60];
-        aclrtMemcpy(&tmp, sizeof(tmp), g_devEnv[devId].aicLocal, sizeof(tmp), ACL_MEMCPY_DEVICE_TO_HOST);
-        for(auto &x : tmp){
-            printf("%d %x  last %llu\n",x.globalBlockID,  x.dfxSts, x._lastInfo);
-        }
-        p_err_assert(ret == 0, "%d", ret);
-    }
-#endif
     return ret;
 }
 
@@ -490,9 +425,6 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data) {
  
     DevEnv &env = g_devEnv[devId];
  
-    // p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
-    // ret = aclrtResetEvent(env.ev, aicpuStream);
-    // p_err_assert(0 == ret, "ret %d", ret);
     AicpuCtxArgs args;
     strcpy(args.kernelName, "aicpu_mq_agent");
     strcpy(args.soName, "libaicpu_manager.so");

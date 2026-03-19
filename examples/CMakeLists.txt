@@ -3,6 +3,7 @@ function(mk_add_example EXAMPLE_NAME)
 
     set(${EXAMPLE_NAME}_FLAGS
         -O2
+        -g
         -xcce
         -std=c++17
     )
