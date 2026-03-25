@@ -18,7 +18,7 @@ int main() {
 
     // prepare the device
     const char* devIdEnv = std::getenv("DEVICE_ID");
-    int32_t deviceId = 2;
+    int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
     aclInit(nullptr);
     aclrtSetDevice(deviceId);
     aclrtStream stm = nullptr;

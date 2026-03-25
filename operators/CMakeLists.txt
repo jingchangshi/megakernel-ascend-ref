@@ -11,8 +11,6 @@ target_link_libraries(mk_operators
         mk_system_atrt
 )
 
-set(MK_OPERATOR_OUTPUT_DIR "${MK_OUTPUT_DIR}/operators")
-
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
     -I${ASCEND_TOOLKIT_HOME}/acllib/include
@@ -28,6 +26,7 @@ set(MK_CCE_COMMON_FLAGS
     -x cce
     -std=c++17
     --cce-aicore-only
+    --cce-enable-print
 )
 
 function(mk_add_operator OP_NAME ARCH_KIND)
@@ -66,10 +65,6 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 
     add_custom_target(build_${OP_NAME}_kernel ALL
         DEPENDS ${KERNEL_OBJ}
-    )
-
-    install(FILES ${KERNEL_OBJ}
-        DESTINATION ${MK_OPERATOR_OUTPUT_DIR}/${OP_NAME}
     )
 endfunction()
 

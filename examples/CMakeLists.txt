@@ -34,8 +34,9 @@ function(mk_add_example EXAMPLE_NAME)
             -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
             -L${MK_OUTPUT_DIR}/lib
             -L${CMAKE_BINARY_DIR}/system/src/atrt
+            -L${CMAKE_BINARY_DIR}/system/src/core
             -L${CMAKE_BINARY_DIR}/operators
-            -Wl,-rpath,${MK_OUTPUT_DIR}/lib
+            -Wl,-rpath,${CMAKE_BINARY_DIR}/system/src/core
             -lascendcl -lruntime -lmega -lstdc++ -lnnopbase
             -lmk_operators
             -lmk_system_atrt
