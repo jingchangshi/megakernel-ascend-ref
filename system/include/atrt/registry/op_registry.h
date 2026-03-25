@@ -33,6 +33,12 @@ struct TileOpPrepareResult {
 
 using TileOpPrepareFn = std::function<TileOpPrepareResult(const TileOpPrepareContext &)>;
 
+enum OpType: int {
+    Cube = 0,
+    Vector = 1,
+    Mix = 2,
+};
+
 inline void initialize_tile_op_args_base(
     const TileOpPrepareContext &ctx, TileOpArgsBase &args) {
     args.input_ptrs = nullptr;
@@ -55,6 +61,7 @@ struct OpRegistryEntry {
     std::string category;
     std::string tile_op_library_path;
     std::string tile_op_function;
+    int op_type{Cube};
     TileOpPrepareFn prepare_fn;
 };
 
@@ -65,6 +72,7 @@ public:
         std::string category,
         std::string library_path,
         std::string function_name,
+        int op_type,
         std::function<std::vector<int64_t>(const TileOpPrepareContext &, Args &)> prepare_fn) {
         static_assert(std::is_base_of_v<TileOpArgsBase, Args>,
             "Args must derive from TileOpArgsBase");
@@ -82,7 +90,7 @@ public:
         };
         register_entry(std::string(type),
             OpRegistryEntry{std::move(category), std::move(library_path),
-                std::move(function_name), std::move(erased_fn)});
+                std::move(function_name), op_type, std::move(erased_fn)});
     }
 
     const OpRegistryEntry *find(const std::string &type) const;

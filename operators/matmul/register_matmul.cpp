@@ -25,7 +25,7 @@ void register_matmul_op() {
         global_op_registry().register_type<MatmulOpArgs>(
             "matmul", "contract", 
             "/home/l00944123/megakernel_remote/build/operators/matmul/matmul.o", 
-            "tiled_matmul", prepare_matmul);
+            "tiled_matmul", Cube, prepare_matmul);
     });
 }
 

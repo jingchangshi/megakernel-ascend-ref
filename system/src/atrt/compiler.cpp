@@ -452,7 +452,7 @@ static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
     TileOpPrepareResult prepared = entry->prepare_fn(args_ctx);
     resolved.tile_sizes = std::move(prepared.tile_sizes);
     resolved.op_handle = prepared.op_handle;
-    resolved.op_handle.set_kernel_info(resolved.tile_op_function, resolved.tile_op_library_path, 0);
+    resolved.op_handle.set_kernel_info(resolved.tile_op_function, resolved.tile_op_library_path, entry->op_type);
 
     auto &registry = default_tiling_registry();
     const TilerFn *fn = registry.find(entry->category);
