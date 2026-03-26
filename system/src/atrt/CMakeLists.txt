@@ -18,4 +18,5 @@ add_library(mk_system_atrt
 target_include_directories(mk_system_atrt
     PUBLIC
         "${MK_SOURCE_DIR}/system/include"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime"
 )

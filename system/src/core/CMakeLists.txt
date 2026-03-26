@@ -20,17 +20,22 @@ set(AICORE_INCLUDE_DIR
     -I${ASCEND_TOOLKIT_HOME}/acllib/include
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime
     -I${MK_INCLUDE_DIR}/core
 )
 
 set(AICORE_AIC_FLAGS
     -D__AIC__ 
     --cce-aicore-arch=dav-c220-cube
+    -D__ENABLE_ASCENDC_PRINTF__
+    -DASCENDC_DUMP
 )
 
 set(AICORE_AIV_FLAGS
     -D__AIV__ 
     --cce-aicore-arch=dav-c220-vec
+    -D__ENABLE_ASCENDC_PRINTF__
+    -DASCENDC_DUMP
 )
 
 set(AI_KERNEL_SRC ${MK_SOURCE_DIR}/system/src/core/aicore.cpp)
@@ -58,6 +63,7 @@ set(LIBMEGA_INCLUDE_DIR
     -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc
 )
 
 set(LIBMEGA_LINK_DIR
@@ -69,7 +75,7 @@ set(LIBMEGA_PATH ${MEGA_KERNEL_BUILD_DIR}/libmega.so)
 
 add_custom_target(build_libmega ALL
     COMMAND g++ ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBMEGA_INCLUDE_DIR} -o libmega_cpu.o -c ${LIBMEGA_SRC}
-    COMMAND ld -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime
+    COMMAND ld -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime -lasrtc -lascendalog -lacl_rtc -lascend_dump -lascendc_runtime
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
 )
 

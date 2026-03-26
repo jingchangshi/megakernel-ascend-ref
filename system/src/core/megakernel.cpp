@@ -1,9 +1,9 @@
 #include "megakernel.h"
 #include "utils.h"
-#include <experiment/runtime/runtime/kernel.h>
-#include <experiment/runtime/runtime/dev.h>
-#include <experiment/ascend_hal/driver/ascend_hal.h>
-#include <experiment/runtime/runtime/rt_ffts.h>
+#include <runtime/runtime/kernel.h>
+#include <runtime/runtime/dev.h>
+#include <driver/ascend_hal.h>
+#include <runtime/runtime/rt_ffts.h>
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>

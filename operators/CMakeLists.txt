@@ -14,9 +14,13 @@ target_link_libraries(mk_operators
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
     -I${ASCEND_TOOLKIT_HOME}/acllib/include
-    -I${ASCEND_TOOLKIT_HOME}/
+    -I${ASCEND_TOOLKIT_HOME}
+    -I${ASCEND_TOOLKIT_HOME}/include
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
     -I${3RDPARTY_SRD_DIR}/catlass/include
 )
 
@@ -26,7 +30,8 @@ set(MK_CCE_COMMON_FLAGS
     -x cce
     -std=c++17
     --cce-aicore-only
-    --cce-enable-print
+    -D__ENABLE_ASCENDC_PRINTF__
+    -DASCENDC_DUMP
 )
 
 function(mk_add_operator OP_NAME ARCH_KIND)
@@ -42,6 +47,9 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 
     set(REGISTER_SRC "${CMAKE_CURRENT_SOURCE_DIR}/register_${OP_NAME}.cpp")
     set(KERNEL_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/kernel/${OP_NAME}.cpp")
+
+    set(KERNEL_TMP_OBJ   "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}.tmp.o")
+
     set(KERNEL_OBJ   "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}.o")
 
     target_sources(mk_operators
@@ -55,8 +63,14 @@ function(mk_add_operator OP_NAME ARCH_KIND)
                 ${MK_CCE_COMMON_FLAGS}
                 --cce-aicore-arch=${KERNEL_ARCH}
                 ${MK_CCE_COMMON_INCLUDES}
-                -o ${KERNEL_OBJ}
+                -o ${KERNEL_TMP_OBJ}
                 ${KERNEL_SRC}
+        COMMAND ${ASCEND_LD}
+                -m aicorelinux
+                -Ttext=0
+                -static
+                -o ${KERNEL_OBJ}
+                ${KERNEL_TMP_OBJ}
         DEPENDS ${KERNEL_SRC}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Building ${OP_NAME} kernel object: ${KERNEL_OBJ}"

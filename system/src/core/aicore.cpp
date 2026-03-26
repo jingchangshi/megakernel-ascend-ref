@@ -8,9 +8,9 @@
 #endif
 
 #if defined(__MIX__) && defined(__AIV__)
-#define blockIdx __v_blockIdx
+#define BlockIdx __v_blockIdx
 #endif
-[[block_local]] int blockIdx;
+[[block_local]] int BlockIdx;
 
 inline [aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val){
 #ifdef __AIV__
@@ -78,13 +78,13 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     auto ctx = (__gm__ AicCtx *) ctxData;
 
 #if defined(__AIV__) and defined(__MIX__)
-    blockIdx = get_block_idx() * get_subblockdim() + get_subblockid() + get_block_num();
+    BlockIdx = get_block_idx() * get_subblockdim() + get_subblockid() + get_block_num();
 #else
-    blockIdx = get_block_idx();
+    BlockIdx = get_block_idx();
 #endif
-    auto lctx = &(ctx->local)[blockIdx];
+    auto lctx = &(ctx->local)[BlockIdx];
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-    auto metrics = &(ctx->profSts)[blockIdx];
+    auto metrics = &(ctx->profSts)[BlockIdx];
 #endif
     //setup blockid and coreid
     lctx->coreID = get_coreid();
@@ -92,7 +92,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 #if defined(__AIV__)
     lctx->subBlockID = get_subblockid();
 #endif
-    lctx->globalBlockID = blockIdx;
+    lctx->globalBlockID = BlockIdx;
     dcci(lctx, SINGLE_CACHE_LINE, CACHELINE_OUT);
 
     //reset register
@@ -106,15 +106,11 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     }
 
     SetStatus(lctx, STAGE_READY);
-    //for loop
     uint64_t lastCond = 0, idx;
     uint32_t lastDMB = 0, preloadFlag = 0;
-    // void (*func)(void) = NULL;
     typedef void (*func_t)(__gm__ uint8_t*, uint16_t, uint16_t);
-//    typedef void (*func_t)();
     func_t func = NULL;
     TaskEle ele;
-
 
     SetStatus(lctx, STAGE_START_LOOP);
     uint64_t dataMainBaseVal = 0;
@@ -123,6 +119,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     } while (dataMainBaseVal == 0);
 
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
+    // AscendC::EnablePrintf();
     while(true)
     {
         if(lastCond == lastDMB){
@@ -134,7 +131,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         }
         idx = lastCond % TASK_RING_SIZE;
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
-        // ele.val = lctx->ring[idx].val;
+        // AscendC::printf("Add a new task\n");
         ele.opId = lctx->ring[idx].opId;
         ele.tileId = lctx->ring[idx].tileId;
         ele.tileCnt = lctx->ring[idx].tileCnt;
@@ -160,23 +157,20 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         uint64_t t1 = get_sys_cnt();
 #endif
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
-        // 暂时这样，其实是tile的i坐标
-        uint16_t i = ele.tileId;
-        // 暂时这样，其实是tile的j坐标
-        uint16_t j = ele.tileCnt;
+        uint16_t tileId = ele.tileId;
+        uint16_t tileCnt = ele.tileCnt;
 #if defined(__AIV__)
         func = (func_t)((uintptr_t)oc->addr + oc->mix_aiv_offset);
 #else
         func = (func_t)((uintptr_t)oc->addr);
 #endif
         __gm__ uint8_t* args_ptr = (__gm__ uint8_t*)ctx + oc->args_offset;
-        // func(args_ptr, i, j);
         if (ele.data != nullptr) {
             // mq op long running mode
             args_ptr = (__gm__ uint8_t *)ele.data;
-            func(args_ptr, i, j);
+            func(args_ptr, tileId, tileCnt);
         } else {
-            func(args_ptr, i, j);
+            func(args_ptr, tileId, tileCnt);
         }
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);

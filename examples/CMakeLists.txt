@@ -9,18 +9,20 @@ function(mk_add_example EXAMPLE_NAME)
     )
 
     set(${EXAMPLE_NAME}_INCLUDE_DIR
+        -I${ASCEND_TOOLKIT_HOME}
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
         -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
-        -I${MK_INCLUDE_DIR}
-        -I${MK_SOURCE_DIR}
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
         -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
         -I${ASCEND_TOOLKIT_HOME}/acllib/include
-        -I${ASCEND_TOOLKIT_HOME}
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc
+        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
+        -I${MK_INCLUDE_DIR}
+        -I${MK_SOURCE_DIR}
     )
 
     set(${EXAMPLE_NAME}_EXE ${EXAMPLE_NAME}_exe)
@@ -38,6 +40,8 @@ function(mk_add_example EXAMPLE_NAME)
             -L${CMAKE_BINARY_DIR}/operators
             -Wl,-rpath,${CMAKE_BINARY_DIR}/system/src/core
             -lascendcl -lruntime -lmega -lstdc++ -lnnopbase
+            -lasrtc -lascendalog -lacl_rtc
+            -lascend_dump -lascendc_runtime
             -lmk_operators
             -lmk_system_atrt
             -o ${${EXAMPLE_NAME}_EXE} ${EXAMPLE_SRC}

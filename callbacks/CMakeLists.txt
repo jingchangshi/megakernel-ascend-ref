@@ -21,6 +21,8 @@ set(MK_CALLBACK_COMMON_INCLUDES
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
+    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime"
+    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw"
 )
 
 function(mk_add_callback CB_NAME)

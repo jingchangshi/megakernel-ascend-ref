@@ -1,6 +1,6 @@
 #include "atrt/atrt.h"
 #include "core/megakernel.h"
-#include <experiment/runtime/runtime/kernel.h>
+#include <runtime/runtime/kernel.h>
 
 #include "fp16_t.h"
 #include "bfloat16.h"

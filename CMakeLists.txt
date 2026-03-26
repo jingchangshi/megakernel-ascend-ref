@@ -24,8 +24,8 @@ set(MK_OUTPUT_DIR ${MK_SOURCE_DIR}/output)
 
 set(3RDPARTY_SRD_DIR ${MK_SOURCE_DIR}/3rdparty)
 
-set(CCEC ${ASCEND_TOOLKIT_HOME}/compiler/ccec_compiler/bin/ccec)
-set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/compiler/ccec_compiler/bin/ld.lld)
+set(CCEC ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ccec)
+set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ld.lld)
 
 set(LIBMEGA_EXTRA_FLAGS "")
 if ($ENV{ENABLE_PROFILE} MATCHES "ON")
