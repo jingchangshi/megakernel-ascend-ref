@@ -3,10 +3,10 @@
 namespace mk {
 
 void DeviceBuffers::reset() {
-    for (void *ptr : base_ptrs) {
+    for (void *ptr : basePtrs) {
         delete[] static_cast<uint8_t *>(ptr);
     }
-    base_ptrs.clear();
+    basePtrs.clear();
 }
 
 } // namespace mk

@@ -3,8 +3,8 @@
 namespace mk {
 namespace detail {
 
-void dispatch_launch_tiles(const std::vector<TileRef> &launch_tiles) {
-    (void)launch_tiles;
+void dispatchLaunchTiles(const std::vector<TileRef> &launchTiles) {
+    (void)launchTiles;
 }
 
 } // namespace detail

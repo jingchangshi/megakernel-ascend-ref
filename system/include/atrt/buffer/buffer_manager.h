@@ -17,28 +17,28 @@
 namespace mk {
 
 struct HostTensor {
-    int tensor_id{-1};
-    void *host_ptr{nullptr};
+    int tensorId{-1};
+    void *hostPtr{nullptr};
     size_t bytes{0};
 };
 
 struct DeviceBuffers {
-    std::vector<void *> base_ptrs;
+    std::vector<void *> basePtrs;
 
     DeviceBuffers() = default;
     DeviceBuffers(const DeviceBuffers &) = delete;
     DeviceBuffers &operator=(const DeviceBuffers &) = delete;
 
     DeviceBuffers(DeviceBuffers &&other) noexcept
-        : base_ptrs(std::move(other.base_ptrs)) {
-        other.base_ptrs.clear();
+        : basePtrs(std::move(other.basePtrs)) {
+        other.basePtrs.clear();
     }
 
     DeviceBuffers &operator=(DeviceBuffers &&other) noexcept {
         if (this != &other) {
             reset();
-            base_ptrs = std::move(other.base_ptrs);
-            other.base_ptrs.clear();
+            basePtrs = std::move(other.basePtrs);
+            other.basePtrs.clear();
         }
         return *this;
     }
@@ -54,107 +54,105 @@ public:
     static DeviceBuffers allocate(const LaunchPlan<Ctx> &plan) {
         DeviceBuffers dev;
         constexpr size_t kPoolCount = static_cast<size_t>(MemoryPool::Recyclable) + 1;
-        dev.base_ptrs.resize(kPoolCount, nullptr);
+        dev.basePtrs.resize(kPoolCount, nullptr);
 
-        const size_t persistent_bytes = pool_size(plan.memory_plan, MemoryPool::Persistent);
-        const size_t recyclable_bytes = pool_size(plan.memory_plan, MemoryPool::Recyclable);
-        dev.base_ptrs[static_cast<size_t>(MemoryPool::Persistent)] =
-            persistent_bytes > 0 ? new uint8_t[persistent_bytes] : nullptr;
-        dev.base_ptrs[static_cast<size_t>(MemoryPool::Recyclable)] =
-            recyclable_bytes > 0 ? new uint8_t[recyclable_bytes] : nullptr;
+        const size_t persistentBytes = poolSize(plan.memoryPlan, MemoryPool::Persistent);
+        const size_t recyclableBytes = poolSize(plan.memoryPlan, MemoryPool::Recyclable);
+        dev.basePtrs[static_cast<size_t>(MemoryPool::Persistent)] =
+            persistentBytes > 0 ? new uint8_t[persistentBytes] : nullptr;
+        dev.basePtrs[static_cast<size_t>(MemoryPool::Recyclable)] =
+            recyclableBytes > 0 ? new uint8_t[recyclableBytes] : nullptr;
         return dev;
     }
 
     template <class Ctx>
-    static void bind_op_handles(LaunchPlan<Ctx> &plan,
+    static void bindOpHandles(LaunchPlan<Ctx> &plan,
         const DeviceBuffers &dev,
         const TensorBindings *bindings = nullptr) {
-        bind_op_handles(plan, dev.base_ptrs, bindings);
+        bindOpHandles(plan, dev.basePtrs, bindings);
     }
 
     template <class Ctx>
-    static void bind_op_handles(LaunchPlan<Ctx> &plan,
-        const std::vector<void *> &base_ptrs,
+    static void bindOpHandles(LaunchPlan<Ctx> &plan,
+        const std::vector<void *> &basePtrs,
         const TensorBindings *bindings = nullptr) {
-        for (size_t op_id = 0; op_id < plan.op_handles.size(); ++op_id) {
-            auto &handle = plan.op_handles[op_id];
-            const auto &io = plan.tile_op_io_by_op[op_id];
-
-            std::vector<void *> input_ptrs(io.input_tensor_ids.size(), nullptr);
-            for (size_t i = 0; i < io.input_tensor_ids.size(); ++i) {
-                input_ptrs[i] = resolve_device_ptr(plan, base_ptrs, bindings, io.input_tensor_ids[i]);
+        for (size_t opId = 0; opId < plan.opHandles.size(); ++opId) {
+            auto &handle = plan.opHandles[opId];
+            const auto &io = plan.tileOpIoByOp[opId];
+            handle.clearIo();
+            size_t slot = 0;
+            for (size_t i = 0; i < io.inputTensorIds.size(); ++i) {
+                handle.io[slot++] =
+                    resolveDevicePtr(plan, basePtrs, bindings, io.inputTensorIds[i]);
             }
-
-            std::vector<void *> output_ptrs(io.output_tensor_ids.size(), nullptr);
-            for (size_t i = 0; i < io.output_tensor_ids.size(); ++i) {
-                output_ptrs[i] = resolve_device_ptr(plan, base_ptrs, bindings, io.output_tensor_ids[i]);
+            for (size_t i = 0; i < io.outputTensorIds.size(); ++i) {
+                handle.io[slot++] =
+                    resolveDevicePtr(plan, basePtrs, bindings, io.outputTensorIds[i]);
             }
-
-            handle.bind_runtime_ptrs(std::move(input_ptrs), std::move(output_ptrs));
         }
     }
 
     template <class Ctx>
-    static void *device_ptr(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev, int tensor_id) {
-        return resolve_device_ptr(plan, dev.base_ptrs, nullptr, tensor_id);
+    static void *devicePtr(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev, int tensorId) {
+        return resolveDevicePtr(plan, dev.basePtrs, nullptr, tensorId);
     }
 
     template <class Ctx>
-    static void *resolve_device_ptr(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
-        const TensorBindings *bindings, int tensor_id) {
-        return resolve_device_ptr(plan, dev.base_ptrs, bindings, tensor_id);
+    static void *resolveDevicePtr(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
+        const TensorBindings *bindings, int tensorId) {
+        return resolveDevicePtr(plan, dev.basePtrs, bindings, tensorId);
     }
 
     template <class Ctx>
-    static void *resolve_device_ptr(const LaunchPlan<Ctx> &plan,
-        const std::vector<void *> &base_ptrs,
+    static void *resolveDevicePtr(const LaunchPlan<Ctx> &plan,
+        const std::vector<void *> &basePtrs,
         const TensorBindings *bindings,
-        int tensor_id) {
-        const auto &addr = plan.memory_plan.addr_by_tensor[static_cast<size_t>(tensor_id)];
+        int tensorId) {
+        const auto &addr = plan.memoryPlan.addrByTensor[static_cast<size_t>(tensorId)];
 
         if (addr.kind == TensorAddrKind::ExternalBinding) {
-            return bindings ? bindings->lookup(tensor_id) : nullptr;
+            return bindings ? bindings->lookup(tensorId) : nullptr;
         }
 
-        auto *base = static_cast<uint8_t *>(base_ptrs[static_cast<size_t>(addr.pool)]);
+        auto *base = static_cast<uint8_t *>(basePtrs[static_cast<size_t>(addr.pool)]);
         return base + addr.offset;
     }
 
     template <class Ctx>
-    static void upload_inputs(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
+    static void uploadInputs(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
         const std::vector<HostTensor> &inputs,
         const TensorBindings *bindings = nullptr) {
         for (const auto &t : inputs) {
-            if (!t.host_ptr || t.bytes == 0)
+            if (!t.hostPtr || t.bytes == 0)
                 continue;
-            void *dst = resolve_device_ptr(plan, dev, bindings, t.tensor_id);
+            void *dst = resolveDevicePtr(plan, dev, bindings, t.tensorId);
             if (!dst)
                 throw std::runtime_error("device buffer not allocated for tensor");
-            std::memcpy(dst, t.host_ptr, t.bytes);
+            std::memcpy(dst, t.hostPtr, t.bytes);
         }
     }
 
     template <class Ctx>
-    static void download_outputs(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
+    static void downloadOutputs(const LaunchPlan<Ctx> &plan, const DeviceBuffers &dev,
         const std::vector<HostTensor> &outputs,
         const TensorBindings *bindings = nullptr) {
         for (const auto &t : outputs) {
-            if (!t.host_ptr || t.bytes == 0)
+            if (!t.hostPtr || t.bytes == 0)
                 continue;
-            void *src = resolve_device_ptr(plan, dev, bindings, t.tensor_id);
+            void *src = resolveDevicePtr(plan, dev, bindings, t.tensorId);
             if (!src)
                 throw std::runtime_error("device buffer not allocated for tensor");
-            std::memcpy(t.host_ptr, src, t.bytes);
+            std::memcpy(t.hostPtr, src, t.bytes);
         }
     }
 
 private:
-    static size_t pool_size(const MemoryPlan &plan, MemoryPool pool) {
+    static size_t poolSize(const MemoryPlan &plan, MemoryPool pool) {
         switch (pool) {
         case MemoryPool::Persistent:
-            return plan.pool_bytes_persistent;
+            return plan.poolBytesPersistent;
         case MemoryPool::Recyclable:
-            return plan.pool_bytes_recyclable;
+            return plan.poolBytesRecyclable;
         default:
             return 0;
         }

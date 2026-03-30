@@ -21,11 +21,11 @@ struct TensorAddr {
 };
 
 struct MemoryPlan {
-    std::vector<TensorAddr> addr_by_tensor; // indexed by tensor id
-    size_t pool_bytes_persistent{0};
-    size_t pool_bytes_recyclable{0};
+    std::vector<TensorAddr> addrByTensor; // indexed by tensor id
+    size_t poolBytesPersistent{0};
+    size_t poolBytesRecyclable{0};
 };
 
-MemoryPlan plan_memory(const OpGraph &g);
+MemoryPlan planMemory(const OpGraph &g);
 
 } // namespace mk

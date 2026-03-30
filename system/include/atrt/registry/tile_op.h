@@ -2,26 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
 #include <vector>
 
 namespace mk {
 
-struct TileOpArgsBase {
-    void **input_ptrs{nullptr};
-    void **output_ptrs{nullptr};
-    uint64_t input_count{0};
-    uint64_t output_count{0};
-};
+inline constexpr size_t kOpHandleIoCapacity = 16;
 
 struct TileOpIoPlan {
-    std::vector<int> input_tensor_ids;
-    std::vector<int> output_tensor_ids;
+    std::vector<int> inputTensorIds;
+    std::vector<int> outputTensorIds;
 };
-
-static_assert(std::is_standard_layout_v<TileOpArgsBase>,
-    "TileOpArgsBase must be standard-layout");
-static_assert(std::is_trivially_copyable_v<TileOpArgsBase>,
-    "TileOpArgsBase must be trivially copyable");
 
 } // namespace mk

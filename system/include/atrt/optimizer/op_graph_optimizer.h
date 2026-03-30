@@ -5,9 +5,9 @@
 namespace mk {
 
 struct OpGraphOptimizeOptions {
-    bool enable_transitive_reduction{true};
+    bool enableTransitiveReduction{true};
 };
 
-void optimize_op_graph(OpGraph &g, const OpGraphOptimizeOptions &opts = {});
+void optimizeOpGraph(OpGraph &g, const OpGraphOptimizeOptions &opts = {});
 
 } // namespace mk

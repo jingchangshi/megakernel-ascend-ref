@@ -7,13 +7,13 @@
 namespace mk {
 
 struct TileGraphDumpOptions {
-    bool show_nodes{true};
-    bool show_edges{true};
-    bool show_op_summary{true};
-    size_t max_edges{200};
+    bool showNodes{true};
+    bool showEdges{true};
+    bool showOpSummary{true};
+    size_t maxEdges{200};
 };
 
-void dump_tile_graph(const TileGraph &g, std::ostream &os,
+void dumpTileGraph(const TileGraph &g, std::ostream &os,
     const TileGraphDumpOptions &opts = {});
 
 } // namespace mk

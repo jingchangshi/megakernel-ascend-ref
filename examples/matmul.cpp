@@ -8,6 +8,7 @@ using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
 
 #include "operators/matmul/register_matmul.h"
+#include "callbacks/print_callback.h"
 
 #include <iostream>
 #include <stdexcept>
@@ -25,27 +26,31 @@ int main() {
     aclrtCreateStream(&stm);
 
     // build the graph
-    mk::operators::register_matmul_op();
+    mk::operators::registerMatmulOp();
 
     GraphBuilder gb;
-    TensorDesc a = TensorDesc::row_major({128, 256}, DType::F16, MemoryPool::Recyclable);
-    TensorDesc b = TensorDesc::row_major({256, 128}, DType::F16, MemoryPool::Persistent);
+    TensorDesc a = TensorDesc::rowMajor({128, 256}, DType::F16, MemoryPool::Recyclable);
+    TensorDesc b = TensorDesc::rowMajor({256, 128}, DType::F16, MemoryPool::Persistent);
 
-    int a_id = gb.add_tensor("A", a);
-    int b_id = gb.add_tensor("B", b);
+    int aId = gb.addTensor("A", a);
+    int bId = gb.addTensor("B", b);
 
-    int mm = gb.add_op_auto("matmul", "mm", {a_id, b_id});
-    int out = gb.op_output(mm);
+    int mm = gb.addOpAuto("matmul", "mm", {aId, bId});
+    int out = gb.opOutput(mm);
 
-    OpGraph graph = gb.build();
-    Compiler compiler;
-    LaunchPlan plan = compiler.compile(graph);
+    OpGraph graph = gb.buildOpGraph();
+    LaunchPlanner planner;
+    // auto plan = planner.buildLaunchPlan(graph);
+    auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph);
 
-    DeviceBuffers dev = BufferManager::allocate(plan);
-    BufferManager::bind_op_handles(plan, dev);
-    auto *handle = &plan.op_handles[mm];
-    auto *args = static_cast<mk::operators::MatmulOpArgs*>(handle ? handle->args : nullptr);
-    if(!args) {
+    // 自填充自定义信息
+    plan.ctx.totalTiles = 0;
+
+    // DeviceBuffers dev = BufferManager::allocate(plan);
+    // BufferManager::bind_op_handles(plan, dev);
+    auto *handle = &plan.opHandles[mm];
+    auto *ios = handle ? handle->io : nullptr;
+    if(!ios) {
         throw std::runtime_error("matmul TileOpArgs are missing");
     }
 
@@ -65,17 +70,13 @@ int main() {
     aclrtMalloc(&C, size / 2, ACL_MEM_MALLOC_HUGE_FIRST);
     aclrtMemcpy(C, size / 2, hostC.data(), size / 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
 
-    args->A = A;
-    args->B = B;
-    args->C = C;
+    ios[0] = A;
+    ios[1] = B;
+    ios[2] = C;
 
-    std::cout << A << std::endl;
-    std::cout << B << std::endl;
-    std::cout << C << std::endl;
-
-    aclrtLaunchMega(plan.op_handles.data(), plan.op_handles.size(), 24, 1, stm, 
-        "/home/l00944123/megakernel_remote/build/callbacks/libdefault_callback.so", 
-        plan.serialized_cb_ctx.data(), plan.serialized_cb_ctx.size(), 0);
+    aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
+        "./callbacks/libprint_callback.so", 
+        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
 
     aclrtSynchronizeStream(stm);
 
@@ -84,7 +85,7 @@ int main() {
     int err_cnt = 0;
     for(int i = 0; i < 128 * 128; i++){
         if((float)hostC[i] != 512.0f) {
-            std::cout << "At " << i << " Failed, expected " << 512 << ", got " << (float)hostC[i] << std::endl;
+            // std::cout << "At " << i << " Failed, expected " << 512 << ", got " << (float)hostC[i] << std::endl;
             err_cnt++;
         }
     }

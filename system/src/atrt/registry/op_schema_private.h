@@ -6,34 +6,37 @@
 #include <vector>
 
 #include "atrt/common/types.h"
-#include "atrt/graph/op.h"
 #include "atrt/graph/tensor.h"
+#include "graph/op_ir.h"
 
 namespace mk {
 
 using InferOutputsFn = std::function<std::vector<TensorDesc>(
     const std::vector<TensorDesc> &inputs,
     const OpAttributes &attrs)>;
-using LinalgSpecFn = std::function<LinalgOpInfo(
+using TileOpSpecFn = std::function<TileOpSpec(
     const std::vector<TensorDesc> &inputs,
+    const std::vector<TensorDesc> &outputs,
     const OpAttributes &attrs)>;
 
 struct OpSchema {
-    std::string category; // e.g. "contract", "elementwise", "reduce"
-    InferOutputsFn infer_outputs;
-    // Optional linalg-style iterator + indexing maps for dependency construction.
-    LinalgSpecFn linalg_spec;
+    std::string category;
+    InferOutputsFn inferOutputs;
+    TileOpSpecFn tileOpSpec;
+    bool coarse{false};
 };
 
 class OpSchemaRegistry {
 public:
-    void register_schema(const OpSchema &schema);
+    void registerSchema(const OpSchema &schema);
     const OpSchema *find(const std::string &category) const;
+    uint64_t version() const { return version_; }
 
 private:
     std::unordered_map<std::string, OpSchema> map_;
+    uint64_t version_{0};
 };
 
-OpSchemaRegistry &default_op_schema_registry();
+OpSchemaRegistry &defaultOpSchemaRegistry();
 
 } // namespace mk

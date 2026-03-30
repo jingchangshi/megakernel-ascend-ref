@@ -10,19 +10,21 @@ CacheEntry *GraphCache::get(const std::string &key) {
     return &(*items_.begin());
 }
 
-void GraphCache::put(const std::string &key, void *payload) {
+void GraphCache::put(const std::string &key, LaunchPlan<> payload) {
+    if (capacity_ == 0) {
+        return;
+    }
     auto it = map_.find(key);
     if (it != map_.end()) {
-        it->second->payload = payload;
+        it->second->payload = std::move(payload);
         items_.splice(items_.begin(), items_, it->second);
         return;
     }
     if (items_.size() >= capacity_) {
-        auto last = items_.back();
-        map_.erase(last.key);
+        map_.erase(items_.back().key);
         items_.pop_back();
     }
-    items_.push_front(CacheEntry{key, payload});
+    items_.push_front(CacheEntry{key, std::move(payload)});
     map_[key] = items_.begin();
 }
 

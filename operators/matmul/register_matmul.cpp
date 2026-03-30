@@ -6,26 +6,41 @@
 
 namespace mk::operators {
 
-static std::vector<int64_t> prepare_matmul(
-    const TileOpPrepareContext &ctx,
-    MatmulOpArgs &args) {
-    args.M = 128;
-    args.N = 128;
-    args.K = 256;
-    args.TM = 32;
-    args.TN = 32;
+static std::vector<int64_t> MatmulTilingFunc(
+    const OpTilingContext &ctx,
+    MatmulOpArgs &tilingData) {
+    tilingData.M = 128;
+    tilingData.N = 128;
+    tilingData.K = 256;
+    tilingData.TM = 32;
+    tilingData.TN = 32;
 
     return std::vector<int64_t>{32, 32};
 }
 
-void register_matmul_op() {
+void registerMatmulOp() {
     static std::once_flag once;
     std::call_once(once, [] {
         using namespace mk;
-        global_op_registry().register_type<MatmulOpArgs>(
-            "matmul", "contract", 
-            "/home/l00944123/megakernel_remote/build/operators/matmul/matmul.o", 
-            "tiled_matmul", Cube, prepare_matmul);
+        auto op = schemaBuilder("matmul").inputs("A", "B").outputs("C");
+        op.output("C")
+          .like(op.input("A"))
+          .shape({dim("A", 0), dim("B", 1)});
+        op.tileOp()
+          .loops(P("m"), P("n"), R("k"))
+          .read(op.input("A"), {"m", "k"})
+          .read(op.input("B"), {"k", "n"})
+          .write(op.output("C"), {"m", "n"});
+
+        registerOp<MatmulOpArgs>(
+            OpDefinition<MatmulOpArgs>{
+                std::move(op),
+                "tiled_matmul",
+                "./operators/matmul/matmul.o",
+                TileOpTypeCube,
+                MatmulTilingFunc
+            }
+        );
     });
 }
 

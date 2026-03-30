@@ -2,7 +2,7 @@
 
 namespace mk {
 
-void optimize_op_graph(OpGraph &g, const OpGraphOptimizeOptions &opts) {
+void optimizeOpGraph(OpGraph &g, const OpGraphOptimizeOptions &opts) {
     (void)g;
     (void)opts;
 }

@@ -189,7 +189,7 @@ bool parse_nm_result(const std::string &nmStr, const std::string &baseName, cons
 
 bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAivOffset)
 {
-    std::string command = "nm -C " + std::string(handle.obj_name) + " | grep " + std::string(handle.kernel_name);
+    std::string command = "nm -C " + std::string(handle.objectName) + " | grep " + std::string(handle.kernelName);
     FILE *pipe = popen(command.c_str(), "r");
     if (!pipe) {
         printf("Failed to execute command: %s\n", command.c_str());
@@ -208,7 +208,7 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAi
     }
 
     auto ret = true;
-    auto name = std::string(handle.kernel_name);
+    auto name = std::string(handle.kernelName);
     if (handle.type == 0 || handle.type == 1) { // 0:aic 1:aiv
         ret = parse_nm_result(result, name, name + "_impl", addrOffset);
         mixAivOffset = 0;
@@ -225,12 +225,13 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
 {
     void *buf = NULL;
     long size = 0;
-    std::cout << "open op: " << handle.obj_name << std::endl;
-    FILE *fp = fopen(handle.obj_name, "r");
+    std::cout << "open op: " << handle.objectName << std::endl;
+    FILE *fp = fopen(handle.objectName, "r");
+    p_assert(fp);
     fseek(fp, 0, SEEK_END);
     buf = malloc(size = ftell(fp));
     fseek(fp, 0, SEEK_SET);
-    fread(buf, size, 1, fp);
+    p_assert(fread(buf, size, 1, fp) == 1);
     fclose(fp);
 
     // 函数注册
@@ -246,20 +247,20 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
     };
     void *binHdl = NULL;
     CHECK_RT(rtDevBinaryRegister(&binary, &binHdl));
-    auto ret = rtFunctionRegister(binHdl, handle.kernel_name, handle.kernel_name, handle.kernel_name, 0);
+    auto ret = rtFunctionRegister(binHdl, handle.kernelName, handle.kernelName, handle.kernelName, 0);
     if (ret != ACL_ERROR_NONE) {
         if (ret != ACL_ERROR_RT_KERNEL_DUPLICATE) {
-            printf("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernel_name, ret);
+            printf("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernelName, ret);
             return ret;
         }
-        printf("[WARN] kernel %s has registered before.\n", handle.kernel_name);
+        printf("[WARN] kernel %s has registered before.\n", handle.kernelName);
     }
 
     // 获取函数地址
     void *stubFunc;
-    CHECK_RT(rtGetFunctionByName(handle.kernel_name, &stubFunc))
+    CHECK_RT(rtGetFunctionByName(handle.kernelName, &stubFunc))
     if (rtGetAddrByFun((void *)((char *)stubFunc), &baseAddr)) {
-        printf("cannot get addr by fun for %s\n", handle.kernel_name);
+        printf("cannot get addr by fun for %s\n", handle.kernelName);
         abort();
     }
     if (buf != nullptr) {
@@ -312,20 +313,21 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     for (size_t i = 0; i < opLen; i++) {
         const OpHandle &x = oh[i];
         OpCtx &y = ctx->opCtx[i];
-        auto it = env.opMap.find(x.kernel_name);
+        auto it = env.opMap.find(x.kernelName);
         if(it != env.opMap.end()){
-            y.addr = env.opMap[x.kernel_name].addr;
-            y.mix_aiv_offset = env.opMap[x.kernel_name].mix_aiv_offset;
+            y.addr = env.opMap[x.kernelName].addr;
+            y.mix_aiv_offset = env.opMap[x.kernelName].mix_aiv_offset;
         }
         else {
             p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
-            env.opMap.insert({x.kernel_name, {y.addr, y.mix_aiv_offset}});
+            env.opMap.insert({x.kernelName, {y.addr, y.mix_aiv_offset}});
         }
         y.args_offset = args_start - (char *)g_aicCopyBuf;
         y.type = OP_TYPE_CUBE + x.type;
-        p_assert(y.args_offset + x.args_size <= MEGA_MAX_AIC_CTX_SIZE);
-        memcpy(args_start, x.args, x.args_size);
-        args_start += x.args_size;
+        p_assert(y.args_offset + x.tilingDataSize <= MEGA_MAX_AIC_CTX_SIZE);
+        memcpy(args_start, x.io, sizeof(void*) * 16);
+        memcpy(args_start + sizeof(void*) * 16, x.tilingData, x.tilingDataSize);
+        args_start += (x.tilingDataSize + sizeof(void*) * 16);
         args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
     }
     size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
@@ -347,7 +349,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         CbLoadArgs *args = (CbLoadArgs *)malloc(sizeof(CbLoadArgs) + size);
         args->bufSize = size;
         fseek(fp, 0, SEEK_SET);
-        fread(args->soBuf, size, 1, fp);
+        p_assert(fread(args->soBuf, size, 1, fp) == 1);
         fclose(fp);
 
         strcpy(args->kernelName, "loadCb");

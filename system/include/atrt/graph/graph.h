@@ -4,7 +4,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "atrt/graph/op.h"
+#include "atrt/graph/op_public.h"
 #include "atrt/graph/tensor.h"
 
 namespace mk {
@@ -21,20 +21,20 @@ class GraphBuilder {
 public:
     GraphBuilder();
 
-    int add_tensor(const std::string &name, const TensorDesc &desc);
-    int add_op(const std::string &type, const std::string &name,
+    int addTensor(const std::string &name, const TensorDesc &desc);
+    int addOp(const std::string &type, const std::string &name,
         const std::vector<int> &inputs,
         const std::vector<int> &outputs,
         const OpAttributes &attrs = {});
 
-    int add_op_auto(const std::string &op_type, const std::string &name,
+    int addOpAuto(const std::string &opType, const std::string &name,
         const std::vector<int> &inputs,
         const OpAttributes &attrs = {});
 
-    int op_output(int op_id, size_t idx = 0) const;
-    int op_input(int op_id, size_t idx = 0) const;
+    int opOutput(int opId, size_t idx = 0) const;
+    int opInput(int opId, size_t idx = 0) const;
 
-    OpGraph build() const;
+    OpGraph buildOpGraph() const;
 
 private:
     OpGraph g_;

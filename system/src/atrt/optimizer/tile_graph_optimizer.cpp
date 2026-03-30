@@ -2,7 +2,7 @@
 
 namespace mk {
 
-void optimize_tile_graph(TileGraph &g, const TileGraphOptimizeOptions &opts) {
+void optimizeTileGraph(TileGraph &g, const TileGraphOptimizeOptions &opts) {
     (void)g;
     (void)opts;
 }

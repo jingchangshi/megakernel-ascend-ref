@@ -95,17 +95,19 @@ DEFINE_TILED_MATMUL(qkv , 0, 1, 1, 2, 4, 2, 2, 32, 128,  512);
 DEFINE_TILED_MATMUL(lm  , 0, 1, 1, 4, 4, 2, 2, 16, 128,  256);
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
-    __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
+    __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    __gm__ uint8_t *A = (__gm__ uint8_t*)(args_ptr[4]);
-    __gm__ uint8_t *B = (__gm__ uint8_t*)(args_ptr[5]);
-    __gm__ uint8_t *C = (__gm__ uint8_t*)(args_ptr[6]);
-    unsigned int m = (unsigned int)(args_ptr[7]);
-    unsigned int n = (unsigned int)(args_ptr[8]);
-    unsigned int k = (unsigned int)(args_ptr[9]);
-    unsigned int tm = (unsigned int)(args_ptr[10]);
-    unsigned int tn = (unsigned int)(args_ptr[11]);
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(ios_ptr[0]);
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(ios_ptr[1]);
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(ios_ptr[2]);
+
+    unsigned int m = (unsigned int)(args_ptr[0]);
+    unsigned int n = (unsigned int)(args_ptr[1]);
+    unsigned int k = (unsigned int)(args_ptr[2]);
+    unsigned int tm = (unsigned int)(args_ptr[3]);
+    unsigned int tn = (unsigned int)(args_ptr[4]);
 
     unsigned int numRows = (m + tm - 1) / tm;
     unsigned int numCols = (n + tn - 1) / tn;
@@ -223,7 +225,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajor_im
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul(){
-    tiled_matmul_impl(nullptr, 0, 0);
+    tiled_matmul_impl(nullptr, nullptr, 0, 0);
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul_columnmajor(){

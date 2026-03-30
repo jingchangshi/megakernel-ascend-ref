@@ -6,33 +6,33 @@
 namespace mk {
 
 struct ExternalTensorBinding {
-    int tensor_id{-1};
-    void *device_ptr{nullptr};
+    int tensorId{-1};
+    void *devicePtr{nullptr};
 };
 
 struct TensorBindings {
-    std::vector<void *> external_ptr_by_tensor;
+    std::vector<void *> externalPtrByTensor;
 
-    explicit TensorBindings(size_t tensor_count = 0)
-        : external_ptr_by_tensor(tensor_count, nullptr) {}
+    explicit TensorBindings(size_t tensorCount = 0)
+        : externalPtrByTensor(tensorCount, nullptr) {}
 
-    void bind(int tensor_id, void *device_ptr) {
-        if (tensor_id < 0)
+    void bind(int tensorId, void *devicePtr) {
+        if (tensorId < 0)
             return;
-        size_t idx = static_cast<size_t>(tensor_id);
-        if (idx >= external_ptr_by_tensor.size()) {
-            external_ptr_by_tensor.resize(idx + 1, nullptr);
+        size_t idx = static_cast<size_t>(tensorId);
+        if (idx >= externalPtrByTensor.size()) {
+            externalPtrByTensor.resize(idx + 1, nullptr);
         }
-        external_ptr_by_tensor[idx] = device_ptr;
+        externalPtrByTensor[idx] = devicePtr;
     }
 
-    void *lookup(int tensor_id) const {
-        if (tensor_id < 0)
+    void *lookup(int tensorId) const {
+        if (tensorId < 0)
             return nullptr;
-        size_t idx = static_cast<size_t>(tensor_id);
-        if (idx >= external_ptr_by_tensor.size())
+        size_t idx = static_cast<size_t>(tensorId);
+        if (idx >= externalPtrByTensor.size())
             return nullptr;
-        return external_ptr_by_tensor[idx];
+        return externalPtrByTensor[idx];
     }
 };
 

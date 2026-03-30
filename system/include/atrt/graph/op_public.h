@@ -1,15 +1,12 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <variant>
 #include <vector>
 
 #include "atrt/common/types.h"
-#include "atrt/graph/affine.h"
 
 namespace mk {
 
@@ -27,15 +24,6 @@ struct OpAttributes {
             return *v;
         return def;
     }
-};
-
-enum class IteratorType : uint8_t { Parallel,
-    Reduction };
-
-struct LinalgOpInfo {
-    std::vector<IteratorType> iterator_types; // size = num loops
-    std::vector<AffineMap> input_maps;        // per input tensor
-    std::vector<AffineMap> output_maps;       // per output tensor
 };
 
 struct OpNode {

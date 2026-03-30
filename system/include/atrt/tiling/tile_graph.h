@@ -10,8 +10,8 @@ enum class EdgeOrigin : uint8_t { Exact,
 
 struct TileNode {
     uint32_t id{0};
-    uint16_t op_id{0};
-    uint32_t tile_id{0};
+    uint16_t opId{0};
+    uint32_t tileId{0};
 };
 
 struct TileEdge {
@@ -24,7 +24,7 @@ struct TileGraph {
     std::vector<TileNode> nodes;
     std::vector<TileEdge> edges;
 
-    uint32_t node_count() const { return static_cast<uint32_t>(nodes.size()); }
+    uint32_t nodeCount() const { return static_cast<uint32_t>(nodes.size()); }
 };
 
 } // namespace mk

@@ -4,11 +4,11 @@
 #include <cstring>
 #include <cstdint>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
-#include <stdexcept>
 
 #include "atrt/memory_planner.h"
 #include "atrt/registry/tile_op.h"
@@ -20,130 +20,148 @@ namespace mk {
 struct OpHandle {
     static constexpr size_t kNameCapacity = 256;
 
-    char kernel_name[kNameCapacity]{};
-    char obj_name[kNameCapacity]{};
-    void *args{nullptr};
-    size_t args_size{0};
+    char kernelName[kNameCapacity]{};
+    char objectName[kNameCapacity]{};
+    void *io[kOpHandleIoCapacity]{};
+    void *tilingData{nullptr};
+    size_t tilingDataSize{0};
     int type{0}; // 0:cube, 1:vec, 2:mix
 
     OpHandle() = default;
 
     OpHandle(const OpHandle &other)
-        : args_size(other.args_size),
+        : tilingDataSize(other.tilingDataSize),
           type(other.type),
-          args_storage_align_(other.args_storage_align_),
-          bound_input_ptrs_(other.bound_input_ptrs_),
-          bound_output_ptrs_(other.bound_output_ptrs_) {
-        std::memcpy(kernel_name, other.kernel_name, sizeof(kernel_name));
-        std::memcpy(obj_name, other.obj_name, sizeof(obj_name));
-        clone_args_storage_from(other);
-        rebind_runtime_args();
+          tilingDataAlign_(other.tilingDataAlign_) {
+        std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
+        std::memcpy(objectName, other.objectName, sizeof(objectName));
+        std::memcpy(io, other.io, sizeof(io));
+        cloneTilingDataFrom(other);
     }
 
     OpHandle &operator=(const OpHandle &other) {
         if (this != &other) {
-            reset_args_storage();
-            std::memcpy(kernel_name, other.kernel_name, sizeof(kernel_name));
-            std::memcpy(obj_name, other.obj_name, sizeof(obj_name));
-            args = nullptr;
-            args_size = other.args_size;
+            resetTilingData();
+            std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
+            std::memcpy(objectName, other.objectName, sizeof(objectName));
+            std::memcpy(io, other.io, sizeof(io));
+            tilingData = nullptr;
+            tilingDataSize = other.tilingDataSize;
             type = other.type;
-            args_storage_align_ = other.args_storage_align_;
-            bound_input_ptrs_ = other.bound_input_ptrs_;
-            bound_output_ptrs_ = other.bound_output_ptrs_;
-            clone_args_storage_from(other);
-            rebind_runtime_args();
+            tilingDataAlign_ = other.tilingDataAlign_;
+            cloneTilingDataFrom(other);
         }
         return *this;
     }
 
-    ~OpHandle() { reset_args_storage(); }
-
-    template <class Args = TileOpArgsBase>
-    Args *op_args() {
-        static_assert(std::is_base_of_v<TileOpArgsBase, Args>,
-            "Args must derive from TileOpArgsBase");
-        return reinterpret_cast<Args *>(args);
+    OpHandle(OpHandle &&other) noexcept
+        : tilingData(other.tilingData),
+          tilingDataSize(other.tilingDataSize),
+          type(other.type),
+          tilingDataAlign_(other.tilingDataAlign_) {
+        std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
+        std::memcpy(objectName, other.objectName, sizeof(objectName));
+        std::memcpy(io, other.io, sizeof(io));
+        other.tilingData = nullptr;
+        other.tilingDataSize = 0;
+        other.tilingDataAlign_ = alignof(std::max_align_t);
+        std::memset(other.io, 0, sizeof(other.io));
     }
 
-    template <class Args = TileOpArgsBase>
-    const Args *op_args() const {
-        static_assert(std::is_base_of_v<TileOpArgsBase, Args>,
-            "Args must derive from TileOpArgsBase");
-        return reinterpret_cast<const Args *>(args);
+    OpHandle &operator=(OpHandle &&other) noexcept {
+        if (this != &other) {
+            resetTilingData();
+            std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
+            std::memcpy(objectName, other.objectName, sizeof(objectName));
+            std::memcpy(io, other.io, sizeof(io));
+            tilingData = other.tilingData;
+            tilingDataSize = other.tilingDataSize;
+            type = other.type;
+            tilingDataAlign_ = other.tilingDataAlign_;
+            other.tilingData = nullptr;
+            other.tilingDataSize = 0;
+            other.tilingDataAlign_ = alignof(std::max_align_t);
+            std::memset(other.io, 0, sizeof(other.io));
+        }
+        return *this;
     }
 
-    template <class Args>
-    void assign_args(const Args &value) {
-        static_assert(std::is_base_of_v<TileOpArgsBase, Args>,
-            "Args must derive from TileOpArgsBase");
-        static_assert(std::is_trivially_copyable_v<Args>, "Args must be trivially copyable");
-        reset_args_storage();
-        args_storage_align_ = alignof(Args);
-        allocate_args_storage(sizeof(Args));
-        std::memcpy(args_storage_, &value, sizeof(Args));
-        args_size = sizeof(Args);
-        rebind_runtime_args();
+    ~OpHandle() { resetTilingData(); }
+
+    template <class TilingData>
+    TilingData *tilingDataAs() {
+        static_assert(std::is_trivially_copyable_v<TilingData>,
+            "TilingData must be trivially copyable");
+        return reinterpret_cast<TilingData *>(tilingData);
     }
 
-    void set_kernel_info(const std::string &kName, const std::string &oName, int typeIn) {
-        assign_name(kernel_name, kName, "kernel_name");
-        assign_name(obj_name, oName, "obj_name");
+    template <class TilingData>
+    const TilingData *tilingDataAs() const {
+        static_assert(std::is_trivially_copyable_v<TilingData>,
+            "TilingData must be trivially copyable");
+        return reinterpret_cast<const TilingData *>(tilingData);
+    }
+
+    template <class TilingData>
+    void assignTilingData(const TilingData &value) {
+        static_assert(std::is_trivially_copyable_v<TilingData>,
+            "TilingData must be trivially copyable");
+        resetTilingData();
+        tilingDataAlign_ = alignof(TilingData);
+        allocateTilingData(sizeof(TilingData));
+        std::memcpy(tilingData, &value, sizeof(TilingData));
+        tilingDataSize = sizeof(TilingData);
+    }
+
+    void assignTilingDataBytes(const void *data, size_t size, size_t align) {
+        resetTilingData();
+        tilingDataAlign_ = align;
+        allocateTilingData(size);
+        std::memcpy(tilingData, data, size);
+        tilingDataSize = size;
+    }
+
+    void setKernelInfo(const std::string &kernel, const std::string &object, int typeIn) {
+        assignName(kernelName, kernel, "kernelName");
+        assignName(objectName, object, "objectName");
         type = typeIn;
     }
 
-    void bind_runtime_ptrs(
-        std::vector<void *> input_ptrs,
-        std::vector<void *> output_ptrs) {
-        bound_input_ptrs_ = std::move(input_ptrs);
-        bound_output_ptrs_ = std::move(output_ptrs);
-        rebind_runtime_args();
+    void clearIo() {
+        std::memset(io, 0, sizeof(io));
     }
 
 private:
-    static void assign_name(
-        char (&dst)[kNameCapacity], const std::string &src, const char *field_name) {
+    static void assignName(
+        char (&dst)[kNameCapacity], const std::string &src, const char *fieldName) {
         if (src.size() >= kNameCapacity) {
-            throw std::runtime_error(std::string(field_name) + " exceeds OpHandle capacity");
+            throw std::runtime_error(std::string(fieldName) + " exceeds OpHandle capacity");
         }
         std::memset(dst, 0, sizeof(dst));
         std::memcpy(dst, src.c_str(), src.size() + 1);
     }
 
-    void allocate_args_storage(size_t size) {
-        args_storage_ = ::operator new(size, std::align_val_t(args_storage_align_));
+    void allocateTilingData(size_t size) {
+        tilingData = ::operator new(size, std::align_val_t(tilingDataAlign_));
     }
 
-    void reset_args_storage() {
-        if (args_storage_) {
-            ::operator delete(args_storage_, std::align_val_t(args_storage_align_));
+    void resetTilingData() {
+        if (tilingData) {
+            ::operator delete(tilingData, std::align_val_t(tilingDataAlign_));
         }
-        args_storage_ = nullptr;
-        args_storage_align_ = alignof(std::max_align_t);
-        bound_input_ptrs_.clear();
-        bound_output_ptrs_.clear();
-        args = nullptr;
-        args_size = 0;
+        tilingData = nullptr;
+        tilingDataSize = 0;
+        tilingDataAlign_ = alignof(std::max_align_t);
     }
 
-    void clone_args_storage_from(const OpHandle &other) {
-        if (other.args_storage_) {
-            allocate_args_storage(other.args_size);
-            std::memcpy(args_storage_, other.args_storage_, other.args_size);
+    void cloneTilingDataFrom(const OpHandle &other) {
+        if (other.tilingData) {
+            allocateTilingData(other.tilingDataSize);
+            std::memcpy(tilingData, other.tilingData, other.tilingDataSize);
         }
     }
 
-    void rebind_runtime_args() {
-        args = args_storage_;
-        auto *base = op_args<TileOpArgsBase>();
-        base->input_ptrs = bound_input_ptrs_.empty() ? nullptr : bound_input_ptrs_.data();
-        base->output_ptrs = bound_output_ptrs_.empty() ? nullptr : bound_output_ptrs_.data();
-    }
-
-    void *args_storage_{nullptr};
-    size_t args_storage_align_{alignof(std::max_align_t)};
-    std::vector<void *> bound_input_ptrs_;
-    std::vector<void *> bound_output_ptrs_;
+    size_t tilingDataAlign_{alignof(std::max_align_t)};
 };
 
 template <class Ctx = CbCtxBase>
@@ -151,67 +169,126 @@ struct LaunchPlan {
     static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
     static_assert(std::is_trivially_copyable_v<Ctx>, "Ctx must be trivially copyable");
 
-    TileGraph tile_graph;
-    MemoryPlan memory_plan;
-    std::vector<OpHandle> op_handles;
-    std::vector<TileOpIoPlan> tile_op_io_by_op;
+    TileGraph tileGraph;
+    MemoryPlan memoryPlan;
+    std::vector<OpHandle> opHandles;
+    std::vector<TileOpIoPlan> tileOpIoByOp;
     // Runtime callback context blob consumed by callback plugins.
-    SerializedCbCtx serialized_cb_ctx;
+    SerializedCbCtx serializedCbCtx;
     Ctx ctx{};
+    bool serializedCtxIsTyped{std::is_same_v<Ctx, CbCtxBase>};
 
-    void bind_ctx_from_serialized_cb_ctx() {
-        if (serialized_cb_ctx.blob.empty()) {
+    void bindBaseCtxFromSerializedCbCtx() {
+        ctx = Ctx{};
+        if (serializedCbCtx.blob.empty()) {
+            return;
+        }
+        CbCtxBase base{};
+        if (!base.deserialize(serializedCbCtx.data())) {
             ctx = Ctx{};
             return;
         }
-        ctx.deserialize(serialized_cb_ctx.data());
+        static_cast<CbCtxBase &>(ctx) = base;
     }
 
-    void sync_serialized_cb_ctx() {
-        serialized_cb_ctx.blob = ctx.serialize();
-        bind_ctx_from_serialized_cb_ctx();
+    void bindCtxFromSerializedCbCtx() {
+        if constexpr (std::is_same_v<Ctx, CbCtxBase>) {
+            if (serializedCbCtx.blob.empty()) {
+                ctx = Ctx{};
+                return;
+            }
+            ctx.deserialize(serializedCbCtx.data());
+            return;
+        }
+        if (!serializedCtxIsTyped) {
+            bindBaseCtxFromSerializedCbCtx();
+            return;
+        }
+        if (serializedCbCtx.blob.empty()) {
+            ctx = Ctx{};
+            return;
+        }
+        ctx.deserialize(serializedCbCtx.data());
+    }
+
+    void syncSerializedCbCtx() {
+        serializedCbCtx.blob = ctx.serialize();
+        serializedCtxIsTyped = true;
+        bindCtxFromSerializedCbCtx();
     }
 
     LaunchPlan() = default;
 
+    template <class OtherCtx,
+        std::enable_if_t<!std::is_same_v<Ctx, OtherCtx> &&
+                (std::is_same_v<Ctx, CbCtxBase> || std::is_same_v<OtherCtx, CbCtxBase>),
+            int> = 0>
+    LaunchPlan(const LaunchPlan<OtherCtx> &other)
+        : tileGraph(other.tileGraph),
+          memoryPlan(other.memoryPlan),
+          opHandles(other.opHandles),
+          tileOpIoByOp(other.tileOpIoByOp),
+          serializedCbCtx(other.serializedCbCtx),
+          serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
+        bindCtxFromSerializedCbCtx();
+    }
+
+    template <class OtherCtx,
+        std::enable_if_t<!std::is_same_v<Ctx, OtherCtx> &&
+                (std::is_same_v<Ctx, CbCtxBase> || std::is_same_v<OtherCtx, CbCtxBase>),
+            int> = 0>
+    LaunchPlan(LaunchPlan<OtherCtx> &&other) noexcept
+        : tileGraph(std::move(other.tileGraph)),
+          memoryPlan(std::move(other.memoryPlan)),
+          opHandles(std::move(other.opHandles)),
+          tileOpIoByOp(std::move(other.tileOpIoByOp)),
+          serializedCbCtx(std::move(other.serializedCbCtx)),
+          serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
+        bindCtxFromSerializedCbCtx();
+    }
+
     LaunchPlan(const LaunchPlan &other)
-        : tile_graph(other.tile_graph),
-          memory_plan(other.memory_plan),
-          op_handles(other.op_handles),
-          tile_op_io_by_op(other.tile_op_io_by_op),
-          serialized_cb_ctx(other.serialized_cb_ctx) {
-        bind_ctx_from_serialized_cb_ctx();
+        : tileGraph(other.tileGraph),
+          memoryPlan(other.memoryPlan),
+          opHandles(other.opHandles),
+          tileOpIoByOp(other.tileOpIoByOp),
+          serializedCbCtx(other.serializedCbCtx),
+          serializedCtxIsTyped(other.serializedCtxIsTyped) {
+        bindCtxFromSerializedCbCtx();
     }
 
     LaunchPlan &operator=(const LaunchPlan &other) {
         if (this != &other) {
-            tile_graph = other.tile_graph;
-            memory_plan = other.memory_plan;
-            op_handles = other.op_handles;
-            tile_op_io_by_op = other.tile_op_io_by_op;
-            serialized_cb_ctx = other.serialized_cb_ctx;
-            bind_ctx_from_serialized_cb_ctx();
+            tileGraph = other.tileGraph;
+            memoryPlan = other.memoryPlan;
+            opHandles = other.opHandles;
+            tileOpIoByOp = other.tileOpIoByOp;
+            serializedCbCtx = other.serializedCbCtx;
+            serializedCtxIsTyped = other.serializedCtxIsTyped;
+            bindCtxFromSerializedCbCtx();
         }
         return *this;
     }
 
     LaunchPlan(LaunchPlan &&other) noexcept
-        : tile_graph(std::move(other.tile_graph)),
-          memory_plan(std::move(other.memory_plan)),
-          op_handles(std::move(other.op_handles)),
-          tile_op_io_by_op(std::move(other.tile_op_io_by_op)),
-          serialized_cb_ctx(std::move(other.serialized_cb_ctx)) {
-        bind_ctx_from_serialized_cb_ctx();
+        : tileGraph(std::move(other.tileGraph)),
+          memoryPlan(std::move(other.memoryPlan)),
+          opHandles(std::move(other.opHandles)),
+          tileOpIoByOp(std::move(other.tileOpIoByOp)),
+          serializedCbCtx(std::move(other.serializedCbCtx)),
+          serializedCtxIsTyped(other.serializedCtxIsTyped) {
+        bindCtxFromSerializedCbCtx();
     }
 
     LaunchPlan &operator=(LaunchPlan &&other) noexcept {
         if (this != &other) {
-            tile_graph = std::move(other.tile_graph);
-            memory_plan = std::move(other.memory_plan);
-            op_handles = std::move(other.op_handles);
-            tile_op_io_by_op = std::move(other.tile_op_io_by_op);
-            serialized_cb_ctx = std::move(other.serialized_cb_ctx);
-            bind_ctx_from_serialized_cb_ctx();
+            tileGraph = std::move(other.tileGraph);
+            memoryPlan = std::move(other.memoryPlan);
+            opHandles = std::move(other.opHandles);
+            tileOpIoByOp = std::move(other.tileOpIoByOp);
+            serializedCbCtx = std::move(other.serializedCbCtx);
+            serializedCtxIsTyped = other.serializedCtxIsTyped;
+            bindCtxFromSerializedCbCtx();
         }
         return *this;
     }

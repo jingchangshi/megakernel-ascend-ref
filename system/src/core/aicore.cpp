@@ -108,7 +108,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     SetStatus(lctx, STAGE_READY);
     uint64_t lastCond = 0, idx;
     uint32_t lastDMB = 0, preloadFlag = 0;
-    typedef void (*func_t)(__gm__ uint8_t*, uint16_t, uint16_t);
+    typedef void (*func_t)(__gm__ uint8_t*, __gm__ uint8_t*, uint16_t, uint16_t);
     func_t func = NULL;
     TaskEle ele;
 
@@ -119,7 +119,6 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     } while (dataMainBaseVal == 0);
 
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
-    // AscendC::EnablePrintf();
     while(true)
     {
         if(lastCond == lastDMB){
@@ -131,7 +130,6 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         }
         idx = lastCond % TASK_RING_SIZE;
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
-        // AscendC::printf("Add a new task\n");
         ele.opId = lctx->ring[idx].opId;
         ele.tileId = lctx->ring[idx].tileId;
         ele.tileCnt = lctx->ring[idx].tileCnt;
@@ -164,13 +162,14 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 #else
         func = (func_t)((uintptr_t)oc->addr);
 #endif
-        __gm__ uint8_t* args_ptr = (__gm__ uint8_t*)ctx + oc->args_offset;
+        __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
+        __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->args_offset + sizeof(uint64_t) * 16;
         if (ele.data != nullptr) {
             // mq op long running mode
-            args_ptr = (__gm__ uint8_t *)ele.data;
-            func(args_ptr, tileId, tileCnt);
+            args = (__gm__ uint8_t *)ele.data;
+            func(ios, args, tileId, tileCnt);
         } else {
-            func(args_ptr, tileId, tileCnt);
+            func(ios, args, tileId, tileCnt);
         }
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);

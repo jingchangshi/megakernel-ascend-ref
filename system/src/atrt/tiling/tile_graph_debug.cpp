@@ -7,14 +7,14 @@
 
 namespace mk {
 
-void dump_tile_graph(const TileGraph &g, std::ostream &os,
+void dumpTileGraph(const TileGraph &g, std::ostream &os,
     const TileGraphDumpOptions &opts) {
     os << "TileGraph: nodes=" << g.nodes.size() << " edges=" << g.edges.size() << "\n";
 
-    if (opts.show_op_summary) {
+    if (opts.showOpSummary) {
         std::map<uint16_t, uint32_t> counts;
         for (const auto &n : g.nodes)
-            counts[n.op_id] += 1;
+            counts[n.opId] += 1;
         os << "Op summary:";
         for (const auto &kv : counts) {
             os << " op" << kv.first << "=" << kv.second;
@@ -22,16 +22,16 @@ void dump_tile_graph(const TileGraph &g, std::ostream &os,
         os << "\n";
     }
 
-    if (opts.show_nodes) {
+    if (opts.showNodes) {
         os << "Nodes:\n";
         for (const auto &n : g.nodes) {
-            os << "  id=" << n.id << " op=" << n.op_id << " tile=" << n.tile_id << "\n";
+            os << "  id=" << n.id << " op=" << n.opId << " tile=" << n.tileId << "\n";
         }
     }
 
-    if (opts.show_edges) {
-        os << "Edges (max " << opts.max_edges << "):\n";
-        size_t limit = std::min(opts.max_edges, g.edges.size());
+    if (opts.showEdges) {
+        os << "Edges (max " << opts.maxEdges << "):\n";
+        size_t limit = std::min(opts.maxEdges, g.edges.size());
         for (size_t i = 0; i < limit; ++i) {
             const auto &e = g.edges[i];
             os << "  " << e.src << " -> " << e.dst

@@ -1,5 +1,4 @@
 #include "atrt/runtime/cb_ctx.h"
-#include "core/logger.h"
 
 #include <cstring>
 
@@ -7,7 +6,7 @@ namespace mk {
 
 namespace {
 
-size_t align_up(size_t value, size_t alignment) {
+size_t alignUp(size_t value, size_t alignment) {
     if (alignment <= 1) {
         return value;
     }
@@ -16,109 +15,109 @@ size_t align_up(size_t value, size_t alignment) {
 }
 
 template <class T>
-void reserve_scalar(size_t &cursor) {
-    cursor = align_up(cursor, alignof(T));
+void reserveScalar(size_t &cursor) {
+    cursor = alignUp(cursor, alignof(T));
     cursor += sizeof(T);
 }
 
 template <class T>
-void reserve_segment(size_t &cursor, size_t count) {
+void reserveSegment(size_t &cursor, size_t count) {
     if (count == 0) {
         return;
     }
-    cursor = align_up(cursor, alignof(T));
+    cursor = alignUp(cursor, alignof(T));
     cursor += count * sizeof(T);
 }
 
 template <class T>
-void write_scalar(uint8_t *dst, size_t &cursor, const T &value) {
-    cursor = align_up(cursor, alignof(T));
+void writeScalar(uint8_t *dst, size_t &cursor, const T &value) {
+    cursor = alignUp(cursor, alignof(T));
     std::memcpy(dst + cursor, &value, sizeof(T));
     cursor += sizeof(T);
 }
 
 template <class T>
-void write_segment(uint8_t *dst, size_t &cursor, const T *src, size_t count) {
+void writeSegment(uint8_t *dst, size_t &cursor, const T *src, size_t count) {
     if (count == 0) {
         return;
     }
-    cursor = align_up(cursor, alignof(T));
+    cursor = alignUp(cursor, alignof(T));
     std::memcpy(dst + cursor, src, count * sizeof(T));
     cursor += count * sizeof(T);
 }
 
 template <class T>
-void read_scalar(const uint8_t *src, size_t &cursor, T &value) {
-    cursor = align_up(cursor, alignof(T));
+void readScalar(const uint8_t *src, size_t &cursor, T &value) {
+    cursor = alignUp(cursor, alignof(T));
     std::memcpy(&value, src + cursor, sizeof(T));
     cursor += sizeof(T);
 }
 
 template <class T>
-const T *read_segment(const uint8_t *src, size_t &cursor, size_t count) {
+const T *readSegment(const uint8_t *src, size_t &cursor, size_t count) {
     if (count == 0) {
         return nullptr;
     }
-    cursor = align_up(cursor, alignof(T));
+    cursor = alignUp(cursor, alignof(T));
     const T *out = reinterpret_cast<const T *>(src + cursor);
     cursor += count * sizeof(T);
     return out;
 }
 
-size_t row_ptr_count(const CbCtxBase &ctx) {
-    return ctx.row_ptr ? static_cast<size_t>(ctx.tiles_all) + 1 : 0;
+size_t rowPtrCount(const CbCtxBase &ctx) {
+    return ctx.rowPtr ? static_cast<size_t>(ctx.totalTileCount) + 1 : 0;
 }
 
-size_t edge_count(const CbCtxBase &ctx) {
-    if (!ctx.row_ptr) {
+size_t edgeCount(const CbCtxBase &ctx) {
+    if (!ctx.rowPtr) {
         return 0;
     }
-    return static_cast<size_t>(ctx.row_ptr[ctx.tiles_all]);
+    return static_cast<size_t>(ctx.rowPtr[ctx.totalTileCount]);
 }
 
-size_t op_types_bytes(const CbCtxBase &ctx) {
-    if (!ctx.op_types_data || ctx.op_type_stride == 0 || ctx.op_num == 0) {
+size_t opTypesBytes(const CbCtxBase &ctx) {
+    if (!ctx.opTypesData || ctx.opTypeStride == 0 || ctx.opCount == 0) {
         return 0;
     }
-    return static_cast<size_t>(ctx.op_num) * ctx.op_type_stride;
+    return static_cast<size_t>(ctx.opCount) * ctx.opTypeStride;
 }
 
 } // namespace
 
-size_t CbCtxBase::serialized_size() const {
+size_t CbCtxBase::serializedSize() const {
     size_t cursor = 0;
-    reserve_scalar<uint32_t>(cursor); // op_type_stride
-    reserve_scalar<uint32_t>(cursor); // op_num
-    reserve_scalar<uint32_t>(cursor); // tiles_all
-    reserve_scalar<uint32_t>(cursor); // ready_tiles_size
-    reserve_segment<uint32_t>(cursor, row_ptr_count(*this));
-    reserve_segment<uint32_t>(cursor, edge_count(*this));
-    reserve_segment<int32_t>(cursor, tiles_all);
-    reserve_segment<uint32_t>(cursor, tiles_all);
-    reserve_segment<OpRange>(cursor, op_num);
-    reserve_segment<int32_t>(cursor, tiles_all);
-    reserve_segment<int32_t>(cursor, tiles_all);
-    reserve_segment<int32_t>(cursor, ready_tiles_size);
-    reserve_segment<char>(cursor, op_types_bytes(*this));
+    reserveScalar<uint32_t>(cursor); // opTypeStride
+    reserveScalar<uint32_t>(cursor); // opCount
+    reserveScalar<uint32_t>(cursor); // totalTileCount
+    reserveScalar<uint32_t>(cursor); // readyTileCount
+    reserveSegment<uint32_t>(cursor, rowPtrCount(*this));
+    reserveSegment<uint32_t>(cursor, edgeCount(*this));
+    reserveSegment<int32_t>(cursor, totalTileCount);
+    reserveSegment<uint32_t>(cursor, totalTileCount);
+    reserveSegment<OpRange>(cursor, opCount);
+    reserveSegment<int32_t>(cursor, totalTileCount);
+    reserveSegment<int32_t>(cursor, totalTileCount);
+    reserveSegment<int32_t>(cursor, readyTileCount);
+    reserveSegment<char>(cursor, opTypesBytes(*this));
     return cursor;
 }
 
 std::vector<uint8_t> CbCtxBase::serialize() const {
-    std::vector<uint8_t> blob(serialized_size(), 0);
+    std::vector<uint8_t> blob(serializedSize(), 0);
     size_t cursor = 0;
-    write_scalar<uint32_t>(blob.data(), cursor, op_type_stride);
-    write_scalar<uint32_t>(blob.data(), cursor, op_num);
-    write_scalar<uint32_t>(blob.data(), cursor, tiles_all);
-    write_scalar<uint32_t>(blob.data(), cursor, ready_tiles_size);
-    write_segment<uint32_t>(blob.data(), cursor, row_ptr, row_ptr_count(*this));
-    write_segment<uint32_t>(blob.data(), cursor, col_indices, edge_count(*this));
-    write_segment<int32_t>(blob.data(), cursor, scoreboard, tiles_all);
-    write_segment<uint32_t>(blob.data(), cursor, indegree, tiles_all);
-    write_segment<OpRange>(blob.data(), cursor, op_ranges, op_num);
-    write_segment<int32_t>(blob.data(), cursor, tile2op, tiles_all);
-    write_segment<int32_t>(blob.data(), cursor, tile2local, tiles_all);
-    write_segment<int32_t>(blob.data(), cursor, ready_tiles, ready_tiles_size);
-    write_segment<char>(blob.data(), cursor, op_types_data, op_types_bytes(*this));
+    writeScalar<uint32_t>(blob.data(), cursor, opTypeStride);
+    writeScalar<uint32_t>(blob.data(), cursor, opCount);
+    writeScalar<uint32_t>(blob.data(), cursor, totalTileCount);
+    writeScalar<uint32_t>(blob.data(), cursor, readyTileCount);
+    writeSegment<uint32_t>(blob.data(), cursor, rowPtr, rowPtrCount(*this));
+    writeSegment<uint32_t>(blob.data(), cursor, colIndices, edgeCount(*this));
+    writeSegment<int32_t>(blob.data(), cursor, scoreboard, totalTileCount);
+    writeSegment<uint32_t>(blob.data(), cursor, indegree, totalTileCount);
+    writeSegment<OpRange>(blob.data(), cursor, opRanges, opCount);
+    writeSegment<int32_t>(blob.data(), cursor, tileToOp, totalTileCount);
+    writeSegment<int32_t>(blob.data(), cursor, tileToLocal, totalTileCount);
+    writeSegment<int32_t>(blob.data(), cursor, readyTiles, readyTileCount);
+    writeSegment<char>(blob.data(), cursor, opTypesData, opTypesBytes(*this));
     return blob;
 }
 
@@ -129,24 +128,24 @@ bool CbCtxBase::deserialize(const void *blob) {
 
     const auto *src = static_cast<const uint8_t *>(blob);
     size_t cursor = 0;
-    read_scalar<uint32_t>(src, cursor, op_type_stride);
-    read_scalar<uint32_t>(src, cursor, op_num);
-    read_scalar<uint32_t>(src, cursor, tiles_all);
-    read_scalar<uint32_t>(src, cursor, ready_tiles_size);
+    readScalar<uint32_t>(src, cursor, opTypeStride);
+    readScalar<uint32_t>(src, cursor, opCount);
+    readScalar<uint32_t>(src, cursor, totalTileCount);
+    readScalar<uint32_t>(src, cursor, readyTileCount);
 
-    const size_t row_ptr_items = static_cast<size_t>(tiles_all) + 1;
-    row_ptr = read_segment<uint32_t>(src, cursor, row_ptr_items);
-    const size_t edges = row_ptr ? static_cast<size_t>(row_ptr[tiles_all]) : 0;
-    col_indices = read_segment<uint32_t>(src, cursor, edges);
+    const size_t row_ptr_items = static_cast<size_t>(totalTileCount) + 1;
+    rowPtr = readSegment<uint32_t>(src, cursor, row_ptr_items);
+    const size_t edges = rowPtr ? static_cast<size_t>(rowPtr[totalTileCount]) : 0;
+    colIndices = readSegment<uint32_t>(src, cursor, edges);
     scoreboard =
-        const_cast<int32_t *>(read_segment<int32_t>(src, cursor, static_cast<size_t>(tiles_all)));
-    indegree = read_segment<uint32_t>(src, cursor, static_cast<size_t>(tiles_all));
-    op_ranges = read_segment<OpRange>(src, cursor, static_cast<size_t>(op_num));
-    tile2op = read_segment<int32_t>(src, cursor, static_cast<size_t>(tiles_all));
-    tile2local = read_segment<int32_t>(src, cursor, static_cast<size_t>(tiles_all));
-    ready_tiles = read_segment<int32_t>(src, cursor, static_cast<size_t>(ready_tiles_size));
-    op_types_data = read_segment<char>(
-        src, cursor, static_cast<size_t>(op_num) * op_type_stride);
+        const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount)));
+    indegree = readSegment<uint32_t>(src, cursor, static_cast<size_t>(totalTileCount));
+    opRanges = readSegment<OpRange>(src, cursor, static_cast<size_t>(opCount));
+    tileToOp = readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount));
+    tileToLocal = readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount));
+    readyTiles = readSegment<int32_t>(src, cursor, static_cast<size_t>(readyTileCount));
+    opTypesData = readSegment<char>(
+        src, cursor, static_cast<size_t>(opCount) * opTypeStride);
     return true;
 }
 

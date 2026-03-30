@@ -4,12 +4,11 @@
 
 namespace mk::operators {
 
-struct MatmulOpArgs: mk::TileOpArgsBase {
-    void *A, *B, *C;
-    uint64_t M, N, K;
-    uint64_t TM, TN;
+struct MatmulOpArgs {
+    uint64_t M, N, K; // the shape of io tensor
+    uint64_t TM, TN; // the shape of o tile
 };
 
-void register_matmul_op();
+void registerMatmulOp();
 
 } // namespace mk::operators
