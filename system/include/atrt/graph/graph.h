@@ -27,17 +27,18 @@ public:
         const std::vector<int> &outputs,
         const OpAttributes &attrs = {});
 
-    int addOpAuto(const std::string &opType, const std::string &name,
+    int addOpWithShapeInfer(const std::string &opType, const std::string &name,
         const std::vector<int> &inputs,
         const OpAttributes &attrs = {});
 
-    int opOutput(int opId, size_t idx = 0) const;
-    int opInput(int opId, size_t idx = 0) const;
+    int getOutputFromOpId(int opId, size_t idx = 0) const;
+    int getInputFromOpId(int opId, size_t idx = 0) const;
 
     OpGraph buildOpGraph() const;
 
 private:
     OpGraph g_;
+    std::unordered_map<std::string, int> tensorIdByName_;
 };
 
 } // namespace mk

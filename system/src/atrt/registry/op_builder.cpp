@@ -71,13 +71,13 @@ struct SchemaBuilderState {
 
 struct TensorHandleAccess {
     static size_t index(const TensorHandle &handle) { return handle.index_; }
-    static bool is_input(const TensorHandle &handle) {
+    static bool isInput(const TensorHandle &handle) {
         return handle.kind_ == TensorHandle::Kind::Input;
     }
-    static bool is_output(const TensorHandle &handle) {
+    static bool isOutput(const TensorHandle &handle) {
         return handle.kind_ == TensorHandle::Kind::Output;
     }
-    static bool is_view(const TensorHandle &handle) {
+    static bool isView(const TensorHandle &handle) {
         return handle.kind_ == TensorHandle::Kind::View;
     }
 };
@@ -96,13 +96,13 @@ static void require(bool cond, const std::string &message) {
 }
 
 static std::string reserveViewName(
-    const std::shared_ptr<SchemaBuilderState> &state, std::string preferred_name) {
-    require(!preferred_name.empty(), "view name must not be empty");
-    if (state->allNames.insert(preferred_name).second) {
-        return preferred_name;
+    const std::shared_ptr<SchemaBuilderState> &state, std::string preferredName) {
+    require(!preferredName.empty(), "view name must not be empty");
+    if (state->allNames.insert(preferredName).second) {
+        return preferredName;
     }
 
-    std::string base = std::move(preferred_name);
+    std::string base = std::move(preferredName);
     for (;;) {
         std::string candidate = base + "_" + std::to_string(state->autoViewCounter++);
         if (state->allNames.insert(candidate).second) {
@@ -111,18 +111,18 @@ static std::string reserveViewName(
     }
 }
 
-static const TensorDesc *lookup_desc_by_name(const SchemaBuilderState &state,
+static const TensorDesc *lookupDescByName(const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs,
-    const std::vector<std::optional<TensorDesc>> &resolved_outputs,
+    const std::vector<std::optional<TensorDesc>> &resolvedOutputs,
     const std::string &name) {
     if (auto it = state.inputByName.find(name); it != state.inputByName.end()) {
         return &inputs[it->second];
     }
     if (auto it = state.outputByName.find(name); it != state.outputByName.end()) {
-        if (it->second >= resolved_outputs.size() || !resolved_outputs[it->second].has_value()) {
+        if (it->second >= resolvedOutputs.size() || !resolvedOutputs[it->second].has_value()) {
             throw std::runtime_error("shape expression references unresolved output: " + name);
         }
-        return &*resolved_outputs[it->second];
+        return &*resolvedOutputs[it->second];
     }
     throw std::runtime_error("unknown tensor name in shape expression: " + name);
 }
@@ -130,30 +130,30 @@ static const TensorDesc *lookup_desc_by_name(const SchemaBuilderState &state,
 static int64_t evalShapeDimExpr(const ShapeDimExpr &expr,
     const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs,
-    const std::vector<std::optional<TensorDesc>> &resolved_outputs) {
+    const std::vector<std::optional<TensorDesc>> &resolvedOutputs) {
     switch (expr.kind) {
     case ShapeDimExpr::Kind::Constant:
         return expr.constant;
     case ShapeDimExpr::Kind::TensorDim: {
         const TensorDesc *desc =
-            lookup_desc_by_name(state, inputs, resolved_outputs, expr.tensorName);
+            lookupDescByName(state, inputs, resolvedOutputs, expr.tensorName);
         require(expr.axis < desc->shape.size(),
             "shape expression axis out of range for tensor: " + expr.tensorName);
         return desc->shape[expr.axis];
     }
     case ShapeDimExpr::Kind::Add:
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolved_outputs) +
-               evalShapeDimExpr(*expr.rhs, state, inputs, resolved_outputs);
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) +
+               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
     case ShapeDimExpr::Kind::Sub:
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolved_outputs) -
-               evalShapeDimExpr(*expr.rhs, state, inputs, resolved_outputs);
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) -
+               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
     case ShapeDimExpr::Kind::Mul:
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolved_outputs) *
-               evalShapeDimExpr(*expr.rhs, state, inputs, resolved_outputs);
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) *
+               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
     case ShapeDimExpr::Kind::Div: {
-        const int64_t rhs = evalShapeDimExpr(*expr.rhs, state, inputs, resolved_outputs);
+        const int64_t rhs = evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
         require(rhs != 0, "shape expression division by zero");
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolved_outputs) / rhs;
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) / rhs;
     }
     }
     throw std::runtime_error("unsupported shape expression kind");
@@ -162,18 +162,18 @@ static int64_t evalShapeDimExpr(const ShapeDimExpr &expr,
 static Shape evalShapeExprs(const std::vector<ShapeDimExpr> &exprs,
     const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs,
-    const std::vector<std::optional<TensorDesc>> &resolved_outputs) {
+    const std::vector<std::optional<TensorDesc>> &resolvedOutputs) {
     Shape shape;
     shape.reserve(exprs.size());
     for (const auto &expr : exprs) {
-        const int64_t dim_value = evalShapeDimExpr(expr, state, inputs, resolved_outputs);
-        require(dim_value >= 0, "shape expression produced negative dimension");
-        shape.push_back(dim_value);
+        const int64_t dimValue = evalShapeDimExpr(expr, state, inputs, resolvedOutputs);
+        require(dimValue >= 0, "shape expression produced negative dimension");
+        shape.push_back(dimValue);
     }
     return shape;
 }
 
-static AffineExpr substitute_dims(
+static AffineExpr substituteDims(
     const AffineExpr &expr, const std::vector<AffineExpr> &replacements) {
     switch (expr.kind) {
     case AffineExprKind::Dim: {
@@ -188,10 +188,10 @@ static AffineExpr substitute_dims(
     case AffineExprKind::Mod: {
         AffineExpr out = expr;
         if (expr.a) {
-            out.a = std::make_shared<AffineExpr>(substitute_dims(*expr.a, replacements));
+            out.a = std::make_shared<AffineExpr>(substituteDims(*expr.a, replacements));
         }
         if (expr.b) {
-            out.b = std::make_shared<AffineExpr>(substitute_dims(*expr.b, replacements));
+            out.b = std::make_shared<AffineExpr>(substituteDims(*expr.b, replacements));
         }
         return out;
     }
@@ -200,7 +200,7 @@ static AffineExpr substitute_dims(
     }
 }
 
-static AffineMap compose_affine_maps(const AffineMap &outer, const AffineMap &inner) {
+static AffineMap composeAffineMaps(const AffineMap &outer, const AffineMap &inner) {
     require(outer.numDims == static_cast<int32_t>(inner.results.size()),
         "tile view rank mismatch during affine composition");
     require(outer.numSymbols == inner.numSymbols,
@@ -210,7 +210,7 @@ static AffineMap compose_affine_maps(const AffineMap &outer, const AffineMap &in
     composed.numSymbols = inner.numSymbols;
     composed.results.reserve(outer.results.size());
     for (const auto &expr : outer.results) {
-        composed.results.push_back(substitute_dims(expr, inner.results));
+        composed.results.push_back(substituteDims(expr, inner.results));
     }
     return composed;
 }
@@ -229,12 +229,12 @@ static std::string handleName(const TensorHandle &handle) {
 static ResolvedHandle resolveHandle(const TensorHandle &handle,
     const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs,
-    const std::vector<std::optional<TensorDesc>> &resolved_outputs) {
+    const std::vector<std::optional<TensorDesc>> &resolvedOutputs) {
     if (!handle.valid()) {
         throw std::runtime_error("invalid tensor handle in schema builder");
     }
 
-    if (TensorHandleAccess::is_input(handle)) {
+    if (TensorHandleAccess::isInput(handle)) {
         const size_t index = TensorHandleAccess::index(handle);
         require(index < inputs.size(), "input handle out of range");
         ResolvedHandle resolved;
@@ -244,90 +244,90 @@ static ResolvedHandle resolveHandle(const TensorHandle &handle,
         resolved.sourceMap = affine::identityMap(inputs[index].shape.size());
         return resolved;
     }
-    if (TensorHandleAccess::is_output(handle)) {
+    if (TensorHandleAccess::isOutput(handle)) {
         const size_t index = TensorHandleAccess::index(handle);
-        require(index < resolved_outputs.size() && resolved_outputs[index].has_value(),
+        require(index < resolvedOutputs.size() && resolvedOutputs[index].has_value(),
             "output handle referenced before output shape resolution");
         ResolvedHandle resolved;
         resolved.sourceKind = TileViewSourceKind::Output;
         resolved.sourceIndex = static_cast<uint16_t>(index);
-        resolved.desc = *resolved_outputs[index];
+        resolved.desc = *resolvedOutputs[index];
         resolved.sourceMap = affine::identityMap(resolved.desc.shape.size());
         return resolved;
     }
-    if (TensorHandleAccess::is_view(handle)) {
+    if (TensorHandleAccess::isView(handle)) {
         const size_t index = TensorHandleAccess::index(handle);
         require(index < state.views.size(), "view handle out of range");
         const auto &view = state.views[index];
-        ResolvedHandle parent = resolveHandle(view.parent, state, inputs, resolved_outputs);
-        const size_t parent_rank = parent.desc.shape.size();
-        AffineMap local_map;
-        Shape view_shape;
+        ResolvedHandle parent = resolveHandle(view.parent, state, inputs, resolvedOutputs);
+        const size_t parentRank = parent.desc.shape.size();
+        AffineMap localMap;
+        Shape viewShape;
 
         switch (view.transform.kind) {
         case ViewTransformKind::Slice: {
-            require(view.transform.axis < parent_rank, "slice axis out of range");
-            const int64_t index_value = view.transform.index;
-            require(index_value >= 0 && index_value < parent.desc.shape[view.transform.axis],
+            require(view.transform.axis < parentRank, "slice axis out of range");
+            const int64_t indexValue = view.transform.index;
+            require(indexValue >= 0 && indexValue < parent.desc.shape[view.transform.axis],
                 "slice index out of range");
-            view_shape = parent.desc.shape;
-            view_shape.erase(view_shape.begin() +
+            viewShape = parent.desc.shape;
+            viewShape.erase(viewShape.begin() +
                              static_cast<std::ptrdiff_t>(view.transform.axis));
-            local_map.numDims = static_cast<int32_t>(view_shape.size());
-            local_map.numSymbols = 0;
-            local_map.results.reserve(parent_rank);
-            int32_t dim_index = 0;
-            for (size_t axis = 0; axis < parent_rank; ++axis) {
+            localMap.numDims = static_cast<int32_t>(viewShape.size());
+            localMap.numSymbols = 0;
+            localMap.results.reserve(parentRank);
+            int32_t dimIndex = 0;
+            for (size_t axis = 0; axis < parentRank; ++axis) {
                 if (axis == view.transform.axis) {
-                    local_map.results.push_back(affine::cst(index_value));
+                    localMap.results.push_back(affine::cst(indexValue));
                 } else {
-                    local_map.results.push_back(affine::dim(dim_index++));
+                    localMap.results.push_back(affine::dim(dimIndex++));
                 }
             }
             break;
         }
         case ViewTransformKind::Offset: {
-            require(view.transform.axis < parent_rank, "offset axis out of range");
+            require(view.transform.axis < parentRank, "offset axis out of range");
             const int64_t delta =
-                evalShapeDimExpr(view.transform.expr, state, inputs, resolved_outputs);
+                evalShapeDimExpr(view.transform.expr, state, inputs, resolvedOutputs);
             require(delta >= 0 && delta <= parent.desc.shape[view.transform.axis],
                 "offset exceeds source extent");
-            view_shape = parent.desc.shape;
-            view_shape[view.transform.axis] -= delta;
-            local_map.numDims = static_cast<int32_t>(parent_rank);
-            local_map.numSymbols = 0;
-            local_map.results.reserve(parent_rank);
-            for (size_t axis = 0; axis < parent_rank; ++axis) {
+            viewShape = parent.desc.shape;
+            viewShape[view.transform.axis] -= delta;
+            localMap.numDims = static_cast<int32_t>(parentRank);
+            localMap.numSymbols = 0;
+            localMap.results.reserve(parentRank);
+            for (size_t axis = 0; axis < parentRank; ++axis) {
                 if (axis == view.transform.axis) {
-                    local_map.results.push_back(
+                    localMap.results.push_back(
                         affine::add(affine::dim(static_cast<int32_t>(axis)), affine::cst(delta)));
                 } else {
-                    local_map.results.push_back(affine::dim(static_cast<int32_t>(axis)));
+                    localMap.results.push_back(affine::dim(static_cast<int32_t>(axis)));
                 }
             }
             break;
         }
         case ViewTransformKind::Take: {
-            require(view.transform.axis < parent_rank, "take axis out of range");
+            require(view.transform.axis < parentRank, "take axis out of range");
             const int64_t extent =
-                evalShapeDimExpr(view.transform.expr, state, inputs, resolved_outputs);
+                evalShapeDimExpr(view.transform.expr, state, inputs, resolvedOutputs);
             require(extent >= 0 && extent <= parent.desc.shape[view.transform.axis],
                 "take extent exceeds source extent");
-            view_shape = parent.desc.shape;
-            view_shape[view.transform.axis] = extent;
-            local_map.numDims = static_cast<int32_t>(parent_rank);
-            local_map.numSymbols = 0;
-            local_map.results = affine::identityMap(parent_rank).results;
+            viewShape = parent.desc.shape;
+            viewShape[view.transform.axis] = extent;
+            localMap.numDims = static_cast<int32_t>(parentRank);
+            localMap.numSymbols = 0;
+            localMap.results = affine::identityMap(parentRank).results;
             break;
         }
         case ViewTransformKind::Affine: {
-            view_shape =
-                evalShapeExprs(view.transform.shapeExprs, state, inputs, resolved_outputs);
-            local_map = view.transform.affineMap;
-            require(local_map.numDims == static_cast<int32_t>(view_shape.size()),
+            viewShape =
+                evalShapeExprs(view.transform.shapeExprs, state, inputs, resolvedOutputs);
+            localMap = view.transform.affineMap;
+            require(localMap.numDims == static_cast<int32_t>(viewShape.size()),
                 "affineView numDims mismatch");
-            require(local_map.numSymbols == 0, "affineView symbols are not supported");
-            require(local_map.results.size() == parent_rank,
+            require(localMap.numSymbols == 0, "affineView symbols are not supported");
+            require(localMap.results.size() == parentRank,
                 "affineView result rank must match source rank");
             break;
         }
@@ -336,8 +336,8 @@ static ResolvedHandle resolveHandle(const TensorHandle &handle,
         ResolvedHandle resolved;
         resolved.sourceKind = parent.sourceKind;
         resolved.sourceIndex = parent.sourceIndex;
-        resolved.desc = makeViewDesc(parent.desc, view_shape);
-        resolved.sourceMap = compose_affine_maps(parent.sourceMap, local_map);
+        resolved.desc = makeViewDesc(parent.desc, viewShape);
+        resolved.sourceMap = composeAffineMaps(parent.sourceMap, localMap);
         return resolved;
     }
 
@@ -347,7 +347,7 @@ static ResolvedHandle resolveHandle(const TensorHandle &handle,
 static std::vector<TensorDesc> inferOutputsFromBuilder(
     const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs) {
-    std::vector<std::optional<TensorDesc>> resolved_outputs(state.outputNames.size());
+    std::vector<std::optional<TensorDesc>> resolvedOutputs(state.outputNames.size());
     std::vector<TensorDesc> outputs;
     outputs.reserve(state.outputNames.size());
 
@@ -355,47 +355,47 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
         const auto &spec = state.outputSpecs[i];
         require(spec.shapeLikeFlag || !spec.explicitShape.empty(),
             "output shape must be declared explicitly: " + state.outputNames[i]);
-        const bool has_explicit_descriptor =
+        const bool hasExplicitDescriptor =
             spec.explicitDtype.has_value() || spec.explicitLayout.has_value() ||
             spec.explicitPoolHint.has_value() || spec.explicitStorageKind.has_value();
-        require(spec.templateHandle.has_value() || has_explicit_descriptor,
+        require(spec.templateHandle.has_value() || hasExplicitDescriptor,
             "output descriptor template must be declared explicitly via like()/shapeLike() or explicit descriptor fields: " +
                 state.outputNames[i]);
-        TensorDesc out_desc;
+        TensorDesc outDesc;
         if (spec.templateHandle.has_value()) {
-            const ResolvedHandle resolved_template =
-                resolveHandle(*spec.templateHandle, state, inputs, resolved_outputs);
-            out_desc = resolved_template.desc;
+            const ResolvedHandle resolvedTemplate =
+                resolveHandle(*spec.templateHandle, state, inputs, resolvedOutputs);
+            outDesc = resolvedTemplate.desc;
         } else {
-            out_desc.layout = LayoutTag::RowMajor;
+            outDesc.layout = LayoutTag::RowMajor;
         }
 
         if (spec.shapeLikeFlag) {
-            const ResolvedHandle resolved_shape =
-                resolveHandle(*spec.templateHandle, state, inputs, resolved_outputs);
-            out_desc.shape = resolved_shape.desc.shape;
+            const ResolvedHandle resolvedShape =
+                resolveHandle(*spec.templateHandle, state, inputs, resolvedOutputs);
+            outDesc.shape = resolvedShape.desc.shape;
         } else {
-            out_desc.shape = evalShapeExprs(spec.explicitShape, state, inputs, resolved_outputs);
+            outDesc.shape = evalShapeExprs(spec.explicitShape, state, inputs, resolvedOutputs);
         }
         if (spec.explicitDtype.has_value()) {
-            out_desc.dtype = *spec.explicitDtype;
+            outDesc.dtype = *spec.explicitDtype;
         }
         if (spec.explicitLayout.has_value()) {
-            out_desc.layout = *spec.explicitLayout;
+            outDesc.layout = *spec.explicitLayout;
         }
         if (spec.explicitPoolHint.has_value()) {
-            out_desc.poolHint = *spec.explicitPoolHint;
+            outDesc.poolHint = *spec.explicitPoolHint;
         }
         if (spec.explicitStorageKind.has_value()) {
-            out_desc.storageKind = *spec.explicitStorageKind;
+            outDesc.storageKind = *spec.explicitStorageKind;
         }
-        require(out_desc.dtype != DType::UNKNOWN,
+        require(outDesc.dtype != DType::UNKNOWN,
             "output dtype must be declared explicitly for output: " + state.outputNames[i]);
-        require(out_desc.layout != LayoutTag::Unknown,
+        require(outDesc.layout != LayoutTag::Unknown,
             "output layout must be declared explicitly for output: " + state.outputNames[i]);
-        out_desc.stride = TensorDesc::defaultStride(out_desc.shape, out_desc.layout);
-        resolved_outputs[i] = out_desc;
-        outputs.push_back(out_desc);
+        outDesc.stride = TensorDesc::defaultStride(outDesc.shape, outDesc.layout);
+        resolvedOutputs[i] = outDesc;
+        outputs.push_back(outDesc);
     }
     return outputs;
 }
@@ -464,21 +464,21 @@ static TileOpSpec lowerAsTileOpSpec(const SchemaBuilderState &state,
     const std::vector<TensorDesc> &outputs) {
     require(state.tileOp.has_value(), "schema builder tileOp is missing");
 
-    std::vector<std::optional<TensorDesc>> resolved_outputs;
-    resolved_outputs.reserve(outputs.size());
+    std::vector<std::optional<TensorDesc>> resolvedOutputs;
+    resolvedOutputs.reserve(outputs.size());
     for (const auto &output : outputs) {
-        resolved_outputs.push_back(output);
+        resolvedOutputs.push_back(output);
     }
 
     TileOpSpec spec;
     std::unordered_map<std::string, uint16_t> viewIndexByName;
 
-    auto ensure_view = [&](const TensorHandle &handle) -> uint16_t {
+    auto ensureView = [&](const TensorHandle &handle) -> uint16_t {
         const std::string key = handleName(handle);
         if (auto it = viewIndexByName.find(key); it != viewIndexByName.end()) {
             return it->second;
         }
-        const ResolvedHandle resolved = resolveHandle(handle, state, inputs, resolved_outputs);
+        const ResolvedHandle resolved = resolveHandle(handle, state, inputs, resolvedOutputs);
         const uint16_t viewIndex = static_cast<uint16_t>(spec.views.size());
         if (resolved.sourceKind == TileViewSourceKind::Input) {
             spec.views.push_back(tileop::inputView(
@@ -503,9 +503,9 @@ static TileOpSpec lowerAsTileOpSpec(const SchemaBuilderState &state,
                                                      : IteratorType::Parallel);
     }
 
-    auto lower_access = [&](const AccessSpec &access, bool expect_output) -> TileTensorBinding {
-        const ResolvedHandle resolved = resolveHandle(access.handle, state, inputs, resolved_outputs);
-        if (expect_output) {
+    auto lowerAccess = [&](const AccessSpec &access, bool expectOutput) -> TileTensorBinding {
+        const ResolvedHandle resolved = resolveHandle(access.handle, state, inputs, resolvedOutputs);
+        if (expectOutput) {
             require(resolved.sourceKind == TileViewSourceKind::Output,
                 "tileOp write() must target a declared output");
         } else {
@@ -519,16 +519,16 @@ static TileOpSpec lowerAsTileOpSpec(const SchemaBuilderState &state,
         for (const auto &axis : access.axes) {
             axisBindings.push_back(buildAxisBinding(axis, loopIndex, state.opType));
         }
-        return tileop::bind(ensure_view(access.handle), std::move(axisBindings));
+        return tileop::bind(ensureView(access.handle), std::move(axisBindings));
     };
 
     spec.inputs.reserve(tileOp.reads.size());
     spec.outputs.reserve(tileOp.writes.size());
     for (const auto &access : tileOp.reads) {
-        spec.inputs.push_back(lower_access(access, false));
+        spec.inputs.push_back(lowerAccess(access, false));
     }
     for (const auto &access : tileOp.writes) {
-        spec.outputs.push_back(lower_access(access, true));
+        spec.outputs.push_back(lowerAccess(access, true));
     }
     return spec;
 }
@@ -580,17 +580,17 @@ TensorHandle TensorHandle::take(size_t axis, ShapeDimExpr extent) const {
     return TensorHandle(state_, Kind::View, state_->views.size() - 1);
 }
 
-TensorHandle TensorHandle::affineView(std::string_view view_name,
+TensorHandle TensorHandle::affineView(std::string_view viewName,
     std::vector<ShapeDimExpr> shape,
     AffineMap sourceMap) const {
     detail::require(valid(), "affineView() requires a valid tensor handle");
     detail::ViewSpec spec;
     spec.parent = *this;
-    if (view_name.empty()) {
+    if (viewName.empty()) {
         spec.name = detail::reserveViewName(
             state_, name() + "_view" + std::to_string(state_->autoViewCounter++));
     } else {
-        spec.name = std::string(view_name);
+        spec.name = std::string(viewName);
         detail::require(state_->allNames.insert(spec.name).second,
             "duplicate view name in schema builder: " + spec.name);
     }
@@ -622,15 +622,15 @@ TensorHandle &TensorHandle::like(const TensorHandle &other) {
     return *this;
 }
 
-TensorHandle &TensorHandle::dtype(DType dtype_value) {
+TensorHandle &TensorHandle::dtype(DType dtypeValue) {
     detail::require(valid() && kind_ == Kind::Output, "dtype() requires an output handle");
-    state_->outputSpecs.at(index_).explicitDtype = dtype_value;
+    state_->outputSpecs.at(index_).explicitDtype = dtypeValue;
     return *this;
 }
 
-TensorHandle &TensorHandle::layout(LayoutTag layout_value) {
+TensorHandle &TensorHandle::layout(LayoutTag layoutValue) {
     detail::require(valid() && kind_ == Kind::Output, "layout() requires an output handle");
-    state_->outputSpecs.at(index_).explicitLayout = layout_value;
+    state_->outputSpecs.at(index_).explicitLayout = layoutValue;
     return *this;
 }
 
@@ -671,11 +671,11 @@ const std::string &TensorHandle::name() const {
     throw std::runtime_error("unsupported handle kind");
 }
 
-TileOpBuilder &TileOpBuilder::loops(std::initializer_list<LoopVar> loops_in) {
+TileOpBuilder &TileOpBuilder::loops(std::initializer_list<LoopVar> loopsIn) {
     detail::require(static_cast<bool>(state_), "tileOp builder is not bound to a schema");
     detail::require(state_->tileOp.has_value(), "tileOp builder is missing tileOp state");
     auto &tileOp = *state_->tileOp;
-    tileOp.loops.assign(loops_in.begin(), loops_in.end());
+    tileOp.loops.assign(loopsIn.begin(), loopsIn.end());
     return *this;
 }
 
@@ -696,7 +696,7 @@ TileOpBuilder &TileOpBuilder::write(
     detail::require(state_->tileOp.has_value(), "tileOp builder is missing tileOp state");
     detail::require(handle.valid() && handle.state_ == state_,
         "write() requires a handle declared in the same schema");
-    detail::require(detail::TensorHandleAccess::is_output(handle),
+    detail::require(detail::TensorHandleAccess::isOutput(handle),
         "write() must target a declared output handle");
     std::vector<TileAxisExpr> axisExprs(axes.begin(), axes.end());
     state_->tileOp->writes.push_back(detail::AccessSpec{handle, std::move(axisExprs)});

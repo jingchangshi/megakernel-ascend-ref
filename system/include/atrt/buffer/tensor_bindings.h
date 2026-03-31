@@ -5,35 +5,35 @@
 
 namespace mk {
 
-struct ExternalTensorBinding {
-    int tensorId{-1};
-    void *devicePtr{nullptr};
-};
-
-struct TensorBindings {
+struct TensorMemoryState {
+    std::vector<void *> managedBasePtrs;
     std::vector<void *> externalPtrByTensor;
 
-    explicit TensorBindings(size_t tensorCount = 0)
-        : externalPtrByTensor(tensorCount, nullptr) {}
+    TensorMemoryState() = default;
+    TensorMemoryState(const TensorMemoryState &) = delete;
+    TensorMemoryState &operator=(const TensorMemoryState &) = delete;
 
-    void bind(int tensorId, void *devicePtr) {
-        if (tensorId < 0)
-            return;
-        size_t idx = static_cast<size_t>(tensorId);
-        if (idx >= externalPtrByTensor.size()) {
-            externalPtrByTensor.resize(idx + 1, nullptr);
+    TensorMemoryState(TensorMemoryState &&other) noexcept
+        : managedBasePtrs(std::move(other.managedBasePtrs)),
+          externalPtrByTensor(std::move(other.externalPtrByTensor)) {
+        other.managedBasePtrs.clear();
+        other.externalPtrByTensor.clear();
+    }
+
+    TensorMemoryState &operator=(TensorMemoryState &&other) noexcept {
+        if (this != &other) {
+            reset();
+            managedBasePtrs = std::move(other.managedBasePtrs);
+            externalPtrByTensor = std::move(other.externalPtrByTensor);
+            other.managedBasePtrs.clear();
+            other.externalPtrByTensor.clear();
         }
-        externalPtrByTensor[idx] = devicePtr;
+        return *this;
     }
 
-    void *lookup(int tensorId) const {
-        if (tensorId < 0)
-            return nullptr;
-        size_t idx = static_cast<size_t>(tensorId);
-        if (idx >= externalPtrByTensor.size())
-            return nullptr;
-        return externalPtrByTensor[idx];
-    }
+    ~TensorMemoryState() { reset(); }
+
+    void reset();
 };
 
 } // namespace mk

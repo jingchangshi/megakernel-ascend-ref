@@ -10,6 +10,9 @@ namespace mk {
 GraphBuilder::GraphBuilder() = default;
 
 int GraphBuilder::addTensor(const std::string &name, const TensorDesc &desc) {
+    if (tensorIdByName_.find(name) != tensorIdByName_.end()) {
+        throw std::runtime_error("duplicate tensor name in graph builder: " + name);
+    }
     int id = static_cast<int>(g_.tensors.size());
     Tensor t;
     t.id = id;
@@ -19,6 +22,7 @@ int GraphBuilder::addTensor(const std::string &name, const TensorDesc &desc) {
         t.desc.stride = TensorDesc::defaultStride(t.desc.shape, t.desc.layout);
     }
     g_.tensors.push_back(t);
+    tensorIdByName_.emplace(name, id);
     return id;
 }
 
@@ -49,7 +53,7 @@ int GraphBuilder::addOp(const std::string &type, const std::string &name,
     return id;
 }
 
-int GraphBuilder::addOpAuto(const std::string &opType, const std::string &name,
+int GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::string &name,
     const std::vector<int> &inputs,
     const OpAttributes &attrs) {
     std::vector<TensorDesc> inputDescs;
@@ -96,12 +100,12 @@ int GraphBuilder::addOpAuto(const std::string &opType, const std::string &name,
     return id;
 }
 
-int GraphBuilder::opOutput(int opId, size_t idx) const {
+int GraphBuilder::getOutputFromOpId(int opId, size_t idx) const {
     const auto &op = g_.ops.at(static_cast<size_t>(opId));
     return op.outputs.at(idx);
 }
 
-int GraphBuilder::opInput(int opId, size_t idx) const {
+int GraphBuilder::getInputFromOpId(int opId, size_t idx) const {
     const auto &op = g_.ops.at(static_cast<size_t>(opId));
     return op.inputs.at(idx);
 }

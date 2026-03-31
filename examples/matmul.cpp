@@ -26,53 +26,62 @@ int main() {
     aclrtCreateStream(&stm);
 
     // build the graph
+    // inputA * inputB * weight
     mk::operators::registerMatmulOp();
 
     GraphBuilder gb;
-    TensorDesc a = TensorDesc::rowMajor({128, 256}, DType::F16, MemoryPool::Recyclable);
-    TensorDesc b = TensorDesc::rowMajor({256, 128}, DType::F16, MemoryPool::Persistent);
+    TensorDesc inputA = TensorDesc::rowMajor({128, 256}, DType::F16, MemoryPool::Recyclable);
+    TensorDesc inputB = TensorDesc::rowMajor({256, 128}, DType::F16, MemoryPool::Recyclable);
+    TensorDesc weight = TensorDesc::externalRowMajor({128, 256}, DType::F16);
 
-    int aId = gb.addTensor("A", a);
-    int bId = gb.addTensor("B", b);
+    int aId = gb.addTensor("A", inputA);
+    int bId = gb.addTensor("B", inputB);
+    int weightId = gb.addTensor("weight", weight);
 
-    int mm = gb.addOpAuto("matmul", "mm", {aId, bId});
-    int out = gb.opOutput(mm);
+    int mm1 = gb.addOpWithShapeInfer("matmul", "mm1", {aId, bId});
+    int outId = gb.getOutputFromOpId(mm1);
+
+    int mm2 = gb.addOpWithShapeInfer("matmul", "mm2", {outId, weightId});
+    int result = gb.getOutputFromOpId(mm2);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
     // auto plan = planner.buildLaunchPlan(graph);
     auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph);
 
+    // debug
+    TileGraphDumpOptions opts;
+    opts.maxEdges = 200;
+    mk::dumpTileGraph(plan.tileGraph, std::cout, opts);
+
     // 自填充自定义信息
     plan.ctx.totalTiles = 0;
 
-    // DeviceBuffers dev = BufferManager::allocate(plan);
-    // BufferManager::bind_op_handles(plan, dev);
-    auto *handle = &plan.opHandles[mm];
-    auto *ios = handle ? handle->io : nullptr;
-    if(!ios) {
-        throw std::runtime_error("matmul TileOpArgs are missing");
-    }
-
     // malloc the cpu memory
-    std::vector<bfloat16> hostA(128 * 256), hostB(256 * 128), hostC(128 * 128);
+    std::vector<bfloat16> hostA(128 * 256), hostB(256 * 128), hostWeight(128 * 256), hostResult(128 * 256), hostWeight1(128 * 256);
     for(int i = 0; i < 128 * 256; i++) {
-        hostA[i] = (bfloat16)1.0;
-        hostB[i] = (bfloat16)2.0;
+        hostA[i] = (bfloat16)1;
+        hostB[i] = (bfloat16)2;
+        hostWeight[i] = (bfloat16)1;
+        hostWeight1[i] = (bfloat16)0.5;
     }
-    // malloc the npu memory
-    void *A, *B, *C;
-    size_t size = 128 * 256 * sizeof(uint16_t);
-    aclrtMalloc(&A, size, ACL_MEM_MALLOC_HUGE_FIRST);
-    aclrtMemcpy(A, size, hostA.data(), size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
-    aclrtMalloc(&B, size, ACL_MEM_MALLOC_HUGE_FIRST);
-    aclrtMemcpy(B, size, hostB.data(), size, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
-    aclrtMalloc(&C, size / 2, ACL_MEM_MALLOC_HUGE_FIRST);
-    aclrtMemcpy(C, size / 2, hostC.data(), size / 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
 
-    ios[0] = A;
-    ios[1] = B;
-    ios[2] = C;
+    // malloc the external npu memory
+    void *weightPtr;
+    aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
+
+    void *weight1Ptr;
+    aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST);
+    aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
+
+    // 显存管理
+    BufferManager bufferManager(plan); // 创建管理器
+    bufferManager.allocate(); // 分配显存
+    bufferManager.copyToTensor("A", hostA.data()); // 提供输入
+    bufferManager.copyToTensor("B", hostB.data()); // 提供输入
+    bufferManager.updateTensorAddress("weight", weightPtr); // 提供外部指针
+    bufferManager.bindOpHandles();
 
     aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
         "./callbacks/libprint_callback.so", 
@@ -80,12 +89,11 @@ int main() {
 
     aclrtSynchronizeStream(stm);
 
-    aclrtMemcpy(hostC.data(), size / 2, C, size / 2, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST);
+    bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
 
     int err_cnt = 0;
-    for(int i = 0; i < 128 * 128; i++){
-        if((float)hostC[i] != 512.0f) {
-            // std::cout << "At " << i << " Failed, expected " << 512 << ", got " << (float)hostC[i] << std::endl;
+    for(int i = 0; i < 128 * 256; i++){
+        if((float)hostResult[i] != 65536.0f) {
             err_cnt++;
         }
     }
@@ -94,6 +102,34 @@ int main() {
         std::cout << "Successed" << std::endl;
     }
     else{
+        std::cout << "The value is " << (float)hostResult[0] << std::endl;
+        std::cout << "Total error count is " << err_cnt << std::endl;
+    }
+
+    // update the weight
+    bufferManager.updateTensorAddress("weight", weight1Ptr);
+    bufferManager.bindOpHandles();
+
+    aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
+        "./callbacks/libprint_callback.so", 
+        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
+
+    aclrtSynchronizeStream(stm);
+
+    bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
+
+    err_cnt = 0;
+    for(int i = 0; i < 128 * 256; i++){
+        if((float)hostResult[i] != 32768.0f) {
+            err_cnt++;
+        }
+    }
+
+    if(!err_cnt){
+        std::cout << "Successed" << std::endl;
+    }
+    else{
+        std::cout << "The value is " << (float)hostResult[0] << std::endl;
         std::cout << "Total error count is " << err_cnt << std::endl;
     }
 

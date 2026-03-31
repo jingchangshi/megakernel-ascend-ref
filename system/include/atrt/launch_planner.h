@@ -32,6 +32,7 @@ public:
             typed.memoryPlan = std::move(plan.memoryPlan);
             typed.opHandles = std::move(plan.opHandles);
             typed.tileOpIoByOp = std::move(plan.tileOpIoByOp);
+            typed.tensorIdByName = std::move(plan.tensorIdByName);
             typed.serializedCbCtx = std::move(plan.serializedCbCtx);
             typed.serializedCtxIsTyped = false;
             typed.bindCtxFromSerializedCbCtx();

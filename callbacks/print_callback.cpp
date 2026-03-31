@@ -8,7 +8,8 @@ struct PrintPolicy {
         p_debug("opId %u begin to execute", opId);
     }
 
-    static void tileReady(mk::callbacks::PrintCtx &ctx, const std::vector<mk::TileRef> &readyTiles, 
+    static void tileReady(mk::callbacks::PrintCtx &ctx, 
+                          const std::vector<mk::TileRef> &readyTiles, 
                           std::vector<mk::TileRef> &launchTiles, 
                           std::vector<mk::TileRef> &completeTiles) {
         for(auto &tile: readyTiles) {

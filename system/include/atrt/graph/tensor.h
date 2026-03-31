@@ -57,8 +57,7 @@ struct TensorDesc {
     }
 
     static TensorDesc make(Shape s, DType dt, LayoutTag lt = LayoutTag::RowMajor,
-        MemoryPool pool = MemoryPool::Persistent,
-        TensorStorageKind storage = TensorStorageKind::Managed) {
+        MemoryPool pool = MemoryPool::Persistent, TensorStorageKind storage = TensorStorageKind::Managed) {
         TensorDesc t;
         t.shape = std::move(s);
         t.dtype = dt;

@@ -2,11 +2,13 @@
 
 namespace mk {
 
-void DeviceBuffers::reset() {
-    for (void *ptr : basePtrs) {
-        delete[] static_cast<uint8_t *>(ptr);
+void TensorMemoryState::reset() {
+    for (void *ptr : managedBasePtrs) {
+        // delete[] static_cast<uint8_t *>(ptr);
+        aclrtFree(ptr);
     }
-    basePtrs.clear();
+    managedBasePtrs.clear();
+    externalPtrByTensor.clear();
 }
 
 } // namespace mk

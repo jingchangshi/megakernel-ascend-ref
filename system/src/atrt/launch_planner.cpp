@@ -4,6 +4,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -226,6 +227,15 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
     return oss.str();
 }
 
+static std::unordered_map<std::string, int> buildTensorIdByName(const OpGraph &g) {
+    std::unordered_map<std::string, int> byName;
+    byName.reserve(g.tensors.size());
+    for (const auto &tensor : g.tensors) {
+        byName.emplace(tensor.name, tensor.id);
+    }
+    return byName;
+}
+
 static int32_t validateTileOpSpec(const std::vector<TensorDesc> &inputs,
     const std::vector<TensorDesc> &outputs,
     const TileOpSpec &spec,
@@ -254,15 +264,15 @@ static int32_t validateTileOpSpec(const std::vector<TensorDesc> &inputs,
             opType);
     }
 
-    std::vector<uint8_t> covered_outputs(outputs.size(), 0);
-    auto validate_binding = [&](const TileTensorBinding &binding, bool expectOutput) {
+    std::vector<uint8_t> coveredOutputs(outputs.size(), 0);
+    auto validateBinding = [&](const TileTensorBinding &binding, bool expectOutput) {
         if (binding.viewIndex >= spec.views.size()) {
             throw std::runtime_error("tileOp binding view index out of range for op: " + opType);
         }
         const auto &view = spec.views[binding.viewIndex];
-        const auto expected_kind = expectOutput ? TileViewSourceKind::Output
+        const auto expectedKind = expectOutput ? TileViewSourceKind::Output
                                                  : TileViewSourceKind::Input;
-        if (view.sourceKind != expected_kind) {
+        if (view.sourceKind != expectedKind) {
             throw std::runtime_error("tileOp binding uses wrong source kind for op: " + opType);
         }
         if (binding.axisBindings.size() != view.shape.size()) {
@@ -297,23 +307,23 @@ static int32_t validateTileOpSpec(const std::vector<TensorDesc> &inputs,
             }
         }
         if (expectOutput) {
-            covered_outputs[view.sourceIndex] += 1;
+            coveredOutputs[view.sourceIndex] += 1;
         }
     };
 
     for (const auto &binding : spec.inputs) {
-        validate_binding(binding, false);
+        validateBinding(binding, false);
     }
     if (spec.outputs.empty()) {
         throw std::runtime_error("tileOp must declare at least one output binding for op: " +
                                  opType);
     }
     for (const auto &binding : spec.outputs) {
-        validate_binding(binding, true);
+        validateBinding(binding, true);
     }
 
-    for (size_t i = 0; i < covered_outputs.size(); ++i) {
-        if (covered_outputs[i] != 1) {
+    for (size_t i = 0; i < coveredOutputs.size(); ++i) {
+        if (coveredOutputs[i] != 1) {
             throw std::runtime_error(
                 "tileOp must cover each public output exactly once for op: " + opType);
         }
@@ -343,7 +353,7 @@ static std::vector<int64_t> inferLoopBounds(const std::vector<TileTensorBindingM
     }
 
     std::vector<int64_t> inferred(loopCount, -1);
-    auto apply_bindings = [&](const std::vector<TileTensorBindingMeta> &bindings) {
+    auto applyBindings = [&](const std::vector<TileTensorBindingMeta> &bindings) {
         for (const auto &binding : bindings) {
             for (size_t axis = 0; axis < binding.axisBindings.size(); ++axis) {
                 const auto &axisBinding = binding.axisBindings[axis];
@@ -377,8 +387,8 @@ static std::vector<int64_t> inferLoopBounds(const std::vector<TileTensorBindingM
         }
     };
 
-    apply_bindings(outputs);
-    apply_bindings(inputs);
+    applyBindings(outputs);
+    applyBindings(inputs);
 
     for (size_t i = 0; i < inferred.size(); ++i) {
         if (inferred[i] <= 0) {
@@ -451,46 +461,46 @@ static void allocMetaSlots(const OpGraph &g, TilingResult &out) {
 
 static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingResult &out) {
     uint32_t start = static_cast<uint32_t>(out.tileGraph.nodes.size());
-    uint32_t tile_local = 0;
+    uint32_t tileLocal = 0;
     resolved.tileMeta.tileStart = start;
     resolved.tileMeta.tileCount = static_cast<uint32_t>(resolved.tileMeta.partition.tiles.size());
     for (uint32_t i = 0; i < resolved.tileMeta.tileCount; ++i) {
         TileNode n;
         n.id = static_cast<uint32_t>(out.tileGraph.nodes.size());
         n.opId = static_cast<uint16_t>(op.id);
-        n.tileId = tile_local++;
+        n.tileId = tileLocal++;
         out.tileGraph.nodes.push_back(n);
     }
-    out.opTileRanges[static_cast<size_t>(op.id)] = {start, tile_local};
+    out.opTileRanges[static_cast<size_t>(op.id)] = {start, tileLocal};
 }
 
-static std::vector<TensorDesc> collect_descs(
-    const OpGraph &g, const std::vector<int> &tensor_ids) {
+static std::vector<TensorDesc> collectDescs(
+    const OpGraph &g, const std::vector<int> &tensorIds) {
     std::vector<TensorDesc> descs;
-    descs.reserve(tensor_ids.size());
-    for (int tid : tensor_ids) {
+    descs.reserve(tensorIds.size());
+    for (int tid : tensorIds) {
         descs.push_back(g.tensor(tid).desc);
     }
     return descs;
 }
 
-static std::vector<TileTensorBindingMeta> resolve_bindings(const std::vector<int> &tensor_ids,
+static std::vector<TileTensorBindingMeta> resolveBindings(const std::vector<int> &tensorIds,
     const std::vector<TileTensorView> &views,
     const std::vector<TileTensorBinding> &bindings,
-    TileViewSourceKind expected_kind,
+    TileViewSourceKind expectedKind,
     const std::string &opType) {
     std::vector<TileTensorBindingMeta> resolved;
     resolved.reserve(bindings.size());
     for (const auto &binding : bindings) {
         const auto &view = views[binding.viewIndex];
-        if (view.sourceKind != expected_kind) {
+        if (view.sourceKind != expectedKind) {
             throw std::runtime_error("tileOp binding source kind mismatch for op: " + opType);
         }
-        if (view.sourceIndex >= tensor_ids.size()) {
+        if (view.sourceIndex >= tensorIds.size()) {
             throw std::runtime_error("tileOp binding tensor index out of range for op: " + opType);
         }
         resolved.push_back(TileTensorBindingMeta{
-            tensor_ids[view.sourceIndex],
+            tensorIds[view.sourceIndex],
             view.shape,
             view.sourceMap,
             binding.axisBindings,
@@ -499,7 +509,7 @@ static std::vector<TileTensorBindingMeta> resolve_bindings(const std::vector<int
     return resolved;
 }
 
-static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
+static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
     const auto *entry = globalOpRegistry().find(op.type);
     if (!entry) {
         throw std::runtime_error("no type registration for op type: " + op.type);
@@ -510,21 +520,21 @@ static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
                                  " (type: " + op.type + ")");
     }
 
-    std::vector<TensorDesc> inputs = collect_descs(g, op.inputs);
-    std::vector<TensorDesc> outputs = collect_descs(g, op.outputs);
+    std::vector<TensorDesc> inputs = collectDescs(g, op.inputs);
+    std::vector<TensorDesc> outputs = collectDescs(g, op.outputs);
 
     ResolvedOpInfo resolved;
     resolved.resolvedAttrs = op.attrs;
 
-    const OpTilingContext tiling_ctx{
+    const OpTilingContext tilingCtx{
         op.type,
         inputs,
         outputs,
         op.attrs,
     };
-    InternalOpTilingResult tiling_result = entry->tilingFunc(tiling_ctx);
-    resolved.tileSizes = std::move(tiling_result.tileSizes);
-    resolved.opHandle = std::move(tiling_result.opHandle);
+    InternalOpTilingResult tilingResult = entry->tilingFunc(tilingCtx);
+    resolved.tileSizes = std::move(tilingResult.tileSizes);
+    resolved.opHandle = std::move(tilingResult.opHandle);
     resolved.opHandle.setKernelInfo(
         entry->tileOpFunction, entry->tileOpLibraryPath, entry->tileOpType);
 
@@ -553,9 +563,9 @@ static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
     resolved.tileMeta.iteratorTypes = spec.iteratorTypes;
     resolved.tileMeta.symbolValues = symbolValues;
     resolved.tileMeta.inputs =
-        resolve_bindings(op.inputs, spec.views, spec.inputs, TileViewSourceKind::Input, op.type);
+        resolveBindings(op.inputs, spec.views, spec.inputs, TileViewSourceKind::Input, op.type);
     resolved.tileMeta.outputs =
-        resolve_bindings(op.outputs, spec.views, spec.outputs, TileViewSourceKind::Output, op.type);
+        resolveBindings(op.outputs, spec.views, spec.outputs, TileViewSourceKind::Output, op.type);
     resolved.tileMeta.loopBounds = inferLoopBounds(
         resolved.tileMeta.inputs,
         resolved.tileMeta.outputs,
@@ -564,13 +574,13 @@ static ResolvedOpInfo resolve_op_info(const OpGraph &g, const OpNode &op) {
         op.type);
 
     const std::vector<int32_t> tileLoops = collectTileLoops(spec);
-    TilePartitionContext partition_ctx{
+    TilePartitionContext partitionCtx{
         entry->category,
         resolved.tileMeta.loopBounds,
         tileLoops,
         resolved.tileSizes,
     };
-    resolved.tileMeta.partition = partitionTileOp(partition_ctx);
+    resolved.tileMeta.partition = partitionTileOp(partitionCtx);
     validatePartitionPlan(resolved.tileMeta.partition, resolved.tileMeta, op.type);
     return resolved;
 }
@@ -593,16 +603,16 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
 
     TilingResult tiling;
     allocMetaSlots(g, tiling);
-    std::vector<OpHandle> op_handles(g.ops.size());
-    std::vector<TileOpIoPlan> tile_op_io_by_op(g.ops.size());
+    std::vector<OpHandle> opHandles(g.ops.size());
+    std::vector<TileOpIoPlan> tileOpIoByOp(g.ops.size());
     for (auto &op : g.ops) {
-        ResolvedOpInfo resolved = resolve_op_info(g, op);
+        ResolvedOpInfo resolved = resolveOpInfo(g, op);
         op.attrs = resolved.resolvedAttrs;
-        op_handles[static_cast<size_t>(op.id)] = resolved.opHandle;
+        opHandles[static_cast<size_t>(op.id)] = resolved.opHandle;
         if (op.inputs.size() + op.outputs.size() > kOpHandleIoCapacity) {
             throw std::runtime_error("op IO count exceeds OpHandle capacity for op: " + op.type);
         }
-        tile_op_io_by_op[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs};
+        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs};
         emitNodesForOp(op, resolved, tiling);
         tiling.tileMetaByOp[static_cast<size_t>(op.id)] = std::move(resolved.tileMeta);
     }
@@ -617,9 +627,10 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
 
     LaunchPlan<> plan;
     plan.tileGraph = std::move(tiling.tileGraph);
-    plan.opHandles = std::move(op_handles);
-    plan.tileOpIoByOp = std::move(tile_op_io_by_op);
+    plan.opHandles = std::move(opHandles);
+    plan.tileOpIoByOp = std::move(tileOpIoByOp);
     plan.memoryPlan = std::move(mem);
+    plan.tensorIdByName = buildTensorIdByName(g);
     auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges);
     plan.ctx = makeCbCtxView(cbCtxData);
     plan.syncSerializedCbCtx();

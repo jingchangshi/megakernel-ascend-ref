@@ -20,6 +20,7 @@ target_include_directories(mk_system_atrt
     PUBLIC
         "${MK_SOURCE_DIR}/system/include"
         "${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
 )

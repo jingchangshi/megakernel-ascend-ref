@@ -6,7 +6,9 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -173,10 +175,19 @@ struct LaunchPlan {
     MemoryPlan memoryPlan;
     std::vector<OpHandle> opHandles;
     std::vector<TileOpIoPlan> tileOpIoByOp;
+    std::unordered_map<std::string, int> tensorIdByName;
     // Runtime callback context blob consumed by callback plugins.
     SerializedCbCtx serializedCbCtx;
     Ctx ctx{};
     bool serializedCtxIsTyped{std::is_same_v<Ctx, CbCtxBase>};
+
+    int findTensorIdByName(std::string_view name) const {
+        auto it = tensorIdByName.find(std::string(name));
+        if (it == tensorIdByName.end()) {
+            return -1;
+        }
+        return it->second;
+    }
 
     void bindBaseCtxFromSerializedCbCtx() {
         ctx = Ctx{};
@@ -228,6 +239,7 @@ struct LaunchPlan {
           memoryPlan(other.memoryPlan),
           opHandles(other.opHandles),
           tileOpIoByOp(other.tileOpIoByOp),
+          tensorIdByName(other.tensorIdByName),
           serializedCbCtx(other.serializedCbCtx),
           serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -242,6 +254,7 @@ struct LaunchPlan {
           memoryPlan(std::move(other.memoryPlan)),
           opHandles(std::move(other.opHandles)),
           tileOpIoByOp(std::move(other.tileOpIoByOp)),
+          tensorIdByName(std::move(other.tensorIdByName)),
           serializedCbCtx(std::move(other.serializedCbCtx)),
           serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -252,6 +265,7 @@ struct LaunchPlan {
           memoryPlan(other.memoryPlan),
           opHandles(other.opHandles),
           tileOpIoByOp(other.tileOpIoByOp),
+          tensorIdByName(other.tensorIdByName),
           serializedCbCtx(other.serializedCbCtx),
           serializedCtxIsTyped(other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -263,6 +277,7 @@ struct LaunchPlan {
             memoryPlan = other.memoryPlan;
             opHandles = other.opHandles;
             tileOpIoByOp = other.tileOpIoByOp;
+            tensorIdByName = other.tensorIdByName;
             serializedCbCtx = other.serializedCbCtx;
             serializedCtxIsTyped = other.serializedCtxIsTyped;
             bindCtxFromSerializedCbCtx();
@@ -275,6 +290,7 @@ struct LaunchPlan {
           memoryPlan(std::move(other.memoryPlan)),
           opHandles(std::move(other.opHandles)),
           tileOpIoByOp(std::move(other.tileOpIoByOp)),
+          tensorIdByName(std::move(other.tensorIdByName)),
           serializedCbCtx(std::move(other.serializedCbCtx)),
           serializedCtxIsTyped(other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -286,6 +302,7 @@ struct LaunchPlan {
             memoryPlan = std::move(other.memoryPlan);
             opHandles = std::move(other.opHandles);
             tileOpIoByOp = std::move(other.tileOpIoByOp);
+            tensorIdByName = std::move(other.tensorIdByName);
             serializedCbCtx = std::move(other.serializedCbCtx);
             serializedCtxIsTyped = other.serializedCtxIsTyped;
             bindCtxFromSerializedCbCtx();

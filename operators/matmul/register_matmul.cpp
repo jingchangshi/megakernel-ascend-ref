@@ -9,9 +9,9 @@ namespace mk::operators {
 static std::vector<int64_t> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
-    tilingData.M = 128;
-    tilingData.N = 128;
-    tilingData.K = 256;
+    tilingData.M = ctx.inputs[0].shape[0];
+    tilingData.N = ctx.inputs[1].shape[1];
+    tilingData.K = ctx.inputs[1].shape[0];
     tilingData.TM = 32;
     tilingData.TN = 32;
 
