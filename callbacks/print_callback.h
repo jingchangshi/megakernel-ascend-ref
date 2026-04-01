@@ -24,6 +24,16 @@ struct PrintCtx: CbCtxBase {
         std::memcpy(blob.data() + cursor, &totalTiles, sizeof(uint32_t));
         return blob;
     }
+
+    bool deserialize(const void *rawCtx) {
+        if (!CbCtxBase::deserialize(rawCtx)) {
+            return false;
+        }
+        const auto *bytes = static_cast<const uint8_t*>(rawCtx);
+        size_t cursor = CbCtxBase::serializedSize();
+        totalTiles = *reinterpret_cast<const uint32_t*>(bytes + cursor);
+        return true;
+    }
 };
 
 static_assert(std::is_trivially_copyable_v<PrintCtx>,
