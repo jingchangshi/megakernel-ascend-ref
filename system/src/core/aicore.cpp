@@ -163,7 +163,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         func = (func_t)((uintptr_t)oc->addr);
 #endif
         __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
-        __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->args_offset + sizeof(uint64_t) * 16;
+        __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->args_offset + sizeof(void*) * ctx->ioCapacity;
         if (ele.data != nullptr) {
             // mq op long running mode
             args = (__gm__ uint8_t *)ele.data;

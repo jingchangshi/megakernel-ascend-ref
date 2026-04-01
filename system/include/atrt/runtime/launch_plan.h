@@ -21,10 +21,11 @@ namespace mk {
 
 struct OpHandle {
     static constexpr size_t kNameCapacity = 256;
+    static constexpr size_t kIoCapacity = 256;
 
     char kernelName[kNameCapacity]{};
     char objectName[kNameCapacity]{};
-    void *io[kOpHandleIoCapacity]{};
+    void *io[kIoCapacity]{};
     void *tilingData{nullptr};
     size_t tilingDataSize{0};
     int type{0}; // 0:cube, 1:vec, 2:mix

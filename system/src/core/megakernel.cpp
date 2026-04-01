@@ -302,6 +302,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     ctx->aicCnt = env.aicDim;
     ctx->aivCnt = env.aivDim;
     ctx->devId = env.devId;
+    ctx->ioCapacity = OpHandle::kIoCapacity;
     
     uint64_t fftsAddr{0};
     uint32_t fftsLen{0};
@@ -325,9 +326,12 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         y.args_offset = args_start - (char *)g_aicCopyBuf;
         y.type = OP_TYPE_CUBE + x.type;
         p_assert(y.args_offset + x.tilingDataSize <= MEGA_MAX_AIC_CTX_SIZE);
-        memcpy(args_start, x.io, sizeof(void*) * 16);
-        memcpy(args_start + sizeof(void*) * 16, x.tilingData, x.tilingDataSize);
-        args_start += (x.tilingDataSize + sizeof(void*) * 16);
+        // copy the ios
+        memcpy(args_start, x.io, sizeof(void*) * OpHandle::kIoCapacity);
+        args_start += sizeof(void*) * OpHandle::kIoCapacity;
+        // copy the tilingData
+        memcpy(args_start, x.tilingData, x.tilingDataSize);
+        args_start += x.tilingDataSize;
         args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
     }
     size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);

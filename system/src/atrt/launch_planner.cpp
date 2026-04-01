@@ -609,7 +609,7 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
         ResolvedOpInfo resolved = resolveOpInfo(g, op);
         op.attrs = resolved.resolvedAttrs;
         opHandles[static_cast<size_t>(op.id)] = resolved.opHandle;
-        if (op.inputs.size() + op.outputs.size() > kOpHandleIoCapacity) {
+        if (op.inputs.size() + op.outputs.size() > OpHandle::kIoCapacity) {
             throw std::runtime_error("op IO count exceeds OpHandle capacity for op: " + op.type);
         }
         tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs};

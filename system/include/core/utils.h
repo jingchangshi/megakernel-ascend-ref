@@ -110,6 +110,7 @@ struct AicCtx{
     uint16_t aicCnt, aivCnt;
     uint16_t devId;
     uint64_t fftsAddr;
+    uint16_t ioCapacity;
     struct OpCtx opCtx[0];
 };
 
