@@ -1,6 +1,6 @@
 # callbacks/CMakeLists.txt
 
-set(MK_CALLBACK_OUTPUT_DIR "${MK_OUTPUT_DIR}/callbacks")
+set(MK_CALLBACK_OUTPUT_DIR ${MK_OUTPUT_DIR})
 
 set(MK_CALLBACK_COMMON_COMPILE_OPTIONS
     -O2

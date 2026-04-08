@@ -3,10 +3,11 @@
 namespace mk {
 
 void TensorMemoryState::reset() {
-    for (void *ptr : managedBasePtrs) {
-        // delete[] static_cast<uint8_t *>(ptr);
-        aclrtFree(ptr);
-    }
+    // for (void *ptr : managedBasePtrs) {
+    //     if (ptr != nullptr) {
+    //         CHECK_ACL(aclrtFree(ptr));
+    //     }
+    // }
     managedBasePtrs.clear();
     externalPtrByTensor.clear();
 }

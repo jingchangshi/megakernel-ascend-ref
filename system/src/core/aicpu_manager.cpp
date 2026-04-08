@@ -110,7 +110,7 @@ void profile_dump(int cpuid)
     struct trace_event* te = (struct trace_event*)((char*)g_profile_base + PROFILE_SPACE * cpuid);
     for (int i = 0; i < g_cur_event_id[cpuid * LONG_STRIPE]; ++i) {
         // p_debug("========= trace_event %c %s %s %d %d %llu %llu", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
-        fprintf(fp, "%c %s %s %d %d %lu %lu\n", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
+        fprintf(fp, "%c %s %s %d %d %llu %llu\n", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
         te++;
     }
     fclose(fp);

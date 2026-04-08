@@ -51,8 +51,8 @@ add_custom_target(build_kernel_host ALL
 
 # this is to build the megakernel
 set(LIBMEGA_FLAGS
+    # -g
     -O2
-    -g
     -fPIC
     -std=c++17 
 )
@@ -83,7 +83,7 @@ add_dependencies(build_libmega build_kernel_host)
 
 # this is to build the libaicpumanager.so
 set(AICPU_MANAGER_SRC ${MK_SOURCE_DIR}/system/src/core/aicpu_manager.cpp)
-set(AICPU_MANAGER_LIB_PATH ${MK_OUTPUT_DIR}/libaicpu_manager.so)
+set(AICPU_MANAGER_LIB_PATH ${MEGA_KERNEL_BUILD_DIR}/libaicpu_manager.so)
 
 set(AICPU_MANAGER_GXX
     "/home/gcc-10.3.0-home/bin/g++"
@@ -98,7 +98,6 @@ endif()
 
 add_custom_command(
     OUTPUT ${AICPU_MANAGER_LIB_PATH}
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${MK_OUTPUT_DIR}
     COMMAND ${AICPU_MANAGER_GXX}
             ${LIBMEGA_FLAGS}
             -march=armv8-a+nolse
@@ -115,4 +114,8 @@ add_custom_command(
 
 add_custom_target(build_aicpu_manager_lib ALL
     DEPENDS ${AICPU_MANAGER_LIB_PATH}
+)
+
+install(FILES ${AICPU_MANAGER_LIB_PATH}
+    DESTINATION ${MK_OUTPUT_DIR}
 )

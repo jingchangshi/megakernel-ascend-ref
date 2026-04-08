@@ -50,9 +50,9 @@ Megakernel 的核心执行流程如下：
 ### 编译
 
 ```bash
-mkdir build
-cd build
-cmake .. && make -j
+cmake -S . -B build
+cmake --build build
+cmake --install build
 ```
 
 ### 环境准备
@@ -65,8 +65,7 @@ bash prepare.sh    # 配置设备，通常仅需执行一次；若配置被其�
 ### 执行样例
 
 ```bash
-# 假设当前位于 build 目录下
-./examples/matmul
+./build/examples/matmul
 ```
 
 若程序正常执行，预期可看到类似如下输出：

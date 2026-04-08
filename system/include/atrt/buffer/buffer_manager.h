@@ -11,6 +11,7 @@
 #include "atrt/memory_planner.h"
 #include "atrt/registry/tile_op.h"
 #include "atrt/runtime/launch_plan.h"
+#include "atrt/acl_check.h"
 
 namespace mk {
 
@@ -27,13 +28,13 @@ public:
 
         const size_t persistentBytes = poolSize(plan_.memoryPlan, MemoryPool::Persistent);
         const size_t recyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::Recyclable);
-        // memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Persistent)] =
-        //     persistentBytes > 0 ? new uint8_t[persistentBytes] : nullptr;
-        // memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Recyclable)] =
-        //     recyclableBytes > 0 ? new uint8_t[recyclableBytes] : nullptr;
-        void *Pptr, *Rptr;
-        aclrtMalloc(&Pptr, persistentBytes, ACL_MEM_MALLOC_HUGE_FIRST);
-        aclrtMalloc(&Rptr, recyclableBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+        void *Pptr = nullptr, *Rptr = nullptr;
+        if (persistentBytes) {
+            CHECK_ACL(aclrtMalloc(&Pptr, persistentBytes, ACL_MEM_MALLOC_HUGE_FIRST));
+        }
+        if (recyclableBytes) {
+            CHECK_ACL(aclrtMalloc(&Rptr, recyclableBytes, ACL_MEM_MALLOC_HUGE_FIRST));
+        }
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Persistent)] = Pptr;
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Recyclable)] = Rptr;
     }
@@ -48,8 +49,7 @@ public:
         if (bytes == 0) {
             return;
         }
-        // std::memcpy(resolveManagedPtr(tensorId), dataPtr, bytes);
-        aclrtMemcpy(resolveManagedPtr(tensorId), bytes, dataPtr, bytes, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
+        CHECK_ACL(aclrtMemcpy(resolveManagedPtr(tensorId), bytes, dataPtr, bytes, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
     }
 
     void copyToTensor(std::string_view tensorName, const void *dataPtr) {
@@ -62,8 +62,7 @@ public:
         if (bytes == 0) {
             return;
         }
-        // std::memcpy(dataPtr, resolveManagedPtr(tensorId), bytes);
-        aclrtMemcpy(dataPtr, bytes, resolveManagedPtr(tensorId), bytes, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST);
+        CHECK_ACL(aclrtMemcpy(dataPtr, bytes, resolveManagedPtr(tensorId), bytes, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     }
 
     void copyFromTensor(std::string_view tensorName, void *dataPtr) {

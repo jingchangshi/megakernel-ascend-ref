@@ -19,8 +19,8 @@ message(STATUS "ASCEND_TOOLKIT_HOME = ${ASCEND_TOOLKIT_HOME}")
 
 set(MK_SOURCE_DIR ${CMAKE_SOURCE_DIR})
 set(MK_INCLUDE_DIR ${MK_SOURCE_DIR}/system/include)
-set(MK_BUILD_DIR ${MK_SOURCE_DIR}/build)
 set(MK_OUTPUT_DIR ${MK_SOURCE_DIR}/output)
+file(MAKE_DIRECTORY ${MK_OUTPUT_DIR})
 
 set(3RDPARTY_SRD_DIR ${MK_SOURCE_DIR}/3rdparty)
 
@@ -42,8 +42,8 @@ if ($ENV{ENABLE_PLATFORM_A3} MATCHES "ON")
     set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DENABLE_PLATFORM_A3)
 endif()
 
-add_subdirectory(system/src/atrt)
-add_subdirectory(system/src/core)
+add_subdirectory(system)
 add_subdirectory(operators)
 add_subdirectory(callbacks)
 add_subdirectory(examples)
+add_subdirectory(tools)

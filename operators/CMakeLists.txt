@@ -11,6 +11,10 @@ target_link_libraries(mk_operators
         mk_system_atrt
 )
 
+set(MK_CCE_COMMON_DEFINES
+    -DCATLASS_ARCH=2201
+)
+
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
     -I${ASCEND_TOOLKIT_HOME}/acllib/include
@@ -63,6 +67,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
                 ${MK_CCE_COMMON_FLAGS}
                 --cce-aicore-arch=${KERNEL_ARCH}
                 ${MK_CCE_COMMON_INCLUDES}
+                ${MK_CCE_COMMON_DEFINES}
                 -o ${KERNEL_TMP_OBJ}
                 ${KERNEL_SRC}
         COMMAND ${ASCEND_LD}
@@ -79,6 +84,10 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 
     add_custom_target(build_${OP_NAME}_kernel ALL
         DEPENDS ${KERNEL_OBJ}
+    )
+
+    install(FILES ${KERNEL_OBJ}
+        DESTINATION ${MK_OUTPUT_DIR}
     )
 endfunction()
 

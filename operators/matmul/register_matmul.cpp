@@ -36,7 +36,7 @@ void registerMatmulOp() {
             OpDefinition<MatmulOpArgs>{
                 std::move(op),
                 "tiled_matmul",
-                "./operators/matmul/matmul.o",
+                "./output/matmul.o",
                 TileOpTypeCube,
                 MatmulTilingFunc
             }

@@ -20,10 +20,10 @@ int main() {
     // prepare the device
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
-    aclInit(nullptr);
-    aclrtSetDevice(deviceId);
+    CHECK_ACL(aclInit(nullptr));
+    CHECK_ACL(aclrtSetDevice(deviceId));
     aclrtStream stm = nullptr;
-    aclrtCreateStream(&stm);
+    CHECK_ACL(aclrtCreateStream(&stm));
 
     // build the graph
     // inputA * inputB * weight
@@ -68,12 +68,12 @@ int main() {
 
     // malloc the external npu memory
     void *weightPtr;
-    aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST);
-    aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
+    CHECK_ACL(aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     void *weight1Ptr;
-    aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST);
-    aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE);
+    CHECK_ACL(aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+    CHECK_ACL(aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     // 显存管理
     BufferManager bufferManager(plan); // 创建管理器
@@ -83,11 +83,11 @@ int main() {
     bufferManager.updateTensorAddress("weight", weightPtr); // 提供外部指针
     bufferManager.bindOpHandles();
 
-    aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
-        "./callbacks/libprint_callback.so", 
-        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
+    CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
+        "./output/libprint_callback.so", 
+        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
-    aclrtSynchronizeStream(stm);
+    CHECK_ACL(aclrtSynchronizeStream(stm));
 
     bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
 
@@ -110,11 +110,11 @@ int main() {
     bufferManager.updateTensorAddress("weight", weight1Ptr);
     bufferManager.bindOpHandles();
 
-    aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
-        "./callbacks/libprint_callback.so", 
-        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
+    CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
+        "./output/libprint_callback.so", 
+        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
-    aclrtSynchronizeStream(stm);
+    CHECK_ACL(aclrtSynchronizeStream(stm));
 
     bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
 
@@ -133,8 +133,8 @@ int main() {
         std::cout << "Total error count is " << err_cnt << std::endl;
     }
 
-    aclrtDestroyStream(stm);
-    aclrtResetDevice(deviceId);
-    aclFinalize();
+    CHECK_ACL(aclrtDestroyStream(stm));
+    CHECK_ACL(aclrtResetDevice(deviceId));
+    CHECK_ACL(aclFinalize());
     return 0;
 }

@@ -25,14 +25,6 @@ enum AicDfxSts{
 
 #define AICORE_MAX_EVENT_NUMS 10000         // 每核最多纪录10000个profile数据
 #define PROF_DUMP_TIMEOUT_CYCLES (10 * 50 * 1000 * 1000)
-// union TaskEle {
-//     struct { ;
-//         uint16_t opId, tileId, tileCnt;
-//     };
-//     uint64_t val;
-// };
-
-
 
 struct TaskStat {
     int16_t opId;
