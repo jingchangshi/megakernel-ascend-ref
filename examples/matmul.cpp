@@ -44,6 +44,9 @@ int main() {
     auto mm2 = ops::Matmul(gb, {mm1Out, weightId});
     auto result = mm2.output();
 
+    gb.setGraphInputs({aId, bId});
+    gb.setGraphOutputs({result});
+
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
     auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph);

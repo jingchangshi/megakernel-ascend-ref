@@ -26,6 +26,6 @@ struct MemoryPlan {
     size_t poolBytesRecyclable{0};
 };
 
-MemoryPlan planMemory(const OpGraph &g);
+MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &coarseBinding);
 
 } // namespace mk

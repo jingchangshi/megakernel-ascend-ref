@@ -111,6 +111,14 @@ int GraphBuilder::getInputFromOpId(int opId, size_t idx) const {
     return op.inputs.at(idx);
 }
 
+void GraphBuilder::setGraphInputs(const std::vector<int> &graphInputs) {
+    g_.inputs = graphInputs;
+}
+
+void GraphBuilder::setGraphOutputs(const std::vector<int> &graphOutputs) {
+    g_.outputs = graphOutputs;
+}
+
 OpGraph GraphBuilder::buildOpGraph() const { return g_; }
 
 } // namespace mk
