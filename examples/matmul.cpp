@@ -20,14 +20,14 @@ int main() {
     // prepare the device
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
+    aclrtStream stm = nullptr;
+
     CHECK_ACL(aclInit(nullptr));
     CHECK_ACL(aclrtSetDevice(deviceId));
-    aclrtStream stm = nullptr;
     CHECK_ACL(aclrtCreateStream(&stm));
 
     // build the graph
     // inputA * inputB * weight
-    mk::operators::registerMatmulOp();
 
     GraphBuilder gb;
     TensorDesc inputA = TensorDesc::rowMajor({128, 256}, DType::F16, MemoryPool::Recyclable);
@@ -38,15 +38,14 @@ int main() {
     int bId = gb.addTensor("B", inputB);
     int weightId = gb.addTensor("weight", weight);
 
-    int mm1 = gb.addOpWithShapeInfer("matmul", "mm1", {aId, bId});
-    int outId = gb.getOutputFromOpId(mm1);
+    auto mm1 = ops::Matmul(gb, {aId, bId});
+    auto mm1Out = mm1.output();
 
-    int mm2 = gb.addOpWithShapeInfer("matmul", "mm2", {outId, weightId});
-    int result = gb.getOutputFromOpId(mm2);
+    auto mm2 = ops::Matmul(gb, {mm1Out, weightId});
+    auto result = mm2.output();
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
-    // auto plan = planner.buildLaunchPlan(graph);
     auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph);
 
     // debug

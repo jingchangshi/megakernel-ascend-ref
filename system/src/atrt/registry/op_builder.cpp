@@ -5,7 +5,7 @@
 #include <stdexcept>
 #include <unordered_set>
 
-#include "graph/op_ir.h"
+#include "atrt/graph/tile_spec.h"
 #include "registry/op_registry_private.h"
 #include "registry/op_schema_private.h"
 
@@ -43,15 +43,11 @@ struct OutputSpec {
     std::optional<TensorStorageKind> explicitStorageKind;
 };
 
-struct AccessSpec {
-    TensorHandle handle;
-    std::vector<TileAxisExpr> axes;
-};
-
-struct TileOpSpecBuilder {
-    std::vector<LoopVar> loops;
-    std::vector<AccessSpec> reads;
-    std::vector<AccessSpec> writes;
+struct OutputTileBuilderState {
+    std::string outputName;
+    size_t outputIndex{0};
+    std::vector<std::string> tileDimNames;
+    std::vector<std::pair<std::string, std::vector<AxisMap>>> reads;
 };
 
 struct SchemaBuilderState {
@@ -63,7 +59,7 @@ struct SchemaBuilderState {
     std::unordered_set<std::string> allNames;
     std::vector<OutputSpec> outputSpecs;
     std::vector<ViewSpec> views;
-    std::optional<TileOpSpecBuilder> tileOp;
+    std::vector<OutputTileBuilderState> outputTileStates;
     bool elementwiseLike{false};
     bool coarse{false};
     size_t autoViewCounter{0};
@@ -80,13 +76,6 @@ struct TensorHandleAccess {
     static bool isView(const TensorHandle &handle) {
         return handle.kind_ == TensorHandle::Kind::View;
     }
-};
-
-struct ResolvedHandle {
-    TileViewSourceKind sourceKind{TileViewSourceKind::Input};
-    uint16_t sourceIndex{0};
-    TensorDesc desc;
-    AffineMap sourceMap;
 };
 
 static void require(bool cond, const std::string &message) {
@@ -222,9 +211,13 @@ static TensorDesc makeViewDesc(const TensorDesc &src, const Shape &shape) {
     return desc;
 }
 
-static std::string handleName(const TensorHandle &handle) {
-    return handle.name();
-}
+struct ResolvedHandle {
+    enum class SourceKind : uint8_t { Input, Output };
+    SourceKind sourceKind{SourceKind::Input};
+    uint16_t sourceIndex{0};
+    TensorDesc desc;
+    AffineMap sourceMap;
+};
 
 static ResolvedHandle resolveHandle(const TensorHandle &handle,
     const SchemaBuilderState &state,
@@ -238,7 +231,7 @@ static ResolvedHandle resolveHandle(const TensorHandle &handle,
         const size_t index = TensorHandleAccess::index(handle);
         require(index < inputs.size(), "input handle out of range");
         ResolvedHandle resolved;
-        resolved.sourceKind = TileViewSourceKind::Input;
+        resolved.sourceKind = ResolvedHandle::SourceKind::Input;
         resolved.sourceIndex = static_cast<uint16_t>(index);
         resolved.desc = inputs[index];
         resolved.sourceMap = affine::identityMap(inputs[index].shape.size());
@@ -249,7 +242,7 @@ static ResolvedHandle resolveHandle(const TensorHandle &handle,
         require(index < resolvedOutputs.size() && resolvedOutputs[index].has_value(),
             "output handle referenced before output shape resolution");
         ResolvedHandle resolved;
-        resolved.sourceKind = TileViewSourceKind::Output;
+        resolved.sourceKind = ResolvedHandle::SourceKind::Output;
         resolved.sourceIndex = static_cast<uint16_t>(index);
         resolved.desc = *resolvedOutputs[index];
         resolved.sourceMap = affine::identityMap(resolved.desc.shape.size());
@@ -400,135 +393,49 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
     return outputs;
 }
 
-static TileAxisBinding buildAxisBinding(const TileAxisExpr &expr,
-    const std::unordered_map<std::string, int32_t> &loopIndex,
-    const std::string &ownerName) {
-    switch (expr.kind) {
-    case TileAxisExpr::Kind::LoopSpan: {
-        auto it = loopIndex.find(expr.loopName);
-        if (it == loopIndex.end()) {
-            throw std::runtime_error("unknown loop variable in tileOp access: " + expr.loopName);
+static OpTileSpec makeElementwiseOpTileSpec(
+    const SchemaBuilderState &state,
+    const std::vector<TensorDesc> &inputs,
+    const std::vector<TensorDesc> &outputs) {
+    OpTileSpec spec;
+    for (size_t oi = 0; oi < outputs.size(); ++oi) {
+        OutputTileSpec outSpec;
+        outSpec.outputName = state.outputNames[oi];
+        const size_t rank = outputs[oi].shape.size();
+        for (size_t d = 0; d < rank; ++d) {
+            outSpec.tileDimNames.push_back("d" + std::to_string(d));
         }
-        return tileop::loopSpan(static_cast<uint16_t>(it->second));
-    }
-    case TileAxisExpr::Kind::Full:
-        return tileop::fullAxis();
-    case TileAxisExpr::Kind::Point:
-        return tileop::pointAxis(expr.point);
-    case TileAxisExpr::Kind::OffsetSpan: {
-        auto it = loopIndex.find(expr.loopName);
-        if (it == loopIndex.end()) {
-            throw std::runtime_error("unknown loop variable in tileOp access: " + expr.loopName);
+        for (size_t ii = 0; ii < inputs.size(); ++ii) {
+            InputRegionMap region;
+            region.inputName = state.inputNames[ii];
+            for (size_t d = 0; d < inputs[ii].shape.size(); ++d) {
+                if (d < rank) {
+                    region.axes.push_back(axismap::dim("d" + std::to_string(d)));
+                } else {
+                    region.axes.push_back(axismap::all());
+                }
+            }
+            outSpec.inputRegions.push_back(std::move(region));
         }
-        if (expr.offset < 0) {
-            throw std::runtime_error(
-                "offsetSpan() only supports non-negative offsets in tileOp: " + ownerName);
-        }
-        return tileop::offsetSpan(static_cast<uint16_t>(it->second), expr.offset);
-    }
-    }
-    throw std::runtime_error("unsupported tile axis expression");
-}
-
-static TileOpSpec makeElementwiseTileOpSpec(
-    const std::vector<TensorDesc> &inputs, const std::vector<TensorDesc> &outputs) {
-    TileOpSpec spec;
-    const size_t rank = outputs.empty() ? 0 : outputs.front().shape.size();
-    spec.iteratorTypes.assign(rank, IteratorType::Parallel);
-    spec.views.reserve(inputs.size() + outputs.size());
-    for (size_t i = 0; i < inputs.size(); ++i) {
-        spec.views.push_back(tileop::inputView(
-            static_cast<uint16_t>(i), inputs[i].shape, affine::identityMap(inputs[i].shape.size())));
-    }
-    for (size_t i = 0; i < outputs.size(); ++i) {
-        spec.views.push_back(tileop::outputView(static_cast<uint16_t>(i),
-            outputs[i].shape,
-            affine::identityMap(outputs[i].shape.size())));
-    }
-    std::vector<TileAxisBinding> axes;
-    axes.reserve(rank);
-    for (size_t i = 0; i < rank; ++i) {
-        axes.push_back(tileop::loopSpan(static_cast<uint16_t>(i)));
-    }
-    for (size_t i = 0; i < inputs.size(); ++i) {
-        spec.inputs.push_back(tileop::bind(static_cast<uint16_t>(i), axes));
-    }
-    for (size_t i = 0; i < outputs.size(); ++i) {
-        spec.outputs.push_back(tileop::bind(static_cast<uint16_t>(inputs.size() + i), axes));
+        spec.outputs.push_back(std::move(outSpec));
     }
     return spec;
 }
 
-static TileOpSpec lowerAsTileOpSpec(const SchemaBuilderState &state,
-    const std::vector<TensorDesc> &inputs,
-    const std::vector<TensorDesc> &outputs) {
-    require(state.tileOp.has_value(), "schema builder tileOp is missing");
-
-    std::vector<std::optional<TensorDesc>> resolvedOutputs;
-    resolvedOutputs.reserve(outputs.size());
-    for (const auto &output : outputs) {
-        resolvedOutputs.push_back(output);
-    }
-
-    TileOpSpec spec;
-    std::unordered_map<std::string, uint16_t> viewIndexByName;
-
-    auto ensureView = [&](const TensorHandle &handle) -> uint16_t {
-        const std::string key = handleName(handle);
-        if (auto it = viewIndexByName.find(key); it != viewIndexByName.end()) {
-            return it->second;
+static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state) {
+    OpTileSpec spec;
+    spec.outputs.reserve(state.outputTileStates.size());
+    for (const auto &ots : state.outputTileStates) {
+        OutputTileSpec outSpec;
+        outSpec.outputName = ots.outputName;
+        outSpec.tileDimNames = ots.tileDimNames;
+        for (const auto &[inputName, axes] : ots.reads) {
+            InputRegionMap region;
+            region.inputName = inputName;
+            region.axes = axes;
+            outSpec.inputRegions.push_back(std::move(region));
         }
-        const ResolvedHandle resolved = resolveHandle(handle, state, inputs, resolvedOutputs);
-        const uint16_t viewIndex = static_cast<uint16_t>(spec.views.size());
-        if (resolved.sourceKind == TileViewSourceKind::Input) {
-            spec.views.push_back(tileop::inputView(
-                resolved.sourceIndex, resolved.desc.shape, resolved.sourceMap));
-        } else {
-            spec.views.push_back(tileop::outputView(
-                resolved.sourceIndex, resolved.desc.shape, resolved.sourceMap));
-        }
-        viewIndexByName.emplace(key, viewIndex);
-        return viewIndex;
-    };
-
-    const auto &tileOp = *state.tileOp;
-    spec.iteratorTypes.reserve(tileOp.loops.size());
-    std::unordered_map<std::string, int32_t> loopIndex;
-    for (size_t i = 0; i < tileOp.loops.size(); ++i) {
-        const auto &loop = tileOp.loops[i];
-        require(!loop.name.empty(), "tileOp loop name must not be empty");
-        require(loopIndex.emplace(loop.name, static_cast<int32_t>(i)).second,
-            "duplicate loop name in tileOp: " + loop.name);
-        spec.iteratorTypes.push_back(loop.reduction ? IteratorType::Reduction
-                                                     : IteratorType::Parallel);
-    }
-
-    auto lowerAccess = [&](const AccessSpec &access, bool expectOutput) -> TileTensorBinding {
-        const ResolvedHandle resolved = resolveHandle(access.handle, state, inputs, resolvedOutputs);
-        if (expectOutput) {
-            require(resolved.sourceKind == TileViewSourceKind::Output,
-                "tileOp write() must target a declared output");
-        } else {
-            require(resolved.sourceKind == TileViewSourceKind::Input,
-                "tileOp read() must target an input or input-derived view");
-        }
-        require(access.axes.size() == resolved.desc.shape.size(),
-            "tileOp access rank mismatch for handle: " + handleName(access.handle));
-        std::vector<TileAxisBinding> axisBindings;
-        axisBindings.reserve(access.axes.size());
-        for (const auto &axis : access.axes) {
-            axisBindings.push_back(buildAxisBinding(axis, loopIndex, state.opType));
-        }
-        return tileop::bind(ensureView(access.handle), std::move(axisBindings));
-    };
-
-    spec.inputs.reserve(tileOp.reads.size());
-    spec.outputs.reserve(tileOp.writes.size());
-    for (const auto &access : tileOp.reads) {
-        spec.inputs.push_back(lowerAccess(access, false));
-    }
-    for (const auto &access : tileOp.writes) {
-        spec.outputs.push_back(lowerAccess(access, true));
+        spec.outputs.push_back(std::move(outSpec));
     }
     return spec;
 }
@@ -671,35 +578,30 @@ const std::string &TensorHandle::name() const {
     throw std::runtime_error("unsupported handle kind");
 }
 
-TileOpBuilder &TileOpBuilder::loops(std::initializer_list<LoopVar> loopsIn) {
-    detail::require(static_cast<bool>(state_), "tileOp builder is not bound to a schema");
-    detail::require(state_->tileOp.has_value(), "tileOp builder is missing tileOp state");
-    auto &tileOp = *state_->tileOp;
-    tileOp.loops.assign(loopsIn.begin(), loopsIn.end());
+OutputTileBuilder &OutputTileBuilder::tileDims(std::initializer_list<std::string_view> dims) {
+    detail::require(static_cast<bool>(state_), "OutputTileBuilder is not bound to a schema");
+    detail::require(outputIndex_ < state_->outputTileStates.size(),
+        "OutputTileBuilder output index out of range");
+    auto &ots = state_->outputTileStates[outputIndex_];
+    ots.tileDimNames.clear();
+    for (auto d : dims) {
+        ots.tileDimNames.emplace_back(d);
+    }
     return *this;
 }
 
-TileOpBuilder &TileOpBuilder::read(
-    const TensorHandle &handle, std::initializer_list<TileAxisExpr> axes) {
-    detail::require(static_cast<bool>(state_), "tileOp builder is not bound to a schema");
-    detail::require(state_->tileOp.has_value(), "tileOp builder is missing tileOp state");
-    detail::require(handle.valid() && handle.state_ == state_,
-        "read() requires a handle declared in the same schema");
-    std::vector<TileAxisExpr> axisExprs(axes.begin(), axes.end());
-    state_->tileOp->reads.push_back(detail::AccessSpec{handle, std::move(axisExprs)});
-    return *this;
+OutputTileBuilder &OutputTileBuilder::reads(std::string_view inputName,
+    std::initializer_list<AxisMap> axes) {
+    return reads(inputName, std::vector<AxisMap>(axes));
 }
 
-TileOpBuilder &TileOpBuilder::write(
-    const TensorHandle &handle, std::initializer_list<TileAxisExpr> axes) {
-    detail::require(static_cast<bool>(state_), "tileOp builder is not bound to a schema");
-    detail::require(state_->tileOp.has_value(), "tileOp builder is missing tileOp state");
-    detail::require(handle.valid() && handle.state_ == state_,
-        "write() requires a handle declared in the same schema");
-    detail::require(detail::TensorHandleAccess::isOutput(handle),
-        "write() must target a declared output handle");
-    std::vector<TileAxisExpr> axisExprs(axes.begin(), axes.end());
-    state_->tileOp->writes.push_back(detail::AccessSpec{handle, std::move(axisExprs)});
+OutputTileBuilder &OutputTileBuilder::reads(std::string_view inputName,
+    std::vector<AxisMap> axes) {
+    detail::require(static_cast<bool>(state_), "OutputTileBuilder is not bound to a schema");
+    detail::require(outputIndex_ < state_->outputTileStates.size(),
+        "OutputTileBuilder output index out of range");
+    auto &ots = state_->outputTileStates[outputIndex_];
+    ots.reads.emplace_back(std::string(inputName), std::move(axes));
     return *this;
 }
 
@@ -734,8 +636,8 @@ SchemaBuilder &SchemaBuilder::outputs(std::initializer_list<std::string_view> na
 }
 
 SchemaBuilder &SchemaBuilder::elementwiseLike() {
-    detail::require(!state_->tileOp.has_value(),
-        "elementwiseLike() cannot be combined with explicit tileOp()");
+    detail::require(state_->outputTileStates.empty(),
+        "elementwiseLike() cannot be combined with explicit outputTile()");
     detail::require(!state_->coarse,
         "elementwiseLike() cannot be combined with coarse()");
     state_->elementwiseLike = true;
@@ -743,8 +645,8 @@ SchemaBuilder &SchemaBuilder::elementwiseLike() {
 }
 
 SchemaBuilder &SchemaBuilder::coarse() {
-    detail::require(!state_->tileOp.has_value(),
-        "coarse() cannot be combined with explicit tileOp()");
+    detail::require(state_->outputTileStates.empty(),
+        "coarse() cannot be combined with explicit outputTile()");
     detail::require(!state_->elementwiseLike,
         "coarse() cannot be combined with elementwiseLike()");
     state_->coarse = true;
@@ -765,15 +667,27 @@ OutputHandle SchemaBuilder::output(std::string_view name) const {
     return TensorHandle(state_, TensorHandle::Kind::Output, it->second);
 }
 
-TileOpBuilder SchemaBuilder::tileOp() {
+OutputTileBuilder SchemaBuilder::outputTile(std::string_view name) const {
     detail::require(!state_->elementwiseLike,
-        "explicit tileOp() cannot be combined with elementwiseLike()");
+        "explicit outputTile() cannot be combined with elementwiseLike()");
     detail::require(!state_->coarse,
-        "explicit tileOp() cannot be combined with coarse()");
-    if (!state_->tileOp.has_value()) {
-        state_->tileOp.emplace();
+        "explicit outputTile() cannot be combined with coarse()");
+    auto it = state_->outputByName.find(std::string(name));
+    detail::require(it != state_->outputByName.end(),
+        "unknown output name in outputTile(): " + std::string(name));
+    const size_t outputIndex = it->second;
+
+    // Check if we already have a state for this output, otherwise create one
+    for (size_t i = 0; i < state_->outputTileStates.size(); ++i) {
+        if (state_->outputTileStates[i].outputIndex == outputIndex) {
+            return OutputTileBuilder(state_, i);
+        }
     }
-    return TileOpBuilder(state_);
+    detail::OutputTileBuilderState ots;
+    ots.outputName = std::string(name);
+    ots.outputIndex = outputIndex;
+    state_->outputTileStates.push_back(std::move(ots));
+    return OutputTileBuilder(state_, state_->outputTileStates.size() - 1);
 }
 
 const std::string &SchemaBuilder::opType() const {
@@ -795,24 +709,25 @@ void registerOpErased(ErasedOpDefinition def) {
     };
 
     if (state->elementwiseLike) {
-        schema.tileOpSpec = [state](const std::vector<TensorDesc> &inputs,
+        schema.tileSpec = [state](const std::vector<TensorDesc> &inputs,
                                   const std::vector<TensorDesc> &outputs,
                                   const OpAttributes &attrs) {
-            (void)state;
             (void)attrs;
-            return makeElementwiseTileOpSpec(inputs, outputs);
+            return makeElementwiseOpTileSpec(*state, inputs, outputs);
         };
-    } else if (state->tileOp.has_value()) {
-        schema.tileOpSpec = [state](const std::vector<TensorDesc> &inputs,
+    } else if (!state->outputTileStates.empty()) {
+        schema.tileSpec = [state](const std::vector<TensorDesc> &inputs,
                                   const std::vector<TensorDesc> &outputs,
                                   const OpAttributes &attrs) {
+            (void)inputs;
+            (void)outputs;
             (void)attrs;
-            return lowerAsTileOpSpec(*state, inputs, outputs);
+            return lowerAsOpTileSpec(*state);
         };
     } else if (state->coarse) {
         schema.coarse = true;
     } else {
-        throw std::runtime_error("schema must declare tileOp(), helper semantics, or coarse()");
+        throw std::runtime_error("schema must declare outputTile(), helper semantics, or coarse()");
     }
 
     defaultOpSchemaRegistry().registerSchema(schema);

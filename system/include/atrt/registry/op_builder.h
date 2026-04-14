@@ -16,6 +16,7 @@
 #include "atrt/graph/affine.h"
 #include "atrt/graph/op_public.h"
 #include "atrt/graph/tensor.h"
+#include "atrt/graph/tile_spec.h"
 
 namespace mk {
 
@@ -115,68 +116,13 @@ inline ShapeDimExpr operator/(ShapeDimExpr lhs, int64_t rhs) {
     return std::move(lhs) / cst(rhs);
 }
 
-struct LoopVar {
-    std::string name;
-    bool reduction{false};
-};
-
-inline LoopVar P(std::string_view name) {
-    return LoopVar{std::string(name), false};
-}
-
-inline LoopVar R(std::string_view name) {
-    return LoopVar{std::string(name), true};
-}
-
-struct TileAxisExpr {
-    enum class Kind : uint8_t {
-        LoopSpan,
-        Full,
-        Point,
-        OffsetSpan,
-    };
-
-    Kind kind{Kind::LoopSpan};
-    std::string loopName;
-    int64_t point{0};
-    int64_t offset{0};
-
-    TileAxisExpr() = default;
-    TileAxisExpr(const char *loop) : kind(Kind::LoopSpan), loopName(loop) {}
-    TileAxisExpr(std::string_view loop) : kind(Kind::LoopSpan), loopName(loop) {}
-};
-
-inline TileAxisExpr span(std::string_view loop) {
-    return TileAxisExpr(loop);
-}
-
-inline TileAxisExpr full() {
-    TileAxisExpr axis;
-    axis.kind = TileAxisExpr::Kind::Full;
-    return axis;
-}
-
-inline TileAxisExpr point(int64_t value) {
-    TileAxisExpr axis;
-    axis.kind = TileAxisExpr::Kind::Point;
-    axis.point = value;
-    return axis;
-}
-
-inline TileAxisExpr offsetSpan(std::string_view loop, int64_t offset) {
-    TileAxisExpr axis(loop);
-    axis.kind = TileAxisExpr::Kind::OffsetSpan;
-    axis.offset = offset;
-    return axis;
-}
-
 namespace detail {
 
 struct SchemaBuilderState;
 struct TensorHandleAccess;
 
 struct ErasedTilingPayload {
-    std::vector<int64_t> tileSizes;
+    std::vector<TileSize> tileSizes;
     std::vector<uint8_t> tilingData;
     size_t tilingDataAlign{alignof(std::max_align_t)};
 };
@@ -226,7 +172,7 @@ private:
     size_t index_{0};
 
     friend class SchemaBuilder;
-    friend class TileOpBuilder;
+    friend class OutputTileBuilder;
     friend struct detail::TensorHandleAccess;
     friend struct detail::ErasedOpDefinition;
 };
@@ -235,29 +181,31 @@ using InputHandle = TensorHandle;
 using OutputHandle = TensorHandle;
 using ViewHandle = TensorHandle;
 
-class TileOpBuilder {
+class OutputTileBuilder {
 public:
-    TileOpBuilder &loops(std::initializer_list<LoopVar> loops);
+    OutputTileBuilder &tileDims(std::initializer_list<std::string_view> dims);
 
-    template <class... Vars>
-    TileOpBuilder &loops(Vars... vars) {
-        return loops({std::move(vars)...});
+    template <class... Names>
+    OutputTileBuilder &tileDims(Names... names) {
+        return tileDims({std::string_view(names)...});
     }
 
-    TileOpBuilder &read(
-        const TensorHandle &handle,
-        std::initializer_list<TileAxisExpr> axes);
-    TileOpBuilder &write(
-        const TensorHandle &handle,
-        std::initializer_list<TileAxisExpr> axes);
+    OutputTileBuilder &reads(std::string_view inputName,
+        std::initializer_list<AxisMap> axes);
+    OutputTileBuilder &reads(std::string_view inputName,
+        std::vector<AxisMap> axes);
 
 private:
-    explicit TileOpBuilder(std::shared_ptr<detail::SchemaBuilderState> state)
-        : state_(std::move(state)) {}
+    explicit OutputTileBuilder(
+        std::shared_ptr<detail::SchemaBuilderState> state,
+        size_t outputIndex)
+        : state_(std::move(state)), outputIndex_(outputIndex) {}
 
     std::shared_ptr<detail::SchemaBuilderState> state_;
+    size_t outputIndex_{0};
 
     friend class SchemaBuilder;
+    friend class TensorHandle;
 };
 
 class SchemaBuilder {
@@ -281,7 +229,7 @@ public:
 
     InputHandle input(std::string_view name) const;
     OutputHandle output(std::string_view name) const;
-    TileOpBuilder tileOp();
+    OutputTileBuilder outputTile(std::string_view name) const;
 
     const std::string &opType() const;
 
@@ -297,7 +245,7 @@ inline SchemaBuilder schemaBuilder(std::string opType) {
 }
 
 template <class TilingData>
-using TilingFunc = std::function<std::vector<int64_t>(const OpTilingContext &, TilingData &)>;
+using TilingFunc = std::function<std::vector<TileSize>(const OpTilingContext &, TilingData &)>;
 
 template <class TilingData>
 struct OpDefinition {
@@ -334,7 +282,7 @@ void registerOp(OpDefinition<TilingData> def) {
             [tilingFunc = std::move(def.tilingFunc)](
                 const OpTilingContext &ctx) -> detail::ErasedTilingPayload {
             TilingData tilingData{};
-            std::vector<int64_t> tileSizes = tilingFunc(ctx, tilingData);
+            std::vector<TileSize> tileSizes = tilingFunc(ctx, tilingData);
             detail::ErasedTilingPayload payload;
             payload.tileSizes = std::move(tileSizes);
             payload.tilingData.resize(sizeof(TilingData));

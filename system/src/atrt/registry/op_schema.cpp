@@ -8,79 +8,7 @@ namespace mk {
 
 namespace {
 
-struct AffineSpec {
-    std::vector<IteratorType> iteratorTypes;
-    std::vector<AffineMap> inputMaps;
-    std::vector<AffineMap> outputMaps;
-};
-
-bool matchConstant(const AffineExpr &expr, int64_t *value) {
-    if (expr.kind != AffineExprKind::Constant) {
-        return false;
-    }
-    if (value) {
-        *value = expr.value;
-    }
-    return true;
-}
-
-bool matchDim(const AffineExpr &expr, int32_t *dim_index) {
-    if (expr.kind != AffineExprKind::Dim) {
-        return false;
-    }
-    if (dim_index) {
-        *dim_index = expr.dimOrSym;
-    }
-    return true;
-}
-
-bool matchOffsetDim(const AffineExpr &expr, int32_t *dim_index, int64_t *offset) {
-    if (expr.kind != AffineExprKind::Add || !expr.a || !expr.b) {
-        return false;
-    }
-
-    int32_t dim = -1;
-    int64_t constant = 0;
-    if (matchDim(*expr.a, &dim) && matchConstant(*expr.b, &constant)) {
-        if (dim_index) {
-            *dim_index = dim;
-        }
-        if (offset) {
-            *offset = constant;
-        }
-        return true;
-    }
-    if (matchConstant(*expr.a, &constant) && matchDim(*expr.b, &dim)) {
-        if (dim_index) {
-            *dim_index = dim;
-        }
-        if (offset) {
-            *offset = constant;
-        }
-        return true;
-    }
-    return false;
-}
-
-TileAxisBinding axisBindingFromExpr(const AffineExpr &expr, const std::string &category) {
-    int32_t dim_index = -1;
-    int64_t constant = 0;
-    if (matchDim(expr, &dim_index)) {
-        return tileop::loopSpan(static_cast<uint16_t>(dim_index));
-    }
-    if (matchOffsetDim(expr, &dim_index, &constant)) {
-        if (constant < 0) {
-            throw std::runtime_error(
-                "negative affine offsets are not supported in tile-op schema: " + category);
-        }
-        return tileop::offsetSpan(static_cast<uint16_t>(dim_index), constant);
-    }
-    if (matchConstant(expr, &constant)) {
-        return tileop::pointAxis(constant);
-    }
-    throw std::runtime_error(
-        "unsupported affine indexing in built-in schema category: " + category);
-}
+// --- helpers ----------------------------------------------------------------
 
 std::vector<int64_t> normalizeAxes(size_t rank, const OpAttributes &attrs) {
     auto axes = attrs.get<std::vector<int64_t>>("reduceAxes", {});
@@ -99,6 +27,10 @@ std::vector<int64_t> normalizeAxes(size_t rank, const OpAttributes &attrs) {
     normalized.erase(std::unique(normalized.begin(), normalized.end()), normalized.end());
     return normalized;
 }
+
+std::string dimName(size_t i) { return "d" + std::to_string(i); }
+
+// --- output shape inference -------------------------------------------------
 
 TensorDesc inferMap(const std::vector<TensorDesc> &inputs) {
     if (inputs.empty()) {
@@ -122,89 +54,74 @@ TensorDesc inferReduce(const std::vector<TensorDesc> &inputs, const OpAttributes
     return out;
 }
 
-AffineSpec identityAffineSpec(size_t rank, size_t input_count, size_t output_count) {
-    AffineSpec spec;
-    spec.iteratorTypes.assign(rank, IteratorType::Parallel);
-    AffineMap map;
-    map.numDims = static_cast<int32_t>(rank);
-    map.numSymbols = 0;
-    map.results.reserve(rank);
-    for (size_t i = 0; i < rank; ++i) {
-        map.results.push_back(affine::dim(static_cast<int32_t>(i)));
-    }
-    spec.inputMaps.assign(input_count, map);
-    spec.outputMaps.assign(output_count, map);
-    return spec;
-}
+// --- elementwise tile spec --------------------------------------------------
 
-AffineSpec reduceAffineSpec(size_t rank, const OpAttributes &attrs) {
-    AffineSpec spec;
-    spec.iteratorTypes.assign(rank, IteratorType::Parallel);
-    const auto axes = normalizeAxes(rank, attrs);
-    for (auto ax : axes) {
-        spec.iteratorTypes[static_cast<size_t>(ax)] = IteratorType::Reduction;
-    }
-
-    AffineMap input_map;
-    input_map.numDims = static_cast<int32_t>(rank);
-    input_map.numSymbols = 0;
-    input_map.results.reserve(rank);
-    AffineMap output_map = input_map;
-    for (size_t i = 0; i < rank; ++i) {
-        input_map.results.push_back(affine::dim(static_cast<int32_t>(i)));
-        if (std::binary_search(axes.begin(), axes.end(), static_cast<int64_t>(i))) {
-            output_map.results.push_back(affine::cst(0));
-        } else {
-            output_map.results.push_back(affine::dim(static_cast<int32_t>(i)));
-        }
-    }
-    spec.inputMaps = {input_map};
-    spec.outputMaps = {output_map};
-    return spec;
-}
-
-TileOpSpec tileOpSpecFromAffineSpec(const std::vector<TensorDesc> &inputs,
+OpTileSpec makeElementwiseOpTileSpec(
+    const std::vector<TensorDesc> &inputs,
     const std::vector<TensorDesc> &outputs,
-    const AffineSpec &affine,
-    const std::string &category) {
-    TileOpSpec spec;
-    spec.iteratorTypes = affine.iteratorTypes;
-    spec.views.reserve(inputs.size() + outputs.size());
-    for (size_t i = 0; i < inputs.size(); ++i) {
-        spec.views.push_back(tileop::inputView(
-            static_cast<uint16_t>(i),
-            inputs[i].shape,
-            affine::identityMap(inputs[i].shape.size())));
-    }
-    for (size_t i = 0; i < outputs.size(); ++i) {
-        spec.views.push_back(tileop::outputView(
-            static_cast<uint16_t>(i),
-            outputs[i].shape,
-            affine::identityMap(outputs[i].shape.size())));
-    }
-
-    spec.inputs.reserve(affine.inputMaps.size());
-    for (size_t i = 0; i < affine.inputMaps.size(); ++i) {
-        std::vector<TileAxisBinding> axisBindings;
-        axisBindings.reserve(affine.inputMaps[i].results.size());
-        for (const auto &expr : affine.inputMaps[i].results) {
-            axisBindings.push_back(axisBindingFromExpr(expr, category));
+    const OpAttributes &) {
+    OpTileSpec spec;
+    for (size_t oi = 0; oi < outputs.size(); ++oi) {
+        OutputTileSpec ots;
+        ots.outputName = "out" + std::to_string(oi);
+        const size_t rank = outputs[oi].shape.size();
+        for (size_t d = 0; d < rank; ++d) {
+            ots.tileDimNames.push_back(dimName(d));
         }
-        spec.inputs.push_back(tileop::bind(static_cast<uint16_t>(i), std::move(axisBindings)));
-    }
-
-    spec.outputs.reserve(affine.outputMaps.size());
-    for (size_t i = 0; i < affine.outputMaps.size(); ++i) {
-        std::vector<TileAxisBinding> axisBindings;
-        axisBindings.reserve(affine.outputMaps[i].results.size());
-        for (const auto &expr : affine.outputMaps[i].results) {
-            axisBindings.push_back(axisBindingFromExpr(expr, category));
+        for (size_t ii = 0; ii < inputs.size(); ++ii) {
+            InputRegionMap irm;
+            irm.inputName = "in" + std::to_string(ii);
+            for (size_t d = 0; d < inputs[ii].shape.size(); ++d) {
+                irm.axes.push_back(axismap::dim(dimName(d)));
+            }
+            ots.inputRegions.push_back(std::move(irm));
         }
-        spec.outputs.push_back(tileop::bind(
-            static_cast<uint16_t>(inputs.size() + i), std::move(axisBindings)));
+        spec.outputs.push_back(std::move(ots));
     }
     return spec;
 }
+
+// --- reduce tile spec -------------------------------------------------------
+
+OpTileSpec makeReduceOpTileSpec(
+    const std::vector<TensorDesc> &inputs,
+    const std::vector<TensorDesc> &outputs,
+    const OpAttributes &attrs) {
+    if (inputs.empty() || outputs.empty()) {
+        throw std::runtime_error("reduce op needs 1 input and 1 output");
+    }
+    const size_t in_rank = inputs[0].shape.size();
+    auto reduceAxes = normalizeAxes(in_rank, attrs);
+
+    // Build output tile dim names: one per non-reduced axis.
+    std::vector<std::string> outDimNames;
+    for (size_t d = 0; d < in_rank; ++d) {
+        if (!std::binary_search(reduceAxes.begin(), reduceAxes.end(), static_cast<int64_t>(d))) {
+            outDimNames.push_back(dimName(d));
+        }
+    }
+
+    OpTileSpec spec;
+    OutputTileSpec ots;
+    ots.outputName = "out0";
+    ots.tileDimNames = outDimNames;
+
+    // Input reads: non-reduced axes follow the output dim, reduced axes read all.
+    InputRegionMap irm;
+    irm.inputName = "in0";
+    for (size_t d = 0; d < in_rank; ++d) {
+        if (std::binary_search(reduceAxes.begin(), reduceAxes.end(), static_cast<int64_t>(d))) {
+            irm.axes.push_back(axismap::all());
+        } else {
+            irm.axes.push_back(axismap::dim(dimName(d)));
+        }
+    }
+    ots.inputRegions.push_back(std::move(irm));
+    spec.outputs.push_back(std::move(ots));
+    return spec;
+}
+
+// --- contract helpers -------------------------------------------------------
 
 struct ContractAxisClassification {
     std::vector<int32_t> batchDims;
@@ -358,55 +275,85 @@ TensorDesc inferContractGeneral(
     return out;
 }
 
-AffineSpec contractAffineSpecGeneral(
+// --- contract tile spec -----------------------------------------------------
+
+OpTileSpec makeContractOpTileSpec(
     const std::vector<TensorDesc> &inputs,
+    const std::vector<TensorDesc> &outputs,
     const OpAttributes &attrs) {
     if (inputs.size() < 2) {
         throw std::runtime_error("contract op needs 2 inputs");
     }
 
     auto cls = classifyContractAxes(inputs, attrs);
-    const int32_t num_loops = static_cast<int32_t>(
-        cls.batchDims.size() + cls.freeADims.size() +
-        cls.freeBDims.size() + cls.contractDims.size());
 
-    AffineSpec spec;
-    spec.iteratorTypes.resize(static_cast<size_t>(num_loops), IteratorType::Parallel);
-    for (int32_t loop : cls.contractDims) {
-        spec.iteratorTypes[static_cast<size_t>(loop)] = IteratorType::Reduction;
-    }
-
-    AffineMap map_a;
-    map_a.numDims = num_loops;
-    map_a.numSymbols = 0;
-    for (auto loop : cls.aAxisToLoop) {
-        map_a.results.push_back(affine::dim(loop));
-    }
-
-    AffineMap map_b;
-    map_b.numDims = num_loops;
-    map_b.numSymbols = 0;
-    for (auto loop : cls.bAxisToLoop) {
-        map_b.results.push_back(affine::dim(loop));
-    }
-
-    AffineMap map_c;
-    map_c.numDims = num_loops;
-    map_c.numSymbols = 0;
+    // Build output tile dim names from batch + freeA + freeB loop indices.
+    std::vector<std::string> outDimNames;
     for (int32_t loop : cls.batchDims) {
-        map_c.results.push_back(affine::dim(loop));
+        outDimNames.push_back(dimName(static_cast<size_t>(loop)));
     }
     for (int32_t loop : cls.freeADims) {
-        map_c.results.push_back(affine::dim(loop));
+        outDimNames.push_back(dimName(static_cast<size_t>(loop)));
     }
     for (int32_t loop : cls.freeBDims) {
-        map_c.results.push_back(affine::dim(loop));
+        outDimNames.push_back(dimName(static_cast<size_t>(loop)));
     }
 
-    spec.inputMaps = {map_a, map_b};
-    spec.outputMaps = {map_c};
+    OpTileSpec spec;
+    OutputTileSpec ots;
+    ots.outputName = "out0";
+    ots.tileDimNames = outDimNames;
+
+    // Input A: each axis maps to its loop dim. Contract dims read "all".
+    {
+        InputRegionMap irm;
+        irm.inputName = "in0";
+        for (size_t i = 0; i < cls.aAxisToLoop.size(); ++i) {
+            int32_t loop = cls.aAxisToLoop[i];
+            bool isContract = false;
+            for (int32_t cd : cls.contractDims) {
+                if (cd == loop) {
+                    isContract = true;
+                    break;
+                }
+            }
+            if (isContract) {
+                irm.axes.push_back(axismap::all());
+            } else {
+                irm.axes.push_back(axismap::dim(dimName(static_cast<size_t>(loop))));
+            }
+        }
+        ots.inputRegions.push_back(std::move(irm));
+    }
+
+    // Input B: same logic.
+    {
+        InputRegionMap irm;
+        irm.inputName = "in1";
+        for (size_t i = 0; i < cls.bAxisToLoop.size(); ++i) {
+            int32_t loop = cls.bAxisToLoop[i];
+            bool isContract = false;
+            for (int32_t cd : cls.contractDims) {
+                if (cd == loop) {
+                    isContract = true;
+                    break;
+                }
+            }
+            if (isContract) {
+                irm.axes.push_back(axismap::all());
+            } else {
+                irm.axes.push_back(axismap::dim(dimName(static_cast<size_t>(loop))));
+            }
+        }
+        ots.inputRegions.push_back(std::move(irm));
+    }
+
+    spec.outputs.push_back(std::move(ots));
+    (void)outputs;
     return spec;
 }
+
+// --- schema builders --------------------------------------------------------
 
 OpSchema makeContractSchema() {
     OpSchema schema;
@@ -414,11 +361,10 @@ OpSchema makeContractSchema() {
     schema.inferOutputs = [](const std::vector<TensorDesc> &inputs, const OpAttributes &attrs) {
         return std::vector<TensorDesc>{inferContractGeneral(inputs, attrs)};
     };
-    schema.tileOpSpec = [](const std::vector<TensorDesc> &inputs,
-                              const std::vector<TensorDesc> &outputs,
-                              const OpAttributes &attrs) {
-        return tileOpSpecFromAffineSpec(
-            inputs, outputs, contractAffineSpecGeneral(inputs, attrs), "contract");
+    schema.tileSpec = [](const std::vector<TensorDesc> &inputs,
+                         const std::vector<TensorDesc> &outputs,
+                         const OpAttributes &attrs) {
+        return makeContractOpTileSpec(inputs, outputs, attrs);
     };
     return schema;
 }
@@ -429,14 +375,10 @@ OpSchema makeElementwiseSchema() {
     schema.inferOutputs = [](const std::vector<TensorDesc> &inputs, const OpAttributes &) {
         return std::vector<TensorDesc>{inferMap(inputs)};
     };
-    schema.tileOpSpec = [](const std::vector<TensorDesc> &inputs,
-                              const std::vector<TensorDesc> &outputs,
-                              const OpAttributes &) {
-        return tileOpSpecFromAffineSpec(
-            inputs,
-            outputs,
-            identityAffineSpec(inputs.front().shape.size(), inputs.size(), outputs.size()),
-            "elementwise");
+    schema.tileSpec = [](const std::vector<TensorDesc> &inputs,
+                         const std::vector<TensorDesc> &outputs,
+                         const OpAttributes &attrs) {
+        return makeElementwiseOpTileSpec(inputs, outputs, attrs);
     };
     return schema;
 }
@@ -447,11 +389,10 @@ OpSchema makeReduceSchema() {
     schema.inferOutputs = [](const std::vector<TensorDesc> &inputs, const OpAttributes &attrs) {
         return std::vector<TensorDesc>{inferReduce(inputs, attrs)};
     };
-    schema.tileOpSpec = [](const std::vector<TensorDesc> &inputs,
-                              const std::vector<TensorDesc> &outputs,
-                              const OpAttributes &attrs) {
-        return tileOpSpecFromAffineSpec(
-            inputs, outputs, reduceAffineSpec(inputs.front().shape.size(), attrs), "reduce");
+    schema.tileSpec = [](const std::vector<TensorDesc> &inputs,
+                         const std::vector<TensorDesc> &outputs,
+                         const OpAttributes &attrs) {
+        return makeReduceOpTileSpec(inputs, outputs, attrs);
     };
     return schema;
 }

@@ -11,7 +11,7 @@
 #include "atrt/optimizer/op_graph_optimizer.h"
 #include "atrt/optimizer/tile_graph_optimizer.h"
 #include "atrt/registry/op_builder.h"
-#include "atrt/registry/tile_op.h"
+#include "atrt/registry/op_macros.h"
 #include "atrt/runtime/cb_ctx.h"
 #include "atrt/runtime/launch_plan.h"
 #include "atrt/buffer/tensor_bindings.h"

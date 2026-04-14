@@ -6,7 +6,7 @@
 
 namespace mk::operators {
 
-static std::vector<int64_t> MatmulTilingFunc(
+std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
@@ -14,34 +14,31 @@ static std::vector<int64_t> MatmulTilingFunc(
     tilingData.K = ctx.inputs[1].shape[0];
     tilingData.TM = 32;
     tilingData.TN = 32;
+    std::vector<int64_t> sizes = {tilingData.TM, tilingData.TN};
 
-    return std::vector<int64_t>{32, 32};
+    return {{"C", sizes}};
 }
 
-void registerMatmulOp() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        using namespace mk;
-        auto op = schemaBuilder("matmul").inputs("A", "B").outputs("C");
-        op.output("C")
-          .like(op.input("A"))
-          .shape({dim("A", 0), dim("B", 1)});
-        op.tileOp()
-          .loops(P("m"), P("n"), R("k"))
-          .read(op.input("A"), {"m", "k"})
-          .read(op.input("B"), {"k", "n"})
-          .write(op.output("C"), {"m", "n"});
-
-        registerOp<MatmulOpArgs>(
-            OpDefinition<MatmulOpArgs>{
-                std::move(op),
-                "tiled_matmul",
-                "./output/matmul.o",
-                TileOpTypeCube,
-                MatmulTilingFunc
-            }
-        );
-    });
+mk::SchemaBuilder defineMatmulSchema() {
+    using namespace mk;
+    auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
+    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
+    op.outputTile("C")
+        .tileDims("m", "n")
+        .reads("A", {axismap::dim("m"), axismap::all()})
+        .reads("B", {axismap::all(), axismap::dim("n")});
+    return op;
 }
 
 } // namespace mk::operators
+
+MK_DEFINE_OP(Matmul, 
+    mk::operators::MatmulOpArgs, 
+    mk::operators::defineMatmulSchema, 
+    mk::operators::MatmulTilingFunc, 
+    {
+        "tiled_matmul",
+        "./output/matmul.o",
+        mk::TileOpTypeCube,
+    }
+);

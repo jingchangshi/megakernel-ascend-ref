@@ -35,18 +35,19 @@ function(mk_add_example EXAMPLE_NAME)
     add_custom_target(build_${EXAMPLE_NAME} ALL
         COMMAND ${CCEC} ${${EXAMPLE_NAME}_FLAGS}
             ${${EXAMPLE_NAME}_INCLUDE_DIR}
+            ${EXAMPLE_SRC}
             -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
             -L${MK_OUTPUT_DIR}/lib
             -L${CMAKE_BINARY_DIR}/system/src/atrt
             -L${CMAKE_BINARY_DIR}/system/src/core
             -L${CMAKE_BINARY_DIR}/operators
             -Wl,-rpath,${CMAKE_BINARY_DIR}/system/src/core
+            -Wl,--whole-archive -lmk_operators -Wl,--no-whole-archive
+            -lmk_system_atrt
             -lascendcl -lruntime -lmega -lstdc++ -lnnopbase -lm
             -lasrtc -lascendalog -lacl_rtc
             -lascend_dump -lascendc_runtime
-            -lmk_operators
-            -lmk_system_atrt
-            -o ${${EXAMPLE_NAME}_EXE} ${EXAMPLE_SRC}
+            -o ${${EXAMPLE_NAME}_EXE}
         WORKING_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR}
         VERBATIM
     )

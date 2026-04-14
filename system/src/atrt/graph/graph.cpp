@@ -26,7 +26,7 @@ int GraphBuilder::addTensor(const std::string &name, const TensorDesc &desc) {
     return id;
 }
 
-int GraphBuilder::addOp(const std::string &type, const std::string &name,
+OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
     const std::vector<int> &inputs,
     const std::vector<int> &outputs,
     const OpAttributes &attrs) {
@@ -50,10 +50,10 @@ int GraphBuilder::addOp(const std::string &type, const std::string &name,
     op.attrs = attrs;
 
     g_.ops.push_back(op);
-    return id;
+    return OpResult{id, outputs};
 }
 
-int GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::string &name,
+OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::string &name,
     const std::vector<int> &inputs,
     const OpAttributes &attrs) {
     std::vector<TensorDesc> inputDescs;
@@ -80,14 +80,15 @@ int GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::stri
 
     std::vector<int> outputIds;
     outputIds.reserve(outs.size());
+    int id = static_cast<int>(g_.ops.size());
+
     for (size_t i = 0; i < outs.size(); ++i) {
-        std::string oname = name + ".out";
+        std::string oname = name + std::to_string(id) + ".out";
         if (i > 0)
             oname += std::to_string(i);
         outputIds.push_back(addTensor(oname, outs[i]));
     }
 
-    int id = static_cast<int>(g_.ops.size());
     OpNode op;
     op.id = id;
     op.type = opType;
@@ -97,7 +98,7 @@ int GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::stri
     op.attrs = attrs;
 
     g_.ops.push_back(op);
-    return id;
+    return OpResult{id, outputIds};
 }
 
 int GraphBuilder::getOutputFromOpId(int opId, size_t idx) const {

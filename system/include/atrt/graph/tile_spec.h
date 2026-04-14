@@ -1,0 +1,122 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "atrt/graph/affine.h"
+
+namespace mk {
+
+// --- AxisMap: how one axis of an input tensor maps to an output tile's coordinates ---
+
+struct AxisMap {
+    enum class Kind : uint8_t {
+        Dim,            // Follow output tile's named dimension
+        All,            // Read entire axis
+        Slice,          // Fixed interval [lo, hi)
+        Offset,         // Follow named dimension with constant offset
+        Affine,         // General affine expression of tile dims
+        DataDependent,  // Data-dependent indexing, conservative
+    };
+
+    Kind kind{Kind::Dim};
+    std::string dimRef;              // Dim, Offset: which output tileDim to follow
+    int64_t lo{0}, hi{0};           // Slice: fixed interval [lo, hi)
+    int64_t offset{0};              // Offset: constant shift
+    AffineExpr affineExpr;          // Affine (single-expr): read region from expr
+    AffineExpr affineHiExpr;        // Affine (two-expr): hi bound expression
+    bool hasTwoExpr{false};         // true if affine uses (lo_expr, hi_expr) form
+};
+
+// --- InputRegionMap: one output's read declaration for one input tensor ---
+
+struct InputRegionMap {
+    std::string inputName;
+    std::vector<AxisMap> axes;       // one per input tensor axis
+};
+
+// --- OutputTileSpec: per-output tiling and dependency declaration ---
+
+struct OutputTileSpec {
+    std::string outputName;
+    std::vector<std::string> tileDimNames;           // one per output axis
+    std::vector<InputRegionMap> inputRegions;         // reads declarations
+};
+
+// --- TileSize: tilingFunc return type ---
+
+struct TileSize {
+    std::string outputName;
+    std::variant<
+        std::vector<int64_t>,              // Regular: one size per tileDim
+        std::vector<std::vector<int64_t>>  // Irregular: per-tile sizes per tileDim
+    > sizes;
+};
+
+// --- OpTileSpec: all outputs' tile specs for one operator ---
+
+struct OpTileSpec {
+    std::vector<OutputTileSpec> outputs;
+};
+
+// --- AxisMap factory functions ---
+
+namespace axismap {
+
+inline AxisMap dim(std::string_view name) {
+    AxisMap m;
+    m.kind = AxisMap::Kind::Dim;
+    m.dimRef = std::string(name);
+    return m;
+}
+
+inline AxisMap all() {
+    AxisMap m;
+    m.kind = AxisMap::Kind::All;
+    return m;
+}
+
+inline AxisMap slice(int64_t lo, int64_t hi) {
+    AxisMap m;
+    m.kind = AxisMap::Kind::Slice;
+    m.lo = lo;
+    m.hi = hi;
+    return m;
+}
+
+inline AxisMap offset(std::string_view name, int64_t off) {
+    AxisMap m;
+    m.kind = AxisMap::Kind::Offset;
+    m.dimRef = std::string(name);
+    m.offset = off;
+    return m;
+}
+
+inline AxisMap affine(AffineExpr expr) {
+    AxisMap m;
+    m.kind = AxisMap::Kind::Affine;
+    m.affineExpr = std::move(expr);
+    m.hasTwoExpr = false;
+    return m;
+}
+
+inline AxisMap affine(AffineExpr loExpr, AffineExpr hiExpr) {
+    AxisMap m;
+    m.kind = AxisMap::Kind::Affine;
+    m.affineExpr = std::move(loExpr);
+    m.affineHiExpr = std::move(hiExpr);
+    m.hasTwoExpr = true;
+    return m;
+}
+
+inline AxisMap dataDep() {
+    AxisMap m;
+    m.kind = AxisMap::Kind::DataDependent;
+    return m;
+}
+
+} // namespace axismap
+
+} // namespace mk

@@ -9,6 +9,6 @@ struct MatmulOpArgs {
     uint64_t TM, TN; // the shape of o tile
 };
 
-void registerMatmulOp();
-
 } // namespace mk::operators
+
+MK_DECLARE_OP(Matmul);

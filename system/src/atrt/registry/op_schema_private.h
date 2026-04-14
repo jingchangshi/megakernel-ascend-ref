@@ -6,15 +6,16 @@
 #include <vector>
 
 #include "atrt/common/types.h"
+#include "atrt/graph/op_public.h"
 #include "atrt/graph/tensor.h"
-#include "graph/op_ir.h"
+#include "atrt/graph/tile_spec.h"
 
 namespace mk {
 
 using InferOutputsFn = std::function<std::vector<TensorDesc>(
     const std::vector<TensorDesc> &inputs,
     const OpAttributes &attrs)>;
-using TileOpSpecFn = std::function<TileOpSpec(
+using TileSpecFn = std::function<OpTileSpec(
     const std::vector<TensorDesc> &inputs,
     const std::vector<TensorDesc> &outputs,
     const OpAttributes &attrs)>;
@@ -22,7 +23,7 @@ using TileOpSpecFn = std::function<TileOpSpec(
 struct OpSchema {
     std::string category;
     InferOutputsFn inferOutputs;
-    TileOpSpecFn tileOpSpec;
+    TileSpecFn tileSpec;
     bool coarse{false};
 };
 

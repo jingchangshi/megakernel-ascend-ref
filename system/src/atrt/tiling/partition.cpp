@@ -1,117 +1,111 @@
-#include "tiling/partition_private.h"
+#include "tiling/tile_partition_private.h"
 
 #include <algorithm>
 #include <functional>
 #include <stdexcept>
-#include <vector>
-
-#include "tiling/affine_utils_private.h"
 
 namespace mk {
 
 namespace {
 
-void validateTileSizes(
-    const std::vector<int64_t> &tileSizes,
-    size_t expected,
-    const std::string &category) {
-    if (tileSizes.size() != expected) {
-        throw std::runtime_error("tileSizes size mismatch for category: " + category +
-                                 " got=" + std::to_string(tileSizes.size()) +
-                                 " expected=" + std::to_string(expected));
-    }
-    for (auto size : tileSizes) {
-        if (size <= 0) {
-            throw std::runtime_error("tileSizes must be positive for category: " + category);
+void validatePositive(const std::vector<int64_t> &values, const char *label) {
+    for (auto v : values) {
+        if (v <= 0) {
+            throw std::runtime_error(std::string(label) + " must be positive");
         }
     }
 }
 
-void validatePositiveExtents(
-    const std::vector<int64_t> &extents, const std::string &category) {
-    for (auto extent : extents) {
-        if (extent <= 0) {
-            throw std::runtime_error(
-                "partition extents must be positive for category: " + category);
-        }
-    }
-}
-
-std::vector<std::vector<TileSpan>> buildAxisSpans(const std::vector<int64_t> &extents,
-    const std::vector<int32_t> &tileLoops,
+std::vector<std::vector<TileSpan>> buildRegularSpans(
+    const std::vector<int64_t> &extents,
     const std::vector<int64_t> &tileSizes) {
-    std::vector<std::vector<TileSpan>> spansByLoop(tileLoops.size());
-    for (size_t i = 0; i < tileLoops.size(); ++i) {
-        const int32_t loop = tileLoops[i];
-        const int64_t extent = extents[static_cast<size_t>(loop)];
+    std::vector<std::vector<TileSpan>> spansByDim(extents.size());
+    for (size_t i = 0; i < extents.size(); ++i) {
+        const int64_t ext = extents[i];
         const int64_t tile = tileSizes[i];
-        for (int64_t off = 0; off < extent; off += tile) {
-            spansByLoop[i].push_back(TileSpan{off, std::min<int64_t>(tile, extent - off)});
+        for (int64_t off = 0; off < ext; off += tile) {
+            spansByDim[i].push_back(TileSpan{off, std::min(tile, ext - off)});
         }
     }
-    return spansByLoop;
+    return spansByDim;
 }
 
-} // namespace
+std::vector<std::vector<TileSpan>> buildIrregularSpans(
+    const std::vector<int64_t> &extents,
+    const std::vector<std::vector<int64_t>> &splitsByDim) {
+    std::vector<std::vector<TileSpan>> spansByDim(extents.size());
+    for (size_t i = 0; i < extents.size(); ++i) {
+        int64_t off = 0;
+        for (auto splitSize : splitsByDim[i]) {
+            if (splitSize <= 0) {
+                throw std::runtime_error("irregular split size must be positive");
+            }
+            int64_t actual = std::min(splitSize, extents[i] - off);
+            if (actual <= 0) break;
+            spansByDim[i].push_back(TileSpan{off, actual});
+            off += actual;
+        }
+        if (spansByDim[i].empty()) {
+            spansByDim[i].push_back(TileSpan{0, extents[i]});
+        }
+    }
+    return spansByDim;
+}
 
-TilePartitionPlan makeRegularLoopPartition(const std::vector<int64_t> &loopBounds,
-    const std::vector<int32_t> &tileLoops,
-    const std::vector<int64_t> &tileSizes) {
+TilePartitionPlan buildFromSpans(
+    const std::vector<std::vector<TileSpan>> &spansByDim,
+    TilePartitionSpace space) {
     TilePartitionPlan plan;
-    plan.space = TilePartitionSpace::LoopSpace;
+    plan.space = space;
 
-    if (loopBounds.empty()) {
+    if (spansByDim.empty()) {
         plan.tiles.push_back(TileDescriptor{});
         return plan;
     }
 
-    validatePositiveExtents(loopBounds, "regularLoopPartition");
-    if (!tileLoops.empty()) {
-        validateTileSizes(tileSizes, tileLoops.size(), "regularLoopPartition");
-    }
+    const size_t rank = spansByDim.size();
+    std::function<void(size_t, TileDescriptor &)> walk =
+        [&](size_t dim, TileDescriptor &current) {
+            if (dim == rank) {
+                plan.tiles.push_back(current);
+                return;
+            }
+            for (const auto &span : spansByDim[dim]) {
+                current.spans[dim] = span;
+                walk(dim + 1, current);
+            }
+        };
 
-    TileDescriptor full;
-    full.spans.resize(loopBounds.size());
-    for (size_t i = 0; i < loopBounds.size(); ++i) {
-        full.spans[i] = TileSpan{0, loopBounds[i]};
-    }
-
-    if (tileLoops.empty()) {
-        plan.tiles.push_back(full);
-        return plan;
-    }
-
-    auto spansByLoop = buildAxisSpans(loopBounds, tileLoops, tileSizes);
-    std::function<void(size_t, TileDescriptor &)> walk = [&](size_t axis, TileDescriptor &current) {
-        if (axis == tileLoops.size()) {
-            plan.tiles.push_back(current);
-            return;
-        }
-        const int32_t loop = tileLoops[axis];
-        for (const auto &span : spansByLoop[axis]) {
-            current.spans[static_cast<size_t>(loop)] = span;
-            walk(axis + 1, current);
-        }
-    };
-
-    TileDescriptor current = full;
-    walk(0, current);
+    TileDescriptor seed;
+    seed.spans.resize(rank);
+    walk(0, seed);
     return plan;
 }
 
-TilePartitionPlan makeCoarsePartition() {
-    TilePartitionPlan plan;
-    plan.space = TilePartitionSpace::Coarse;
-    plan.tiles.push_back(TileDescriptor{});
-    return plan;
+} // namespace
+
+TilePartitionPlan makeRegularPartition(
+    const std::vector<int64_t> &dimExtents,
+    const std::vector<int64_t> &tileSizes) {
+    if (dimExtents.size() != tileSizes.size()) {
+        throw std::runtime_error("dimExtents/tileSizes size mismatch");
+    }
+    validatePositive(dimExtents, "dimExtents");
+    validatePositive(tileSizes, "tileSizes");
+    auto spans = buildRegularSpans(dimExtents, tileSizes);
+    return buildFromSpans(spans, TilePartitionSpace::Regular);
 }
 
-TilePartitionPlan partitionTileOp(const TilePartitionContext &ctx) {
-    std::vector<int64_t> tileSizes = ctx.tileSizes;
-    if (tileSizes.empty()) {
-        tileSizes = defaultTileSizesForRank(ctx.tileLoops.size());
+TilePartitionPlan makeIrregularPartition(
+    const std::vector<int64_t> &dimExtents,
+    const std::vector<std::vector<int64_t>> &splitsByDim) {
+    if (dimExtents.size() != splitsByDim.size()) {
+        throw std::runtime_error("dimExtents/splitsByDim size mismatch");
     }
-    return makeRegularLoopPartition(ctx.loopBounds, ctx.tileLoops, tileSizes);
+    validatePositive(dimExtents, "dimExtents");
+    auto spans = buildIrregularSpans(dimExtents, splitsByDim);
+    return buildFromSpans(spans, TilePartitionSpace::Irregular);
 }
+
 
 } // namespace mk

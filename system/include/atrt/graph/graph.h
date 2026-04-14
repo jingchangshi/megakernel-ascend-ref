@@ -9,6 +9,13 @@
 
 namespace mk {
 
+struct OpResult {
+    int opId;
+    std::vector<int> outputs;
+    int output(size_t idx = 0) const { return outputs.at(idx); }
+    operator int() const { return outputs.at(0); }
+};
+
 struct OpGraph {
     std::vector<Tensor> tensors;
     std::vector<OpNode> ops;
@@ -22,12 +29,12 @@ public:
     GraphBuilder();
 
     int addTensor(const std::string &name, const TensorDesc &desc);
-    int addOp(const std::string &type, const std::string &name,
+    OpResult addOp(const std::string &type, const std::string &name,
         const std::vector<int> &inputs,
         const std::vector<int> &outputs,
         const OpAttributes &attrs = {});
 
-    int addOpWithShapeInfer(const std::string &opType, const std::string &name,
+    OpResult addOpWithShapeInfer(const std::string &opType, const std::string &name,
         const std::vector<int> &inputs,
         const OpAttributes &attrs = {});
 

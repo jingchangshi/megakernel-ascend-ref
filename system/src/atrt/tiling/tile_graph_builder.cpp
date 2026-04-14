@@ -64,6 +64,10 @@ static void connectFull(uint32_t srcStart, uint32_t srcCount,
 }
 
 static bool intervalOverlap(const Interval &a, const Interval &b) {
+    // Empty intervals (hi < lo) never overlap
+    if (a.hi < a.lo || b.hi < b.lo) {
+        return false;
+    }
     return !(a.hi < b.lo || b.hi < a.lo);
 }
 
@@ -146,96 +150,147 @@ static Interval evalAffine(const AffineExpr &e,
     return {0, 0};
 }
 
-static std::vector<Interval> buildViewIntervals(const TileOpMeta &meta,
-    uint32_t tileId,
-    const TileTensorBindingMeta &binding) {
-    if (meta.partition.space != TilePartitionSpace::LoopSpace) {
-        throw std::runtime_error("exact dependency requires loop-space partition");
+// Compute the write region of a producer output tile on tensor T.
+// The producer's tile spans directly give the write region per dim.
+static std::vector<Interval> computeWriteRegion(
+    const OutputTileMeta &outMeta,
+    uint32_t localTileId) {
+    const auto &tile = outMeta.partition.tiles.at(localTileId);
+    std::vector<Interval> intervals(tile.spans.size());
+    for (size_t axis = 0; axis < tile.spans.size(); ++axis) {
+        const auto &span = tile.spans[axis];
+        intervals[axis] = {span.offset, span.offset + span.extent - 1};
     }
-    if (static_cast<size_t>(tileId) >= meta.partition.tiles.size()) {
-        throw std::runtime_error("tile id out of range");
-    }
-    const auto &tile = meta.partition.tiles[tileId];
-    if (tile.spans.size() != meta.iteratorTypes.size()) {
-        throw std::runtime_error("tile loop rank mismatch");
-    }
-    if (binding.axisBindings.size() != binding.viewShape.size()) {
-        throw std::runtime_error("tile binding rank mismatch");
+    return intervals;
+}
+
+// Compute the read region of a consumer output tile on input tensor T.
+// Uses the AxisMap declarations and the consumer's tile spans.
+static std::vector<Interval> computeReadRegion(
+    const OutputTileMeta &consumerOutMeta,
+    uint32_t localTileId,
+    const InputRegionMap &regionMap,
+    const std::vector<int64_t> &inputTensorShape) {
+    const auto &tile = consumerOutMeta.partition.tiles.at(localTileId);
+
+    // Build a mapping from tileDimName -> index into the tile's spans
+    std::unordered_map<std::string, size_t> dimNameToIndex;
+    for (size_t i = 0; i < consumerOutMeta.tileDimNames.size(); ++i) {
+        dimNameToIndex[consumerOutMeta.tileDimNames[i]] = i;
     }
 
-    std::vector<Interval> intervals(binding.axisBindings.size());
-    for (size_t axis = 0; axis < binding.axisBindings.size(); ++axis) {
-        const auto &axisBinding = binding.axisBindings[axis];
-        switch (axisBinding.kind) {
-        case TileAxisBindingKind::LoopSpan: {
-            const auto &span = tile.spans[axisBinding.loopIndex];
+    std::vector<Interval> intervals(regionMap.axes.size());
+    for (size_t axis = 0; axis < regionMap.axes.size(); ++axis) {
+        const auto &axisMap = regionMap.axes[axis];
+        int64_t axisSize = (axis < inputTensorShape.size()) ? inputTensorShape[axis] : 0;
+
+        switch (axisMap.kind) {
+        case AxisMap::Kind::Dim: {
+            auto it = dimNameToIndex.find(axisMap.dimRef);
+            if (it == dimNameToIndex.end()) {
+                throw std::runtime_error(
+                    "AxisMap::Dim references unknown tileDim: " + axisMap.dimRef);
+            }
+            const auto &span = tile.spans[it->second];
             intervals[axis] = {span.offset, span.offset + span.extent - 1};
             break;
         }
-        case TileAxisBindingKind::OffsetSpan: {
-            const auto &span = tile.spans[axisBinding.loopIndex];
+        case AxisMap::Kind::All:
+            intervals[axis] = {0, axisSize - 1};
+            break;
+        case AxisMap::Kind::Slice:
+            intervals[axis] = {axisMap.lo, axisMap.hi - 1};
+            break;
+        case AxisMap::Kind::Offset: {
+            auto it = dimNameToIndex.find(axisMap.dimRef);
+            if (it == dimNameToIndex.end()) {
+                throw std::runtime_error(
+                    "AxisMap::Offset references unknown tileDim: " + axisMap.dimRef);
+            }
+            const auto &span = tile.spans[it->second];
             intervals[axis] = {
-                span.offset + axisBinding.offset,
-                span.offset + axisBinding.offset + span.extent - 1,
+                span.offset + axisMap.offset,
+                span.offset + span.extent - 1 + axisMap.offset,
             };
             break;
         }
-        case TileAxisBindingKind::Full:
-            intervals[axis] = {0, binding.viewShape[axis] - 1};
+        case AxisMap::Kind::Affine: {
+            // Build name-to-index mapping, then construct dimIntervals indexed
+            // by the position that each AffineExpr::Dim(i) refers to.
+            // AffineExpr dim indices are positional within tileDimNames.
+            std::vector<Interval> dimIntervals(consumerOutMeta.tileDimNames.size());
+            for (size_t d = 0; d < consumerOutMeta.tileDimNames.size() && d < tile.spans.size(); ++d) {
+                const auto &span = tile.spans[d];
+                dimIntervals[d] = {span.offset, span.offset + span.extent - 1};
+            }
+            std::vector<int64_t> symbols; // no symbols in AxisMap affine
+            if (axisMap.hasTwoExpr) {
+                // Two-expr form: affine(lo_expr, hi_expr) where hi_expr is exclusive.
+                // evalAffine computes inclusive intervals, so lo_expr evaluated at tile
+                // start gives loInterval.lo, and hi_expr evaluated at tile end gives
+                // hiInterval.hi. Since hi_expr represents exclusive bound, subtract 1.
+                auto loInterval = evalAffine(axisMap.affineExpr, dimIntervals, symbols);
+                auto hiInterval = evalAffine(axisMap.affineHiExpr, dimIntervals, symbols);
+                intervals[axis] = {loInterval.lo, hiInterval.hi - 1};
+            } else {
+                intervals[axis] = evalAffine(axisMap.affineExpr, dimIntervals, symbols);
+            }
             break;
-        case TileAxisBindingKind::Point:
-            intervals[axis] = {axisBinding.point, axisBinding.point};
+        }
+        case AxisMap::Kind::DataDependent:
+            intervals[axis] = {0, axisSize - 1};
             break;
         }
     }
     return intervals;
 }
 
-static std::vector<Interval> computeSourceIntervals(const TileOpMeta &meta,
-    const TileTensorBindingMeta &binding,
-    uint32_t tileId) {
-    const auto viewIntervals = buildViewIntervals(meta, tileId, binding);
-    std::vector<Interval> sourceIntervals(binding.sourceMap.results.size());
-    for (size_t axis = 0; axis < binding.sourceMap.results.size(); ++axis) {
-        sourceIntervals[axis] =
-            evalAffine(binding.sourceMap.results[axis], viewIntervals, meta.symbolValues);
-    }
-    return sourceIntervals;
-}
-
-static bool buildEdgesByTensorBinding(const TileOpMeta &producer,
-    const TileOpMeta &consumer,
-    const TileTensorBindingMeta &producerBinding,
-    const TileTensorBindingMeta &consumerBinding,
+// Build precise edges between a specific producer output and consumer output
+// sharing tensor T.
+static bool buildEdgesForSharedTensor(
+    const OpTileMeta &prodMeta,
+    const OutputTileMeta &prodOutMeta,
+    const OpTileMeta &consMeta,
+    const OutputTileMeta &consOutMeta,
+    const InputRegionMap &consumerRegion,
+    const std::vector<int64_t> &inputTensorShape,
     std::vector<TileEdge> &outEdges,
     uint64_t maxEdges) {
-    if (producer.tileCount == 0 || consumer.tileCount == 0) {
+    if (prodOutMeta.tileCount == 0 || consOutMeta.tileCount == 0) {
         return true;
     }
 
-    std::vector<std::vector<Interval>> producerIntervals(producer.tileCount);
-    std::vector<std::vector<Interval>> consumerIntervals(consumer.tileCount);
-    for (uint32_t t = 0; t < producer.tileCount; ++t) {
-        producerIntervals[t] = computeSourceIntervals(producer, producerBinding, t);
+    // Precompute all producer write regions
+    std::vector<std::vector<Interval>> producerRegions(prodOutMeta.tileCount);
+    for (uint32_t t = 0; t < prodOutMeta.tileCount; ++t) {
+        producerRegions[t] = computeWriteRegion(prodOutMeta, t);
     }
-    for (uint32_t t = 0; t < consumer.tileCount; ++t) {
-        consumerIntervals[t] = computeSourceIntervals(consumer, consumerBinding, t);
+
+    // Precompute all consumer read regions
+    std::vector<std::vector<Interval>> consumerRegions(consOutMeta.tileCount);
+    for (uint32_t t = 0; t < consOutMeta.tileCount; ++t) {
+        consumerRegions[t] = computeReadRegion(
+            consOutMeta, t, consumerRegion, inputTensorShape);
     }
 
     uint64_t edgeCount = 0;
-    for (uint32_t c = 0; c < consumer.tileCount; ++c) {
-        for (uint32_t p = 0; p < producer.tileCount; ++p) {
-            bool overlap = true;
-            for (size_t axis = 0; axis < producerIntervals[p].size(); ++axis) {
-                if (!intervalOverlap(producerIntervals[p][axis], consumerIntervals[c][axis])) {
+    for (uint32_t c = 0; c < consOutMeta.tileCount; ++c) {
+        for (uint32_t p = 0; p < prodOutMeta.tileCount; ++p) {
+            const auto &pRegion = producerRegions[p];
+            const auto &cRegion = consumerRegions[c];
+            // Determine overlap rank: use minimum of the two
+            size_t rank = std::min(pRegion.size(), cRegion.size());
+            bool overlap = (rank > 0);
+            for (size_t axis = 0; axis < rank; ++axis) {
+                if (!intervalOverlap(pRegion[axis], cRegion[axis])) {
                     overlap = false;
                     break;
                 }
             }
             if (overlap) {
                 TileEdge edge;
-                edge.src = producer.tileStart + p;
-                edge.dst = consumer.tileStart + c;
+                edge.src = prodMeta.tileStart + prodOutMeta.tileStart + p;
+                edge.dst = consMeta.tileStart + consOutMeta.tileStart + c;
                 edge.origin = EdgeOrigin::Exact;
                 outEdges.push_back(edge);
                 if (++edgeCount > maxEdges) {
@@ -253,6 +308,13 @@ void buildTileGraphEdges(const OpGraph &g,
     TilingResult &tiling,
     const TileGraphBuildOptions &opts) {
     auto opEdges = buildOpEdges(g);
+
+    // Build a map from tensor id to its shape for read region computation
+    std::unordered_map<int, std::vector<int64_t>> tensorShapeById;
+    for (const auto &tensor : g.tensors) {
+        tensorShapeById[tensor.id] = tensor.desc.shape;
+    }
+
     for (const auto &oe : opEdges) {
         if (oe.src < 0 || oe.dst < 0) {
             continue;
@@ -269,8 +331,8 @@ void buildTileGraphEdges(const OpGraph &g,
 
         const auto &prod_op = g.op(oe.src);
         const auto &cons_op = g.op(oe.dst);
-        const auto &prod_meta = tiling.tileMetaByOp.at(static_cast<size_t>(oe.src));
-        const auto &cons_meta = tiling.tileMetaByOp.at(static_cast<size_t>(oe.dst));
+        const auto &prod_meta = tiling.opTileMetaByOp.at(static_cast<size_t>(oe.src));
+        const auto &cons_meta = tiling.opTileMetaByOp.at(static_cast<size_t>(oe.dst));
 
         bool anyShared = false;
         bool allPrecise = !prod_meta.coarse && !cons_meta.coarse;
@@ -285,32 +347,57 @@ void buildTileGraphEdges(const OpGraph &g,
         }
 
         if (allPrecise) {
-            for (const auto &producerBinding : prod_meta.outputs) {
-                for (const auto &consumerBinding : cons_meta.inputs) {
-                    if (producerBinding.tensorId != consumerBinding.tensorId) {
-                        continue;
-                    }
-                    anyShared = true;
-                    std::vector<TileEdge> binding_edges;
-                    if (!buildEdgesByTensorBinding(
-                            prod_meta,
-                            cons_meta,
-                            producerBinding,
-                            consumerBinding,
-                            binding_edges,
-                            opts.max_full_edges)) {
-                        fallbackReason = "producer type=" + prod_op.type + " -> consumer type=" +
-                                          cons_op.type +
-                                          " exact tile dependency exceeded edge cap, fallback to conservative tile dependency";
-                        allPrecise = false;
-                        break;
-                    }
-                    for (const auto &edge : binding_edges) {
-                        const uint64_t key =
-                            (static_cast<uint64_t>(edge.src) << 32) | edge.dst;
-                        if (seenEdges.insert(key).second) {
-                            preciseEdges.push_back(edge);
+            // For each producer output, find consumer inputs that read the same tensor
+            for (const auto &prodOut : prod_meta.outputs) {
+                int prodTensorId = prodOut.outputTensorId;
+
+                for (const auto &consOut : cons_meta.outputs) {
+                    for (const auto &consRegion : consOut.inputRegions) {
+                        // Match by tensor name: find the tensor id for the consumer's inputName
+                        // The consumer's inputName refers to an input of the consumer op
+                        int consTensorId = -1;
+                        for (size_t i = 0; i < cons_op.inputs.size(); ++i) {
+                            const auto &tensor = g.tensor(cons_op.inputs[i]);
+                            if (tensor.name == consRegion.inputName) {
+                                consTensorId = cons_op.inputs[i];
+                                break;
+                            }
                         }
+                        if (consTensorId < 0 || consTensorId != prodTensorId) {
+                            continue;
+                        }
+                        anyShared = true;
+
+                        auto it = tensorShapeById.find(consTensorId);
+                        const std::vector<int64_t> &inputShape =
+                            (it != tensorShapeById.end()) ? it->second : std::vector<int64_t>{};
+
+                        std::vector<TileEdge> binding_edges;
+                        if (!buildEdgesForSharedTensor(
+                                prod_meta,
+                                prodOut,
+                                cons_meta,
+                                consOut,
+                                consRegion,
+                                inputShape,
+                                binding_edges,
+                                opts.max_full_edges)) {
+                            fallbackReason = "producer type=" + prod_op.type +
+                                              " -> consumer type=" + cons_op.type +
+                                              " exact tile dependency exceeded edge cap, fallback to conservative tile dependency";
+                            allPrecise = false;
+                            break;
+                        }
+                        for (const auto &edge : binding_edges) {
+                            const uint64_t key =
+                                (static_cast<uint64_t>(edge.src) << 32) | edge.dst;
+                            if (seenEdges.insert(key).second) {
+                                preciseEdges.push_back(edge);
+                            }
+                        }
+                    }
+                    if (!allPrecise) {
+                        break;
                     }
                 }
                 if (!allPrecise) {

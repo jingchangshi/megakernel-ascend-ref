@@ -24,6 +24,7 @@ struct CbCtxBase {
     const OpRange *opRanges{nullptr};    // size: opCount
     const int32_t *tileToOp{nullptr};      // size: totalTileCount
     const int32_t *tileToLocal{nullptr};   // size: totalTileCount
+    const int32_t *tileToOutput{nullptr};  // size: totalTileCount
     const int32_t *readyTiles{nullptr};  // size: readyTileCount
     const char *opTypesData{nullptr};   // contiguous [opCount * opTypeStride]
     uint32_t opTypeStride{0};

@@ -13,15 +13,19 @@
 #include <vector>
 
 #include "atrt/memory_planner.h"
-#include "atrt/registry/tile_op.h"
 #include "atrt/runtime/cb_ctx.h"
 #include "atrt/tiling/tile_graph.h"
 
 namespace mk {
 
+struct TileOpIoPlan {
+    std::vector<int> inputTensorIds;
+    std::vector<int> outputTensorIds;
+};
+
 struct OpHandle {
     static constexpr size_t kNameCapacity = 256;
-    static constexpr size_t kIoCapacity = 256;
+    static constexpr size_t kIoCapacity = 16;
 
     char kernelName[kNameCapacity]{};
     char objectName[kNameCapacity]{};

@@ -7,8 +7,8 @@
 namespace mk {
 
 enum class TilePartitionSpace : uint8_t {
-    LoopSpace,
-    Coarse,
+    Regular,
+    Irregular,
 };
 
 struct TileSpan {
@@ -21,22 +21,16 @@ struct TileDescriptor {
 };
 
 struct TilePartitionPlan {
-    TilePartitionSpace space{TilePartitionSpace::Coarse};
+    TilePartitionSpace space{TilePartitionSpace::Regular};
     std::vector<TileDescriptor> tiles;
 };
 
-struct TilePartitionContext {
-    const std::string &category;
-    const std::vector<int64_t> &loopBounds;
-    const std::vector<int32_t> &tileLoops;
-    const std::vector<int64_t> &tileSizes;
-};
-
-TilePartitionPlan makeRegularLoopPartition(
-    const std::vector<int64_t> &loopBounds,
-    const std::vector<int32_t> &tileLoops,
+TilePartitionPlan makeRegularPartition(
+    const std::vector<int64_t> &dimExtents,
     const std::vector<int64_t> &tileSizes);
 
-TilePartitionPlan makeCoarsePartition();
+TilePartitionPlan makeIrregularPartition(
+    const std::vector<int64_t> &dimExtents,
+    const std::vector<std::vector<int64_t>> &splitsByDim);
 
 } // namespace mk

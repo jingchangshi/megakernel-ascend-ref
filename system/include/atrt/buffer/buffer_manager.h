@@ -1,6 +1,5 @@
 #pragma once
 
-#include <acl/acl.h>
 #include <cstddef>
 #include <cstring>
 #include <cstdint>
@@ -9,7 +8,6 @@
 
 #include "atrt/buffer/tensor_bindings.h"
 #include "atrt/memory_planner.h"
-#include "atrt/registry/tile_op.h"
 #include "atrt/runtime/launch_plan.h"
 #include "atrt/acl_check.h"
 

@@ -6,13 +6,12 @@
 #include <utility>
 
 #include "atrt/registry/op_builder.h"
-#include "atrt/registry/tile_op.h"
 #include "atrt/runtime/launch_plan.h"
 
 namespace mk {
 
 struct InternalOpTilingResult {
-    std::vector<int64_t> tileSizes;
+    std::vector<TileSize> tileSizes;
     OpHandle opHandle;
 };
 
