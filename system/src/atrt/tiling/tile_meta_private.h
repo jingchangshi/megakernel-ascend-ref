@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "graph/op_ir.h"
+#include "atrt/graph/tile_spec.h"
 #include "tiling/tile_partition_private.h"
 
 namespace mk {

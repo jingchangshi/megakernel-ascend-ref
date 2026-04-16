@@ -30,9 +30,9 @@ int main() {
     // inputA * inputB * weight
 
     GraphBuilder gb;
-    TensorDesc inputA = TensorDesc::rowMajor({128, 256}, DType::F16, MemoryPool::Recyclable);
-    TensorDesc inputB = TensorDesc::rowMajor({256, 128}, DType::F16, MemoryPool::Recyclable);
-    TensorDesc weight = TensorDesc::externalRowMajor({128, 256}, DType::F16);
+    TensorDesc inputA = TensorDesc::make({128, 256}, DType::F16);
+    TensorDesc inputB = TensorDesc::make({256, 128}, DType::F16);
+    TensorDesc weight = TensorDesc::make({128, 256}, DType::F16).storage(TensorStorageKind::External);
 
     int aId = gb.addTensor("A", inputA);
     int bId = gb.addTensor("B", inputB);

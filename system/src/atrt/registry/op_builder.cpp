@@ -696,7 +696,7 @@ const std::string &SchemaBuilder::opType() const {
 
 namespace detail {
 
-void registerOpErased(ErasedOpDefinition def) {
+void registerOpSerialized(SerializedOpDefinition def) {
     const auto state = def.schema.state_;
     require(static_cast<bool>(state), "registerOp requires a valid schema builder");
     require(!state->inputNames.empty(), "schema must declare at least one input");
@@ -740,7 +740,7 @@ void registerOpErased(ErasedOpDefinition def) {
             def.tileOpType,
             [tilingFunc = std::move(def.tilingFunc)](
                 const OpTilingContext &ctx) -> InternalOpTilingResult {
-                ErasedTilingPayload payload = tilingFunc(ctx);
+                SerializedTilingPayload payload = tilingFunc(ctx);
                 OpHandle handle;
                 if (!payload.tilingData.empty()) {
                     handle.assignTilingDataBytes(

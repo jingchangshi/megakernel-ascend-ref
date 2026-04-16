@@ -56,36 +56,21 @@ struct TensorDesc {
         return st;
     }
 
-    static TensorDesc make(Shape s, DType dt, LayoutTag lt = LayoutTag::RowMajor,
-        MemoryPool pool = MemoryPool::Persistent, TensorStorageKind storage = TensorStorageKind::Managed) {
+    static TensorDesc make(Shape s, DType dt) {
         TensorDesc t;
         t.shape = std::move(s);
         t.dtype = dt;
-        t.layout = lt;
+        t.layout = LayoutTag::RowMajor;
         t.stride = defaultStride(t.shape, t.layout);
-        t.poolHint = pool;
-        t.storageKind = storage;
         return t;
     }
 
-    static TensorDesc rowMajor(Shape s, DType dt, MemoryPool pool = MemoryPool::Persistent,
-        TensorStorageKind storage = TensorStorageKind::Managed) {
-        return make(std::move(s), dt, LayoutTag::RowMajor, pool, storage);
-    }
-
-    static TensorDesc colMajor(Shape s, DType dt, MemoryPool pool = MemoryPool::Persistent,
-        TensorStorageKind storage = TensorStorageKind::Managed) {
-        return make(std::move(s), dt, LayoutTag::ColMajor, pool, storage);
-    }
-
-    static TensorDesc externalRowMajor(Shape s, DType dt,
-        MemoryPool pool = MemoryPool::Persistent) {
-        return make(std::move(s), dt, LayoutTag::RowMajor, pool, TensorStorageKind::External);
-    }
-
-    static TensorDesc externalColMajor(Shape s, DType dt,
-        MemoryPool pool = MemoryPool::Persistent) {
-        return make(std::move(s), dt, LayoutTag::ColMajor, pool, TensorStorageKind::External);
+    TensorDesc &pool(MemoryPool p) { poolHint = p; return *this; }
+    TensorDesc &storage(TensorStorageKind s) { storageKind = s; return *this; }
+    TensorDesc &withLayout(LayoutTag lt) {
+        layout = lt;
+        stride = defaultStride(shape, layout);
+        return *this;
     }
 };
 

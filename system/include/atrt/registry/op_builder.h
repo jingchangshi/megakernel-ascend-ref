@@ -121,15 +121,15 @@ namespace detail {
 struct SchemaBuilderState;
 struct TensorHandleAccess;
 
-struct ErasedTilingPayload {
+struct SerializedTilingPayload {
     std::vector<TileSize> tileSizes;
     std::vector<uint8_t> tilingData;
     size_t tilingDataAlign{alignof(std::max_align_t)};
 };
 
-struct ErasedOpDefinition;
+struct SerializedOpDefinition;
 
-void registerOpErased(ErasedOpDefinition def);
+void registerOpSerialized(SerializedOpDefinition def);
 
 } // namespace detail
 
@@ -174,7 +174,7 @@ private:
     friend class SchemaBuilder;
     friend class OutputTileBuilder;
     friend struct detail::TensorHandleAccess;
-    friend struct detail::ErasedOpDefinition;
+    friend struct detail::SerializedOpDefinition;
 };
 
 using InputHandle = TensorHandle;
@@ -236,8 +236,8 @@ public:
 private:
     std::shared_ptr<detail::SchemaBuilderState> state_;
 
-    friend struct detail::ErasedOpDefinition;
-    friend void detail::registerOpErased(detail::ErasedOpDefinition def);
+    friend struct detail::SerializedOpDefinition;
+    friend void detail::registerOpSerialized(detail::SerializedOpDefinition def);
 };
 
 inline SchemaBuilder schemaBuilder(std::string opType) {
@@ -258,12 +258,12 @@ struct OpDefinition {
 
 namespace detail {
 
-struct ErasedOpDefinition {
+struct SerializedOpDefinition {
     SchemaBuilder schema;
     std::string kernelName;
     std::string libraryPath;
     int tileOpType{TileOpTypeCube};
-    std::function<ErasedTilingPayload(const OpTilingContext &)> tilingFunc;
+    std::function<SerializedTilingPayload(const OpTilingContext &)> tilingFunc;
 };
 
 } // namespace detail
@@ -273,17 +273,17 @@ void registerOp(OpDefinition<TilingData> def) {
     static_assert(std::is_trivially_copyable_v<TilingData>,
         "TilingData must be trivially copyable");
 
-    detail::ErasedOpDefinition erased{
+    detail::SerializedOpDefinition erased{
         .schema = std::move(def.schema),
         .kernelName = std::move(def.kernelName),
         .libraryPath = std::move(def.libraryPath),
         .tileOpType = def.tileOpType,
         .tilingFunc =
             [tilingFunc = std::move(def.tilingFunc)](
-                const OpTilingContext &ctx) -> detail::ErasedTilingPayload {
+                const OpTilingContext &ctx) -> detail::SerializedTilingPayload {
             TilingData tilingData{};
             std::vector<TileSize> tileSizes = tilingFunc(ctx, tilingData);
-            detail::ErasedTilingPayload payload;
+            detail::SerializedTilingPayload payload;
             payload.tileSizes = std::move(tileSizes);
             payload.tilingData.resize(sizeof(TilingData));
             payload.tilingDataAlign = alignof(TilingData);
@@ -291,7 +291,7 @@ void registerOp(OpDefinition<TilingData> def) {
             return payload;
         },
     };
-    detail::registerOpErased(std::move(erased));
+    detail::registerOpSerialized(std::move(erased));
 }
 
 } // namespace mk
