@@ -407,7 +407,7 @@ static OpTileSpec makeElementwiseOpTileSpec(
         }
         for (size_t ii = 0; ii < inputs.size(); ++ii) {
             InputRegionMap region;
-            region.inputName = state.inputNames[ii];
+            region.inputIndex = static_cast<int>(ii);
             for (size_t d = 0; d < inputs[ii].shape.size(); ++d) {
                 if (d < rank) {
                     region.axes.push_back(axismap::dim("d" + std::to_string(d)));
@@ -430,8 +430,14 @@ static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state) {
         outSpec.outputName = ots.outputName;
         outSpec.tileDimNames = ots.tileDimNames;
         for (const auto &[inputName, axes] : ots.reads) {
+            auto it = state.inputByName.find(inputName);
+            if (it == state.inputByName.end()) {
+                throw std::runtime_error(
+                    "reads() references unknown input name '" + inputName +
+                    "' in op schema '" + state.opType + "'");
+            }
             InputRegionMap region;
-            region.inputName = inputName;
+            region.inputIndex = static_cast<int>(it->second);
             region.axes = axes;
             outSpec.inputRegions.push_back(std::move(region));
         }

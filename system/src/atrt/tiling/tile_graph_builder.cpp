@@ -353,17 +353,14 @@ void buildTileGraphEdges(const OpGraph &g,
 
                 for (const auto &consOut : cons_meta.outputs) {
                     for (const auto &consRegion : consOut.inputRegions) {
-                        // Match by tensor name: find the tensor id for the consumer's inputName
-                        // The consumer's inputName refers to an input of the consumer op
-                        int consTensorId = -1;
-                        for (size_t i = 0; i < cons_op.inputs.size(); ++i) {
-                            const auto &tensor = g.tensor(cons_op.inputs[i]);
-                            if (tensor.name == consRegion.inputName) {
-                                consTensorId = cons_op.inputs[i];
-                                break;
-                            }
+                        // inputIndex is a schema-level positional reference into the
+                        // consumer op's inputs list — resolve directly to the graph tensor id.
+                        const int idx = consRegion.inputIndex;
+                        if (idx < 0 || static_cast<size_t>(idx) >= cons_op.inputs.size()) {
+                            continue;
                         }
-                        if (consTensorId < 0 || consTensorId != prodTensorId) {
+                        const int consTensorId = cons_op.inputs[static_cast<size_t>(idx)];
+                        if (consTensorId != prodTensorId) {
                             continue;
                         }
                         anyShared = true;

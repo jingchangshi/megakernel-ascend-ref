@@ -33,7 +33,7 @@ struct AxisMap {
 // --- InputRegionMap: one output's read declaration for one input tensor ---
 
 struct InputRegionMap {
-    std::string inputName;
+    int inputIndex{-1};              // index into the schema's inputs() list
     std::vector<AxisMap> axes;       // one per input tensor axis
 };
 

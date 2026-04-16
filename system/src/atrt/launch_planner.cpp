@@ -343,10 +343,12 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         tileSpec = schema->tileSpec(inputs, outputs, op.attrs);
     } else {
         // Auto-generate OutputTileSpec per output from tensor shapes
+        // Use positional names ("out0", "out1", ...) — these are schema-domain
+        // symbols, so coarse tilingFuncs must emit TileSize with matching names.
         for (size_t i = 0; i < op.outputs.size(); ++i) {
             const auto &tensor = g.tensor(op.outputs[i]);
             OutputTileSpec outSpec;
-            outSpec.outputName = tensor.name;
+            outSpec.outputName = "out" + std::to_string(i);
             for (size_t d = 0; d < tensor.desc.shape.size(); ++d) {
                 outSpec.tileDimNames.push_back("dim" + std::to_string(d));
             }
@@ -365,17 +367,11 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
             outMeta.inputRegions = outSpec.inputRegions;
         }
 
-        // Find the matching output tensor id
+        // The schema's output order mirrors op.outputs exactly — match by
+        // position rather than comparing schema-domain names against graph
+        // tensor names.
         int outputTensorId = -1;
-        for (size_t i = 0; i < op.outputs.size(); ++i) {
-            const auto &tensor = g.tensor(op.outputs[i]);
-            if (tensor.name == outSpec.outputName) {
-                outputTensorId = op.outputs[i];
-                break;
-            }
-        }
-        // If not found by name, try by index
-        if (outputTensorId < 0 && outSpecIdx < op.outputs.size()) {
+        if (outSpecIdx < op.outputs.size()) {
             outputTensorId = op.outputs[outSpecIdx];
         }
         outMeta.outputTensorId = outputTensorId;

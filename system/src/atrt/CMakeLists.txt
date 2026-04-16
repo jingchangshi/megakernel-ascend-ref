@@ -16,6 +16,10 @@ add_library(mk_system_atrt
     tiling/partition.cpp
 )
 
+set_target_properties(mk_system_atrt PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+)
+
 target_include_directories(mk_system_atrt
     PUBLIC
         "${MK_SOURCE_DIR}/system/include"

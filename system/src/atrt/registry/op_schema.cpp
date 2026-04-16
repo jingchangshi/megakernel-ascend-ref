@@ -70,7 +70,7 @@ OpTileSpec makeElementwiseOpTileSpec(
         }
         for (size_t ii = 0; ii < inputs.size(); ++ii) {
             InputRegionMap irm;
-            irm.inputName = "in" + std::to_string(ii);
+            irm.inputIndex = static_cast<int>(ii);
             for (size_t d = 0; d < inputs[ii].shape.size(); ++d) {
                 irm.axes.push_back(axismap::dim(dimName(d)));
             }
@@ -108,7 +108,7 @@ OpTileSpec makeReduceOpTileSpec(
 
     // Input reads: non-reduced axes follow the output dim, reduced axes read all.
     InputRegionMap irm;
-    irm.inputName = "in0";
+    irm.inputIndex = 0;
     for (size_t d = 0; d < in_rank; ++d) {
         if (std::binary_search(reduceAxes.begin(), reduceAxes.end(), static_cast<int64_t>(d))) {
             irm.axes.push_back(axismap::all());
@@ -307,7 +307,7 @@ OpTileSpec makeContractOpTileSpec(
     // Input A: each axis maps to its loop dim. Contract dims read "all".
     {
         InputRegionMap irm;
-        irm.inputName = "in0";
+        irm.inputIndex = 0;
         for (size_t i = 0; i < cls.aAxisToLoop.size(); ++i) {
             int32_t loop = cls.aAxisToLoop[i];
             bool isContract = false;
@@ -329,7 +329,7 @@ OpTileSpec makeContractOpTileSpec(
     // Input B: same logic.
     {
         InputRegionMap irm;
-        irm.inputName = "in1";
+        irm.inputIndex = 1;
         for (size_t i = 0; i < cls.bAxisToLoop.size(); ++i) {
             int32_t loop = cls.bAxisToLoop[i];
             bool isContract = false;
