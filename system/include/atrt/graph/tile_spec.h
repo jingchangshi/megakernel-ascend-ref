@@ -1,11 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <variant>
 #include <vector>
 
 #include "atrt/graph/affine.h"
+#include "atrt/graph/shape_expr.h"
 
 namespace mk {
 
@@ -24,7 +26,11 @@ struct AxisMap {
     Kind kind{Kind::Dim};
     std::string dimRef;              // Dim, Offset: which output tileDim to follow
     int64_t lo{0}, hi{0};           // Slice: fixed interval [lo, hi)
-    int64_t offset{0};              // Offset: constant shift
+    int64_t offset{0};              // Offset: constant shift (resolved form)
+    // Offset (dynamic form): if set, planner resolves to int64_t offset at
+    // lowering time from the schema's actual input shapes. Once resolved
+    // the pointer is cleared and only `offset` is meaningful.
+    std::shared_ptr<ShapeDimExpr> offsetExpr;
     AffineExpr affineExpr;          // Affine (single-expr): read region from expr
     AffineExpr affineHiExpr;        // Affine (two-expr): hi bound expression
     bool hasTwoExpr{false};         // true if affine uses (lo_expr, hi_expr) form
@@ -91,6 +97,17 @@ inline AxisMap offset(std::string_view name, int64_t off) {
     m.kind = AxisMap::Kind::Offset;
     m.dimRef = std::string(name);
     m.offset = off;
+    return m;
+}
+
+// Shape-derived offset: resolves to a concrete int64_t at planning time
+// once input shapes are known. Use this when the offset depends on a
+// tensor dimension (e.g. "second half of axis 1" → offset by shape[1]/2).
+inline AxisMap offset(std::string_view name, ShapeDimExpr off) {
+    AxisMap m;
+    m.kind = AxisMap::Kind::Offset;
+    m.dimRef = std::string(name);
+    m.offsetExpr = std::make_shared<ShapeDimExpr>(std::move(off));
     return m;
 }
 

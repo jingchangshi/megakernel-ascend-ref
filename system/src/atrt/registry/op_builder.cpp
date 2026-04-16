@@ -390,7 +390,12 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
     return outputs;
 }
 
-static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state) {
+static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state,
+    const std::vector<TensorDesc> &inputs) {
+    // Pre-cached — resolvedOutputs stays empty since axismap offsets only
+    // depend on input shapes (outputs aren't materialized yet at this point).
+    std::vector<std::optional<TensorDesc>> resolvedOutputs(state.outputNames.size());
+
     OpTileSpec spec;
     spec.outputs.reserve(state.outputTileStates.size());
     for (const auto &ots : state.outputTileStates) {
@@ -407,6 +412,17 @@ static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state) {
             InputRegionMap region;
             region.inputIndex = static_cast<int>(it->second);
             region.axes = axes;
+            // Resolve any shape-derived offsets to concrete int64_t values
+            // now that the real input shapes are known. After this pass the
+            // offsetExpr pointers are cleared — the tile graph builder only
+            // ever sees plain int64_t offsets.
+            for (auto &axisMap : region.axes) {
+                if (axisMap.offsetExpr) {
+                    axisMap.offset = evalShapeDimExpr(
+                        *axisMap.offsetExpr, state, inputs, resolvedOutputs);
+                    axisMap.offsetExpr.reset();
+                }
+            }
             outSpec.inputRegions.push_back(std::move(region));
         }
         spec.outputs.push_back(std::move(outSpec));
@@ -699,7 +715,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
                                   const std::vector<TensorDesc> &outputs,
                                   const OpAttributes &attrs) {
             (void)attrs;
-            OpTileSpec spec = lowerAsOpTileSpec(*state);
+            OpTileSpec spec = lowerAsOpTileSpec(*state, inputs);
             for (size_t oi = 0; oi < spec.outputs.size(); ++oi) {
                 const auto &outSpec = spec.outputs[oi];
                 // tileDims count must match the actual output rank.

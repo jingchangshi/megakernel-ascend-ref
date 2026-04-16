@@ -23,6 +23,7 @@ mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
+    // op.coarse();
     op.outputTile("C")
         .tileDims("m", "n")
         .reads("A", {axismap::dim("m"), axismap::all()})
