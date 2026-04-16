@@ -333,29 +333,12 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         tileSizeByName[resolved.tileSizes[i].outputName] = i;
     }
 
-    // For exact ops, use the schema's tileSpec for structure and access patterns.
-    // For coarse ops, auto-generate per-output structure from tensor shapes.
-    OpTileSpec tileSpec;
-    if (!schema->coarse) {
-        if (!schema->tileSpec) {
-            throw std::runtime_error("exact op schema missing tileSpec for op: " + op.type);
-        }
-        tileSpec = schema->tileSpec(inputs, outputs, op.attrs);
-    } else {
-        // Auto-generate OutputTileSpec per output from tensor shapes
-        // Use positional names ("out0", "out1", ...) — these are schema-domain
-        // symbols, so coarse tilingFuncs must emit TileSize with matching names.
-        for (size_t i = 0; i < op.outputs.size(); ++i) {
-            const auto &tensor = g.tensor(op.outputs[i]);
-            OutputTileSpec outSpec;
-            outSpec.outputName = "out" + std::to_string(i);
-            for (size_t d = 0; d < tensor.desc.shape.size(); ++d) {
-                outSpec.tileDimNames.push_back("dim" + std::to_string(d));
-            }
-            // No inputRegions — coarse ops use full connectivity
-            tileSpec.outputs.push_back(std::move(outSpec));
-        }
+    // Every registered schema provides a tileSpec (coarse schemas also emit
+    // one — see registerOpSerialized).
+    if (!schema->tileSpec) {
+        throw std::runtime_error("op schema missing tileSpec for op: " + op.type);
     }
+    OpTileSpec tileSpec = schema->tileSpec(inputs, outputs, op.attrs);
 
     for (size_t outSpecIdx = 0; outSpecIdx < tileSpec.outputs.size(); ++outSpecIdx) {
         const auto &outSpec = tileSpec.outputs[outSpecIdx];
@@ -391,30 +374,39 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
                 outSpec.outputName + "' in op: " + op.type);
         }
 
-        // Find matching TileSize
+        // Build the partition.
+        // - If the tilingFunc supplied a TileSize for this output, use it
+        //   (works for both exact and coarse schemas).
+        // - Exact ops without a matching TileSize are a user error.
+        // - Coarse ops without a matching TileSize fall back to a single tile
+        //   covering the whole output; dependency edges are Conservative
+        //   either way, so the user opts into TileSize only when they want
+        //   multiple tile nodes.
         auto tileSizeIt = tileSizeByName.find(outSpec.outputName);
-        if (tileSizeIt == tileSizeByName.end()) {
+        if (tileSizeIt != tileSizeByName.end()) {
+            const auto &tileSize = resolved.tileSizes[tileSizeIt->second];
+            if (auto *regular = std::get_if<std::vector<int64_t>>(&tileSize.sizes)) {
+                if (outMeta.dimExtents.empty()) {
+                    throw std::runtime_error(
+                        "cannot build regular partition without dimExtents for output '" +
+                        outSpec.outputName + "' in op: " + op.type);
+                }
+                outMeta.partition = makeRegularPartition(outMeta.dimExtents, *regular);
+            } else if (auto *irregular =
+                           std::get_if<std::vector<std::vector<int64_t>>>(&tileSize.sizes)) {
+                if (outMeta.dimExtents.empty()) {
+                    throw std::runtime_error(
+                        "cannot build irregular partition without dimExtents for output '" +
+                        outSpec.outputName + "' in op: " + op.type);
+                }
+                outMeta.partition = makeIrregularPartition(outMeta.dimExtents, *irregular);
+            }
+        } else if (schema->coarse) {
+            outMeta.partition =
+                makeRegularPartition(outMeta.dimExtents, outMeta.dimExtents);
+        } else {
             throw std::runtime_error("no TileSize for output '" + outSpec.outputName +
                                      "' in op: " + op.type);
-        }
-        const auto &tileSize = resolved.tileSizes[tileSizeIt->second];
-
-        // Build partition based on TileSize variant
-        if (auto *regular = std::get_if<std::vector<int64_t>>(&tileSize.sizes)) {
-            if (outMeta.dimExtents.empty()) {
-                throw std::runtime_error(
-                    "cannot build regular partition without dimExtents for output '" +
-                    outSpec.outputName + "' in op: " + op.type);
-            }
-            outMeta.partition = makeRegularPartition(outMeta.dimExtents, *regular);
-        } else if (auto *irregular =
-                       std::get_if<std::vector<std::vector<int64_t>>>(&tileSize.sizes)) {
-            if (outMeta.dimExtents.empty()) {
-                throw std::runtime_error(
-                    "cannot build irregular partition without dimExtents for output '" +
-                    outSpec.outputName + "' in op: " + op.type);
-            }
-            outMeta.partition = makeIrregularPartition(outMeta.dimExtents, *irregular);
         }
 
         resolved.tileMeta.outputs.push_back(std::move(outMeta));

@@ -359,9 +359,8 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
             const ResolvedHandle resolvedTemplate =
                 resolveHandle(*spec.templateHandle, state, inputs, resolvedOutputs);
             outDesc = resolvedTemplate.desc;
-        } else {
-            outDesc.layout = LayoutTag::RowMajor;
         }
+        // otherwise outDesc is default-initialized (layout defaults to RowMajor)
 
         if (spec.shapeLikeFlag) {
             const ResolvedHandle resolvedShape =
@@ -384,42 +383,11 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
         }
         require(outDesc.dtype != DType::UNKNOWN,
             "output dtype must be declared explicitly for output: " + state.outputNames[i]);
-        require(outDesc.layout != LayoutTag::Unknown,
-            "output layout must be declared explicitly for output: " + state.outputNames[i]);
         outDesc.stride = TensorDesc::defaultStride(outDesc.shape, outDesc.layout);
         resolvedOutputs[i] = outDesc;
         outputs.push_back(outDesc);
     }
     return outputs;
-}
-
-static OpTileSpec makeElementwiseOpTileSpec(
-    const SchemaBuilderState &state,
-    const std::vector<TensorDesc> &inputs,
-    const std::vector<TensorDesc> &outputs) {
-    OpTileSpec spec;
-    for (size_t oi = 0; oi < outputs.size(); ++oi) {
-        OutputTileSpec outSpec;
-        outSpec.outputName = state.outputNames[oi];
-        const size_t rank = outputs[oi].shape.size();
-        for (size_t d = 0; d < rank; ++d) {
-            outSpec.tileDimNames.push_back("d" + std::to_string(d));
-        }
-        for (size_t ii = 0; ii < inputs.size(); ++ii) {
-            InputRegionMap region;
-            region.inputIndex = static_cast<int>(ii);
-            for (size_t d = 0; d < inputs[ii].shape.size(); ++d) {
-                if (d < rank) {
-                    region.axes.push_back(axismap::dim("d" + std::to_string(d)));
-                } else {
-                    region.axes.push_back(axismap::all());
-                }
-            }
-            outSpec.inputRegions.push_back(std::move(region));
-        }
-        spec.outputs.push_back(std::move(outSpec));
-    }
-    return spec;
 }
 
 static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state) {
@@ -719,19 +687,75 @@ void registerOpSerialized(SerializedOpDefinition def) {
                                   const std::vector<TensorDesc> &outputs,
                                   const OpAttributes &attrs) {
             (void)attrs;
-            return makeElementwiseOpTileSpec(*state, inputs, outputs);
+            return mk::makeElementwiseOpTileSpec(state->outputNames, inputs, outputs);
         };
     } else if (!state->outputTileStates.empty()) {
+        require(state->outputTileStates.size() == state->outputNames.size(),
+            "schema '" + state->opType + "' declared " +
+                std::to_string(state->outputNames.size()) + " outputs but only " +
+                std::to_string(state->outputTileStates.size()) +
+                " outputTile() declarations — every output needs one");
         schema.tileSpec = [state](const std::vector<TensorDesc> &inputs,
                                   const std::vector<TensorDesc> &outputs,
                                   const OpAttributes &attrs) {
-            (void)inputs;
-            (void)outputs;
             (void)attrs;
-            return lowerAsOpTileSpec(*state);
+            OpTileSpec spec = lowerAsOpTileSpec(*state);
+            for (size_t oi = 0; oi < spec.outputs.size(); ++oi) {
+                const auto &outSpec = spec.outputs[oi];
+                // tileDims count must match the actual output rank.
+                if (oi < outputs.size()) {
+                    const size_t outRank = outputs[oi].shape.size();
+                    require(outSpec.tileDimNames.size() == outRank,
+                        "tileDims count mismatch for output '" + outSpec.outputName +
+                            "' in op '" + state->opType + "': got " +
+                            std::to_string(outSpec.tileDimNames.size()) +
+                            ", expected " + std::to_string(outRank) +
+                            " (== output tensor rank)");
+                }
+                // Each reads() axes count must match the real input rank.
+                for (const auto &region : outSpec.inputRegions) {
+                    require(region.inputIndex >= 0 &&
+                                static_cast<size_t>(region.inputIndex) < inputs.size(),
+                        "reads() inputIndex out of range in op '" + state->opType + "'");
+                    const size_t expected =
+                        inputs[static_cast<size_t>(region.inputIndex)].shape.size();
+                    require(region.axes.size() == expected,
+                        "reads() axes count mismatch for input '" +
+                            state->inputNames[static_cast<size_t>(region.inputIndex)] +
+                            "' in op '" + state->opType + "': got " +
+                            std::to_string(region.axes.size()) +
+                            ", expected " + std::to_string(expected) +
+                            " (== input tensor rank)");
+                }
+            }
+            return spec;
         };
     } else if (state->coarse) {
         schema.coarse = true;
+        // Coarse ops don't declare reads(), so there are no inputRegions.
+        // We still emit an OutputTileSpec per output so the partitioner can
+        // consult the user's tilingFunc. If the tilingFunc returns a matching
+        // TileSize, the coarse op gets split accordingly; otherwise it falls
+        // back to a single tile covering the whole output. Dependency edges
+        // remain Conservative either way.
+        schema.tileSpec = [state](const std::vector<TensorDesc> &inputs,
+                                  const std::vector<TensorDesc> &outputs,
+                                  const OpAttributes &) {
+            (void)inputs;
+            OpTileSpec spec;
+            for (size_t oi = 0; oi < outputs.size(); ++oi) {
+                OutputTileSpec outSpec;
+                outSpec.outputName = (oi < state->outputNames.size())
+                                         ? state->outputNames[oi]
+                                         : ("out" + std::to_string(oi));
+                for (size_t d = 0; d < outputs[oi].shape.size(); ++d) {
+                    outSpec.tileDimNames.push_back("dim" + std::to_string(d));
+                }
+                // No inputRegions — coarse relies on conservative connectivity.
+                spec.outputs.push_back(std::move(outSpec));
+            }
+            return spec;
+        };
     } else {
         throw std::runtime_error("schema must declare outputTile(), helper semantics, or coarse()");
     }

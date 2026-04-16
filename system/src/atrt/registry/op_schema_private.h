@@ -40,4 +40,9 @@ private:
 
 OpSchemaRegistry &defaultOpSchemaRegistry();
 
+OpTileSpec makeElementwiseOpTileSpec(
+    const std::vector<std::string> &outputNames,
+    const std::vector<TensorDesc> &inputs,
+    const std::vector<TensorDesc> &outputs);
+
 } // namespace mk

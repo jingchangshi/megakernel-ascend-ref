@@ -11,7 +11,6 @@ namespace mk {
 enum class LayoutTag : uint8_t {
     RowMajor,
     ColMajor,
-    Unknown,
 };
 
 enum class TensorStorageKind : uint8_t {
@@ -23,7 +22,7 @@ struct TensorDesc {
     Shape shape;
     Stride stride;
     DType dtype{DType::UNKNOWN};
-    LayoutTag layout{LayoutTag::Unknown};
+    LayoutTag layout{LayoutTag::RowMajor};
     MemoryPool poolHint{MemoryPool::Persistent};
     TensorStorageKind storageKind{TensorStorageKind::Managed};
 
@@ -42,7 +41,7 @@ struct TensorDesc {
         Stride st(s.size(), 0);
         if (s.empty())
             return st;
-        if (layout == LayoutTag::RowMajor || layout == LayoutTag::Unknown) {
+        if (layout == LayoutTag::RowMajor) {
             st.back() = 1;
             for (int i = static_cast<int>(s.size()) - 2; i >= 0; --i) {
                 st[i] = st[i + 1] * s[i + 1];
