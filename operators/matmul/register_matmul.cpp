@@ -6,6 +6,18 @@
 
 namespace mk::operators {
 
+mk::SchemaBuilder defineMatmulSchema() {
+    using namespace mk;
+    auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
+    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
+    // op.coarse();
+    op.outputTile("C")
+        .tileDims("m", "n")
+        .reads("A", {axismap::dim("m"), axismap::all()})
+        .reads("B", {axismap::all(), axismap::dim("n")});
+    return op;
+}
+
 std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
@@ -17,18 +29,6 @@ std::vector<mk::TileSize> MatmulTilingFunc(
     std::vector<int64_t> sizes = {tilingData.TM, tilingData.TN};
 
     return {{"C", sizes}};
-}
-
-mk::SchemaBuilder defineMatmulSchema() {
-    using namespace mk;
-    auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
-    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
-    // op.coarse();
-    op.outputTile("C")
-        .tileDims("m", "n")
-        .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::dim("n")});
-    return op;
 }
 
 } // namespace mk::operators

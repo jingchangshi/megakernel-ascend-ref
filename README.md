@@ -8,12 +8,25 @@ Megakernel 是一种面向 Tile 粒度的运行时系统，用于在更细粒度
 
 在此基础上，Megakernel 可自动构建 Tile 粒度流水线，有效降低 Kernel launch 开销，从而降低端到端时延。
 
+### 计算模型
+
+Megakernel 的调度粒度为 **MK Tile**——它介于整 Tensor 与 AICore 内部基本计算 Tile 之间。运行时将每个 MK Tile 下发到特定 AICore 执行，由 Callback 机制决定调度顺序。
+
+引入 MK Tile 粒度的核心目的在于：使单个 AICore 内部可以循环执行 `copyIn → compute → copyOut`，实现数据搬移与计算的流水重叠，避免二者纯串行。若严格以 计算Tile 为调度单位，由于 Tile 调度的动态性，无法确定下一个要执行的 Tile，无法做到数据预取，导致 AICore 只能串行完成当前 Tile 的数据搬入再计算，无法挖掘片上流水并行。
+
+在算子开发层面，MK Tile 的计算逻辑面向单个 AICore 编写，与常规 AscendC 算子的单核计算逻辑无异。区别在于：
+
+- **调度方式**：Megakernel 以 MK Tile 为单位将任务映射到 AICore，不存在 `blockIdx`/`blockDim` 等多核索引概念。
+- **入参接口**：算子接收的仍然是 Op 级的完整 Tensor 地址与 TilingData，开发者需根据当前 TileId 在计算逻辑内自行计算所需的数据地址与偏移。
+- **计算逻辑**：单个 AICore 内部的计算过程与常规算子一致，无需额外适配。
+
 ## Key Features
 
 - 将多个独立算子聚合为单个巨型 Kernel，降低 Kernel launch 开销。
 - 基于算子依赖语义自动构建 Tile Graph。
 - 通过 Scoreboard 管理 Tile 级依赖与同步。
 - 自动构建 Tile 粒度流水线，以提升端到端效率。
+- 以 MK Tile 为调度粒度，使单 AICore 内部实现数据搬移与计算的流水重叠。
 - 提供 Callback 机制以支持用户自定义调度策略。
 - 支持显存复用以及外部 Tensor 地址绑定。
 
@@ -45,13 +58,26 @@ Megakernel 的核心执行流程如下：
 
 > 当前内测环境下，仍需执行额外的设备初始化步骤；理论上在产品化后不再需要用户手动执行该流程。
 
+> 注意！！！！ \
+> 注意！！！！ \
+> 注意！！！！ \
+> 需要在一个10.3版本的gcc安装在`/home/gcc-10.3.0-home/`这个路径（因为device侧的libc较老）\
+> 注意！！！！ \
+> 注意！！！！ \
+> 注意！！！！ 
+
 ## Quick Start
 
 ### 编译
 
 ```bash
+# 设置 Ascend 工具链环境
+export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
+. /usr/local/Ascend/ascend-toolkit/set_env.sh
+
+# 编译与安装
 cmake -S . -B build
-cmake --build build
+cmake --build build -j
 cmake --install build
 ```
 
@@ -63,6 +89,8 @@ bash prepare.sh    # 配置设备，通常仅需执行一次；若配置被其�
 ```
 
 ### 执行样例
+
+该样例由两个 Matmul 算子组成：`(A * B) * W = C`，并测试了不同权重复用同一子网的功能；
 
 ```bash
 ./build/examples/matmul
@@ -85,8 +113,8 @@ Edges (max 200):
   1 -> 16 origin=exact
   ...
 open op: ./operators/matmul/matmul.o # Megakernel 日志信息
-Succeeded # 结果校验通过
-Succeeded # 结果校验通过
+Succeeded # 第一次子网，测试通过
+Succeeded # 子网权重更新后，测试通过
 ```
 
 输出说明如下：
@@ -95,7 +123,7 @@ Succeeded # 结果校验通过
 - `Edges`：表示 Tile 之间的依赖关系。
 - `0 -> 16 origin=exact`：表示编号为 `16` 的 Tile 依赖编号为 `0` 的 Tile。
 
-`exact` 表示该依赖是基于依赖语义构建出的精确依赖关系。若缺少依赖语义信息，系统将退化为 Op 级粗粒度依赖，即消费者 Op 依赖生产者 Op 的所有 Tile。
+`exact` 表示该依赖是基于依赖语义构建出的精确依赖关系。若缺少依赖语义信息，系统将退化为 Op 级粗粒度依赖，用`cons`表示，即消费者 Op 依赖生产者 Op 的所有 Tile。
 
 ## End-to-End Example
 
@@ -105,24 +133,23 @@ Succeeded # 结果校验通过
 (A * B) * W = Result
 ```
 
-### Runtime 初始化
+完整代码见 [`examples/matmul.cpp`](examples/matmul.cpp)。
+
+### 1. Runtime 初始化
+
+通过 ACL 接口初始化设备与流，推荐使用 `CHECK_ACL` 宏进行错误检查：
 
 ```cpp
 const char* devIdEnv = std::getenv("DEVICE_ID");
 int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
-aclInit(nullptr);
-aclrtSetDevice(deviceId);
 aclrtStream stm = nullptr;
-aclrtCreateStream(&stm);
+
+CHECK_ACL(aclInit(nullptr));
+CHECK_ACL(aclrtSetDevice(deviceId));
+CHECK_ACL(aclrtCreateStream(&stm));
 ```
 
-### 注册算子
-
-```cpp
-mk::operators::registerMatmulOp();
-```
-
-### 构建 OpGraph
+### 2. 构建 OpGraph
 
 子图由 `Tensor` 和 `OpNode` 两类核心对象构成：
 
@@ -131,32 +158,33 @@ mk::operators::registerMatmulOp();
 
 子网组装由 `GraphBuilder` 负责，主要接口如下：
 
-- `addTensor("tensor_name", TensorDesc)`：添加 Tensor。
-- `addOpWithShapeInfer(type, "name", inputs)`：添加 Op，并自动创建输出 Tensor。
-- `addOp(type, name, inputs, outputs)`：添加 Op，并显式指定输出 Tensor。
-- `getInputFromOpId(opId)` / `getOutputFromOpId(opId)`：获取指定 Op 的输入或输出 Tensor 索引。
-- `buildOpGraph()`：生成 `OpGraph`，供后续阶段使用。
+- `GraphBuilder.addTensor("tensor_name", TensorDesc)`：添加 Tensor。
+- `GraphBuilder.buildOpGraph()`：生成 `OpGraph`，供后续阶段使用。
+- `ops::OpType(gb, inputs)`：添加算子，如`ops::Matmul(gb, {aId, bId});`，该接口会自动创建`output`。
+- `ops::OpTypeOut(gb, inputs, outputs)`：添加算子，如`ops::MatmulOut(gb, {aId, bId}, {cId})`，由用户自己指定`output`。
+
+注：[算子注册](#operator-development)
 
 ```cpp
-GraphBuilder gb; // 声明 Op Graph 构建器
-TensorDesc inputA = TensorDesc::rowMajor({128, 256}, DType::F16, MemoryPool::Recyclable);
-TensorDesc inputB = TensorDesc::rowMajor({256, 128}, DType::F16, MemoryPool::Recyclable);
-TensorDesc weight = TensorDesc::externalRowMajor({128, 256}, DType::F16);
+GraphBuilder gb;
+TensorDesc inputA = TensorDesc::make({128, 256}, DType::F16);
+TensorDesc inputB = TensorDesc::make({256, 128}, DType::F16);
+TensorDesc weight = TensorDesc::make({128, 256}, DType::F16).storage(TensorStorageKind::External);
 
 int aId = gb.addTensor("A", inputA);
 int bId = gb.addTensor("B", inputB);
 int weightId = gb.addTensor("weight", weight);
 
-int mm1 = gb.addOpWithShapeInfer("matmul", "mm1", {aId, bId});
-int outId = gb.getOutputFromOpId(mm1);
+auto mm1 = ops::Matmul(gb, {aId, bId});
+auto mm1Out = mm1.output();
 
-int mm2 = gb.addOpWithShapeInfer("matmul", "mm2", {outId, weightId});
-int result = gb.getOutputFromOpId(mm2);
+auto mm2 = ops::Matmul(gb, {mm1Out, weightId});
+auto result = mm2.output();
 
 OpGraph graph = gb.buildOpGraph();
 ```
 
-### 生成 LaunchPlan
+### 3. 生成 LaunchPlan
 
 该步骤由 `LaunchPlanner` 基于 `OpGraph` 生成 `LaunchPlan`，其主要内容包括：
 
@@ -167,12 +195,22 @@ OpGraph graph = gb.buildOpGraph();
 - `memory plan`：管理 `OpGraph` 的显存复用关系，通过偏移描述复用布局，此时尚未分配实际地址。
 - 其他运行时元数据。
 
+注：[Callback注册](#callback-development)
+
 ```cpp
 LaunchPlanner planner;
 auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph);
+
+// 可选：打印 Tile Graph 信息用于调试
+TileGraphDumpOptions opts;
+opts.maxEdges = 200;
+mk::dumpTileGraph(plan.tileGraph, std::cout, opts);
+
+// 填充自定义 Context 字段（BaseCtx 字段由系统自动填充）
+plan.ctx.totalTiles = 0;
 ```
 
-### 显存管理与地址绑定
+### 4. 准备数据与显存管理
 
 显存管理由 `BufferManager` 负责，包括显存分配、数据拷贝与地址更新等操作，主要接口如下：
 
@@ -181,27 +219,88 @@ auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph);
 - `updateTensorAddress(id/name, devPtr)`：将外部管理的设备地址绑定到 Megakernel 的对应 Tensor。
 - `bindOpHandles()`：将实际地址信息绑定到 `OpHandle` 中。
 
+对于标记为 `External` 的 Tensor（如权重），需先在设备侧分配内存并拷入数据，再通过 `updateTensorAddress` 绑定：
+
 ```cpp
-BufferManager bufferManager(plan); // 创建 BufferManager
-bufferManager.allocate(); // 分配显存
-bufferManager.copyToTensor("A", hostA.data()); // 提供输入
-bufferManager.copyToTensor("B", hostB.data()); // 提供输入
-bufferManager.updateTensorAddress("weight", weightPtr); // 提供外部指针
-bufferManager.bindOpHandles();
+// 准备 Host 侧数据
+std::vector<bfloat16> hostA(128 * 256), hostB(256 * 128), hostWeight(128 * 256), hostResult(128 * 256);
+for (int i = 0; i < 128 * 256; i++) {
+    hostA[i] = (bfloat16)1;
+    hostB[i] = (bfloat16)2;
+    hostWeight[i] = (bfloat16)1;
+}
+
+// 为外部 Tensor 在设备侧分配内存并拷入数据
+void *weightPtr;
+CHECK_ACL(aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+CHECK_ACL(aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2,
+                       aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+// 显存管理
+BufferManager bufferManager(plan);
+bufferManager.allocate();                        // 分配显存
+bufferManager.copyToTensor("A", hostA.data());   // 提供输入
+bufferManager.copyToTensor("B", hostB.data());   // 提供输入
+bufferManager.updateTensorAddress("weight", weightPtr); // 绑定外部地址
+bufferManager.bindOpHandles();                   // 将地址绑定到 OpHandle
 ```
 
-### 启动执行并获取结果
+### 5. 启动执行并获取结果
+
+通过 `aclrtLaunchMega` 启动 Megakernel 执行。该接口的关键参数包括：
+
+- `opHandles`：运行时 Op 元数据数组。
+- `blockDim`：使用的 AICore 数量。
+- `aicpuBlockDim`：AICPU 调度器使用的 CPU 数量。
+- `aicpuStream`：执行流。
+- `cb`：Callback 动态链接库路径，需包含 `cbFunc` 作为入口函数名。
+- `cbCtx` / `cbCtxSize`：传给 `cbFunc` 的序列化上下文数据。
 
 ```cpp
-aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
-        "./callbacks/libprint_callback.so",
-        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
-aclrtSynchronizeStream(stm);
+CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+        "./output/libprint_callback.so",
+        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
+
+CHECK_ACL(aclrtSynchronizeStream(stm));
 
 bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
+```
 
-aclrtDestroyStream(stm);
-aclrtResetDevice(deviceId);
+### 6. 权重复用
+
+Megakernel 支持在同一个 `LaunchPlan` 上更新外部 Tensor 的地址，从而复用已编译的子网。仅需重新绑定外部地址并更新 `OpHandle`：
+
+```cpp
+// 准备新权重
+std::vector<bfloat16> hostWeight1(128 * 256);
+for (int i = 0; i < 128 * 256; i++) {
+    hostWeight1[i] = (bfloat16)0.5;
+}
+
+void *weight1Ptr;
+CHECK_ACL(aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+CHECK_ACL(aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2,
+                       aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+
+// 更新权重地址并重新绑定
+bufferManager.updateTensorAddress("weight", weight1Ptr);
+bufferManager.bindOpHandles();
+
+// 再次执行
+CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+        "./output/libprint_callback.so",
+        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
+
+CHECK_ACL(aclrtSynchronizeStream(stm));
+
+bufferManager.copyFromTensor(result, hostResult.data());
+```
+
+### 7. 清理
+
+```cpp
+CHECK_ACL(aclrtDestroyStream(stm));
+CHECK_ACL(aclrtResetDevice(deviceId));
 aclFinalize();
 ```
 
@@ -211,7 +310,7 @@ aclFinalize();
 
 算子应存放在 `operators` 目录下。
 
-一个标准的算子目录结构示例如下：
+一个标准的算子目录结构示例如下（完整示例见 [`operators/matmul/`](operators/matmul/)）：
 
 ```text
 matmul/
@@ -225,6 +324,8 @@ matmul/
 
 #### `register_matmul.h`
 
+完整代码见 [`operators/matmul/register_matmul.h`](operators/matmul/register_matmul.h)。
+
 ```cpp
 namespace mk::operators {
 
@@ -233,19 +334,103 @@ struct MatmulOpArgs {
     uint64_t TM, TN;  // 输出 Tile 的形状
 };
 
-void registerMatmulOp();
-
 } // namespace mk::operators
+
+MK_DECLARE_OP(Matmul);
 ```
 
 #### `register_matmul.cpp`
+
+完整代码见 [`operators/matmul/register_matmul.cpp`](operators/matmul/register_matmul.cpp)。
+
+##### 依赖语义描述
+
+依赖语义的描述主要基于 `affine map` 概念：
+
+- `affine map`：支持 `dim`、`cst`、`all` 等常见映射操作。
+
+如果某个算子的依赖语义无法通过上述方式表达，或者在调试阶段暂不考虑构建细粒度 Tile 依赖，可以调用 `op.coarse()` 描述粗粒度依赖。在这种模式下，系统默认令消费者 Op 依赖其前序生产者 Op 的所有 Tile，以保证结果正确性。
+
+```cpp
+mk::SchemaBuilder defineMatmulSchema() {
+    using namespace mk;
+    auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
+    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
+    // op.coarse();
+    op.outputTile("C")
+        .tileDims("m", "n")
+        .reads("A", {axismap::dim("m"), axismap::all()})
+        .reads("B", {axismap::all(), axismap::dim("n")});
+    return op;
+}
+```
+
+上述代码通过 `SchemaBuilder` 描述了 `Matmul` 算子的完整语义，可分为三个部分：
+
+**1. 输入输出声明与形状推导**
+
+```cpp
+auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
+op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
+```
+
+- `inputs("A", "B")` / `outputs("C")`：声明算子有两个输入 `A`、`B` 和一个输出 `C`。
+- `op.output("C").like(op.input("A"))`：输出 `C` 继承输入 `A` 的 dtype 和 layout。
+- `.shape({dim("A", 0), dim("B", 1)})`：声明 `C` 的形状为 `[A.shape[0], B.shape[1]]`，即 `[M, N]`。`dim("A", 0)` 是一个符号表达式，在 LaunchPlanner 处理时根据实际 TensorDesc 求值。
+
+**2. 输出 Tile 划分**
+
+```cpp
+op.outputTile("C")
+    .tileDims("m", "n")
+```
+
+声明输出 `C` 沿两个维度进行 Tile 划分，分别命名为 `m` 和 `n`。结合 `TilingFunc` 返回的 TileSize，系统将确定每个维度的 Tile 数量。例如 `C` 形状为 `[128, 128]`，TileSize 为 `[32, 32]`，则 `m` 方向有 4 个 Tile，`n` 方向有 4 个 Tile，共 16 个 Tile。
+
+**3. Tile 级依赖语义**
+
+```cpp
+    .reads("A", {axismap::dim("m"), axismap::all()})
+    .reads("B", {axismap::all(), axismap::dim("n")});
+```
+
+声明每个 Tile 对输入的读取范围，即 Tile 间的依赖关系：
+
+- `reads("A", {axismap::dim("m"), axismap::all()})`：位置为 `(m, n)` 的 Tile 需要读取输入 `A` 的第 `m` 行（沿第 0 维按 Tile 索引 `m` 划分）、所有列（`axismap::all()` 表示整条轴）。这意味着 `A` 的第 `m` 行只会被 `m` 相同的 Tile 依赖。
+- `reads("B", {axismap::all(), axismap::dim("n")})`：位置为 `(m, n)` 的 Tile 需要读取输入 `B` 的所有行、第 `n` 列。`B` 的第 `n` 列只会被 `n` 相同的 Tile 依赖。
+
+基于上述声明，系统能够自动构建精确的 Tile 级依赖边（`EdgeOrigin::Exact`）。例如，当 `Matmul` 作为生产者 Op 时，其输出 Tile `(m, n)` 只会使依赖同一 `m` 或同一 `n` 的下游 Tile 就绪，而非使下游 Op 的所有 Tile 就绪。
 
 ##### `TilingFunc` 定义
 
 `TilingFunc` 根据输入输出张量的 `shape`、`dtype`、`layout` 等信息计算合适的 Tiling 参数。
 
+`TilingFunc` 的入参需要符合固定接口约定，即必须由 `OpTilingContext` 和 `TilingData` 构成：
+
+- `TilingData`：由用户结合具体算子实现自定义的数据结构，并由 `TilingFunc` 负责填充。
+- `OpTilingContext`：由系统自动构建的上下文信息，包含算子类型、输入输出张量信息（`inputs` / `outputs`）以及用户自定义属性接口（`attrs`）。
+
+返回值类型为 `std::vector<mk::TileSize>`，每个元素对应一个输出的 Tile 划分。`TileSize` 的定义如下：
+
 ```cpp
-static std::vector<int64_t> MatmulTilingFunc(
+struct TileSize {
+    std::string outputName;  // 对应的输出名称，需与 schema 中声明的输出名一致
+    std::variant<
+        std::vector<int64_t>,              // Regular: 所有 Tile 尺寸相同
+        std::vector<std::vector<int64_t>>  // Irregular: 每个 Tile 尺寸可不同
+    > sizes;
+};
+```
+
+其中 `sizes` 支持两种模式：
+
+- **Regular**（`vector<int64_t>`）：每个 Tile 维度对应一个固定尺寸，所有 Tile 大小相同。例如 `sizes = {32, 32}` 表示所有 Tile 在 `m` 方向为 32、`n` 方向为 32。
+- **Irregular**（`vector<vector<int64_t>>`）：每个 Tile 维度下每个 Tile 可以有不同的尺寸，适用于边缘 Tile 不足一个完整 Tile 的场景。例如 `sizes = {{32, 32, 32, 16}, {32, 32, 32, 16}}` 表示 `m` 和 `n` 方向各有 4 个 Tile，前 3 个为 32，最后一个为 16。
+
+该信息将被 `LaunchPlanner` 用于后续的 Tile Graph 构建。
+
+```cpp
+std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
@@ -253,67 +438,33 @@ static std::vector<int64_t> MatmulTilingFunc(
     tilingData.K = ctx.inputs[1].shape[0];
     tilingData.TM = 32;
     tilingData.TN = 32;
+    std::vector<int64_t> sizes = {tilingData.TM, tilingData.TN};
 
-    return std::vector<int64_t>{32, 32};
+    return {{"C", sizes}};
 }
 ```
 
-`TilingFunc` 的入参需要符合固定接口约定，即必须由 `OpTilingContext` 和 `TilingData` 构成：
+#### 算子注册
 
-- `TilingData`：由用户结合具体算子实现自定义的数据结构，并由 `TilingFunc` 负责填充。
-- `OpTilingContext`：由系统自动构建的上下文信息，包含算子类型、输入输出张量信息（`inputs` / `outputs`）以及用户自定义属性接口（`attrs`）。
+调用`MK_DEFINE_OP`，入参：
 
-返回值类型为 `std::vector<int64_t>`，表示 Tile Size。该信息将被 `LaunchPlanner` 用于后续的 Tile Graph 构建。
-
-##### 依赖语义描述与算子注册
-
-依赖语义的描述主要基于 `affine map` 和 `iterator` 两个概念：
-
-- `affine map`：支持 `dim`、`cst`、`mul`、`add` 等常见映射操作。
-- `iterator`：支持 `Parallel (P)` 和 `Reduce (R)` 两种类型。
-
-如果某个算子的依赖语义无法通过上述方式表达，或者在调试阶段暂不考虑构建细粒度 Tile 依赖，可以调用 `op.coarse()` 描述粗粒度依赖。在这种模式下，系统默认令消费者 Op 依赖其前序生产者 Op 的所有 Tile，以保证结果正确性。
+* 算子名称，如Matmul；[注：需要与MK_DECLARE_OP的入参保持严格一致]
+* TilingData，如MatmulOpArgs；
+* TilingFunc，如MatmulTilingFunc，入参需满足[TilingFunc 定义](`TilingFunc`-定义)
 
 ```cpp
-void registerMatmulOp() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        using namespace mk;
-        // 为 "matmul" 算子注册依赖语义
-        auto op = schemaBuilder("matmul").inputs("A", "B").outputs("C");
-        op.output("C")
-          .like(op.input("A"))
-          .shape({dim("A", 0), dim("B", 1)});
-        op.tileOp()
-          .loops(P("m"), P("n"), R("k"))
-          .read(op.input("A"), {"m", "k"})
-          .read(op.input("B"), {"k", "n"})
-          .write(op.output("C"), {"m", "n"});
-
-        registerOp<MatmulOpArgs>(
-            OpDefinition<MatmulOpArgs>{
-                std::move(op),
-                "tiled_matmul",
-                "./operators/matmul/matmul.o",
-                TileOpTypeCube,
-                MatmulTilingFunc
-            }
-        );
-    });
-}
+MK_DEFINE_OP(Matmul, 
+    mk::operators::MatmulOpArgs, 
+    mk::operators::defineMatmulSchema, 
+    mk::operators::MatmulTilingFunc, 
+    {
+        "tiled_matmul",
+        "./output/matmul.o",
+        mk::TileOpTypeCube,
+    }
+);
 ```
 
-`registerOp<TilingData>` 仅接受 `OpDefinition<TilingData>` 作为参数。该数据结构包含以下信息：
-
-```cpp
-struct OpDefinition {
-    SchemaBuilder schema;              // 基于 affine map 和 iterator 构建的 schema
-    std::string kernelName;            // Kernel 函数名称
-    std::string libraryPath;           // 编译生成的 .o 文件路径，通常对应算子名 .o
-    int tileOpType{TileOpTypeCube};    // 算子类型，如 Cube、Vector 或 Mix
-    TilingFunc<TilingData> tilingFunc; // 用户实现的 TilingFunc
-};
-```
 
 ### Callback Development
 
@@ -325,6 +476,8 @@ struct OpDefinition {
 #### `Callback Logic`
 
 `Callback` 调度逻辑支持以下三个自定义接口：
+
+完整示例见 [`callbacks/print_callback.cpp`](callbacks/print_callback.cpp) 与 [`callbacks/default_callback.cpp`](callbacks/default_callback.cpp)。
 
 - `opPrepare`：在某个 `Op` 开始下发 Tile 之前执行，每个 `Op` 仅调用一次。
   - `opId`：当前 Op 的索引。用户可结合内置元数据，通过 `opId` 获取 Op 类型等信息。
@@ -343,6 +496,8 @@ struct OpDefinition {
 #### `Callback Context`
 
 `Callback Context` 用于保存自定义调度逻辑所需的数据。用户定义的 Context 必须继承 `CbCtxBase`，并在此基础上扩展额外字段。
+
+完整示例见 [`callbacks/print_callback.h`](callbacks/print_callback.h)。
 
 ```cpp
 struct PrintCtx: CbCtxBase {
