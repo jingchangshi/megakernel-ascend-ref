@@ -304,7 +304,7 @@ inline void runTileReadyPolicy(Runtime<Ctx> &runtime) {
     // dispatchLaunchTiles(runtime.launchTiles);
     for(auto &tile: runtime.launchTiles) {
         // p_debug("begin to launch %d-%d", tile.opId, tile.tileLocal);
-        lazyTileLaunch(tile.opId, tile.tileLocal, 20, nullptr);
+        lazyTileLaunch(tile.opId, tile.tileLocal, runtime.ctx.tileCountOfOp(tile.opId), nullptr);
     }
 }
 
