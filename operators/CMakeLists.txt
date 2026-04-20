@@ -1,5 +1,9 @@
 add_library(mk_operators)
 
+set_target_properties(mk_operators PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+)
+
 target_include_directories(mk_operators
     PUBLIC
         "${PROJECT_SOURCE_DIR}"
