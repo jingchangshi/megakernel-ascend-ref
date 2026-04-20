@@ -14,6 +14,7 @@ add_library(mk_system_atrt
     tiling/tile_graph_builder.cpp
     tiling/tile_graph_debug.cpp
     tiling/partition.cpp
+    fusion/kernel_fusion.cpp
 )
 
 set_target_properties(mk_system_atrt PROPERTIES

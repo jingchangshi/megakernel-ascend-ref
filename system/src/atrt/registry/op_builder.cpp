@@ -783,6 +783,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
             state->opType,
             std::move(def.libraryPath),
             std::move(def.kernelName),
+            std::move(def.sourcePath),
             def.tileOpType,
             [tilingFunc = std::move(def.tilingFunc)](
                 const OpTilingContext &ctx) -> InternalOpTilingResult {

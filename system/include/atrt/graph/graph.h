@@ -24,6 +24,10 @@ struct OpGraph {
     const OpNode &op(int id) const { return ops.at(static_cast<size_t>(id)); }
 };
 
+struct FusionOptions {
+    uint32_t numCores{24};
+};
+
 class GraphBuilder {
 public:
     GraphBuilder();
@@ -39,14 +43,22 @@ public:
         const OpAttributes &attrs = {},
         MemoryPool outputMemoryPool = MemoryPool::Recyclable);
 
+    void fuseOps(const std::vector<int> &opIds, const FusionOptions &opts = {});
+
     int getOutputFromOpId(int opId, size_t idx = 0) const;
     int getInputFromOpId(int opId, size_t idx = 0) const;
 
-    OpGraph buildOpGraph() const;
+    OpGraph buildOpGraph();
 
 private:
+    struct FusionGroup {
+        std::vector<int> opIds;
+        FusionOptions opts;
+    };
+
     OpGraph g_;
     std::unordered_map<std::string, int> tensorIdByName_;
+    std::vector<FusionGroup> fusionGroups_;
 };
 
 } // namespace mk

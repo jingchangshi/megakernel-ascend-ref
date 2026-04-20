@@ -40,6 +40,7 @@ MK_DEFINE_OP(Matmul,
     {
         "tiled_matmul",
         "./output/matmul.o",
+        "./operators/matmul/kernel/matmul.cpp",
         mk::TileOpTypeCube,
     }
 );

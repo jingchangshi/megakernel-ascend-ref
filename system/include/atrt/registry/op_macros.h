@@ -12,6 +12,7 @@ namespace mk::detail {
 struct KernelMeta {
     const char *kernelName = "";
     const char *libraryPath = "";
+    const char *sourcePath = "";
     int tileOpType = TileOpTypeCube;
 };
 
@@ -68,6 +69,7 @@ struct KernelMeta {
             schemaFunc(),                                                               \
             meta.kernelName,                                                            \
             meta.libraryPath,                                                           \
+            meta.sourcePath,                                                            \
             meta.tileOpType,                                                            \
             tilingFunc,                                                                 \
         };                                                                              \

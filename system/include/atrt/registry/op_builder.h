@@ -172,6 +172,7 @@ struct OpDefinition {
     SchemaBuilder schema;
     std::string kernelName;
     std::string libraryPath;
+    std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     TilingFunc<TilingData> tilingFunc;
 };
@@ -182,6 +183,7 @@ struct SerializedOpDefinition {
     SchemaBuilder schema;
     std::string kernelName;
     std::string libraryPath;
+    std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     std::function<SerializedTilingPayload(const OpTilingContext &)> tilingFunc;
 };
@@ -197,6 +199,7 @@ void registerOp(OpDefinition<TilingData> def) {
         .schema = std::move(def.schema),
         .kernelName = std::move(def.kernelName),
         .libraryPath = std::move(def.libraryPath),
+        .sourcePath = std::move(def.sourcePath),
         .tileOpType = def.tileOpType,
         .tilingFunc =
             [tilingFunc = std::move(def.tilingFunc)](
