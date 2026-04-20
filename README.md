@@ -2,7 +2,7 @@
 
 ## About
 
-Megakernel 是一种面向 Tile 粒度的运行时系统，用于在更细粒度上挖掘算子间并行性并提升整体执行效率。该系统在编译阶段将子网或整网中的多个独立算子聚合为单个巨型 Kernel，并在运行时统一调度执行。
+Megakernel 是一种面向 Tile 粒度的运行时系统，用于在更细粒度上挖掘算子间并行性并提升整体执行效率。该系统在编译阶段将子网或整网中的多个独立算子聚合为单个巨型 Kernel，并在运行时统一调度执行，可以显著降低算子下发开销。
 
 用户提供 Op 级计算图后，Megakernel 可基于算子依赖语义自动构建 Tile Graph。通过在运行时解除算子级硬同步，并利用计分板机制维护 Tile 间依赖关系，Megakernel 能够形成类似 MPMD 的执行模式。
 
@@ -42,11 +42,14 @@ Megakernel 的核心执行流程如下：
 
 其中，几个关键抽象如下：
 
-- `OpGraph`：描述算子级拓扑结构及输入输出关系。
-- `TileGraph`：描述 Tile 级依赖关系，是运行时调度的基础。
-- `LaunchPlan`：封装运行时所需的核心元信息，包括 Tile Graph、Scoreboard、OpHandle、Callback Context 以及 Memory Plan 等。
-- `BufferManager`：负责显存分配、数据拷贝、外部地址绑定以及 `OpHandle` 地址更新。
-- `Callback`：提供可扩展调度机制，用于在 Tile 就绪、Op 开始或 Op 完成等时机插入用户自定义逻辑。
+| 抽象 | 说明 | 关键源码 |
+|---|---|---|
+| `OpGraph` | 描述算子级拓扑结构及输入输出关系 | [`graph.h`](system/include/atrt/graph/graph.h) |
+| `TileGraph` | 描述 Tile 级依赖关系，是运行时调度的基础 | [`tile_graph.h`](system/include/atrt/tiling/tile_graph.h) |
+| `TileGraphBuilder` | 基于依赖语义和 Tiling 信息，构建 Tile 级精确依赖边；当语义缺失或边数超限时退化为保守依赖 | [`tile_graph_builder.cpp`](system/src/atrt/tiling/tile_graph_builder.cpp) |
+| `LaunchPlan` | 封装运行时所需的核心元信息，包括 Tile Graph、Scoreboard、OpHandle、Callback Context 以及 Memory Plan 等 | [`launch_plan.h`](system/include/atrt/runtime/launch_plan.h) |
+| `BufferManager` | 负责显存分配、数据拷贝、外部地址绑定以及 `OpHandle` 地址更新 | [`buffer_manager.h`](system/include/atrt/buffer/buffer_manager.h) |
+| `Callback` | 提供可扩展调度机制，用于在 Tile 就绪、Op 开始或 Op 完成等时机插入用户自定义逻辑 | [`cb_ctx.h`](system/include/atrt/runtime/cb_ctx.h) |
 
 ## Requirements
 
@@ -71,9 +74,8 @@ Megakernel 的核心执行流程如下：
 ### 编译
 
 ```bash
-# 设置 Ascend 工具链环境
-export ASCEND_TOOLKIT_HOME=/usr/local/Ascend/ascend-toolkit/latest
-. /usr/local/Ascend/ascend-toolkit/set_env.sh
+# 设置 Ascend 工具链环境，当前仅测试了9.0.0环境(其余环境算子内打印功能、头文件路径不同)
+source /home/cann/9.0.0/cann/set_env.sh
 
 # 编译与安装
 cmake -S . -B build
@@ -241,6 +243,7 @@ BufferManager bufferManager(plan);
 bufferManager.allocate();                        // 分配显存
 bufferManager.copyToTensor("A", hostA.data());   // 提供输入
 bufferManager.copyToTensor("B", hostB.data());   // 提供输入
+// A * B = tmpTensor, 中间结果由框架自动管理，无需用户显式处理
 bufferManager.updateTensorAddress("weight", weightPtr); // 绑定外部地址
 bufferManager.bindOpHandles();                   // 将地址绑定到 OpHandle
 ```
@@ -268,7 +271,7 @@ bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
 
 ### 6. 权重复用
 
-Megakernel 支持在同一个 `LaunchPlan` 上更新外部 Tensor 的地址，从而复用已编译的子网。仅需重新绑定外部地址并更新 `OpHandle`：
+Megakernel 支持在同一个 `LaunchPlan` 上更新外部 Tensor 的地址，从而复用已构建的子网。仅需重新绑定外部地址并更新 `OpHandle`：
 
 ```cpp
 // 准备新权重
@@ -345,9 +348,17 @@ MK_DECLARE_OP(Matmul);
 
 ##### 依赖语义描述
 
-依赖语义的描述主要基于 `affine map` 概念：
+依赖语义的描述基于 `AxisMap` 机制（定义见 [`tile_spec.h`](system/include/atrt/graph/tile_spec.h)）：通过为每个输出 Tile 的每个输入轴声明一个映射，系统可以推导出 Tile 级的精确依赖关系。`AxisMap` 支持以下映射类型：
 
-- `affine map`：支持 `dim`、`cst`、`all` 等常见映射操作。
+| 映射类型 | 工厂函数 | 语义 |
+|---|---|---|
+| **Dim** | `axismap::dim("name")` | 该输入轴与输出 Tile 的某个 `tileDim` 同步划分。Tile `(m, n)` 在该轴上只读取第 `name` 维对应的那个分片 |
+| **All** | `axismap::all()` | 该输入轴整条被读取，不随 Tile 坐标变化。所有 Tile 在该轴上读取相同数据 |
+| **Slice** | `axismap::slice(lo, hi)` | 该输入轴读取固定的区间 `[lo, hi)`，不随 Tile 坐标变化 |
+| **Offset** | `axismap::offset("name", off)` | 类似 Dim，但在 Tile 索引基础上增加一个常量偏移 `off`。适用于输入与输出的 Tile 划分不对齐但有固定偏移的场景 |
+| **Affine** | `axismap::affine(expr)` | 通用仿射表达式映射（定义见 [`affine.h`](system/include/atrt/graph/affine.h)），`expr` 由 `dim(i)`、`sym(i)`、`cst(v)`、`add()`、`mul()`、`floordiv()`、`mod()` 组合而成，可描述任意线性划分关系 |
+| **Affine（双表达式）** | `axismap::affine(loExpr, hiExpr)` | 用两个仿射表达式分别描述读取区间的下界与上界 |
+| **DataDependent** | `axismap::dataDep()` | 数据依赖的索引方式（如 Gather），无法静态确定读取范围。系统会退化为保守依赖 |
 
 如果某个算子的依赖语义无法通过上述方式表达，或者在调试阶段暂不考虑构建细粒度 Tile 依赖，可以调用 `op.coarse()` 描述粗粒度依赖。在这种模式下，系统默认令消费者 Op 依赖其前序生产者 Op 的所有 Tile，以保证结果正确性。
 
@@ -399,7 +410,7 @@ op.outputTile("C")
 - `reads("A", {axismap::dim("m"), axismap::all()})`：位置为 `(m, n)` 的 Tile 需要读取输入 `A` 的第 `m` 行（沿第 0 维按 Tile 索引 `m` 划分）、所有列（`axismap::all()` 表示整条轴）。这意味着 `A` 的第 `m` 行只会被 `m` 相同的 Tile 依赖。
 - `reads("B", {axismap::all(), axismap::dim("n")})`：位置为 `(m, n)` 的 Tile 需要读取输入 `B` 的所有行、第 `n` 列。`B` 的第 `n` 列只会被 `n` 相同的 Tile 依赖。
 
-基于上述声明，系统能够自动构建精确的 Tile 级依赖边（`EdgeOrigin::Exact`）。例如，当 `Matmul` 作为生产者 Op 时，其输出 Tile `(m, n)` 只会使依赖同一 `m` 或同一 `n` 的下游 Tile 就绪，而非使下游 Op 的所有 Tile 就绪。
+基于上述声明，`TileGraphBuilder`（[`tile_graph_builder.cpp`](system/src/atrt/tiling/tile_graph_builder.cpp)）会计算每个生产者 Tile 的写入区间与消费者 Tile 的读取区间，仅当两者在所有轴上存在重叠时才建立依赖边（`EdgeOrigin::Exact`）。例如，当 `Matmul` 作为生产者 Op 时，其输出 Tile `(m, n)` 只会使依赖同一 `m` 或同一 `n` 的下游 Tile 就绪，而非使下游 Op 的所有 Tile 就绪。若算子未声明依赖语义（调用了 `op.coarse()`）或精确边数超过上限，系统将退化为保守依赖（`EdgeOrigin::Conservative`），即消费者 Op 依赖生产者 Op 的所有 Tile。
 
 ##### `TilingFunc` 定义
 
@@ -424,10 +435,13 @@ struct TileSize {
 
 其中 `sizes` 支持两种模式：
 
-- **Regular**（`vector<int64_t>`）：每个 Tile 维度对应一个固定尺寸，所有 Tile 大小相同。例如 `sizes = {32, 32}` 表示所有 Tile 在 `m` 方向为 32、`n` 方向为 32。
-- **Irregular**（`vector<vector<int64_t>>`）：每个 Tile 维度下每个 Tile 可以有不同的尺寸，适用于边缘 Tile 不足一个完整 Tile 的场景。例如 `sizes = {{32, 32, 32, 16}, {32, 32, 32, 16}}` 表示 `m` 和 `n` 方向各有 4 个 Tile，前 3 个为 32，最后一个为 16。
+- **Regular**（`vector<int64_t>`）：每个 Tile 维度对应一个固定尺寸，所有 Tile 大小相同。例如 `sizes = {32, 32}` 表示所有 Tile 在 `m` 方向为 32、`n` 方向为 32。系统按 `dimExtent / tileSize` 计算每个维度的 Tile 数量，最后一个 Tile 若不足一个完整 Tile 则自动截断。
+
+- **Irregular**（`vector<vector<int64_t>>`）：每个 Tile 维度下显式列出每个 Tile 的大小，适用于各 Tile 尺寸不一致的场景。`sizes` 的外层 `vector` 对应输出 Tensor 的各个维度，内层 `vector` 列出该维度下从低地址到高地址依次排列的 Tile 大小。系统会按用户指定的顺序依次分配偏移量，构建每个 Tile 的 `TileSpan{offset, extent}`。
 
 该信息将被 `LaunchPlanner` 用于后续的 Tile Graph 构建。
+
+**Regular 示例**
 
 ```cpp
 std::vector<mk::TileSize> MatmulTilingFunc(
@@ -444,13 +458,76 @@ std::vector<mk::TileSize> MatmulTilingFunc(
 }
 ```
 
+**Irregular 示例**
+
+当输出形状不能被 Tile 尺寸整除时，可使用 Irregular 模式显式指定每个 Tile 的大小。以下示例中，输出 `C` 形状为 `[100, 100]`，`m` 和 `n` 方向各有 4 个 Tile，前 3 个为 32，最后一个为 4：
+
+```cpp
+std::vector<mk::TileSize> MatmulTilingFunc(
+    const OpTilingContext &ctx,
+    MatmulOpArgs &tilingData) {
+    tilingData.M = ctx.inputs[0].shape[0]; // 100
+    tilingData.N = ctx.inputs[1].shape[1]; // 100
+
+    // m 方向: [32, 32, 32, 4]，共 4 个 Tile
+    // n 方向: [32, 32, 32, 4]，共 4 个 Tile
+    // 合计 4 × 4 = 16 个 Tile
+    std::vector<std::vector<int64_t>> sizes = {
+        {32, 32, 32, 4},
+        {32, 32, 32, 4}
+    };
+
+    return {{"C", sizes}};
+}
+```
+
+Irregular 模式下，依赖构建同样基于每个 Tile 的实际 `TileSpan` 做区间重叠判定，因此边缘 Tile 虽然尺寸较小，依赖关系仍然精确。
+
 #### 算子注册
 
-调用`MK_DEFINE_OP`，入参：
+算子注册分为声明与定义两步（宏定义见 [`op_macros.h`](system/include/atrt/registry/op_macros.h)）：
 
-* 算子名称，如Matmul；[注：需要与MK_DECLARE_OP的入参保持严格一致]
-* TilingData，如MatmulOpArgs；
-* TilingFunc，如MatmulTilingFunc，入参需满足[TilingFunc 定义](`TilingFunc`-定义)
+**声明（`MK_DECLARE_OP`）**
+
+在头文件中调用 `MK_DECLARE_OP(Name)`，该宏会在 `mk::ops` 命名空间下生成两个内联函数：
+
+- `ops::Name(gb, inputs, name, attrs)`：添加算子并自动创建输出 Tensor。
+- `ops::NameOut(gb, inputs, outputs, name, attrs)`：添加算子并由用户指定输出 Tensor。
+
+入参说明：
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `Name` | 标识符 | 算子名称，如 `Matmul`。必须与 `MK_DEFINE_OP` 的 `Name` 严格一致 |
+
+生成的函数入参：
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `gb` | `GraphBuilder&` | 图构建器引用 |
+| `inputs` | `const vector<int>&` | 输入 Tensor ID 列表 |
+| `outputs` | `const vector<int>&` | 输出 Tensor ID 列表（仅 `NameOut` 变体） |
+| `name` | `const string&` | 算子实例名，默认为 `#Name` |
+| `attrs` | `const OpAttributes&` | 算子属性，默认为空 |
+
+```cpp
+MK_DECLARE_OP(Matmul);
+// 等价于在 mk::ops 命名空间下声明了:
+//   OpResult Matmul(GraphBuilder& gb, const vector<int>& inputs, ...);
+//   OpResult MatmulOut(GraphBuilder& gb, const vector<int>& inputs, const vector<int>& outputs, ...);
+```
+
+**定义（`MK_DEFINE_OP`）**
+
+在 `.cpp` 文件中调用 `MK_DEFINE_OP` 完成算子的静态注册，入参如下：
+
+| 参数 | 类型 | 说明 |
+|---|---|---|
+| `Name` | 标识符 | 算子名称，必须与 `MK_DECLARE_OP` 的 `Name` 严格一致 |
+| `TilingData` | 类型 | 用户自定义的 Tiling 数据结构，必须满足 trivially copyable 约束 |
+| `schemaFunc` | 函数 | 返回 `SchemaBuilder` 的无参函数，定义算子的输入输出、形状推导与依赖语义 |
+| `tilingFunc` | 函数 | 签名为 `vector<TileSize>(const OpTilingContext&, TilingData&)` 的 Tiling 函数 |
+| `KernelMeta{...}` | 花括号初始化 | 设备侧内核元信息，包含以下字段：`kernelName`（内核名称）、`libraryPath`（`.o` 文件路径）、`tileOpType`（`TileOpTypeCube` / `TileOpTypeVector` / `TileOpTypeMix`） |
 
 ```cpp
 MK_DEFINE_OP(Matmul, 
@@ -458,12 +535,14 @@ MK_DEFINE_OP(Matmul,
     mk::operators::defineMatmulSchema, 
     mk::operators::MatmulTilingFunc, 
     {
-        "tiled_matmul",
-        "./output/matmul.o",
-        mk::TileOpTypeCube,
+        "tiled_matmul",           // kernelName: 设备侧内核函数名
+        "./output/matmul.o",      // libraryPath: 编译后的 .o 文件路径
+        mk::TileOpTypeCube,       // tileOpType: 算子计算类型
     }
 );
 ```
+
+> 注意：`MK_DEFINE_OP` 必须放置在任何命名空间之外（文件作用域），以保证静态注册的正确执行。
 
 
 ### Callback Development
@@ -540,7 +619,6 @@ struct PrintCtx: CbCtxBase {
 ## TODOs
 
 ### README TODO
-- 补充更复杂的依赖语义配置说明，例如多迭代空间、物理单输入但逻辑多输入等场景。
 - 补充计算逻辑开发中的命名规范，例如 `__global__ kernel()`、`kernel_impl(...)` 等约定。
 
 ### FRAMEWORK TODO

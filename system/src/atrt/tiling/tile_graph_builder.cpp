@@ -29,11 +29,17 @@ static std::vector<OpEdge> buildOpEdges(const OpGraph &g) {
         }
     }
     std::vector<OpEdge> edges;
+    std::unordered_set<uint64_t> seen;
     for (const auto &op : g.ops) {
         for (int tid : op.inputs) {
             auto it = producer.find(tid);
             if (it != producer.end() && it->second != op.id) {
-                edges.push_back(OpEdge{it->second, op.id});
+                const uint64_t key =
+                    (static_cast<uint64_t>(static_cast<uint32_t>(it->second)) << 32) |
+                    static_cast<uint32_t>(op.id);
+                if (seen.insert(key).second) {
+                    edges.push_back(OpEdge{it->second, op.id});
+                }
             }
         }
     }
