@@ -167,6 +167,9 @@ CHECK_ACL(aclrtCreateStream(&stm));
 
 注：[算子注册](#operator-development)
 
+### [TODO:tensorDesc:调用torch的tensor]
+### [TODO:graph 的 cache 和 update]
+
 ```cpp
 GraphBuilder gb;
 TensorDesc inputA = TensorDesc::make({128, 256}, DType::F16);
@@ -198,6 +201,8 @@ OpGraph graph = gb.buildOpGraph();
 - 其他运行时元数据。
 
 注：[Callback注册](#callback-development)
+
+### [TODO:plan名字修改，考虑rtInfo等等]
 
 ```cpp
 LaunchPlanner planner;
@@ -528,6 +533,10 @@ MK_DECLARE_OP(Matmul);
 | `schemaFunc` | 函数 | 返回 `SchemaBuilder` 的无参函数，定义算子的输入输出、形状推导与依赖语义 |
 | `tilingFunc` | 函数 | 签名为 `vector<TileSize>(const OpTilingContext&, TilingData&)` 的 Tiling 函数 |
 | `KernelMeta{...}` | 花括号初始化 | 设备侧内核元信息，包含以下字段：`kernelName`（内核名称）、`libraryPath`（`.o` 文件路径）、`tileOpType`（`TileOpTypeCube` / `TileOpTypeVector` / `TileOpTypeMix`） |
+
+### [TODO:.o自动填写]
+
+### [TODO:tiled_matmul这个名字不能重复,callback需要管理的]
 
 ```cpp
 MK_DEFINE_OP(Matmul, 
