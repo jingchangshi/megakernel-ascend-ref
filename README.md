@@ -163,7 +163,7 @@ CHECK_ACL(aclrtCreateStream(&stm));
 - `GraphBuilder.addTensor("tensor_name", TensorDesc)`：添加 Tensor。
 - `GraphBuilder.buildOpGraph()`：生成 `OpGraph`，供后续阶段使用。
 - `ops::OpType(gb, inputs)`：添加算子，如`ops::Matmul(gb, {aId, bId});`，该接口会自动创建`output`。
-- `ops::OpTypeOut(gb, inputs, outputs)`：添加算子，如`ops::MatmulOut(gb, {aId, bId}, {cId})`，由用户自己指定`output`。
+- `ops::OpType(gb, inputs, outputs)`：添加算子，如`ops::MatmulOu(gb, {aId, bId}, {cId})`，由用户自己指定`output`。
 
 注：[算子注册](#operator-development)
 
@@ -274,7 +274,7 @@ CHECK_ACL(aclrtSynchronizeStream(stm));
 bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
 ```
 
-### 6. 权重复用
+### 6. 子网复用
 
 Megakernel 支持在同一个 `LaunchPlan` 上更新外部 Tensor 的地址，从而复用已构建的子网。仅需重新绑定外部地址并更新 `OpHandle`：
 
@@ -497,7 +497,7 @@ Irregular 模式下，依赖构建同样基于每个 Tile 的实际 `TileSpan` �
 在头文件中调用 `MK_DECLARE_OP(Name)`，该宏会在 `mk::ops` 命名空间下生成两个内联函数：
 
 - `ops::Name(gb, inputs, name, attrs)`：添加算子并自动创建输出 Tensor。
-- `ops::NameOut(gb, inputs, outputs, name, attrs)`：添加算子并由用户指定输出 Tensor。
+- `ops::Name(gb, inputs, outputs, name, attrs)`：添加算子并由用户指定输出 Tensor。
 
 入参说明：
 
@@ -511,7 +511,7 @@ Irregular 模式下，依赖构建同样基于每个 Tile 的实际 `TileSpan` �
 |---|---|---|
 | `gb` | `GraphBuilder&` | 图构建器引用 |
 | `inputs` | `const vector<int>&` | 输入 Tensor ID 列表 |
-| `outputs` | `const vector<int>&` | 输出 Tensor ID 列表（仅 `NameOut` 变体） |
+| `outputs` | `const vector<int>&` | 输出 Tensor ID 列表 |
 | `name` | `const string&` | 算子实例名，默认为 `#Name` |
 | `attrs` | `const OpAttributes&` | 算子属性，默认为空 |
 
@@ -519,7 +519,7 @@ Irregular 模式下，依赖构建同样基于每个 Tile 的实际 `TileSpan` �
 MK_DECLARE_OP(Matmul);
 // 等价于在 mk::ops 命名空间下声明了:
 //   OpResult Matmul(GraphBuilder& gb, const vector<int>& inputs, ...);
-//   OpResult MatmulOut(GraphBuilder& gb, const vector<int>& inputs, const vector<int>& outputs, ...);
+//   OpResult Matmul(GraphBuilder& gb, const vector<int>& inputs, const vector<int>& outputs, ...);
 ```
 
 **定义（`MK_DEFINE_OP`）**

@@ -22,17 +22,17 @@ struct KernelMeta {
 /// If omitted, the op type name is used as the instance name.
 #define MK_DECLARE_OP(Name)                                                             \
     namespace mk::ops {                                                                 \
-    inline mk::OpResult Name(mk::GraphBuilder &gb,                                     \
+    inline mk::OpResult Name(mk::GraphBuilder &gb,                                      \
         const std::vector<int> &inputs,                                                 \
         const std::string &name = #Name,                                                \
-        const mk::OpAttributes &attrs = {}) {                                          \
-        return gb.addOpWithShapeInfer(#Name, name, inputs, attrs);                                \
+        const mk::OpAttributes &attrs = {}) {                                           \
+        return gb.addOpWithShapeInfer(#Name, name, inputs, attrs);                      \
     }                                                                                   \
-    inline mk::OpResult Name##Out(mk::GraphBuilder &gb,                                \
+    inline mk::OpResult Name(mk::GraphBuilder &gb,                                      \
         const std::vector<int> &inputs,                                                 \
         const std::vector<int> &outputs,                                                \
         const std::string &name = #Name,                                                \
-        const mk::OpAttributes &attrs = {}) {                                          \
+        const mk::OpAttributes &attrs = {}) {                                           \
         return gb.addOp(#Name, name, inputs, outputs, attrs);                           \
     }                                                                                   \
     } /* namespace mk::ops */
