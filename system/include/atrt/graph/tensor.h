@@ -64,10 +64,10 @@ struct TensorDesc {
         return t;
     }
 
-    TensorDesc &dtype(DType dt) { dtype = dt; return *this; }
+    TensorDesc &withDtype(DType dt) { dtype = dt; return *this; }
     TensorDesc &pool(MemoryPool p) { poolHint = p; return *this; }
     TensorDesc &storage(TensorStorageKind s) { storageKind = s; return *this; }
-    TensorDesc &layout(LayoutTag lt) {
+    TensorDesc &withLayout(LayoutTag lt) {
         layout = lt;
         stride = defaultStride(shape, layout);
         return *this;
