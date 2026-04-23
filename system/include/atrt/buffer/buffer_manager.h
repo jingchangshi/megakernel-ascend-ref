@@ -35,6 +35,14 @@ public:
         }
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Persistent)] = Pptr;
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Recyclable)] = Rptr;
+
+        // Auto-initialize special tensors (e.g., fusion scoreboards).
+        for (const auto &[tensorId, initData] : plan_.tensorInitData) {
+            void *ptr = resolveManagedPtr(tensorId);
+            if (ptr && !initData.empty()) {
+                CHECK_ACL(aclrtMemcpy(ptr, initData.size(), initData.data(), initData.size(), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+            }
+        }
     }
 
     void updateTensorAddress(std::string_view tensorName, void *devicePtr) {

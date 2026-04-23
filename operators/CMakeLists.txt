@@ -29,13 +29,13 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
-    -I${3RDPARTY_SRD_DIR}/catlass/include
+    -I${3RDPARTY_SRC_DIR}/catlass/include
 )
 
 set(MK_CCE_COMMON_FLAGS
     -c
     -O2
-    -x cce
+    -xcce
     -std=c++17
     --cce-aicore-only
     -D__ENABLE_ASCENDC_PRINTF__

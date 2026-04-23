@@ -15,10 +15,15 @@ struct KernelFusionOptions {
 
 struct FusedIoLayout {
     std::vector<uint32_t> ioOffsets;
-    uint32_t scoreboardSlot{0};    // io slot for local scoreboard
+    uint32_t scoreboardSlot{0};
+    uint32_t rowPtrSlot{0};
+    uint32_t colIdxSlot{0};
     uint32_t totalSlots{0};
-    uint32_t innerTotalTiles{0};   // scoreboard buffer size (int32_t count)
-    std::vector<int32_t> scoreboardInit; // initial indegree values for host memcpy
+    uint32_t innerTotalTiles{0};
+    std::vector<int32_t> scoreboardInit;
+    std::vector<uint32_t> rowPtrData;
+    std::vector<uint32_t> colIdxData;
+    int fusedOpType{0};
 };
 
 struct KernelFusionResult {
@@ -31,6 +36,8 @@ KernelFusionResult generateFusedKernel(
     const OpGraph &originalGraph,
     const LaunchPlan<> &originalPlan,
     const std::vector<int> &opIds,
+    uint32_t externalOutputCount = 0,
+    const std::vector<size_t> &tilingDataSizes = {},
     const KernelFusionOptions &opts = {});
 
 } // namespace mk

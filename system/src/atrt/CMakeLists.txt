@@ -29,3 +29,11 @@ target_include_directories(mk_system_atrt
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
 )
+
+target_compile_definitions(mk_system_atrt
+    PRIVATE
+        MK_BUILD_DIR="${PROJECT_BINARY_DIR}"
+        MK_PROJECT_SOURCE_DIR="${MK_SOURCE_DIR}"
+        ASCEND_TOOLKIT_HOME="${ASCEND_TOOLKIT_HOME}"
+        TRDPARTY_SRC_DIR="${3RDPARTY_SRC_DIR}"
+)

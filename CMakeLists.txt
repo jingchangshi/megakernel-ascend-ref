@@ -22,7 +22,7 @@ set(MK_INCLUDE_DIR ${MK_SOURCE_DIR}/system/include)
 set(MK_OUTPUT_DIR ${MK_SOURCE_DIR}/output)
 file(MAKE_DIRECTORY ${MK_OUTPUT_DIR})
 
-set(3RDPARTY_SRD_DIR ${MK_SOURCE_DIR}/3rdparty)
+set(3RDPARTY_SRC_DIR ${MK_SOURCE_DIR}/3rdparty)
 
 set(CCEC ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ccec)
 set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ld.lld)

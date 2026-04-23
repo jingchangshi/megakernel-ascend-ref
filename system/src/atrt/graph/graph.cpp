@@ -1,11 +1,28 @@
 #include "atrt/graph/graph.h"
 
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
 #include <stdexcept>
 #include <unordered_set>
 
+#include "atrt/fusion/kernel_fusion.h"
+#include "atrt/launch_planner.h"
 #include "registry/op_registry_private.h"
 #include "registry/op_schema_private.h"
 
+#ifndef MK_PROJECT_SOURCE_DIR
+#define MK_PROJECT_SOURCE_DIR "."
+#endif
+#ifndef MK_BUILD_DIR
+#define MK_BUILD_DIR "./build"
+#endif
+#ifndef ASCEND_TOOLKIT_HOME
+#define ASCEND_TOOLKIT_HOME "/usr/local"
+#endif
+#ifndef TRDPARTY_SRC_DIR
+#define TRDPARTY_SRC_DIR "/"
+#endif
 namespace mk {
 
 GraphBuilder::GraphBuilder() = default;
@@ -180,28 +197,30 @@ OpGraph GraphBuilder::buildOpGraph() {
         }
 
         // Build fused op type name.
-        std::string fusedType = "Fused";
+        std::string fusedType = "fused";
         for (int opId : group.opIds) {
             fusedType += "_" + result.ops.at(static_cast<size_t>(opId)).type;
         }
 
-        // ── Compute fusedTileCount from original ops' tilingFuncs ──
-        // Run each op's tilingFunc to get its inner tile count, then:
-        //   fusedTileCount = min(numCores, max(innerTileCounts))
+        // ── Compute fusedTileCount + collect tilingDataSizes ──
         uint32_t maxInnerTiles = 0;
+        std::vector<size_t> tilingDataSizes;
         for (int opId : group.opIds) {
             const auto &op = result.ops.at(static_cast<size_t>(opId));
             const auto *entry = globalOpRegistry().find(op.type);
-            if (!entry || !entry->tilingFunc) continue;
+            if (!entry || !entry->tilingFunc) {
+                tilingDataSizes.push_back(0);
+                continue;
+            }
 
-            // Build OpTilingContext from graph tensors.
             std::vector<TensorDesc> inDescs, outDescs;
             for (int tid : op.inputs) inDescs.push_back(result.tensor(tid).desc);
             for (int tid : op.outputs) outDescs.push_back(result.tensor(tid).desc);
             OpTilingContext ctx{op.type, inDescs, outDescs, op.attrs};
             auto tilingResult = entry->tilingFunc(ctx);
 
-            // Count tiles: for each output, product of ceil(extent/tileSize) per dim.
+            tilingDataSizes.push_back(tilingResult.opHandle.tilingDataSize);
+
             uint32_t opTiles = 0;
             for (const auto &ts : tilingResult.tileSizes) {
                 const auto *regular = std::get_if<std::vector<int64_t>>(&ts.sizes);
@@ -226,11 +245,74 @@ OpGraph GraphBuilder::buildOpGraph() {
             (maxInnerTiles > 0) ? std::min(numCores, maxInnerTiles) : numCores;
 
         // ── IO layout ──
-        // fusedInputs = external inputs + intermediates (for io binding)
-        // fusedOutputs = external outputs only (controls external tile count)
-        std::vector<int> fusedInputs = externalInputs;
-        for (int tid : intermediates) fusedInputs.push_back(tid);
+        // Concatenate each original op's full io: [opA.inputs, opA.outputs, opB.inputs, opB.outputs, ...]
+        // Each phase's _impl sees exactly its original io layout at ioArr + offset.
+        // Intermediate tensors may appear twice (as one op's output AND next op's input).
+        // fusedInputs carries the full concatenated list (BufferManager fills io[] from it).
+        // fusedOutputs = external outputs only (controls external tile count in planner).
+        std::vector<int> fusedInputs;
+        for (int opId : group.opIds) {
+            const auto &op = result.ops.at(static_cast<size_t>(opId));
+            for (int tid : op.inputs) fusedInputs.push_back(tid);
+            for (int tid : op.outputs) fusedInputs.push_back(tid);
+        }
         std::vector<int> fusedOutputs = externalOutputs;
+
+        // Scoreboard tensor: an HBM buffer sized for all inner tiles.
+        // Placed after fusedInputs + fusedOutputs in io[].
+        // We create a "tensor" whose bytes = innerTotalTiles * sizeof(int32_t)
+        // so BufferManager allocates it and binds it to io[scoreboardSlot].
+        uint32_t innerTotalForScoreboard = 0;
+        for (int opId : group.opIds) {
+            const auto &op = result.ops.at(static_cast<size_t>(opId));
+            const auto *entry = globalOpRegistry().find(op.type);
+            if (!entry || !entry->tilingFunc) continue;
+            std::vector<TensorDesc> inD, outD;
+            for (int tid : op.inputs) inD.push_back(result.tensor(tid).desc);
+            for (int tid : op.outputs) outD.push_back(result.tensor(tid).desc);
+            OpTilingContext tctx{op.type, inD, outD, op.attrs};
+            auto tr = entry->tilingFunc(tctx);
+            for (const auto &ts : tr.tileSizes) {
+                const auto *reg = std::get_if<std::vector<int64_t>>(&ts.sizes);
+                if (!reg) continue;
+                uint32_t n = 1;
+                for (size_t oi = 0; oi < outD.size(); ++oi) {
+                    for (size_t d = 0; d < outD[oi].shape.size() && d < reg->size(); ++d) {
+                        int64_t s = (*reg)[d];
+                        if (s > 0) n *= static_cast<uint32_t>((outD[oi].shape[d] + s - 1) / s);
+                    }
+                    break;
+                }
+                innerTotalForScoreboard += n;
+            }
+        }
+        // Create managed tensors for HBM buffers: scoreboard, rowPtr, colIdx.
+        // All three are auto-initialized by BufferManager via tensorInitData.
+        {
+            auto addHbmTensor = [&](const std::string &suffix, int64_t count) -> int {
+                TensorDesc desc;
+                desc.shape = {count};
+                desc.dtype = DType::I32;
+                desc.layout = LayoutTag::RowMajor;
+                desc.stride = TensorDesc::defaultStride(desc.shape);
+                desc.poolHint = MemoryPool::Recyclable;
+                int tid = static_cast<int>(result.tensors.size());
+                Tensor t;
+                t.id = tid;
+                t.name = fusedType + suffix;
+                t.desc = desc;
+                result.tensors.push_back(t);
+                fusedInputs.push_back(tid);
+                return tid;
+            };
+
+            addHbmTensor("_scoreboard", static_cast<int64_t>(innerTotalForScoreboard));
+            // rowPtr and colIdx sizes will be set from codegen result (see JIT block below).
+            // Reserve slots — actual tensors are created after codegen.
+            // For now, add placeholders with size 1 (updated after JIT).
+            addHbmTensor("_rowPtr", 1);
+            addHbmTensor("_colIdx", 1);
+        }
 
         // Collect the output TensorDescs for the fused schema's inferOutputs.
         std::vector<TensorDesc> fusedOutputDescs;
@@ -268,13 +350,30 @@ OpGraph GraphBuilder::buildOpGraph() {
         // Split the first dim of each external output so the partition yields
         // fusedTileCount tiles per output. Since the fused op is coarse and
         // there's typically 1 external output, total tile nodes ≈ fusedTileCount.
+        // Precompute per-original-op data for the packed tilingFunc closure.
+        struct OrigOpInfo {
+            std::string type;
+            std::vector<TensorDesc> inDescs;
+            std::vector<TensorDesc> outDescs;
+        };
+        std::vector<OrigOpInfo> origOps;
+        for (int opId : group.opIds) {
+            const auto &op = result.ops.at(static_cast<size_t>(opId));
+            OrigOpInfo info;
+            info.type = op.type;
+            for (int tid : op.inputs) info.inDescs.push_back(result.tensor(tid).desc);
+            for (int tid : op.outputs) info.outDescs.push_back(result.tensor(tid).desc);
+            origOps.push_back(std::move(info));
+        }
+
         globalOpRegistry().registerEntry(fusedType, OpRegistryEntry{
             fusedType,
             "",  // libraryPath
-            fusedType + "_kernel",
+            fusedType,
             "",  // sourcePath
             TileOpTypeCube,
-            [fusedTileCount](const OpTilingContext &ctx) -> InternalOpTilingResult {
+            [fusedTileCount, origOps = std::move(origOps)](const OpTilingContext &ctx)
+                -> InternalOpTilingResult {
                 std::vector<TileSize> tileSizes;
                 for (size_t oi = 0; oi < ctx.outputs.size(); ++oi) {
                     const auto &out = ctx.outputs[oi];
@@ -289,9 +388,165 @@ OpGraph GraphBuilder::buildOpGraph() {
                     }
                     tileSizes.push_back(TileSize{"out" + std::to_string(oi), sizes});
                 }
-                return InternalOpTilingResult{std::move(tileSizes), OpHandle{}};
+                
+                // Pack each original op's TilingData into one buffer.
+                OpHandle packedHandle;
+                std::vector<uint8_t> packedBlob;
+                for (const auto &orig : origOps) {
+                    const auto *entry = globalOpRegistry().find(orig.type);
+                    if (!entry || !entry->tilingFunc) continue;
+                    OpTilingContext origCtx{orig.type, orig.inDescs, orig.outDescs, ctx.attrs};
+                    auto origResult = entry->tilingFunc(origCtx);
+                    if (origResult.opHandle.tilingData && origResult.opHandle.tilingDataSize > 0) {
+                        const auto *src = static_cast<const uint8_t *>(origResult.opHandle.tilingData);
+                        packedBlob.insert(packedBlob.end(), src, src + origResult.opHandle.tilingDataSize);
+                    }
+                }
+                if (!packedBlob.empty()) {
+                    packedHandle.assignTilingDataBytes(
+                        packedBlob.data(), packedBlob.size(), alignof(std::max_align_t));
+                }
+
+                return InternalOpTilingResult{std::move(tileSizes), std::move(packedHandle)};
             },
         });
+
+        // ── JIT: generate source, compile .so, update registry ──
+        {
+            // Build the original plan (unfused) to get tile edges for codegen.
+            LaunchPlanner origPlanner;
+            auto origPlan = origPlanner.buildLaunchPlan(g_);
+
+            auto fusionResult = generateFusedKernel(
+                g_, origPlan, group.opIds,
+                static_cast<uint32_t>(externalOutputs.size()),
+                tilingDataSizes,
+                KernelFusionOptions{group.opts.numCores});
+
+            // Write source to file.
+            const std::string fusionDir =
+                std::string(MK_BUILD_DIR) + "/fusion";
+            std::system(("mkdir -p " + fusionDir).c_str());
+            const std::string srcFile = fusionDir + "/" + fusedType + ".cpp";
+            const std::string tmpOFile = fusionDir + "/" + fusedType + ".tmp.o";
+            const std::string oFile = fusionDir + "/" + fusedType + ".o";
+            {
+                std::ofstream ofs(srcFile);
+                if (!ofs) {
+                    throw std::runtime_error(
+                        "failed to write fused kernel source: " + srcFile);
+                }
+                ofs << fusionResult.source;
+            }
+
+            // Compile.
+            const std::string projectDir = MK_PROJECT_SOURCE_DIR;
+            const std::string toolkits = ASCEND_TOOLKIT_HOME;
+            std::string includes = "-I" + projectDir + " "
+                "-I" + toolkits + "/compiler/tikcpp/tikcfw "
+                "-I" + toolkits + "/acllib/include "
+                "-I" + toolkits + " "
+                "-I" + toolkits + "/include "
+                "-I" + toolkits + "/compiler/tikcpp/tikcfw/impl "
+                "-I" + toolkits + "/compiler/tikcpp/tikcfw/interface "
+                "-I" + toolkits + "/aarch64-linux/pkg_inc/runtime/runtime "
+                "-I" + toolkits + "/aarch64-linux/include "
+                "-I" + toolkits + "/aarch64-linux/tikcpp/tikcfw "
+                "-I" + std::string(TRDPARTY_SRC_DIR) + "/catlass/include";
+            std::unordered_set<std::string> addedDirs;
+            for (const auto &sp : fusionResult.sourcePaths) {
+                std::string dir = projectDir + "/" + sp;
+                auto pos = dir.rfind('/');
+                if (pos != std::string::npos) dir = dir.substr(0, pos);
+                if (addedDirs.insert(dir).second) {
+                    includes += " -I" + dir;
+                }
+            }
+            const std::string flags = 
+                "-c -O2 -xcce -std=c++17 "
+                "--cce-aicore-only "
+                "-DCATLASS_ARCH=2201 "
+                "-D__ENABLE_ASCENDC_PRINTF__ "
+                "-DASCENDC_DUMP";
+            std::string arch;
+            switch (fusionResult.ioLayout.fusedOpType) {
+                case 0:
+                    arch = "dav-c220-cube";
+                    break;
+                case 1:
+                    arch = "dav-c220-vec";
+                    break;
+                default:
+                    arch = "dav-c220";
+                    break;
+            }
+            const std::string cmd1 =
+                "ccec " + flags + " " + includes + " " +
+                "--cce-aicore-arch=" + arch + " " + 
+                "-o " + tmpOFile + " " + srcFile + " 2>&1";
+            const std::string cmd2 = 
+                "ld.lld -m aicorelinux -Ttext=0 -static "
+                "-o " + oFile + " " + tmpOFile + " 2>&1";
+            
+            const int ret1 = std::system(cmd1.c_str());
+            if (ret1 != 0) {
+                throw std::runtime_error(
+                    "failed to compile fused kernel: " + srcFile +
+                    "\ncommand: " + cmd1);
+            }
+
+            const int ret2 = std::system(cmd2.c_str());
+            if (ret2 != 0) {
+                throw std::runtime_error(
+                    "failed to link fused kernel object: " + oFile +
+                    "\ncommand: " + cmd2);
+            }
+
+            // Update registry entry with the compiled .so path and fused type.
+            auto *entry = const_cast<OpRegistryEntry *>(
+                globalOpRegistry().find(fusedType));
+            if (entry) {
+                entry->tileOpLibraryPath = oFile;
+                entry->tileOpType = fusionResult.ioLayout.fusedOpType;
+            }
+
+            std::clog << "[mk][fusion] compiled " << fusedType
+                      << " → " << oFile << "\n";
+
+            // Store init data for all 3 HBM buffers.
+            // fusedInputs layout: [...phase io..., scoreboard, rowPtr, colIdx]
+            const size_t numHbm = 3;
+            const size_t hbmBase = fusedInputs.size() - numHbm;
+            const int sbTid = fusedInputs[hbmBase + 0];
+            const int rpTid = fusedInputs[hbmBase + 1];
+            const int ciTid = fusedInputs[hbmBase + 2];
+
+            auto storeInitU32 = [&](int tid, const std::vector<uint32_t> &v, int64_t count) {
+                // Update tensor shape to actual size.
+                result.tensors.at(static_cast<size_t>(tid)).desc.shape = {count};
+                result.tensors.at(static_cast<size_t>(tid)).desc.stride =
+                    TensorDesc::defaultStride({count});
+                std::vector<uint8_t> bytes(v.size() * sizeof(uint32_t));
+                std::memcpy(bytes.data(), v.data(), bytes.size());
+                result.tensorInitData[tid] = std::move(bytes);
+            };
+            auto storeInitI32 = [&](int tid, const std::vector<int32_t> &v, int64_t count) {
+                result.tensors.at(static_cast<size_t>(tid)).desc.shape = {count};
+                result.tensors.at(static_cast<size_t>(tid)).desc.stride =
+                    TensorDesc::defaultStride({count});
+                std::vector<uint8_t> bytes(v.size() * sizeof(int32_t));
+                std::memcpy(bytes.data(), v.data(), bytes.size());
+                result.tensorInitData[tid] = std::move(bytes);
+            };
+
+            const auto &layout = fusionResult.ioLayout;
+            storeInitI32(sbTid, layout.scoreboardInit,
+                static_cast<int64_t>(layout.scoreboardInit.size()));
+            storeInitU32(rpTid, layout.rowPtrData,
+                static_cast<int64_t>(layout.rowPtrData.size()));
+            storeInitU32(ciTid, layout.colIdxData,
+                std::max<int64_t>(1, static_cast<int64_t>(layout.colIdxData.size())));
+        }
 
         // ── Create fused op node ──
         int fusedOpId = static_cast<int>(result.ops.size());

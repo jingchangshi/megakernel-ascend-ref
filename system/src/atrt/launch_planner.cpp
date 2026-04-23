@@ -465,6 +465,7 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
     plan.tileOpIoByOp = std::move(tileOpIoByOp);
     plan.memoryPlan = std::move(mem);
     plan.tensorIdByName = buildTensorIdByName(g);
+    plan.tensorInitData = g.tensorInitData;
     auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp);
     plan.ctx = makeCbCtxView(cbCtxData);
     plan.syncSerializedCbCtx();

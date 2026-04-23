@@ -15,6 +15,7 @@ struct PhaseInfo {
     std::string opType;
     std::string sourcePath;
     std::string implName;        // kernelName + "_impl"
+    int tileOpType;              // TileOpTypeCube / Vector / Mix
     uint32_t globalTileStart;    // in the original plan's tile id space
     uint32_t tileCount;
     uint32_t innerTileStart;     // offset in the fused inner tile id space
@@ -40,6 +41,8 @@ KernelFusionResult generateFusedKernel(
     const OpGraph &originalGraph,
     const LaunchPlan<> &originalPlan,
     const std::vector<int> &opIds,
+    uint32_t externalOutputCount,
+    const std::vector<size_t> &tilingDataSizes,
     const KernelFusionOptions &opts) {
     if (opIds.size() < 2) {
         throw std::runtime_error("generateFusedKernel: at least 2 opIds required");
@@ -79,24 +82,15 @@ KernelFusionResult generateFusedKernel(
             }
         }
 
-        // IO slots: for the first phase, count all inputs + outputs.
-        // For subsequent phases, only count inputs NOT produced by a
-        // predecessor in the group (those are intermediates already in io)
-        // plus this phase's own outputs.
-        uint32_t ioCount = 0;
-        if (pi == 0) {
-            ioCount = static_cast<uint32_t>(op.inputs.size() + op.outputs.size());
-        } else {
-            uint32_t extraInputs = 0;
-            for (int tid : op.inputs) {
-                if (allProduced.count(tid) == 0) ++extraInputs;
-            }
-            ioCount = extraInputs + static_cast<uint32_t>(op.outputs.size());
-        }
+        // IO slots: each phase gets its full original io (inputs + outputs),
+        // concatenated without sharing. Intermediate tensors may appear twice.
+        const uint32_t ioCount =
+            static_cast<uint32_t>(op.inputs.size() + op.outputs.size());
 
         phases.push_back(PhaseInfo{
             opId, op.type, entry->tileOpSourcePath,
             entry->tileOpFunction + "_impl",
+            entry->tileOpType,
             globalStart, tileCount,
             innerTileOffset, ioSlotOffset, ioCount});
 
@@ -105,8 +99,12 @@ KernelFusionResult generateFusedKernel(
     }
 
     const uint32_t innerTotal = innerTileOffset;
+    // IO = [phase0 io | phase1 io | ... | scoreboard | externalOutputs].
+    // HBM buffers after phase io: [scoreboard | rowPtr | colIdx]
     const uint32_t scoreboardSlot = ioSlotOffset;
-    const uint32_t totalIo = scoreboardSlot + 1;
+    const uint32_t rowPtrSlot = scoreboardSlot + 1;
+    const uint32_t colIdxSlot = rowPtrSlot + 1;
+    const uint32_t totalIo = colIdxSlot + 1 + externalOutputCount;
 
     // ── Build inner scoreboard CSR ──
     // Include ALL edges between ops in the fusion group (not just adjacent pairs).
@@ -146,13 +144,35 @@ KernelFusionResult generateFusedKernel(
         colIdx[cursor[static_cast<uint32_t>(src)]++] = static_cast<uint32_t>(dst);
     }
 
+    // ── Derive fused op type (Cube / Vector / Mix) ──
+    bool hasCube = false, hasVector = false;
+    for (const auto &p : phases) {
+        if (p.tileOpType == TileOpTypeCube) hasCube = true;
+        else if (p.tileOpType == TileOpTypeVector) hasVector = true;
+        else { hasCube = true; hasVector = true; } // Mix
+    }
+    const bool isMix = hasCube && hasVector;
+    const int fusedOpType = isMix ? TileOpTypeMix
+                          : hasCube ? TileOpTypeCube
+                          : TileOpTypeVector;
+
+    auto typeLabel = [](int t) -> const char * {
+        switch (t) {
+        case TileOpTypeCube: return "Cube";
+        case TileOpTypeVector: return "Vector";
+        default: return "Mix";
+        }
+    };
+
     // ── Generate source ──
     std::ostringstream os;
 
     // Header comment.
-    os << "// ─── Auto-generated fused kernel (" << phases.size() << " phases) ───\n// Ops:";
+    os << "// ─── Auto-generated fused kernel (" << phases.size()
+       << " phases, " << typeLabel(fusedOpType) << ") ───\n// Ops:";
     for (const auto &p : phases) {
-        os << " " << p.opType << "(" << p.tileCount << " tiles)";
+        os << " " << p.opType << "(" << p.tileCount << " tiles, "
+           << typeLabel(p.tileOpType) << ")";
     }
     os << "\n// Inner total: " << innerTotal
        << "  Edges: " << rowPtr[innerTotal]
@@ -163,114 +183,115 @@ KernelFusionResult generateFusedKernel(
         os << " [" << p.ioOffset << ".." << end << "] " << p.opType;
         if (pi + 1 < phases.size()) os << " |";
     }
-    os << " | [" << scoreboardSlot << "] scoreboard\n\n";
+    os << " | [" << scoreboardSlot << "] scoreboard"
+       << " | [" << rowPtrSlot << "] rowPtr"
+       << " | [" << colIdxSlot << "] colIdx (all HBM)\n\n";
 
-    // Includes.
+    // Includes (deduplicated — same op type fused multiple times must not
+    // #include the same .cpp twice, as that would cause duplicate definitions).
     KernelFusionResult result;
+    std::unordered_set<std::string> includedPaths;
     for (const auto &p : phases) {
-        os << "#include \"" << p.sourcePath << "\"\n";
+        if (includedPaths.insert(p.sourcePath).second) {
+            os << "#include \"" << p.sourcePath << "\"\n";
+        }
         result.sourcePaths.push_back(p.sourcePath);
     }
     os << "\n";
 
-    // Phase descriptor table.
-    os << "struct FusedPhase {\n"
-       << "    uint32_t innerTileStart;\n"
-       << "    uint32_t tileCount;\n"
-       << "    uint32_t ioOffset;\n"
-       << "};\n\n"
-       << "static constexpr uint32_t kInnerTotalTiles = " << innerTotal << ";\n"
-       << "static constexpr uint32_t kNumCores = " << opts.numCores << ";\n"
-       << "static constexpr uint32_t kScoreboardSlot = " << scoreboardSlot << ";\n"
-       << "static constexpr uint32_t kNumPhases = " << phases.size() << ";\n\n";
-
-    os << "static const FusedPhase kPhases[] = {\n";
-    for (const auto &p : phases) {
-        os << "    {" << p.innerTileStart << ", " << p.tileCount
-           << ", " << p.ioOffset << "}, // " << p.opType << "\n";
+    // Precompute tiling offsets.
+    std::vector<size_t> tilingOffsets(phases.size(), 0);
+    for (size_t pi = 1; pi < phases.size(); ++pi) {
+        tilingOffsets[pi] = tilingOffsets[pi - 1];
+        if (pi - 1 < tilingDataSizes.size()) {
+            tilingOffsets[pi] += tilingDataSizes[pi - 1];
+        }
     }
-    os << "};\n\n";
-
-    // Scoreboard tables.
-    emitArray(os, "kInnerRowPtr", "uint32_t", rowPtr.data(), rowPtr.size());
-    if (!colIdx.empty()) {
-        emitArray(os, "kInnerColIdx", "uint32_t", colIdx.data(), colIdx.size());
-    } else {
-        os << "static const uint32_t kInnerColIdx[] = {0};\n\n";
-    }
-    emitArray(os, "kInnerIndegree", "int32_t", indegree.data(), indegree.size());
-
-    // Signal / wait helpers.
-    os << R"(inline void innerSignalDone(int32_t *sb, uint32_t id) {
-    for (uint32_t i = kInnerRowPtr[id]; i < kInnerRowPtr[id + 1]; ++i) {
-        __atomic_sub_fetch(&sb[kInnerColIdx[i]], 1, __ATOMIC_RELEASE);
-    }
-}
-
-inline void innerWaitReady(const int32_t *sb, uint32_t id) {
-    while (__atomic_load_n(&sb[id], __ATOMIC_ACQUIRE) != 0) {}
-}
-
-)";
-
-    // Tiling offset table (cumulative sizeof each TilingData — caller fills in).
-    os << "// Tiling data byte offsets per phase. Caller must fill these based on\n"
-       << "// sizeof(Phase0TilingData), sizeof(Phase0TD)+sizeof(Phase1TD), etc.\n"
-       << "static uint32_t kTilingOffsets[kNumPhases] = {";
-    for (size_t pi = 0; pi < phases.size(); ++pi) {
-        os << (pi > 0 ? ", " : "") << "0";
-    }
-    os << "}; // caller patches\n\n";
 
     // Fused kernel name.
     std::string fusedName = "fused";
     for (const auto &p : phases) fusedName += "_" + p.opType;
 
-    // Fused kernel_impl — phases are unrolled at codegen time so each
-    // _impl is called directly.  No function-pointer dispatch, which
-    // avoids type-mismatch issues with decorated signatures like
-    // extern "C" __attribute__((noinline)) __aicore__ void _impl(...).
-    os << "// tileId = coreId (0..numCores-1).\n"
-       << "// Scoreboard at io[" << scoreboardSlot
-       << "] must be host-initialized to kInnerIndegree[] before launch.\n"
-       << "void " << fusedName
-       << "_impl(void *io, void *tiling, uint16_t tileId, uint16_t blockDim) {\n"
-       << "    void **ioArr = reinterpret_cast<void **>(io);\n"
-       << "    int32_t *scoreboard = reinterpret_cast<int32_t *>(ioArr[kScoreboardSlot]);\n\n";
+    // No external declarations — device functions cannot have file-scope data.
+    // All sync logic is inlined as hardcoded atomic operations.
+    os << "// tileId = coreId (0..numCores-1), tileCnt = fusedTileCount.\n"
+       << "// All HBM buffers pre-initialized by BufferManager.\n"
+       << "extern \"C\" __attribute__((noinline)) __aicore__ void " << fusedName
+       << "_impl(__gm__ uint8_t *ios, __gm__ uint8_t *tiling, uint16_t tileId, uint16_t tileCnt) {\n"
+       << "    __gm__ uint64_t *iosPtr = (__gm__ uint64_t*)ios;\n"
+       << "    __gm__ int32_t *scoreboard = reinterpret_cast<__gm__ int32_t *>(iosPtr["
+       << scoreboardSlot << "]);\n"
+       << "    __gm__ uint32_t *rowPtr = reinterpret_cast<__gm__ uint32_t *>(iosPtr["
+       << rowPtrSlot << "]);\n"
+       << "    __gm__ uint32_t *colIdx = reinterpret_cast<__gm__ uint32_t *>(iosPtr["
+       << colIdxSlot << "]);\n\n";
+
+    os << "    set_atomic_add();\n"
+       << "    set_atomic_s32();\n\n";
 
     for (size_t pi = 0; pi < phases.size(); ++pi) {
         const auto &p = phases[pi];
-        os << "    // ── Phase " << pi << ": " << p.opType << " ──\n"
-           << "    {\n"
-           << "        const auto &p = kPhases[" << pi << "];\n"
-           << "        void *phaseTiling = reinterpret_cast<char *>(tiling)"
-           << " + kTilingOffsets[" << pi << "];\n"
-           << "        uint32_t perCore = (p.tileCount + kNumCores - 1) / kNumCores;\n"
+
+        const char *guardMacro = nullptr;
+        if (isMix) {
+            if (p.tileOpType == TileOpTypeCube) guardMacro = "__AIC__";
+            else if (p.tileOpType == TileOpTypeVector) guardMacro = "__AIV__";
+        }
+
+        os << "    // ── Phase " << pi << ": " << p.opType
+           << " (" << typeLabel(p.tileOpType) << ") ──\n";
+        if (guardMacro) os << "#ifdef " << guardMacro << "\n";
+        os << "    {\n"
+           << "        uint32_t perCore = (" << p.tileCount << " + " << opts.numCores
+           << " - 1) / " << opts.numCores << ";\n"
            << "        uint32_t myStart = tileId * perCore;\n"
            << "        uint32_t myEnd = myStart + perCore;\n"
-           << "        if (myEnd > p.tileCount) myEnd = p.tileCount;\n"
+           << "        if (myEnd > " << p.tileCount << ") myEnd = " << p.tileCount << ";\n"
            << "        for (uint32_t t = myStart; t < myEnd; ++t) {\n"
-           << "            uint32_t innerTileId = p.innerTileStart + t;\n";
+           << "            uint32_t innerTileId = " << p.innerTileStart << " + t;\n";
+
+        // Inline wait: just a spin on the scoreboard entry.
         if (pi > 0) {
-            os << "            innerWaitReady(scoreboard, innerTileId);\n";
+            os << "            while (true) {\n"
+               << "                int32_t val = scoreboard[innerTileId];\n"
+               << "                if (val == 0) {\n"
+               << "                    break;\n"
+               << "                }\n"
+               << "                dcci(&scoreboard[innerTileId], SINGLE_CACHE_LINE, CACHELINE_OUT);\n"
+               << "            }\n";
         }
+
+        // Call _impl with hardcoded io offset and tiling offset.
         os << "            " << p.implName
-           << "(ioArr + p.ioOffset, phaseTiling,"
-           << " static_cast<uint16_t>(t), blockDim);\n"
-           << "            innerSignalDone(scoreboard, innerTileId);\n"
-           << "        }\n"
-           << "    }\n\n";
+           << "((__gm__ uint8_t *)(iosPtr + " << p.ioOffset << ") , "
+           << "tiling + " << tilingOffsets[pi] << ", "
+           << "static_cast<uint16_t>(t), " << p.tileCount << ");\n";
+
+        // Inline signal: loop over local CSR to atomic_sub each successor.
+        // Last phase skips signal (no downstream consumer).
+        if (pi + 1 < phases.size()) {
+            os << "            for (uint32_t si = rowPtr[innerTileId]; si < rowPtr[innerTileId + 1]; ++si) {\n"
+               << "                st_atomic(-1, scoreboard + colIdx[si]);\n"
+               << "                dcci(scoreboard + colIdx[si], SINGLE_CACHE_LINE, CACHELINE_OUT);\n"
+               << "            }\n";
+        }
+
+        os << "        }\n"
+           << "    }\n";
+        if (guardMacro) os << "#endif // " << guardMacro << "\n";
+        os << "\n";
     }
 
     os << "}\n\n"
-       << "void " << fusedName
-       << "(void *io, void *tiling, uint16_t tileId, uint16_t blockDim) {\n"
-       << "    " << fusedName << "_impl(io, tiling, tileId, blockDim);\n"
+       << "extern \"C\" __global__ __aicore__ void " << fusedName
+       << "() {\n"
+       << "    " << fusedName << "_impl(nullptr, nullptr, 0, 0);\n"
        << "}\n";
 
     result.source = os.str();
     result.ioLayout = FusedIoLayout{
-        {}, scoreboardSlot, totalIo, innerTotal, indegree};
+        {}, scoreboardSlot, rowPtrSlot, colIdxSlot, totalIo, innerTotal,
+        indegree, rowPtr, colIdx, fusedOpType};
     result.ioLayout.ioOffsets.reserve(phases.size());
     for (const auto &p : phases) result.ioLayout.ioOffsets.push_back(p.ioOffset);
     return result;

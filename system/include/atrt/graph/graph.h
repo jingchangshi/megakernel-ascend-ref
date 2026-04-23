@@ -19,6 +19,7 @@ struct OpResult {
 struct OpGraph {
     std::vector<Tensor> tensors;
     std::vector<OpNode> ops;
+    std::unordered_map<int, std::vector<uint8_t>> tensorInitData;
 
     const Tensor &tensor(int id) const { return tensors.at(static_cast<size_t>(id)); }
     const OpNode &op(int id) const { return ops.at(static_cast<size_t>(id)); }
