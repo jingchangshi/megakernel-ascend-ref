@@ -573,9 +573,9 @@ MK_DEFINE_OP(Matmul,
 
 - `tileReady`：在某个 Tile 就绪时执行，每个 Tile 仅调用一次。
   - `callbackCtx`：默认上下文对象。
-  - `std::vector<mk::TileRef>& readyTiles`：基于依赖关系判定为已就绪的 Tile 集合（输入）。
-  - `std::vector<mk::TileRef>& launchTiles`：基于自定义调度逻辑选定的待下发 Tile 集合（输出）。
-  - `std::vector<mk::TileRef>& completeTiles`：基于自定义调度逻辑判定为无需执行、但需要传播依赖的 Tile 集合（输出）。这些 Tile 无需提交给计算单元执行，可直接执行解依赖操作。
+  - `std::vector<mk::Tile>& readyTiles`：基于依赖关系判定为已就绪的 Tile 集合（输入）。
+  - `std::vector<mk::Tile>& launchTiles`：基于自定义调度逻辑选定的待下发 Tile 集合（输出）。
+  - `std::vector<mk::Tile>& completeTiles`：基于自定义调度逻辑判定为无需执行、但需要传播依赖的 Tile 集合（输出）。这些 Tile 无需提交给计算单元执行，可直接执行解依赖操作。
 
 - `opComplete`：在某个 `Op` 的所有 Tile 执行完成后调用，每个 `Op` 仅调用一次。
   - `opId`：当前 Op 的索引。

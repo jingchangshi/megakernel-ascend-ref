@@ -9,12 +9,12 @@ struct PrintPolicy {
     }
 
     static void tileReady(mk::callbacks::PrintCtx &ctx, 
-                          const std::vector<mk::TileRef> &readyTiles, 
-                          std::vector<mk::TileRef> &launchTiles, 
-                          std::vector<mk::TileRef> &completeTiles) {
+                          const std::vector<mk::Tile> &readyTiles,
+                          std::vector<mk::Tile> &launchTiles,
+                          std::vector<mk::Tile> &completeTiles) {
         for(auto &tile: readyTiles) {
             ctx.totalTiles++;
-            p_debug("tile: %u-%u begin to execute", tile.opId, tile.tileLocal);
+            p_debug("tile: %u-%u begin to execute", tile.opId, tile.tileId);
             p_debug("increase one to totalTiles: %u", ctx.totalTiles);
             launchTiles.push_back(tile);
         }

@@ -20,15 +20,11 @@ namespace mk {
 namespace {
 
 struct BuiltCbCtxData {
-    std::vector<uint32_t> rowPtrBuf;
-    std::vector<uint32_t> colIdxBuf;
-    std::vector<uint32_t> indegreeBuf;
     std::vector<OpRange> opRangesBuf;
-    std::vector<int32_t> tileToOpBuf;
-    std::vector<int32_t> tileToLocalBuf;
-    std::vector<int32_t> tileToOutputBuf;
+    std::vector<Tile> tilesBuf;
+    std::vector<uint32_t> edgesBuf;
+    std::vector<uint32_t> readyTilesBuf;
     std::vector<int32_t> scoreboardBuf;
-    std::vector<int32_t> readyTilesBuf;
     std::vector<char> opTypesBuf;
     uint32_t opTypeStride{0};
 };
@@ -42,20 +38,16 @@ struct ResolvedOpInfo {
 
 static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
     CbCtxBase view;
-    view.rowPtr = storage.rowPtrBuf.empty() ? nullptr : storage.rowPtrBuf.data();
-    view.colIndices = storage.colIdxBuf.empty() ? nullptr : storage.colIdxBuf.data();
-    view.scoreboard =
-        storage.scoreboardBuf.empty() ? nullptr : storage.scoreboardBuf.data();
-    view.indegree = storage.indegreeBuf.empty() ? nullptr : storage.indegreeBuf.data();
     view.opRanges = storage.opRangesBuf.empty() ? nullptr : storage.opRangesBuf.data();
-    view.tileToOp = storage.tileToOpBuf.empty() ? nullptr : storage.tileToOpBuf.data();
-    view.tileToLocal = storage.tileToLocalBuf.empty() ? nullptr : storage.tileToLocalBuf.data();
-    view.tileToOutput = storage.tileToOutputBuf.empty() ? nullptr : storage.tileToOutputBuf.data();
+    view.tiles = storage.tilesBuf.empty() ? nullptr : storage.tilesBuf.data();
+    view.edges = storage.edgesBuf.empty() ? nullptr : storage.edgesBuf.data();
     view.readyTiles = storage.readyTilesBuf.empty() ? nullptr : storage.readyTilesBuf.data();
+    view.scoreboard = storage.scoreboardBuf.empty() ? nullptr : storage.scoreboardBuf.data();
     view.opTypesData = storage.opTypesBuf.empty() ? nullptr : storage.opTypesBuf.data();
     view.opTypeStride = storage.opTypeStride;
     view.opCount = static_cast<uint32_t>(storage.opRangesBuf.size());
-    view.totalTileCount = static_cast<uint32_t>(storage.tileToOpBuf.size());
+    view.edgeCount = static_cast<uint32_t>(storage.edgesBuf.size());
+    view.totalTileCount = static_cast<uint32_t>(storage.tilesBuf.size());
     view.readyTileCount = static_cast<uint32_t>(storage.readyTilesBuf.size());
     return view;
 }
@@ -66,18 +58,37 @@ static BuiltCbCtxData buildCbCtxData(
     const std::vector<std::pair<uint32_t, uint32_t>> &opRanges,
     const std::vector<OpTileMeta> &opTileMetaByOp) {
     BuiltCbCtxData storage;
-    const uint32_t nodeCount = static_cast<uint32_t>(tg.nodes.size());
-    storage.rowPtrBuf.assign(nodeCount + 1, 0);
-    storage.colIdxBuf.resize(tg.edges.size());
-    storage.indegreeBuf.assign(nodeCount, 0);
-    storage.tileToOpBuf.resize(nodeCount, 0);
-    storage.tileToLocalBuf.resize(nodeCount, 0);
-    storage.scoreboardBuf.assign(nodeCount, 0);
-    storage.readyTilesBuf.clear();
-
     storage.opRangesBuf.resize(opRanges.size());
     for (size_t i = 0; i < opRanges.size(); ++i) {
         storage.opRangesBuf[i] = OpRange{opRanges[i].first, opRanges[i].second};
+    }
+    const uint32_t nodeCount = static_cast<uint32_t>(tg.nodes.size());
+    storage.tilesBuf.resize(nodeCount);
+    storage.edgesBuf.resize(tg.edges.size());
+    storage.scoreboardBuf.assign(nodeCount, 0);
+    // tileGlobal->postTiles
+    std::unordered_map<uint32_t, std::vector<uint32_t>> tileToPostTiles;
+    for (const auto &e : tg.edges) {
+        tileToPostTiles[e.src].push_back(e.dst);
+        storage.scoreboardBuf[e.dst] += 1;
+    }
+    uint32_t offset = 0;
+    for (const auto &n : tg.nodes) {
+        uint32_t postTilesCount = tileToPostTiles.count(n.id) ? static_cast<uint32_t>(tileToPostTiles[n.id].size()) : 0;
+        storage.tilesBuf[n.id] = Tile{n.opId, n.tileId, offset, postTilesCount};
+        if (postTilesCount == 0) {
+            storage.tilesBuf[n.id].offset = UINT32_MAX;
+            continue;
+        }
+        const auto &postTiles = tileToPostTiles[n.id];
+        storage.edgesBuf.insert(storage.edgesBuf.begin() + offset, postTiles.begin(), postTiles.end());
+        offset += postTilesCount;
+    }
+
+    for (uint32_t i = 0; i < nodeCount; ++i) {
+        if (storage.scoreboardBuf[i] == 0) {
+            storage.readyTilesBuf.push_back(i);
+        }
     }
 
     size_t maxOpTypeLen = 0;
@@ -96,64 +107,6 @@ static BuiltCbCtxData buildCbCtxData(
                         static_cast<size_t>(op.id) * storage.opTypeStride;
             std::copy(op.type.begin(), op.type.end(), dst);
             dst[op.type.size()] = '\0';
-        }
-    }
-
-    storage.tileToOutputBuf.resize(nodeCount, 0);
-    for (const auto &n : tg.nodes) {
-        if (n.id >= nodeCount) {
-            continue;
-        }
-        storage.tileToOpBuf[n.id] = static_cast<int32_t>(n.opId);
-        storage.tileToLocalBuf[n.id] = static_cast<int32_t>(n.tileId);
-    }
-
-    // Populate tileToOutput from OpTileMeta
-    for (size_t opIdx = 0; opIdx < opTileMetaByOp.size(); ++opIdx) {
-        const auto &meta = opTileMetaByOp[opIdx];
-        uint32_t opBase = meta.tileStart;
-        for (size_t outIdx = 0; outIdx < meta.outputs.size(); ++outIdx) {
-            const auto &outMeta = meta.outputs[outIdx];
-            for (uint32_t t = 0; t < outMeta.tileCount; ++t) {
-                uint32_t globalId = opBase + outMeta.tileStart + t;
-                if (globalId < nodeCount) {
-                    storage.tileToOutputBuf[globalId] = static_cast<int32_t>(outIdx);
-                }
-            }
-        }
-    }
-
-    for (const auto &e : tg.edges) {
-        if (e.src < nodeCount) {
-            storage.rowPtrBuf[e.src + 1] += 1;
-        }
-        if (e.dst < nodeCount) {
-            storage.indegreeBuf[e.dst] += 1;
-        }
-    }
-
-    for (size_t i = 1; i < storage.rowPtrBuf.size(); ++i) {
-        storage.rowPtrBuf[i] += storage.rowPtrBuf[i - 1];
-    }
-
-    std::vector<uint32_t> cursor = storage.rowPtrBuf;
-    for (const auto &e : tg.edges) {
-        if (e.src >= nodeCount) {
-            continue;
-        }
-        uint32_t pos = cursor[e.src]++;
-        if (pos < storage.colIdxBuf.size()) {
-            storage.colIdxBuf[pos] = e.dst;
-        }
-    }
-
-    storage.scoreboardBuf.assign(nodeCount, 0);
-    for (uint32_t i = 0; i < nodeCount; ++i) {
-        storage.scoreboardBuf[i] = static_cast<int32_t>(storage.indegreeBuf[i]);
-    }
-    for (uint32_t i = 0; i < nodeCount; ++i) {
-        if (storage.indegreeBuf[i] == 0) {
-            storage.readyTilesBuf.push_back(static_cast<int32_t>(i));
         }
     }
 
