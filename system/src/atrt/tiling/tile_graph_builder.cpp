@@ -341,15 +341,14 @@ void buildTileGraphEdges(const OpGraph &g,
         const auto &cons_meta = tiling.opTileMetaByOp.at(static_cast<size_t>(oe.dst));
 
         bool anyShared = false;
-        bool allPrecise = !prod_meta.coarse && !cons_meta.coarse;
+        bool allPrecise = !cons_meta.coarse;
         std::string fallbackReason;
         std::vector<TileEdge> preciseEdges;
         std::unordered_set<uint64_t> seenEdges;
 
         if (!allPrecise) {
-            fallbackReason = "producer type=" + prod_op.type + " -> consumer type=" +
-                              cons_op.type +
-                              " uses coarse dependency, fallback to conservative tile dependency";
+            fallbackReason = "consumer type=" + cons_op.type +
+                              " is coarse, fallback to conservative tile dependency";
         }
 
         if (allPrecise) {

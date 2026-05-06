@@ -273,27 +273,57 @@ static void allocMetaSlots(const OpGraph &g, TilingResult &out) {
 }
 
 static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingResult &out) {
-    uint32_t start = static_cast<uint32_t>(out.tileGraph.nodes.size());
-    uint32_t totalTiles = 0;
-    resolved.tileMeta.tileStart = start;
+    // All outputs of an op are produced by a SINGLE tile set.
+    // Validate that every output with a partition agrees on tile count,
+    // then create ONE set of tile nodes shared by all outputs.
+    if (resolved.tileMeta.outputs.empty()) {
+        out.opTileRanges[static_cast<size_t>(op.id)] = {0, 0};
+        return;
+    }
 
-    for (size_t outIdx = 0; outIdx < resolved.tileMeta.outputs.size(); ++outIdx) {
-        auto &outMeta = resolved.tileMeta.outputs[outIdx];
-        outMeta.tileStart = totalTiles;
-        outMeta.tileCount = static_cast<uint32_t>(outMeta.partition.tiles.size());
-        for (uint32_t i = 0; i < outMeta.tileCount; ++i) {
-            TileNode n;
-            n.id = static_cast<uint32_t>(out.tileGraph.nodes.size());
-            n.opId = static_cast<uint16_t>(op.id);
-            n.tileId = totalTiles;
-            n.outputIndex = static_cast<uint16_t>(outIdx);
-            out.tileGraph.nodes.push_back(n);
-            ++totalTiles;
+    // Determine the canonical tile count from the first output with a partition.
+    uint32_t canonicalTileCount = 0;
+    for (const auto &outMeta : resolved.tileMeta.outputs) {
+        if (!outMeta.partition.tiles.empty()) {
+            canonicalTileCount = static_cast<uint32_t>(outMeta.partition.tiles.size());
+            break;
         }
     }
 
-    resolved.tileMeta.totalTileCount = totalTiles;
-    out.opTileRanges[static_cast<size_t>(op.id)] = {start, totalTiles};
+    // Validate all outputs with partitions have the same tile count.
+    for (const auto &outMeta : resolved.tileMeta.outputs) {
+        if (outMeta.partition.tiles.empty()) continue;
+        const uint32_t tc = static_cast<uint32_t>(outMeta.partition.tiles.size());
+        if (tc != canonicalTileCount) {
+            throw std::runtime_error(
+                "op '" + op.type + "': outputTile '" + outMeta.outputName +
+                "' has " + std::to_string(tc) + " tiles, but expected " +
+                std::to_string(canonicalTileCount) +
+                " (all outputs must produce the same number of tiles)");
+        }
+    }
+
+    // All outputs share the same tile range.
+    uint32_t start = static_cast<uint32_t>(out.tileGraph.nodes.size());
+    resolved.tileMeta.tileStart = start;
+
+    for (auto &outMeta : resolved.tileMeta.outputs) {
+        outMeta.tileStart = 0;  // shared — all start at 0 within the op's range
+        outMeta.tileCount = canonicalTileCount;
+    }
+
+    // Create ONE set of tile nodes (not per output).
+    for (uint32_t i = 0; i < canonicalTileCount; ++i) {
+        TileNode n;
+        n.id = static_cast<uint32_t>(out.tileGraph.nodes.size());
+        n.opId = static_cast<uint16_t>(op.id);
+        n.tileId = i;
+        n.outputIndex = 0;
+        out.tileGraph.nodes.push_back(n);
+    }
+
+    resolved.tileMeta.totalTileCount = canonicalTileCount;
+    out.opTileRanges[static_cast<size_t>(op.id)] = {start, canonicalTileCount};
 }
 
 static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
@@ -410,6 +440,26 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         }
 
         resolved.tileMeta.outputs.push_back(std::move(outMeta));
+    }
+
+    if (!resolved.tileMeta.outputs.empty()) {
+        std::unordered_set<int> coveredTensorIds;
+        for (const auto &om : resolved.tileMeta.outputs) {
+            coveredTensorIds.insert(om.outputTensorId);
+        }
+        const auto &firstPartition = resolved.tileMeta.outputs[0].partition;
+        for (size_t oi = 0; oi < op.outputs.size(); ++oi) {
+            int tid = op.outputs[oi];
+            if (coveredTensorIds.count(tid)) continue;
+            // Co-produced output — inherits the primary partition.
+            OutputTileMeta coMeta;
+            coMeta.outputName = "co_out" + std::to_string(oi);
+            coMeta.outputTensorId = tid;
+            coMeta.dimExtents = g.tensor(tid).desc.shape;
+            coMeta.partition = firstPartition;
+            // No inputRegions — dependency edges come from the primary output's reads.
+            resolved.tileMeta.outputs.push_back(std::move(coMeta));
+        }
     }
 
     return resolved;
