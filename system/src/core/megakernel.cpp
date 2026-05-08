@@ -14,6 +14,7 @@
 #include <vector>
 #include <sstream>
 #include <chrono>
+#include <dlfcn.h>
 #include "tracer.h"
 
 FILE *g_logfp = fopen("/tmp/mk_qwen30b.log", "a+");
@@ -38,6 +39,15 @@ extern char _binary_kernel_o_end[];
 std::mutex g_mutex;
 
 void *g_aicCopyBuf = nullptr;
+
+#define DEVICE_NUM 16
+struct tagRegBaseAddr {
+    bool flag;
+    uint64_t regBaseAddr;
+    tagRegBaseAddr():flag(false), regBaseAddr(0) {}
+ 
+};
+tagRegBaseAddr regBaseAddrArray[DEVICE_NUM]; 
 
 struct DevEnv{
     aclrtStream aicStream = NULL;
@@ -112,6 +122,40 @@ int mega_init_device(uint32_t devId){
     return 0;
 }
 
+uint64_t get_register_base_addr(int32_t deviceId) {
+    if (deviceId >= DEVICE_NUM) {
+        printf("Invalid device ID %d.\n", deviceId);
+        return 0;
+    }
+ 
+    if (regBaseAddrArray[deviceId].flag == true) {
+        printf("register base addr 0x%llx.\n", regBaseAddrArray[deviceId].regBaseAddr);
+        return regBaseAddrArray[deviceId].regBaseAddr;
+    } 
+ 
+    auto halFunc = (int (*)(int type, void *paramValue, size_t paramValueSize, void *outValue,
+        size_t *outSizeRet))dlsym(nullptr, "halMemCtl");
+    if (halFunc == nullptr) {
+        printf("Hal function not found.");
+        return 0;
+    }
+ 
+    struct AddrMapInPara inMapPara;
+    struct AddrMapOutPara outMapPara;
+    inMapPara.devid = deviceId;
+    inMapPara.addr_type = ADDR_MAP_TYPE_REG_AIC_CTRL; // ADDR_MAP_TYPE_REG_AIC_CTRL == 2
+    auto ret = halFunc(0, reinterpret_cast<void *>(&inMapPara), sizeof(struct AddrMapInPara),
+        reinterpret_cast<void *>(&outMapPara), nullptr);
+    if (ret != 0) {
+        printf("Map reg addr fail, maybe others are using current device. (ret=%d)\n", ret);
+        return 0;
+    }
+    // printf("ptr = 0x%llx , len = %llu\n", outMapPara.ptr, outMapPara.len);
+    regBaseAddrArray[deviceId].regBaseAddr = outMapPara.ptr;
+    regBaseAddrArray[deviceId].flag = true;
+    return outMapPara.ptr;
+} 
+
 int mega_launch_aicpu(
     const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags) {
     int ret = 0;
@@ -123,13 +167,15 @@ int mega_launch_aicpu(
     args.ctx = (AicCtx *)env.aicCtx;
     args.aicpuDim = aicpuBlockDim;
     args.flags = flags;
+    args.regBaseAddr = get_register_base_addr((int32_t &)env.devId);
     rtAicpuArgsEx_t rtArgs;
     memset(&rtArgs, 0, sizeof(rtArgs));
     rtArgs.args = &args;
     rtArgs.argsSize = sizeof(args);
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
-    ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
+    //ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
+    ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU, "LOADCB_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
     if(ret){
         printf("%s aicpu launch error\n", __func__);
         return ret;

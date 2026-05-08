@@ -151,6 +151,7 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
     int32_t aicpuDim;
     AicCtx *ctx;
     uint32_t flags;
+    uint64_t regBaseAddr;
 };
 
 struct set_aic_id_arg {
