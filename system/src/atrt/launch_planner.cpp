@@ -450,14 +450,13 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
         tiling.opTileMetaByOp[static_cast<size_t>(op.id)] = std::move(resolved.tileMeta);
     }
 
-    std::vector<std::pair<int, int>> coarseBinding;
-    buildTileGraphEdges(g, tiling, coarseBinding);
+    buildTileGraphEdges(g, tiling);
 
     if (opts.enableTileOpt) {
         optimizeTileGraph(tiling.tileGraph);
     }
 
-    MemoryPlan mem = planMemory(g, coarseBinding);
+    MemoryPlan mem = planMemory(g);
 
     LaunchPlan<> plan;
     plan.tileGraph = std::move(tiling.tileGraph);

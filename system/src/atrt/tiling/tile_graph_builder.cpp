@@ -312,7 +312,6 @@ static bool buildEdgesForSharedTensor(
 
 void buildTileGraphEdges(const OpGraph &g,
     TilingResult &tiling,
-    std::vector<std::pair<int, int>> &coarseBinding,
     const TileGraphBuildOptions &opts) {
     auto opEdges = buildOpEdges(g);
 
@@ -425,7 +424,6 @@ void buildTileGraphEdges(const OpGraph &g,
             opts.max_full_edges,
             "conservative tile dependency for producer type=" + prod_op.type +
                 " -> consumer type=" + cons_op.type);
-	coarseBinding.emplace_back(oe.src, oe.dst);
     }
 }
 

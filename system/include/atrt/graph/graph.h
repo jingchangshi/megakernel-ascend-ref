@@ -19,8 +19,6 @@ struct OpResult {
 struct OpGraph {
     std::vector<Tensor> tensors;
     std::vector<OpNode> ops;
-    std::vector<int> inputs;
-    std::vector<int> outputs;
 
     const Tensor &tensor(int id) const { return tensors.at(static_cast<size_t>(id)); }
     const OpNode &op(int id) const { return ops.at(static_cast<size_t>(id)); }
@@ -42,9 +40,6 @@ public:
 
     int getOutputFromOpId(int opId, size_t idx = 0) const;
     int getInputFromOpId(int opId, size_t idx = 0) const;
-
-    void setGraphInputs(const std::vector<int> &graphInputs);
-    void setGraphOutputs(const std::vector<int> &graphInputs);
 
     OpGraph buildOpGraph() const;
 
