@@ -55,7 +55,8 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
 
 OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::string &name,
     const std::vector<int> &inputs,
-    const OpAttributes &attrs) {
+    const OpAttributes &attrs,
+    MemoryPool outputMemoryPool) {
     std::vector<TensorDesc> inputDescs;
     inputDescs.reserve(inputs.size());
     for (int tid : inputs) {
@@ -77,6 +78,9 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
         throw std::runtime_error("schema missing inferOutputs for op type: " + opType);
     }
     outs = schema->inferOutputs(inputDescs, attrs);
+    for (auto &out : outs) {
+        (void)out.pool(outputMemoryPool);
+    }
 
     std::vector<int> outputIds;
     outputIds.reserve(outs.size());

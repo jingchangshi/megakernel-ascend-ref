@@ -22,6 +22,7 @@ struct TileGraphBuildOptions {
 
 void buildTileGraphEdges(const OpGraph &g,
     TilingResult &tiling,
+    std::vector<std::pair<int, int>> &coarseBinding,
     const TileGraphBuildOptions &opts = {});
 
 } // namespace mk

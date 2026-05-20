@@ -36,7 +36,8 @@ public:
 
     OpResult addOpWithShapeInfer(const std::string &opType, const std::string &name,
         const std::vector<int> &inputs,
-        const OpAttributes &attrs = {});
+        const OpAttributes &attrs = {},
+        MemoryPool outputMemoryPool = MemoryPool::Recyclable);
 
     int getOutputFromOpId(int opId, size_t idx = 0) const;
     int getInputFromOpId(int opId, size_t idx = 0) const;
