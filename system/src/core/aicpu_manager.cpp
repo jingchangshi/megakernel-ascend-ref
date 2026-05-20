@@ -260,6 +260,40 @@ void setReg(uint32_t globalBlockID, uint32_t reg, uint64_t val)
     );
 #endif
 }
+
+static inline void setRegStnp(uint32_t globalBlockID, uint32_t reg, uint8_t data)
+{
+    // unsigned long val = data;  // 8位扩展到64位
+    //unsigned int val = data;  // 8位扩展到64位
+    auto& ci = g_lctx.coreInfo[globalBlockID];
+    auto addr = (volatile uint64_t*)((char*)ci.regBase + reg);
+    // unsigned long old_low, old_high;
+    // unsigned long new_low;
+    unsigned int old_low, old_high;
+    unsigned int new_low;
+
+    /* 读取当前16字节 */
+    __asm__ volatile(
+        "ldnp %0, %1, [%2]"
+        : "=r" (old_low), "=r" (old_high)
+        : "r" (addr)
+        : "memory"
+    );
+    
+    /* 只修改低8位 */
+    new_low = (old_low & ~0xFFULL) | data;
+    
+    /* 写回 */
+    __asm__ volatile(
+        // "dsb sy\n\t"
+        "stnp %0, %1, [%2]\n\t"
+        // "dsb sy\n\t"
+        :
+        : "r" (new_low), "r" (old_high), "r" (addr)
+        : "memory"
+    );
+}
+
 void setReg32(uint32_t globalBlockID, uint32_t reg, uint32_t val, bool addClean = false, uint32_t cleanVal = 0)
 {
     //p_info("set block %u reg %u to %lu", globalBlockID, reg, val);
@@ -406,7 +440,7 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 ci.al = &al[i];
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN, true,
                          REG_SPR_FAST_PATH_CLOSE);
-                setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
+                setRegStnp(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
                 //setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
                 //setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
                 mb();
@@ -510,7 +544,7 @@ int doLaunch(int cid, const TaskEle& ele)
 // #ifdef FAST_PATH_OPEN_CLOSE_EACH_TIME
 //     setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
 // #endif
-    setReg32(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
+    setRegStnp(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
 //     // setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, (((uint64_t)(ci.preLoadFlag) << PRELOAD_FLAG_SHIFT_BITS) | (++ci.lastDMB)));
 // #ifdef FAST_PATH_OPEN_CLOSE_EACH_TIME
 //     setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
@@ -822,7 +856,7 @@ extern "C" int notifyPreTileRun(int cid, int opId, int tileId, int* sbp)
 #endif
     // PROFILE_BEGIN_L(n, 0)
     // setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, (((uint64_t)(++ci.preLoadFlag) << PRELOAD_FLAG_SHIFT_BITS) | (ci.lastDMB)));
-    setReg32(cid, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG+4, ++g_lctx.preloadFlags[cid]);
+    setRegStnp(cid, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG+4, ++g_lctx.preloadFlags[cid]);
     // PROFILE_END_L(n, 0, curTid)
 #ifdef FAST_PATH_OPEN_CLOSE_EACH_TIME
     setReg32(cid, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
