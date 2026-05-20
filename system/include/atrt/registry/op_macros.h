@@ -25,8 +25,9 @@ struct KernelMeta {
     inline mk::OpResult Name(mk::GraphBuilder &gb,                                      \
         const std::vector<int> &inputs,                                                 \
         const std::string &name = #Name,                                                \
-        const mk::OpAttributes &attrs = {}) {                                           \
-        return gb.addOpWithShapeInfer(#Name, name, inputs, attrs);                      \
+        const mk::OpAttributes &attrs = {},                                             \
+        mk::MemoryPool outputMemoryPool = mk::MemoryPool::Recyclable) {                 \
+        return gb.addOpWithShapeInfer(#Name, name, inputs, attrs, outputMemoryPool);    \
     }                                                                                   \
     inline mk::OpResult Name(mk::GraphBuilder &gb,                                      \
         const std::vector<int> &inputs,                                                 \
