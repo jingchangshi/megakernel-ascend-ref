@@ -88,6 +88,9 @@ public:
             for (int tensorId : io.outputTensorIds) {
                 handle.io[slot++] = resolveDevicePtr(tensorId);
             }
+            for (int tensorId : io.workspaceTensorIds) {
+                handle.io[slot++] = resolveDevicePtr(tensorId);
+            }
         }
     }
 

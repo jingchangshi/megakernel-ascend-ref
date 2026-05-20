@@ -58,6 +58,30 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
                                  " (type: " + type + ")");
     }
 
+    std::vector<TensorDesc> inputDescs;
+    inputDescs.reserve(inputs.size());
+    for (int tid : inputs) {
+        inputDescs.push_back(g_.tensors.at(static_cast<size_t>(tid)).desc);
+    }
+    std::vector<TensorDesc> outputDescs;
+    outputDescs.reserve(outputs.size());
+    for (int tid : outputs) {
+        outputDescs.push_back(g_.tensors.at(static_cast<size_t>(tid)).desc);
+    }
+
+    std::vector<int> workspaceIds;
+    if (schema->inferWorkspaces) {
+        auto workspaceDescs = schema->inferWorkspaces(inputDescs, outputDescs, attrs);
+        workspaceIds.reserve(workspaceDescs.size());
+        for (size_t i = 0; i < workspaceDescs.size(); ++i) {
+            std::string wname = name + ".";
+            wname += (i < schema->workspaceNames.size())
+                         ? schema->workspaceNames[i]
+                         : ("workspace" + std::to_string(i));
+            workspaceIds.push_back(addTensor(wname, workspaceDescs[i]));
+        }
+    }
+
     int id = static_cast<int>(g_.ops.size());
     OpNode op;
     op.id = id;
@@ -65,6 +89,7 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
     op.name = name;
     op.inputs = inputs;
     op.outputs = outputs;
+    op.workspaces = workspaceIds;
     op.attrs = attrs;
 
     g_.ops.push_back(op);
@@ -110,6 +135,19 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
             oname += std::to_string(i);
         outputIds.push_back(addTensor(oname, outs[i]));
     }
+    
+    std::vector<int> workspaceIds;
+    if (schema->inferWorkspaces) {
+        auto workspaceDescs = schema->inferWorkspaces(inputDescs, outs, attrs);
+        workspaceIds.reserve(workspaceDescs.size());
+        for (size_t i = 0; i < workspaceDescs.size(); ++i) {
+            std::string wname = name + ".";
+            wname += (i < schema->workspaceNames.size())
+                         ? schema->workspaceNames[i]
+                         : ("workspace" + std::to_string(i));
+            workspaceIds.push_back(addTensor(wname, workspaceDescs[i]));
+        }
+    }
 
     OpNode op;
     op.id = id;
@@ -117,6 +155,7 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
     op.name = name;
     op.inputs = inputs;
     op.outputs = outputIds;
+    op.workspaces = workspaceIds;
     op.attrs = attrs;
 
     g_.ops.push_back(op);
@@ -245,7 +284,7 @@ OpGraph GraphBuilder::buildOpGraph() {
             (maxInnerTiles > 0) ? std::min(numCores, maxInnerTiles) : numCores;
 
         // ── IO layout ──
-        // Concatenate each original op's full io: [opA.inputs, opA.outputs, opB.inputs, opB.outputs, ...]
+        // Concatenate each original op's full io: [opA.inputs, opA.outputs, opA.workspaces, opB.inputs, ...]
         // Each phase's _impl sees exactly its original io layout at ioArr + offset.
         // Intermediate tensors may appear twice (as one op's output AND next op's input).
         // fusedInputs carries the full concatenated list (BufferManager fills io[] from it).
@@ -255,6 +294,7 @@ OpGraph GraphBuilder::buildOpGraph() {
             const auto &op = result.ops.at(static_cast<size_t>(opId));
             for (int tid : op.inputs) fusedInputs.push_back(tid);
             for (int tid : op.outputs) fusedInputs.push_back(tid);
+            for (int tid : op.workspaces) fusedInputs.push_back(tid);
         }
         std::vector<int> fusedOutputs = externalOutputs;
 

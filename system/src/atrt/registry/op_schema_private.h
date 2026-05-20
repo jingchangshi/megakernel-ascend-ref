@@ -15,6 +15,10 @@ namespace mk {
 using InferOutputsFn = std::function<std::vector<TensorDesc>(
     const std::vector<TensorDesc> &inputs,
     const OpAttributes &attrs)>;
+using InferWorkspacesFn = std::function<std::vector<TensorDesc>(
+    const std::vector<TensorDesc> &inputs,
+    const std::vector<TensorDesc> &outputs,
+    const OpAttributes &attrs)>;
 using TileSpecFn = std::function<OpTileSpec(
     const std::vector<TensorDesc> &inputs,
     const std::vector<TensorDesc> &outputs,
@@ -22,7 +26,9 @@ using TileSpecFn = std::function<OpTileSpec(
 
 struct OpSchema {
     std::string category;
+    std::vector<std::string> workspaceNames;
     InferOutputsFn inferOutputs;
+    InferWorkspacesFn inferWorkspaces;
     TileSpecFn tileSpec;
     bool coarse{false};
 };

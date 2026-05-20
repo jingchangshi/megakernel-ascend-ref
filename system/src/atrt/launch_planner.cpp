@@ -192,6 +192,10 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
         for (int outputId : op.outputs) {
             oss << "," << outputId;
         }
+        oss << "|workspaces";
+        for (int workspaceId : op.workspaces) {
+            oss << "," << workspaceId;
+        }
         appendAttrs(oss, op.attrs);
     }
     return oss.str();
@@ -337,8 +341,8 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         // position rather than comparing schema-domain names against graph
         // tensor names.
         int outputTensorId = -1;
-        if (outSpecIdx < op.outputs.size()) {
-            outputTensorId = op.outputs[outSpecIdx];
+        if (outSpec.outputIndex < op.outputs.size()) {
+            outputTensorId = op.outputs[outSpec.outputIndex];
         }
         outMeta.outputTensorId = outputTensorId;
 
@@ -442,10 +446,10 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
         ResolvedOpInfo resolved = resolveOpInfo(g, op);
         op.attrs = resolved.resolvedAttrs;
         opHandles[static_cast<size_t>(op.id)] = resolved.opHandle;
-        if (op.inputs.size() + op.outputs.size() > OpHandle::kIoCapacity) {
+        if (op.inputs.size() + op.outputs.size() + op.workspaces.size() > OpHandle::kIoCapacity) {
             throw std::runtime_error("op IO count exceeds OpHandle capacity for op: " + op.type);
         }
-        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs};
+        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs, op.workspaces};
         emitNodesForOp(op, resolved, tiling);
         tiling.opTileMetaByOp[static_cast<size_t>(op.id)] = std::move(resolved.tileMeta);
     }

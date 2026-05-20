@@ -81,6 +81,7 @@ private:
     enum class Kind : uint8_t {
         Input,
         Output,
+        Workspace,
         View,
     };
 
@@ -99,6 +100,7 @@ private:
 
 using InputHandle = TensorHandle;
 using OutputHandle = TensorHandle;
+using WorkspaceHandle = TensorHandle;
 using ViewHandle = TensorHandle;
 
 class OutputTileBuilder {
@@ -134,6 +136,7 @@ public:
 
     SchemaBuilder &inputs(std::initializer_list<std::string_view> names);
     SchemaBuilder &outputs(std::initializer_list<std::string_view> names);
+    SchemaBuilder &workspaces(std::initializer_list<std::string_view> names);
     SchemaBuilder &elementwiseLike();
     SchemaBuilder &coarse();
 
@@ -146,9 +149,15 @@ public:
     SchemaBuilder &outputs(Names... names) {
         return outputs({std::string_view(names)...});
     }
+    
+    template <class... Names>
+    SchemaBuilder &workspaces(Names... names) {
+        return workspaces({std::string_view(names)...});
+    }
 
     InputHandle input(std::string_view name) const;
     OutputHandle output(std::string_view name) const;
+    WorkspaceHandle workspace(std::string_view name) const;
     OutputTileBuilder outputTile(std::string_view name) const;
 
     const std::string &opType() const;

@@ -21,6 +21,7 @@ namespace mk {
 struct TileOpIoPlan {
     std::vector<int> inputTensorIds;
     std::vector<int> outputTensorIds;
+    std::vector<int> workspaceTensorIds;
 };
 
 struct OpHandle {

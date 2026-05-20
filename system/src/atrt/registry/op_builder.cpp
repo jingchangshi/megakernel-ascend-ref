@@ -54,10 +54,13 @@ struct SchemaBuilderState {
     std::string opType;
     std::vector<std::string> inputNames;
     std::vector<std::string> outputNames;
+    std::vector<std::string> workspaceNames;
     std::unordered_map<std::string, size_t> inputByName;
     std::unordered_map<std::string, size_t> outputByName;
+    std::unordered_map<std::string, size_t> workspaceByName;
     std::unordered_set<std::string> allNames;
     std::vector<OutputSpec> outputSpecs;
+    std::vector<OutputSpec> workspaceSpecs;
     std::vector<ViewSpec> views;
     std::vector<OutputTileBuilderState> outputTileStates;
     bool elementwiseLike{false};
@@ -72,6 +75,9 @@ struct TensorHandleAccess {
     }
     static bool isOutput(const TensorHandle &handle) {
         return handle.kind_ == TensorHandle::Kind::Output;
+    }
+    static bool isWorkspace(const TensorHandle &handle) {
+        return handle.kind_ == TensorHandle::Kind::Workspace;
     }
     static bool isView(const TensorHandle &handle) {
         return handle.kind_ == TensorHandle::Kind::View;
@@ -390,6 +396,62 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
     return outputs;
 }
 
+static std::vector<TensorDesc> inferWorkspacesFromBuilder(
+    const SchemaBuilderState &state,
+    const std::vector<TensorDesc> &inputs,
+    const std::vector<TensorDesc> &outputs) {
+    std::vector<std::optional<TensorDesc>> resolvedOutputs(outputs.size());
+    for (size_t i = 0; i < outputs.size(); ++i) {
+        resolvedOutputs[i] = outputs[i];
+    }
+
+    std::vector<TensorDesc> workspaces;
+    workspaces.reserve(state.workspaceNames.size());
+    for (size_t i = 0; i < state.workspaceNames.size(); ++i) {
+        const auto &spec = state.workspaceSpecs[i];
+        require(spec.shapeLikeFlag || !spec.explicitShape.empty(),
+            "workspace shape must be declared explicitly: " + state.workspaceNames[i]);
+        const bool hasExplicitDescriptor =
+            spec.explicitDtype.has_value() || spec.explicitLayout.has_value() ||
+            spec.explicitPoolHint.has_value() || spec.explicitStorageKind.has_value();
+        require(spec.templateHandle.has_value() || hasExplicitDescriptor,
+            "workspace descriptor template must be declared explicitly via like()/shapeLike() or explicit descriptor fields: " +
+                state.workspaceNames[i]);
+
+        TensorDesc desc;
+        if (spec.templateHandle.has_value()) {
+            const ResolvedHandle resolvedTemplate =
+                resolveHandle(*spec.templateHandle, state, inputs, resolvedOutputs);
+            desc = resolvedTemplate.desc;
+        }
+
+        if (spec.shapeLikeFlag) {
+            const ResolvedHandle resolvedShape =
+                resolveHandle(*spec.templateHandle, state, inputs, resolvedOutputs);
+            desc.shape = resolvedShape.desc.shape;
+        } else {
+            desc.shape = evalShapeExprs(spec.explicitShape, state, inputs, resolvedOutputs);
+        }
+        if (spec.explicitDtype.has_value()) {
+            desc.dtype = *spec.explicitDtype;
+        }
+        if (spec.explicitLayout.has_value()) {
+            desc.layout = *spec.explicitLayout;
+        }
+        if (spec.explicitPoolHint.has_value()) {
+            desc.poolHint = *spec.explicitPoolHint;
+        }
+        if (spec.explicitStorageKind.has_value()) {
+            desc.storageKind = *spec.explicitStorageKind;
+        }
+        require(desc.dtype != DType::UNKNOWN,
+            "workspace dtype must be declared explicitly for workspace: " + state.workspaceNames[i]);
+        desc.stride = TensorDesc::defaultStride(desc.shape, desc.layout);
+        workspaces.push_back(desc);
+    }
+    return workspaces;
+}
+
 static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs) {
     // Pre-cached — resolvedOutputs stays empty since axismap offsets only
@@ -401,6 +463,7 @@ static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state,
     for (const auto &ots : state.outputTileStates) {
         OutputTileSpec outSpec;
         outSpec.outputName = ots.outputName;
+        outSpec.outputIndex = ots.outputIndex;
         outSpec.tileDimNames = ots.tileDimNames;
         for (const auto &[inputName, axes] : ots.reads) {
             auto it = state.inputByName.find(inputName);
@@ -499,10 +562,12 @@ TensorHandle TensorHandle::affineView(std::string_view viewName,
 }
 
 TensorHandle &TensorHandle::shapeLike(const TensorHandle &other) {
-    detail::require(valid() && kind_ == Kind::Output, "shapeLike() requires an output handle");
+    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "shapeLike() requires an output or workspace handle");
     detail::require(other.valid() && other.state_ == state_,
         "shapeLike() requires a handle from the same schema");
-    auto &spec = state_->outputSpecs.at(index_);
+    auto &spec = (kind_ == Kind::Output)
+                     ? state_->outputSpecs.at(index_)
+                     : state_->workspaceSpecs.at(index_);
     spec.templateHandle = other;
     spec.shapeLikeFlag = true;
     spec.explicitShape.clear();
@@ -510,36 +575,50 @@ TensorHandle &TensorHandle::shapeLike(const TensorHandle &other) {
 }
 
 TensorHandle &TensorHandle::like(const TensorHandle &other) {
-    detail::require(valid() && kind_ == Kind::Output, "like() requires an output handle");
+    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "like() requires an output or workspace handle");
     detail::require(other.valid() && other.state_ == state_,
         "like() requires a handle from the same schema");
-    auto &spec = state_->outputSpecs.at(index_);
+    auto &spec = (kind_ == Kind::Output)
+                     ? state_->outputSpecs.at(index_)
+                     : state_->workspaceSpecs.at(index_);
     spec.templateHandle = other;
     spec.shapeLikeFlag = false;
     return *this;
 }
 
 TensorHandle &TensorHandle::dtype(DType dtypeValue) {
-    detail::require(valid() && kind_ == Kind::Output, "dtype() requires an output handle");
-    state_->outputSpecs.at(index_).explicitDtype = dtypeValue;
+    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "dtype() requires an output or workspace handle");
+    auto &spec = (kind_ == Kind::Output)
+                     ? state_->outputSpecs.at(index_)
+                     : state_->workspaceSpecs.at(index_);
+    spec.explicitDtype = dtypeValue;
     return *this;
 }
 
 TensorHandle &TensorHandle::layout(LayoutTag layoutValue) {
-    detail::require(valid() && kind_ == Kind::Output, "layout() requires an output handle");
-    state_->outputSpecs.at(index_).explicitLayout = layoutValue;
+    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "layout() requires an output or workspace handle");
+    auto &spec = (kind_ == Kind::Output)
+                     ? state_->outputSpecs.at(index_)
+                     : state_->workspaceSpecs.at(index_);
+    spec.explicitLayout = layoutValue;
     return *this;
 }
 
 TensorHandle &TensorHandle::poolHint(MemoryPool pool) {
-    detail::require(valid() && kind_ == Kind::Output, "poolHint() requires an output handle");
-    state_->outputSpecs.at(index_).explicitPoolHint = pool;
+    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "poolHint() requires an output or workspace handle");
+    auto &spec = (kind_ == Kind::Output)
+                     ? state_->outputSpecs.at(index_)
+                     : state_->workspaceSpecs.at(index_);
+    spec.explicitPoolHint = pool;
     return *this;
 }
 
 TensorHandle &TensorHandle::storageKind(TensorStorageKind storage) {
-    detail::require(valid() && kind_ == Kind::Output, "storageKind() requires an output handle");
-    state_->outputSpecs.at(index_).explicitStorageKind = storage;
+    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "storageKind() requires an output or workspace handle");
+    auto &spec = (kind_ == Kind::Output)
+                     ? state_->outputSpecs.at(index_)
+                     : state_->workspaceSpecs.at(index_);
+    spec.explicitStorageKind = storage;
     return *this;
 }
 
@@ -548,8 +627,10 @@ TensorHandle &TensorHandle::shape(std::initializer_list<ShapeDimExpr> dims) {
 }
 
 TensorHandle &TensorHandle::shape(std::vector<ShapeDimExpr> dims) {
-    detail::require(valid() && kind_ == Kind::Output, "shape() requires an output handle");
-    auto &spec = state_->outputSpecs.at(index_);
+    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "shape() requires an output or workspace handle");
+    auto &spec = (kind_ == Kind::Output)
+                     ? state_->outputSpecs.at(index_)
+                     : state_->workspaceSpecs.at(index_);
     spec.shapeLikeFlag = false;
     spec.explicitShape = std::move(dims);
     return *this;
@@ -562,6 +643,8 @@ const std::string &TensorHandle::name() const {
         return state_->inputNames.at(index_);
     case Kind::Output:
         return state_->outputNames.at(index_);
+    case Kind::Workspace:
+        return state_->workspaceNames.at(index_);
     case Kind::View:
         return state_->views.at(index_).name;
     }
@@ -625,6 +708,19 @@ SchemaBuilder &SchemaBuilder::outputs(std::initializer_list<std::string_view> na
     return *this;
 }
 
+SchemaBuilder &SchemaBuilder::workspaces(std::initializer_list<std::string_view> names) {
+    for (auto nameView : names) {
+        std::string name(nameView);
+        detail::require(!name.empty(), "workspace name must not be empty");
+        detail::require(state_->allNames.insert(name).second,
+            "duplicate tensor name in schema builder: " + name);
+        state_->workspaceByName.emplace(name, state_->workspaceNames.size());
+        state_->workspaceNames.push_back(std::move(name));
+        state_->workspaceSpecs.emplace_back();
+    }
+    return *this;
+}
+
 SchemaBuilder &SchemaBuilder::elementwiseLike() {
     detail::require(state_->outputTileStates.empty(),
         "elementwiseLike() cannot be combined with explicit outputTile()");
@@ -655,6 +751,21 @@ OutputHandle SchemaBuilder::output(std::string_view name) const {
     detail::require(it != state_->outputByName.end(),
         "unknown output name in schema builder: " + std::string(name));
     return TensorHandle(state_, TensorHandle::Kind::Output, it->second);
+}
+
+WorkspaceHandle SchemaBuilder::workspace(std::string_view name) const {
+    std::string key(name);
+    auto it = state_->workspaceByName.find(key);
+    if (it == state_->workspaceByName.end()) {
+        detail::require(!key.empty(), "workspace name must not be empty");
+        detail::require(state_->allNames.insert(key).second,
+            "duplicate tensor name in schema builder: " + key);
+        state_->workspaceByName.emplace(key, state_->workspaceNames.size());
+        state_->workspaceNames.push_back(std::move(key));
+        state_->workspaceSpecs.emplace_back();
+        it = state_->workspaceByName.find(state_->workspaceNames.back());
+    }
+    return TensorHandle(state_, TensorHandle::Kind::Workspace, it->second);
 }
 
 OutputTileBuilder SchemaBuilder::outputTile(std::string_view name) const {
@@ -694,8 +805,14 @@ void registerOpSerialized(SerializedOpDefinition def) {
 
     OpSchema schema;
     schema.category = state->opType;
+    schema.workspaceNames = state->workspaceNames;
     schema.inferOutputs = [state](const std::vector<TensorDesc> &inputs, const OpAttributes &) {
         return inferOutputsFromBuilder(*state, inputs);
+    };
+    schema.inferWorkspaces = [state](const std::vector<TensorDesc> &inputs,
+                                      const std::vector<TensorDesc> &outputs,
+                                      const OpAttributes &) {
+        return inferWorkspacesFromBuilder(*state, inputs, outputs);
     };
 
     if (state->elementwiseLike) {
@@ -719,8 +836,8 @@ void registerOpSerialized(SerializedOpDefinition def) {
             for (size_t oi = 0; oi < spec.outputs.size(); ++oi) {
                 const auto &outSpec = spec.outputs[oi];
                 // tileDims count must match the actual output rank.
-                if (oi < outputs.size()) {
-                    const size_t outRank = outputs[oi].shape.size();
+                if (outSpec.outputIndex < outputs.size()) {
+                    const size_t outRank = outputs[outSpec.outputIndex].shape.size();
                     require(outSpec.tileDimNames.size() == outRank,
                         "tileDims count mismatch for output '" + outSpec.outputName +
                             "' in op '" + state->opType + "': got " +
@@ -761,6 +878,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
             OpTileSpec spec;
             for (size_t oi = 0; oi < outputs.size(); ++oi) {
                 OutputTileSpec outSpec;
+                outSpec.outputIndex = oi;
                 outSpec.outputName = (oi < state->outputNames.size())
                                          ? state->outputNames[oi]
                                          : ("out" + std::to_string(oi));
