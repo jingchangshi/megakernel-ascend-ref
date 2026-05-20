@@ -90,7 +90,7 @@ int main() {
 
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
-    bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
+    bufferManager.copyFromTensor(hostResult.data(), result); // 获取输出
 
     int err_cnt = 0;
     for(int i = 0; i < 128 * 256; i++){
@@ -117,7 +117,7 @@ int main() {
 
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
-    bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
+    bufferManager.copyFromTensor(hostResult.data(), result); // 获取输出
 
     err_cnt = 0;
     for(int i = 0; i < 128 * 256; i++){

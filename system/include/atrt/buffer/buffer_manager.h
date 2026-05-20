@@ -63,7 +63,7 @@ public:
         copyToTensor(tensorId, dataPtr);
     }
 
-    void copyFromTensor(int tensorId, void *dataPtr) {
+    void copyFromTensor(void *dataPtr, int tensorId) {
         const size_t bytes = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId)).bytes;
         if (bytes == 0) {
             return;
@@ -71,9 +71,9 @@ public:
         CHECK_ACL(aclrtMemcpy(dataPtr, bytes, resolveManagedPtr(tensorId), bytes, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     }
 
-    void copyFromTensor(std::string_view tensorName, void *dataPtr) {
+    void copyFromTensor(void *dataPtr, std::string_view tensorName) {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
-        copyFromTensor(tensorId, dataPtr);
+        copyFromTensor(dataPtr, tensorId);
     }
 
     void bindOpHandles() {
