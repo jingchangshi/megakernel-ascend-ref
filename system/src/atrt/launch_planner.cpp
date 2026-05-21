@@ -5,7 +5,6 @@
 #include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "atrt/optimizer/op_graph_optimizer.h"
@@ -341,8 +340,8 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         // position rather than comparing schema-domain names against graph
         // tensor names.
         int outputTensorId = -1;
-        if (outSpec.outputIndex < op.outputs.size()) {
-            outputTensorId = op.outputs[outSpec.outputIndex];
+        if (outSpecIdx < op.outputs.size()) {
+            outputTensorId = op.outputs[outSpecIdx];
         }
         outMeta.outputTensorId = outputTensorId;
 
@@ -397,26 +396,6 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         }
 
         resolved.tileMeta.outputs.push_back(std::move(outMeta));
-    }
-
-    if (!resolved.tileMeta.outputs.empty()) {
-        std::unordered_set<int> coveredTensorIds;
-        for (const auto &om : resolved.tileMeta.outputs) {
-            coveredTensorIds.insert(om.outputTensorId);
-        }
-        const auto &firstPartition = resolved.tileMeta.outputs[0].partition;
-        for (size_t oi = 0; oi < op.outputs.size(); ++oi) {
-            int tid = op.outputs[oi];
-            if (coveredTensorIds.count(tid)) continue;
-            // Co-produced output — inherits the primary partition.
-            OutputTileMeta coMeta;
-            coMeta.outputName = "co_out" + std::to_string(oi);
-            coMeta.outputTensorId = tid;
-            coMeta.dimExtents = g.tensor(tid).desc.shape;
-            coMeta.partition = firstPartition;
-            // No inputRegions — dependency edges come from the primary output's reads.
-            resolved.tileMeta.outputs.push_back(std::move(coMeta));
-        }
     }
 
     return resolved;

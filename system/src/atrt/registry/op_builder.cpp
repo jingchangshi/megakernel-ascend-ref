@@ -459,13 +459,24 @@ static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state,
     std::vector<std::optional<TensorDesc>> resolvedOutputs(state.outputNames.size());
 
     OpTileSpec spec;
-    spec.outputs.reserve(state.outputTileStates.size());
+    spec.outputs.reserve(state.outputNames.size());
+    std::vector<const OutputTileBuilderState *> tileStateByOutput(state.outputNames.size(), nullptr);
     for (const auto &ots : state.outputTileStates) {
+        if (ots.outputIndex < tileStateByOutput.size()) {
+            tileStateByOutput[ots.outputIndex] = &ots;
+        }
+    }
+    for (size_t outputIndex = 0; outputIndex < state.outputNames.size(); ++outputIndex) {
+        const auto *ots = tileStateByOutput[outputIndex];
+        if (!ots) {
+            throw std::runtime_error("missing outputTile() for output '" +
+                                    state.outputNames[outputIndex] +
+                                    "' in op schema '" + state.opType + "'");
+        }
         OutputTileSpec outSpec;
-        outSpec.outputName = ots.outputName;
-        outSpec.outputIndex = ots.outputIndex;
-        outSpec.tileDimNames = ots.tileDimNames;
-        for (const auto &[inputName, axes] : ots.reads) {
+        outSpec.outputName = ots->outputName;
+        outSpec.tileDimNames = ots->tileDimNames;
+        for (const auto &[inputName, axes] : ots->reads) {
             auto it = state.inputByName.find(inputName);
             if (it == state.inputByName.end()) {
                 throw std::runtime_error(
@@ -830,10 +841,9 @@ void registerOpSerialized(SerializedOpDefinition def) {
         };
     } else if (!state->outputTileStates.empty()) {
         require(state->outputTileStates.size() == state->outputNames.size(),
-            "schema '" + state->opType + "' declared " +
-                std::to_string(state->outputNames.size()) + " outputs but only " +
-                std::to_string(state->outputTileStates.size()) +
-                " outputTile() declarations — every output needs one");
+            "explicit outputTile() schemas must declare one outputTile() per output in op '" +
+                state->opType + "': got " + std::to_string(state->outputTileStates.size()) +
+                ", expected " + std::to_string(state->outputNames.size()));
         schema.tileSpec = [state](const std::vector<TensorDesc> &inputs,
                                   const std::vector<TensorDesc> &outputs,
                                   const OpAttributes &attrs) {
@@ -842,8 +852,8 @@ void registerOpSerialized(SerializedOpDefinition def) {
             for (size_t oi = 0; oi < spec.outputs.size(); ++oi) {
                 const auto &outSpec = spec.outputs[oi];
                 // tileDims count must match the actual output rank.
-                if (outSpec.outputIndex < outputs.size()) {
-                    const size_t outRank = outputs[outSpec.outputIndex].shape.size();
+                if (oi < outputs.size()) {
+                    const size_t outRank = outputs[oi].shape.size();
                     require(outSpec.tileDimNames.size() == outRank,
                         "tileDims count mismatch for output '" + outSpec.outputName +
                             "' in op '" + state->opType + "': got " +
@@ -884,7 +894,6 @@ void registerOpSerialized(SerializedOpDefinition def) {
             OpTileSpec spec;
             for (size_t oi = 0; oi < outputs.size(); ++oi) {
                 OutputTileSpec outSpec;
-                outSpec.outputIndex = oi;
                 outSpec.outputName = (oi < state->outputNames.size())
                                          ? state->outputNames[oi]
                                          : ("out" + std::to_string(oi));

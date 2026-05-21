@@ -48,7 +48,6 @@ struct InputRegionMap {
 
 struct OutputTileSpec {
     std::string outputName;
-    size_t outputIndex{0};
     std::vector<std::string> tileDimNames;           // one per output axis
     std::vector<InputRegionMap> inputRegions;         // reads declarations
 };

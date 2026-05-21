@@ -9,7 +9,6 @@ OpTileSpec makeElementwiseOpTileSpec(
     OpTileSpec spec;
     for (size_t oi = 0; oi < outputs.size(); ++oi) {
         OutputTileSpec outSpec;
-        outSpec.outputIndex = oi;
         outSpec.outputName =
             (oi < outputNames.size()) ? outputNames[oi] : ("out" + std::to_string(oi));
         const size_t rank = outputs[oi].shape.size();
