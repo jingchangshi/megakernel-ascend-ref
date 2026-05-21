@@ -1,6 +1,10 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <string>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -9,12 +13,56 @@
 
 namespace mk {
 
+class GraphBuilder;
+
+class GraphTensor {
+public:
+    GraphTensor() = default;
+
+    int id() const;
+    int producerOpId() const;
+    GraphBuilder &graph() const;
+    const std::string &name() const;
+    const TensorDesc &desc() const;
+
+    GraphTensor &pool(MemoryPool pool);
+    GraphTensor &storage(TensorStorageKind storage);
+    GraphTensor &withLayout(LayoutTag layout);
+
+    bool valid() const { return graph_ != nullptr && tensorId_ >= 0; }
+
+private:
+    GraphTensor(GraphBuilder *graph, int tensorId, int producerOpId = -1)
+        : graph_(graph), tensorId_(tensorId), producerOpId_(producerOpId) {}
+
+    GraphBuilder *graph_{nullptr};
+    int tensorId_{-1};
+    int producerOpId_{-1};
+
+    friend class GraphBuilder;
+};
+
 struct OpResult {
     int opId;
     std::vector<int> outputs;
     int output(size_t idx = 0) const { return outputs.at(idx); }
     operator int() const { return outputs.at(0); }
 };
+
+template <size_t N>
+struct StaticOpResult {
+    int opId{-1};
+    std::array<GraphTensor, N> outputs{};
+
+    GraphTensor output(size_t idx = 0) const { return outputs.at(idx); }
+    GraphTensor operator[](size_t idx) const { return output(idx); }
+};
+
+template <size_t I, size_t N>
+GraphTensor get(const StaticOpResult<N> &result) {
+    static_assert(I < N, "StaticOpResult output index out of range");
+    return result.outputs[I];
+}
 
 struct OpGraph {
     std::vector<Tensor> tensors;
@@ -34,6 +82,10 @@ public:
     GraphBuilder();
 
     int addTensor(const std::string &name, const TensorDesc &desc);
+    GraphTensor tensor(int tensorId, int producerOpId = -1);
+    GraphTensor tensor(const std::string &name, const TensorDesc &desc);
+    GraphTensor tensor(const std::string &name, Shape shape, DType dtype);
+
     OpResult addOp(const std::string &type, const std::string &name,
         const std::vector<int> &inputs,
         const std::vector<int> &outputs,
@@ -60,6 +112,20 @@ private:
     OpGraph g_;
     std::unordered_map<std::string, int> tensorIdByName_;
     std::vector<FusionGroup> fusionGroups_;
+
+    friend class GraphTensor;
 };
 
 } // namespace mk
+
+namespace std {
+
+template <size_t N>
+struct tuple_size<mk::StaticOpResult<N>> : integral_constant<size_t, N> {};
+
+template <size_t I, size_t N>
+struct tuple_element<I, mk::StaticOpResult<N>> {
+    using type = mk::GraphTensor;
+};
+
+} // namespace std

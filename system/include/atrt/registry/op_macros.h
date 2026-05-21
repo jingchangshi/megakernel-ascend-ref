@@ -1,6 +1,10 @@
 #pragma once
 
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "atrt/graph/graph.h"
@@ -16,27 +20,103 @@ struct KernelMeta {
     int tileOpType = TileOpTypeCube;
 };
 
+inline void appendGraphTensorInput(
+    GraphBuilder *&graph, std::vector<int> &inputIds, const GraphTensor &tensor) {
+    if (!tensor.valid()) {
+        throw std::runtime_error("invalid GraphTensor input");
+    }
+    GraphBuilder *tensorGraph = &tensor.graph();
+    if (!graph) {
+        graph = tensorGraph;
+    } else if (graph != tensorGraph) {
+        throw std::runtime_error("all GraphTensor inputs must belong to the same GraphBuilder");
+    }
+    inputIds.push_back(tensor.id());
+}
+
+template <class T>
+struct IsGraphOpNameArg
+    : std::disjunction<std::is_convertible<std::decay_t<T>, const char *>,
+          std::is_same<std::decay_t<T>, std::string>,
+          std::is_same<std::decay_t<T>, std::string_view>> {};
+
+inline std::string_view toOpNameView(std::string_view name) {
+    return name;
+}
+
+inline std::string_view toOpNameView(const std::string &name) {
+    return name;
+}
+
+inline std::string_view toOpNameView(const char *name) {
+    return name;
+}
+
+template <size_t OutputCount>
+StaticOpResult<OutputCount> makeStaticOpResult(GraphBuilder &graph, const OpResult &result) {
+    if (result.outputs.size() != OutputCount) {
+        throw std::runtime_error("registered op output count does not match wrapper arity");
+    }
+    StaticOpResult<OutputCount> typed;
+    typed.opId = result.opId;
+    for (size_t i = 0; i < OutputCount; ++i) {
+        typed.outputs[i] = graph.tensor(result.outputs[i], result.opId);
+    }
+    return typed;
+}
+
+template <size_t OutputCount>
+auto toGraphOpReturn(GraphBuilder &graph, const OpResult &result) {
+    auto typed = makeStaticOpResult<OutputCount>(graph, result);
+    if constexpr (OutputCount == 1) {
+        return typed.outputs[0];
+    } else {
+        return typed;
+    }
+}
+
+template <size_t OutputCount, class... Inputs>
+auto callGraphTensorOp(std::string_view opType, std::string_view name, const Inputs &...inputs) {
+    static_assert(sizeof...(Inputs) > 0, "GraphTensor op wrapper requires at least one input");
+    GraphBuilder *graph = nullptr;
+    std::vector<int> inputIds;
+    inputIds.reserve(sizeof...(Inputs));
+    (appendGraphTensorInput(graph, inputIds, inputs), ...);
+    if (!graph) {
+        throw std::runtime_error("GraphTensor op wrapper has no graph");
+    }
+    std::string typeString(opType);
+    std::string nameString(name);
+    return toGraphOpReturn<OutputCount>(*graph, graph->addOpWithShapeInfer(typeString, nameString, inputIds));
+}
+
 } // namespace mk::detail
 
-/// MK_DECLARE_OP(Name) — Place in a header to declare ops::Name() and ops::NameOut().
+/// MK_DECLARE_OP(Name, OutputCount) — Place in a header to declare ops::Name() and ops::NameOut().
 /// Both accept an optional `name` parameter for explicit instance naming.
 /// If omitted, the op type name is used as the instance name.
-#define MK_DECLARE_OP(Name)                                                             \
+#define MK_DECLARE_OP(Name, OutputCount)                                                \
+    namespace mk::op_defs {                                                             \
+    struct Name {                                                                       \
+        inline static constexpr std::string_view type = #Name;                          \
+        static constexpr size_t outputCount = OutputCount;                               \
+        static_assert(outputCount > 0, #Name ": output count must be positive");         \
+    };                                                                                  \
+    }                                                                                   \
     namespace mk::ops {                                                                 \
-    inline mk::OpResult Name(mk::GraphBuilder &gb,                                      \
-        const std::vector<int> &inputs,                                                 \
-        const std::string &name = #Name,                                                \
-        const mk::OpAttributes &attrs = {},                                             \
-        mk::MemoryPool outputMemoryPool = mk::MemoryPool::Recyclable) {                 \
-        return gb.addOpWithShapeInfer(#Name, name, inputs, attrs, outputMemoryPool);    \
+    template <class First, class... Rest,                                                \
+        std::enable_if_t<!mk::detail::IsGraphOpNameArg<First>::value, int> = 0>         \
+    inline auto Name(const First &first, const Rest &...rest) {                         \
+        return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
+            mk::op_defs::Name::type, mk::op_defs::Name::type, first, rest...);          \
     }                                                                                   \
-    inline mk::OpResult Name(mk::GraphBuilder &gb,                                      \
-        const std::vector<int> &inputs,                                                 \
-        const std::vector<int> &outputs,                                                \
-        const std::string &name = #Name,                                                \
-        const mk::OpAttributes &attrs = {}) {                                           \
-        return gb.addOp(#Name, name, inputs, outputs, attrs);                           \
-    }                                                                                   \
+    template <class NameArg, class... Inputs,                                            \
+        std::enable_if_t<mk::detail::IsGraphOpNameArg<NameArg>::value, int> = 0>         \
+    inline auto Name(NameArg &&name, const Inputs &...inputs) {                         \
+        auto instanceName = mk::detail::toOpNameView(std::forward<NameArg>(name));       \
+        return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
+            mk::op_defs::Name::type, instanceName, inputs...);                          \
+    }                                                                                    \
     } /* namespace mk::ops */
 
 /// MK_DEFINE_OP(Name, TilingData, schemaFunc, tilingFunc, { .kernelName=..., ... })
@@ -45,7 +125,7 @@ struct KernelMeta {
 ///   - Compile-time validation of TilingData, schemaFunc, tilingFunc
 ///   - Static auto-registration via Meyer's singleton
 ///
-/// Use MK_DECLARE_OP(Name) in a header to declare the ops::Name() / ops::NameOut()
+/// Use MK_DECLARE_OP(Name, OutputCount) in a header to declare the ops::Name() / ops::NameOut()
 /// wrapper functions. If no separate header is needed, place MK_DECLARE_OP in the
 /// same .cpp or in the consumer .cpp before use.
 ///
@@ -72,6 +152,7 @@ struct KernelMeta {
             meta.sourcePath,                                                            \
             meta.tileOpType,                                                            \
             tilingFunc,                                                                 \
+            mk::op_defs::Name::outputCount,                                             \
         };                                                                              \
         mk::registerOp<TilingDataType>(std::move(def));                                 \
         return 0;                                                                       \

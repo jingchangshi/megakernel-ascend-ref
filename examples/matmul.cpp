@@ -30,21 +30,15 @@ int main() {
     // inputA * inputB * weight
 
     GraphBuilder gb;
-    TensorDesc inputA = TensorDesc::make({128, 256}, DType::F16);
-    TensorDesc inputB = TensorDesc::make({256, 128}, DType::F16);
-    TensorDesc weight = TensorDesc::make({128, 256}, DType::F16).storage(TensorStorageKind::External);
+    GraphTensor inputA = gb.tensor("A", {128, 256}, DType::F16).pool(MemoryPool::Recyclable);
+    GraphTensor inputB = gb.tensor("B", {256, 128}, DType::F16);
+    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::F16).storage(TensorStorageKind::External);
 
-    int aId = gb.addTensor("A", inputA);
-    int bId = gb.addTensor("B", inputB);
-    int weightId = gb.addTensor("weight", weight);
+    auto mm1 = ops::Matmul(inputA, inputB);
 
-    auto mm1 = ops::Matmul(gb, {aId, bId});
-    auto mm1Out = mm1.output();
+    auto mm2 = ops::Matmul(mm1, weight);
 
-    auto mm2 = ops::Matmul(gb, {mm1Out, weightId});
-    auto result = mm2.output();
-
-    gb.fuseOps({mm1.opId, mm2.opId}, {.numCores = 4});
+    // gb.fuseOps({mm1.opId, mm2.opId}, {.numCores = 4});
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
@@ -90,7 +84,7 @@ int main() {
 
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
-    bufferManager.copyFromTensor(hostResult.data(), result); // 获取输出
+    bufferManager.copyFromTensor(hostResult.data(), mm2.id()); // 获取输出
 
     int err_cnt = 0;
     for(int i = 0; i < 128 * 256; i++){
@@ -117,7 +111,7 @@ int main() {
 
     CHECK_ACL(aclrtSynchronizeStream(stm));
 
-    bufferManager.copyFromTensor(hostResult.data(), result); // 获取输出
+    bufferManager.copyFromTensor(hostResult.data(), mm2.id()); // 获取输出
 
     err_cnt = 0;
     for(int i = 0; i < 128 * 256; i++){

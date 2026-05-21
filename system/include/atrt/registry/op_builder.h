@@ -184,6 +184,7 @@ struct OpDefinition {
     std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     TilingFunc<TilingData> tilingFunc;
+    size_t expectedOutputCount{0};
 };
 
 namespace detail {
@@ -195,6 +196,7 @@ struct SerializedOpDefinition {
     std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     std::function<SerializedTilingPayload(const OpTilingContext &)> tilingFunc;
+    size_t expectedOutputCount{0};
 };
 
 } // namespace detail
@@ -222,6 +224,7 @@ void registerOp(OpDefinition<TilingData> def) {
             std::memcpy(payload.tilingData.data(), &tilingData, sizeof(TilingData));
             return payload;
         },
+        .expectedOutputCount = def.expectedOutputCount,
     };
     detail::registerOpSerialized(std::move(erased));
 }

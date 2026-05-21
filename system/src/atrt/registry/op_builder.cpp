@@ -802,6 +802,12 @@ void registerOpSerialized(SerializedOpDefinition def) {
     require(static_cast<bool>(state), "registerOp requires a valid schema builder");
     require(!state->inputNames.empty(), "schema must declare at least one input");
     require(!state->outputNames.empty(), "schema must declare at least one output");
+    if (def.expectedOutputCount != 0) {
+        require(state->outputNames.size() == def.expectedOutputCount,
+            "schema output count mismatch for op '" + state->opType + "': declared " +
+                std::to_string(def.expectedOutputCount) + " outputs in op wrapper, but schema has " +
+                std::to_string(state->outputNames.size()));
+    }
 
     OpSchema schema;
     schema.category = state->opType;

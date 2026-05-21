@@ -27,6 +27,50 @@ namespace mk {
 
 GraphBuilder::GraphBuilder() = default;
 
+int GraphTensor::id() const {
+    if (!valid()) {
+        throw std::runtime_error("invalid GraphTensor");
+    }
+    return tensorId_;
+}
+
+int GraphTensor::producerOpId() const {
+    if (!valid()) {
+        throw std::runtime_error("invalid GraphTensor");
+    }
+    return producerOpId_;
+}
+
+GraphBuilder &GraphTensor::graph() const {
+    if (!valid()) {
+        throw std::runtime_error("invalid GraphTensor");
+    }
+    return *graph_;
+}
+
+const std::string &GraphTensor::name() const {
+    return graph().g_.tensors.at(static_cast<size_t>(tensorId_)).name;
+}
+
+const TensorDesc &GraphTensor::desc() const {
+    return graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc;
+}
+
+GraphTensor &GraphTensor::pool(MemoryPool pool) {
+    graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc.pool(pool);
+    return *this;
+}
+
+GraphTensor &GraphTensor::storage(TensorStorageKind storage) {
+    graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc.storage(storage);
+    return *this;
+}
+
+GraphTensor &GraphTensor::withLayout(LayoutTag layout) {
+    graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc.withLayout(layout);
+    return *this;
+}
+
 int GraphBuilder::addTensor(const std::string &name, const TensorDesc &desc) {
     if (tensorIdByName_.find(name) != tensorIdByName_.end()) {
         throw std::runtime_error("duplicate tensor name in graph builder: " + name);
@@ -42,6 +86,19 @@ int GraphBuilder::addTensor(const std::string &name, const TensorDesc &desc) {
     g_.tensors.push_back(t);
     tensorIdByName_.emplace(name, id);
     return id;
+}
+
+GraphTensor GraphBuilder::tensor(int tensorId, int producerOpId) {
+    g_.tensors.at(static_cast<size_t>(tensorId));
+    return GraphTensor(this, tensorId, producerOpId);
+}
+
+GraphTensor GraphBuilder::tensor(const std::string &name, const TensorDesc &desc) {
+    return GraphTensor(this, addTensor(name, desc));
+}
+
+GraphTensor GraphBuilder::tensor(const std::string &name, Shape shape, DType dtype) {
+    return tensor(name, TensorDesc::make(std::move(shape), dtype));
 }
 
 OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
@@ -69,12 +126,13 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
         outputDescs.push_back(g_.tensors.at(static_cast<size_t>(tid)).desc);
     }
 
+    int id = static_cast<int>(g_.ops.size());
     std::vector<int> workspaceIds;
     if (schema->inferWorkspaces) {
         auto workspaceDescs = schema->inferWorkspaces(inputDescs, outputDescs, attrs);
         workspaceIds.reserve(workspaceDescs.size());
         for (size_t i = 0; i < workspaceDescs.size(); ++i) {
-            std::string wname = name + ".";
+            std::string wname = name + std::to_string(id) + ".";
             wname += (i < schema->workspaceNames.size())
                          ? schema->workspaceNames[i]
                          : ("workspace" + std::to_string(i));
@@ -82,7 +140,6 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
         }
     }
 
-    int id = static_cast<int>(g_.ops.size());
     OpNode op;
     op.id = id;
     op.type = type;
@@ -141,7 +198,7 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
         auto workspaceDescs = schema->inferWorkspaces(inputDescs, outs, attrs);
         workspaceIds.reserve(workspaceDescs.size());
         for (size_t i = 0; i < workspaceDescs.size(); ++i) {
-            std::string wname = name + ".";
+            std::string wname = name + std::to_string(id) + ".";
             wname += (i < schema->workspaceNames.size())
                          ? schema->workspaceNames[i]
                          : ("workspace" + std::to_string(i));
