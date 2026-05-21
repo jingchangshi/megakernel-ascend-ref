@@ -9,7 +9,7 @@
 namespace mk {
 #define defaultMemAlign 128
 static inline size_t alignUp(size_t size, size_t align) {
-    return (size + align -1) & ~(align -1);
+    return (size + align - 1) & ~(align - 1);
 }
 
 enum class CoarseNodeType : uint8_t {
@@ -72,14 +72,47 @@ static std::unordered_map<int, int> buildTensorRefCount(const OpGraph &g) {
     return tensorRefCount;
 }
 
+static void linkPreCoarseNodes(const OpGraph &g, CoarseNodePtr coarseNode, const std::unordered_map<int, CoarseNodePtr> &op2CoarseNode, const std::unordered_map<int, int> &outTensor2Op, bool sameRole) {
+    std::queue<int> tensorIds;
+    for (auto inputId : g.op(coarseNode->opId).inputs) {
+        tensorIds.push(inputId);
+    }
+    std::unordered_set<int> hasVisitedNodes;
+    while (!tensorIds.empty()) {
+        auto tensorId = tensorIds.front();
+        tensorIds.pop();
+        if (!outTensor2Op.count(tensorId)) {
+            continue;
+        }
+        auto visitingOpId = outTensor2Op.at(tensorId);
+        if (hasVisitedNodes.count(visitingOpId)) {
+            continue;
+        }
+        hasVisitedNodes.insert(visitingOpId);
+        if (!op2CoarseNode.count(visitingOpId)) {
+            for (auto inputId : g.op(visitingOpId).inputs) {
+                tensorIds.push(inputId);
+            }
+            continue;
+        }
+        auto preCoarseNode = op2CoarseNode.at(visitingOpId);
+        if (sameRole && preCoarseNode->coarseNodeType != coarseNode->coarseNodeType) {
+            continue;
+        }
+        if (std::find(preCoarseNode->posts.begin(), preCoarseNode->posts.end(), coarseNode.get()) != preCoarseNode->posts.end()) {
+            continue;
+        }
+        preCoarseNode->posts.push_back(coarseNode.get());
+        coarseNode->pres.push_back(preCoarseNode.get());
+    }
+}
+
 // todo:
 //  1. op is both a producer and a consumer.
-//  2. when building CoarseTree, need to take the consumer's forward connection into account.
 static CoarseNodePtr buildCoarseTree(const OpGraph &g, const std::vector<std::pair<int, int>> &coarseBinding, std::vector<CoarseNodePtr> *storeCoarseNodes) {
     auto root = std::make_shared<CoarseNode>(-1, CoarseNodeType::Producer);
     storeCoarseNodes->push_back(root);
     root->opId = -1;
-    auto tensor2Op = buildOutTensor2Op(g);
     std::unordered_map<int, CoarseNodePtr> op2CoarseNode;
     for (const auto &item : coarseBinding) {
         CoarseNodePtr preCoarseNode = nullptr;
@@ -106,6 +139,7 @@ static CoarseNodePtr buildCoarseTree(const OpGraph &g, const std::vector<std::pa
         preCoarseNode->posts.push_back(postCoarseNode.get());
         postCoarseNode->pres.push_back(preCoarseNode.get());
     }
+    auto outTensor2Op = buildOutTensor2Op(g);
     std::unordered_set<int> hasVisitedCoarseNodes;
     for (const auto &item : coarseBinding) {
         if (hasVisitedCoarseNodes.count(item.first)) {
@@ -113,42 +147,26 @@ static CoarseNodePtr buildCoarseTree(const OpGraph &g, const std::vector<std::pa
         }
         hasVisitedCoarseNodes.insert(item.first);
         auto curCoarseNode = op2CoarseNode[item.first];
-        std::queue<int> tensorIds;
-        for (auto inputId : g.op(item.first).inputs) {
-            tensorIds.push(inputId);
+        // producer coarseNode can link producer and consumer.
+        linkPreCoarseNodes(g, curCoarseNode, op2CoarseNode, outTensor2Op, false);
+    }
+    hasVisitedCoarseNodes.clear();
+    for (const auto &item : coarseBinding) {
+        if (hasVisitedCoarseNodes.count(item.second)) {
+            continue;
         }
-        std::unordered_set<int> hasVisitedNodes;
-        while (!tensorIds.empty()) {
-            auto tensorId = tensorIds.front();
-            tensorIds.pop();
-            if (!tensor2Op.count(tensorId)) {
-                continue;
-            }
-            auto visitingOpId = tensor2Op[tensorId];
-            if (hasVisitedNodes.count(visitingOpId)) {
-                continue;
-            }
-            hasVisitedNodes.insert(visitingOpId);
-            if (!op2CoarseNode.count(visitingOpId)) {
-                for (auto inputId : g.op(visitingOpId).inputs) {
-                    tensorIds.push(inputId);
-                }
-                continue;
-            }
-            auto preCoarseNode = op2CoarseNode[visitingOpId];
-            if (std::find(preCoarseNode->posts.begin(), preCoarseNode->posts.end(), curCoarseNode.get()) != preCoarseNode->posts.end()) {
-                continue;
-            }
-            preCoarseNode->posts.push_back(curCoarseNode.get());
-            curCoarseNode->pres.push_back(preCoarseNode.get());
-        }
+        hasVisitedCoarseNodes.insert(item.second);
+        auto curCoarseNode = op2CoarseNode[item.second];
+        // consumer coarseNode can only link consumer.
+        linkPreCoarseNodes(g, curCoarseNode, op2CoarseNode, outTensor2Op, true);
     }
     return root;
 }
 
 static void recordProducerCoarseNode(const OpGraph &g, CoarseNode *producer) {
     auto tensorRefCount = buildTensorRefCount(g);
-    auto tensor2Op = buildOutTensor2Op(g);
+    auto outTensor2Op = buildOutTensor2Op(g);
+    auto inTensor2Op = buildInTensor2Op(g);
     std::unordered_set<int> completedOpIds;
     std::queue<int> preOpIds;
     preOpIds.push(producer->opId);
@@ -161,12 +179,15 @@ static void recordProducerCoarseNode(const OpGraph &g, CoarseNode *producer) {
         }
         completedOpIds.insert(curOpId);
         for (auto inputId : g.op(curOpId).inputs) {
-            preOpIds.push(tensor2Op[inputId]);
+            preOpIds.push(outTensor2Op[inputId]);
         }
     }
-    // update tensor's refCount
     for (auto completedOp : completedOpIds) {
+        // inputs: update refCount
         for (auto inputId : g.op(completedOp).inputs) {
+            if (g.tensor(inputId).desc.storageKind == TensorStorageKind::External) {
+                continue;
+            }
             if (g.tensor(inputId).desc.poolHint != MemoryPool::Recyclable) {
                 continue;
             }
@@ -174,9 +195,19 @@ static void recordProducerCoarseNode(const OpGraph &g, CoarseNode *producer) {
                 continue;
             }
             if (--tensorRefCount[inputId] == 0) {
-                if (g.tensor(inputId).desc.storageKind != TensorStorageKind::External) {
-                    producer->produceTensorIds.insert(inputId);
-                }
+                producer->produceTensorIds.insert(inputId);
+            }
+        }
+        // Isolated outputs: no user.
+        for (auto outputId : g.op(completedOp).outputs) {
+            if (g.tensor(outputId).desc.storageKind == TensorStorageKind::External) {
+                continue;
+            }
+            if (g.tensor(outputId).desc.poolHint != MemoryPool::Recyclable) {
+                continue;
+            }
+            if (!inTensor2Op.count(outputId)) {
+                producer->produceTensorIds.insert(outputId);
             }
         }
     }
@@ -435,22 +466,26 @@ static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g,
     return tensorMemoryInfos;
 }
 
+static std::vector<std::pair<int, int>> filterCoarseBind(const std::vector<std::pair<int, int>> &coarseBinding) {
+    std::unordered_set<int> preOpIds;
+    std::vector<std::pair<int, int>> staggerCoarseBinding;
+    for (const auto &item : coarseBinding) {
+        if (preOpIds.count(item.first) || preOpIds.count(item.second)) {
+            continue;
+        }
+        staggerCoarseBinding.emplace_back(item);
+        preOpIds.insert(item.first);
+        preOpIds.insert(item.second);
+    }
+    return staggerCoarseBinding;
+}
+
 // todo:
 //  1. Support for overlapping dependencies.
 //  2. Coarse cross-op matches may exist, based on searching the common parent node of tiles.
 MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &coarseBinding) {
     MemoryPlan plan;
-    std::unordered_set<int> preOpIds;
-    for (const auto &item : coarseBinding) {
-        preOpIds.insert(item.second);
-    }
-    std::vector<std::pair<int, int>> staggerCoarseBinding;
-    for (const auto &item : coarseBinding) {
-        if (preOpIds.count(item.first)) {
-            continue;
-        }
-        staggerCoarseBinding.emplace_back(item);
-    }
+    auto staggerCoarseBinding = filterCoarseBind(coarseBinding);
     std::vector<CoarseNodePtr> storeCoarseNodes;
     auto coarseNodeTree = buildCoarseTree(g, staggerCoarseBinding, &storeCoarseNodes);
     recordCoarseNodes(g, coarseNodeTree);
@@ -478,7 +513,7 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
                 } else {
                     addr.offset = curRecyclable;
                     tensorMemoryInfos[t.id]->offset = static_cast<int>(curRecyclable);
-                    auto bytes = alignUp(tensorMemoryInfos[t.id]->size,  defaultMemAlign);
+                    auto bytes = alignUp(tensorMemoryInfos[t.id]->size, defaultMemAlign);
                     curRecyclable += bytes;
                 }
             } else {
