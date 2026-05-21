@@ -137,7 +137,6 @@ public:
     SchemaBuilder &inputs(std::initializer_list<std::string_view> names);
     SchemaBuilder &outputs(std::initializer_list<std::string_view> names);
     SchemaBuilder &workspaces(std::initializer_list<std::string_view> names);
-    SchemaBuilder &elementwiseLike();
     SchemaBuilder &coarse();
 
     template <class... Names>

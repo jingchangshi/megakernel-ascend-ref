@@ -63,7 +63,6 @@ struct SchemaBuilderState {
     std::vector<OutputSpec> workspaceSpecs;
     std::vector<ViewSpec> views;
     std::vector<OutputTileBuilderState> outputTileStates;
-    bool elementwiseLike{false};
     bool coarse{false};
     size_t autoViewCounter{0};
 };
@@ -732,20 +731,9 @@ SchemaBuilder &SchemaBuilder::workspaces(std::initializer_list<std::string_view>
     return *this;
 }
 
-SchemaBuilder &SchemaBuilder::elementwiseLike() {
-    detail::require(state_->outputTileStates.empty(),
-        "elementwiseLike() cannot be combined with explicit outputTile()");
-    detail::require(!state_->coarse,
-        "elementwiseLike() cannot be combined with coarse()");
-    state_->elementwiseLike = true;
-    return *this;
-}
-
 SchemaBuilder &SchemaBuilder::coarse() {
     detail::require(state_->outputTileStates.empty(),
         "coarse() cannot be combined with explicit outputTile()");
-    detail::require(!state_->elementwiseLike,
-        "coarse() cannot be combined with elementwiseLike()");
     state_->coarse = true;
     return *this;
 }
@@ -780,8 +768,6 @@ WorkspaceHandle SchemaBuilder::workspace(std::string_view name) const {
 }
 
 OutputTileBuilder SchemaBuilder::outputTile(std::string_view name) const {
-    detail::require(!state_->elementwiseLike,
-        "explicit outputTile() cannot be combined with elementwiseLike()");
     detail::require(!state_->coarse,
         "explicit outputTile() cannot be combined with coarse()");
     auto it = state_->outputByName.find(std::string(name));
@@ -832,14 +818,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
         return inferWorkspacesFromBuilder(*state, inputs, outputs);
     };
 
-    if (state->elementwiseLike) {
-        schema.tileSpec = [state](const std::vector<TensorDesc> &inputs,
-                                  const std::vector<TensorDesc> &outputs,
-                                  const OpAttributes &attrs) {
-            (void)attrs;
-            return mk::makeElementwiseOpTileSpec(state->outputNames, inputs, outputs);
-        };
-    } else if (!state->outputTileStates.empty()) {
+    if (!state->outputTileStates.empty()) {
         require(state->outputTileStates.size() == state->outputNames.size(),
             "explicit outputTile() schemas must declare one outputTile() per output in op '" +
                 state->opType + "': got " + std::to_string(state->outputTileStates.size()) +
