@@ -161,7 +161,6 @@ static void appendTensorDesc(std::ostringstream &oss, const TensorDesc &desc) {
     oss << ":dtype=" << dtype_name(desc.dtype);
     oss << ":layout=" << static_cast<int>(desc.layout);
     oss << ":pool=" << static_cast<int>(desc.poolHint);
-    oss << ":storage=" << static_cast<int>(desc.storageKind);
 }
 
 static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {

@@ -70,7 +70,6 @@ public:
     TensorHandle &dtype(DType dtype);
     TensorHandle &layout(LayoutTag layout);
     TensorHandle &poolHint(MemoryPool pool);
-    TensorHandle &storageKind(TensorStorageKind storage);
     TensorHandle &shape(std::initializer_list<ShapeDimExpr> dims);
     TensorHandle &shape(std::vector<ShapeDimExpr> dims);
 

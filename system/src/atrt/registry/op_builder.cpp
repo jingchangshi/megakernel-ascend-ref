@@ -40,7 +40,6 @@ struct OutputSpec {
     std::optional<DType> explicitDtype;
     std::optional<LayoutTag> explicitLayout;
     std::optional<MemoryPool> explicitPoolHint;
-    std::optional<TensorStorageKind> explicitStorageKind;
 };
 
 struct OutputTileBuilderState {
@@ -355,7 +354,7 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
             "output shape must be declared explicitly: " + state.outputNames[i]);
         const bool hasExplicitDescriptor =
             spec.explicitDtype.has_value() || spec.explicitLayout.has_value() ||
-            spec.explicitPoolHint.has_value() || spec.explicitStorageKind.has_value();
+            spec.explicitPoolHint.has_value();
         require(spec.templateHandle.has_value() || hasExplicitDescriptor,
             "output descriptor template must be declared explicitly via like()/shapeLike() or explicit descriptor fields: " +
                 state.outputNames[i]);
@@ -383,9 +382,6 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
         if (spec.explicitPoolHint.has_value()) {
             outDesc.poolHint = *spec.explicitPoolHint;
         }
-        if (spec.explicitStorageKind.has_value()) {
-            outDesc.storageKind = *spec.explicitStorageKind;
-        }
         require(outDesc.dtype != DType::UNKNOWN,
             "output dtype must be declared explicitly for output: " + state.outputNames[i]);
         outDesc.stride = TensorDesc::defaultStride(outDesc.shape, outDesc.layout);
@@ -412,7 +408,7 @@ static std::vector<TensorDesc> inferWorkspacesFromBuilder(
             "workspace shape must be declared explicitly: " + state.workspaceNames[i]);
         const bool hasExplicitDescriptor =
             spec.explicitDtype.has_value() || spec.explicitLayout.has_value() ||
-            spec.explicitPoolHint.has_value() || spec.explicitStorageKind.has_value();
+            spec.explicitPoolHint.has_value();
         require(spec.templateHandle.has_value() || hasExplicitDescriptor,
             "workspace descriptor template must be declared explicitly via like()/shapeLike() or explicit descriptor fields: " +
                 state.workspaceNames[i]);
@@ -439,9 +435,6 @@ static std::vector<TensorDesc> inferWorkspacesFromBuilder(
         }
         if (spec.explicitPoolHint.has_value()) {
             desc.poolHint = *spec.explicitPoolHint;
-        }
-        if (spec.explicitStorageKind.has_value()) {
-            desc.storageKind = *spec.explicitStorageKind;
         }
         require(desc.dtype != DType::UNKNOWN,
             "workspace dtype must be declared explicitly for workspace: " + state.workspaceNames[i]);
@@ -620,15 +613,6 @@ TensorHandle &TensorHandle::poolHint(MemoryPool pool) {
                      ? state_->outputSpecs.at(index_)
                      : state_->workspaceSpecs.at(index_);
     spec.explicitPoolHint = pool;
-    return *this;
-}
-
-TensorHandle &TensorHandle::storageKind(TensorStorageKind storage) {
-    detail::require(valid() && (kind_ == Kind::Output || kind_ == Kind::Workspace), "storageKind() requires an output or workspace handle");
-    auto &spec = (kind_ == Kind::Output)
-                     ? state_->outputSpecs.at(index_)
-                     : state_->workspaceSpecs.at(index_);
-    spec.explicitStorageKind = storage;
     return *this;
 }
 

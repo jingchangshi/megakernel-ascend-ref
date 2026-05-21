@@ -32,7 +32,7 @@ int main() {
     GraphBuilder gb;
     GraphTensor inputA = gb.tensor("A", {128, 256}, DType::F16).pool(MemoryPool::Recyclable);
     GraphTensor inputB = gb.tensor("B", {256, 128}, DType::F16);
-    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::F16).storage(TensorStorageKind::External);
+    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::F16).pool(MemoryPool::External);
 
     auto mm1 = ops::Matmul(inputA, inputB);
 

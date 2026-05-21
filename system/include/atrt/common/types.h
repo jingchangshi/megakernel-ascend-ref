@@ -16,6 +16,7 @@ enum class DType : uint8_t {
 enum class MemoryPool : uint8_t {
     Persistent = 0,
     Recyclable = 1,
+    External = 2,
 };
 
 inline size_t dtype_size(DType dt) {

@@ -26,7 +26,6 @@ public:
     const TensorDesc &desc() const;
 
     GraphTensor &pool(MemoryPool pool);
-    GraphTensor &storage(TensorStorageKind storage);
     GraphTensor &withLayout(LayoutTag layout);
 
     bool valid() const { return graph_ != nullptr && tensorId_ >= 0; }

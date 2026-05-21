@@ -61,11 +61,6 @@ GraphTensor &GraphTensor::pool(MemoryPool pool) {
     return *this;
 }
 
-GraphTensor &GraphTensor::storage(TensorStorageKind storage) {
-    graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc.storage(storage);
-    return *this;
-}
-
 GraphTensor &GraphTensor::withLayout(LayoutTag layout) {
     graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc.withLayout(layout);
     return *this;
