@@ -5,7 +5,6 @@
 #include <stdexcept>
 #include <type_traits>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "atrt/optimizer/op_graph_optimizer.h"
@@ -162,7 +161,6 @@ static void appendTensorDesc(std::ostringstream &oss, const TensorDesc &desc) {
     oss << ":dtype=" << dtype_name(desc.dtype);
     oss << ":layout=" << static_cast<int>(desc.layout);
     oss << ":pool=" << static_cast<int>(desc.poolHint);
-    oss << ":storage=" << static_cast<int>(desc.storageKind);
 }
 
 static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
@@ -191,6 +189,10 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
         oss << "|outputs";
         for (int outputId : op.outputs) {
             oss << "," << outputId;
+        }
+        oss << "|workspaces";
+        for (int workspaceId : op.workspaces) {
+            oss << "," << workspaceId;
         }
         appendAttrs(oss, op.attrs);
     }
@@ -395,26 +397,6 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         resolved.tileMeta.outputs.push_back(std::move(outMeta));
     }
 
-    if (!resolved.tileMeta.outputs.empty()) {
-        std::unordered_set<int> coveredTensorIds;
-        for (const auto &om : resolved.tileMeta.outputs) {
-            coveredTensorIds.insert(om.outputTensorId);
-        }
-        const auto &firstPartition = resolved.tileMeta.outputs[0].partition;
-        for (size_t oi = 0; oi < op.outputs.size(); ++oi) {
-            int tid = op.outputs[oi];
-            if (coveredTensorIds.count(tid)) continue;
-            // Co-produced output — inherits the primary partition.
-            OutputTileMeta coMeta;
-            coMeta.outputName = "co_out" + std::to_string(oi);
-            coMeta.outputTensorId = tid;
-            coMeta.dimExtents = g.tensor(tid).desc.shape;
-            coMeta.partition = firstPartition;
-            // No inputRegions — dependency edges come from the primary output's reads.
-            resolved.tileMeta.outputs.push_back(std::move(coMeta));
-        }
-    }
-
     return resolved;
 }
 
@@ -442,10 +424,10 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
         ResolvedOpInfo resolved = resolveOpInfo(g, op);
         op.attrs = resolved.resolvedAttrs;
         opHandles[static_cast<size_t>(op.id)] = resolved.opHandle;
-        if (op.inputs.size() + op.outputs.size() > OpHandle::kIoCapacity) {
+        if (op.inputs.size() + op.outputs.size() + op.workspaces.size() > OpHandle::kIoCapacity) {
             throw std::runtime_error("op IO count exceeds OpHandle capacity for op: " + op.type);
         }
-        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs};
+        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs, op.workspaces};
         emitNodesForOp(op, resolved, tiling);
         tiling.opTileMetaByOp[static_cast<size_t>(op.id)] = std::move(resolved.tileMeta);
     }
@@ -465,6 +447,7 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
     plan.tileOpIoByOp = std::move(tileOpIoByOp);
     plan.memoryPlan = std::move(mem);
     plan.tensorIdByName = buildTensorIdByName(g);
+    plan.tensorInitData = g.tensorInitData;
     auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp);
     plan.ctx = makeCbCtxView(cbCtxData);
     plan.syncSerializedCbCtx();

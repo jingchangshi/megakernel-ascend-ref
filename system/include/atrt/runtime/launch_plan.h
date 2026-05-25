@@ -21,6 +21,7 @@ namespace mk {
 struct TileOpIoPlan {
     std::vector<int> inputTensorIds;
     std::vector<int> outputTensorIds;
+    std::vector<int> workspaceTensorIds;
 };
 
 struct OpHandle {
@@ -181,6 +182,7 @@ struct LaunchPlan {
     std::vector<OpHandle> opHandles;
     std::vector<TileOpIoPlan> tileOpIoByOp;
     std::unordered_map<std::string, int> tensorIdByName;
+    std::unordered_map<int, std::vector<uint8_t>> tensorInitData;
     // Runtime callback context blob consumed by callback plugins.
     SerializedCbCtx serializedCbCtx;
     Ctx ctx{};

@@ -14,6 +14,7 @@ add_library(mk_system_atrt
     tiling/tile_graph_builder.cpp
     tiling/tile_graph_debug.cpp
     tiling/partition.cpp
+    fusion/kernel_fusion.cpp
 )
 
 set_target_properties(mk_system_atrt PROPERTIES
@@ -27,4 +28,12 @@ target_include_directories(mk_system_atrt
         "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+target_compile_definitions(mk_system_atrt
+    PRIVATE
+        MK_BUILD_DIR="${PROJECT_BINARY_DIR}"
+        MK_PROJECT_SOURCE_DIR="${MK_SOURCE_DIR}"
+        ASCEND_TOOLKIT_HOME="${ASCEND_TOOLKIT_HOME}"
+        TRDPARTY_SRC_DIR="${3RDPARTY_SRC_DIR}"
 )

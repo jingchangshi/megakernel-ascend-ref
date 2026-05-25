@@ -13,18 +13,12 @@ enum class LayoutTag : uint8_t {
     ColMajor,
 };
 
-enum class TensorStorageKind : uint8_t {
-    Managed,
-    External,
-};
-
 struct TensorDesc {
     Shape shape;
     Stride stride;
     DType dtype{DType::UNKNOWN};
     LayoutTag layout{LayoutTag::RowMajor};
     MemoryPool poolHint{MemoryPool::Persistent};
-    TensorStorageKind storageKind{TensorStorageKind::Managed};
 
     int64_t numel() const {
         int64_t n = 1;
@@ -66,7 +60,6 @@ struct TensorDesc {
 
     TensorDesc &withDtype(DType dt) { dtype = dt; return *this; }
     TensorDesc &pool(MemoryPool p) { poolHint = p; return *this; }
-    TensorDesc &storage(TensorStorageKind s) { storageKind = s; return *this; }
     TensorDesc &withLayout(LayoutTag lt) {
         layout = lt;
         stride = defaultStride(shape, layout);
