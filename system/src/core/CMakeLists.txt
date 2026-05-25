@@ -191,7 +191,7 @@ find_package(pybind11 REQUIRED)
 
 # 定义 Python 模块名 (生成的文件名为 ascendmk_rt.cpython-xxx.so)
 pybind11_add_module(ascendmk_rt
-        ${MK_SOURCE_DIR}/system/src/binding.cpp
+        ${MK_SOURCE_DIR}/system/binding.cpp
 )
 
 # 设置 C++17 标准
