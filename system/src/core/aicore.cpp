@@ -73,6 +73,9 @@ inline [aicore]  void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
+typedef void (*TritonFunc)(uint64_t, GM_ADDR, GM_ADDR,  __gm__ int64_t*, int32_t, int32_t);
+typedef void (*AscendCFunc)(__gm__ uint8_t*, __gm__ uint8_t*, uint16_t, uint16_t);
+
 //#define ENABLE_PROFILE_AICORE
 extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     auto ctx = (__gm__ AicCtx *) ctxData;
@@ -108,8 +111,6 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     SetStatus(lctx, STAGE_READY);
     uint64_t lastCond = 0, idx;
     uint32_t lastDMB = 0, preloadFlag = 0;
-    typedef void (*func_t)(__gm__ uint8_t*, __gm__ uint8_t*, uint16_t, uint16_t);
-    func_t func = NULL;
     TaskEle ele;
 
     SetStatus(lctx, STAGE_START_LOOP);
@@ -157,6 +158,10 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
         uint16_t tileId = ele.tileId;
         uint16_t tileCnt = ele.tileCnt;
+        __gm__ int64_t *args_ptr =
+            reinterpret_cast<__gm__ int64_t *>(reinterpret_cast<__gm__ uint8_t *>(ctx) + oc->args_offset);
+        int32_t tileid = tileId;
+        int32_t tilecnt = tileCnt;
 #if defined(__AIV__)
         func = (func_t)((uintptr_t)oc->addr + oc->mix_aiv_offset);
 #else
@@ -164,12 +169,20 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 #endif
         __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
         __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->args_offset + sizeof(void*) * ctx->ioCapacity;
-        if (ele.data != nullptr) {
-            // mq op long running mode
-            args = (__gm__ uint8_t *)ele.data;
-            func(ios, args, tileId, tileCnt);
+        if (oc->type & TRITON_FLAG) {
+            TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(func);
+            GM_ADDR usrWorkspace = (GM_ADDR)(ctx->workspace);
+            tritonFunc(ctx->fftsAddr, (GM_ADDR)0, (GM_ADDR)usrWorkspace, args_ptr, tileid, tilecnt);
+            pipe_barrier(PIPE_ALL);
         } else {
-            func(ios, args, tileId, tileCnt);
+            AscendCFunc ascendCFunc = reinterpret_cast<AscendCFunc>(func);
+            if (ele.data != nullptr) {
+                // mq op long running mode
+                args = (__gm__ uint8_t *)ele.data;
+                ascendCFunc(ios, args, tileId, tileCnt);
+            } else {
+                ascendCFunc(ios, args, tileId, tileCnt);
+            }
         }
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);

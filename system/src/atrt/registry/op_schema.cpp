@@ -1,5 +1,7 @@
 #include "registry/op_schema_private.h"
 
+extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
+
 namespace mk {
 
 OpTileSpec makeElementwiseOpTileSpec(

@@ -108,3 +108,7 @@ cmake --install "${BUILD_DIR}"
 
 log_info "Build completed successfully."
 log_info "Output directory: ${SCRIPT_DIR}/output"
+
+cp ${SCRIPT_DIR}/build/system/src/atrt/libregistry.so ${SCRIPT_DIR}/output/lib
+cp ${SCRIPT_DIR}/build/system/src/atrt/libbuildGraph.so ${SCRIPT_DIR}/output/lib
+cp ${SCRIPT_DIR}/build/system/src/core/libmega.so ${SCRIPT_DIR}/output/lib

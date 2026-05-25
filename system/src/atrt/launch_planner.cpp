@@ -302,7 +302,11 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         outputs,
         op.attrs,
     };
-    InternalOpTilingResult tilingResult = entry->tilingFunc(tilingCtx);
+    InternalOpTilingResult tilingResult = globalOpRegistry().getTilingRsult().value();
+    if (!globalOpRegistry().isTritonFlag()) {
+        printf("Execute tiling func to obtain tile information.\n");
+        tilingResult = entry->tilingFunc(tilingCtx);
+    }
     resolved.tileSizes = std::move(tilingResult.tileSizes);
     resolved.opHandle = std::move(tilingResult.opHandle);
     resolved.opHandle.setKernelInfo(
