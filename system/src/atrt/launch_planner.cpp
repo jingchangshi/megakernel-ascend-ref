@@ -4,6 +4,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
+#include <unistd.h>
 #include <unordered_map>
 #include <vector>
 
@@ -17,6 +18,19 @@
 namespace mk {
 
 namespace {
+
+/// Resolve operator .o file path based on megaHome and objectName.
+/// Convention: <megaHome>/operators/<objectName>/<objectName>.o
+std::string resolveObjectPath(const std::string &megaHome,
+                              const std::string &objectName) {
+    std::string path = megaHome + "/operators/" + objectName + "/" + objectName + ".o";
+    if (access(path.c_str(), F_OK) != 0) {
+        throw std::runtime_error(
+            "kernel object not found: " + path +
+            " (megaHome=" + megaHome + ", objectName=" + objectName + ")");
+    }
+    return path;
+}
 
 struct BuiltCbCtxData {
     std::vector<OpRange> opRangesBuf;
@@ -179,7 +193,7 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
         if (const auto *entry = globalOpRegistry().find(op.type)) {
             oss << "|category:" << entry->category;
             oss << "|kernel:" << entry->tileOpFunction;
-            oss << "|library:" << entry->tileOpLibraryPath;
+            oss << "|object:" << entry->tileOpObjectName;
             oss << "|tileOpType:" << entry->tileOpType;
         }
         oss << "|inputs";
@@ -281,7 +295,7 @@ static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingRes
     out.opTileRanges[static_cast<size_t>(op.id)] = {start, canonicalTileCount};
 }
 
-static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
+static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const std::string &megaHome) {
     const auto *entry = globalOpRegistry().find(op.type);
     if (!entry) {
         throw std::runtime_error("no type registration for op type: " + op.type);
@@ -308,7 +322,7 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
     resolved.tileSizes = std::move(tilingResult.tileSizes);
     resolved.opHandle = std::move(tilingResult.opHandle);
     resolved.opHandle.setKernelInfo(
-        entry->tileOpFunction, entry->tileOpLibraryPath, entry->tileOpType);
+        entry->tileOpFunction, resolveObjectPath(megaHome, entry->tileOpObjectName), entry->tileOpType);
 
     resolved.tileMeta.coarse = schema->coarse;
 
@@ -421,7 +435,7 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
     std::vector<OpHandle> opHandles(g.ops.size());
     std::vector<TileOpIoPlan> tileOpIoByOp(g.ops.size());
     for (auto &op : g.ops) {
-        ResolvedOpInfo resolved = resolveOpInfo(g, op);
+        ResolvedOpInfo resolved = resolveOpInfo(g, op, opts.mega_kernel_home);
         op.attrs = resolved.resolvedAttrs;
         opHandles[static_cast<size_t>(op.id)] = resolved.opHandle;
         if (op.inputs.size() + op.outputs.size() + op.workspaces.size() > OpHandle::kIoCapacity) {
@@ -448,6 +462,13 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
     plan.memoryPlan = std::move(mem);
     plan.tensorIdByName = buildTensorIdByName(g);
     plan.tensorInitData = g.tensorInitData;
+    // Collect External tensor device addresses from OpGraph
+    plan.externalAddrs.resize(g.tensors.size(), nullptr);
+    for (const auto &t : g.tensors) {
+        if (t.desc.poolHint == MemoryPool::External) {
+            plan.externalAddrs[static_cast<size_t>(t.id)] = t.desc.externalAddr;
+        }
+    }
     auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp);
     plan.ctx = makeCbCtxView(cbCtxData);
     plan.syncSerializedCbCtx();

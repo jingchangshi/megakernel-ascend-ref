@@ -1,7 +1,5 @@
 #include "operators/matmul/register_matmul.h"
 
-#include <mutex>
-
 #include "atrt/atrt.h"
 
 namespace mk::operators {
@@ -39,7 +37,7 @@ MK_DEFINE_OP(Matmul,
     mk::operators::MatmulTilingFunc, 
     {
         "tiled_matmul",
-        "./output/matmul.o",
+        "matmul",
         "./operators/matmul/kernel/matmul.cpp",
         mk::TileOpTypeCube,
     }

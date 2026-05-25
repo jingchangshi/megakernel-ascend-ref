@@ -29,6 +29,131 @@ extern "C" __attribute__((noinline)) __aicore__ unsigned int div(unsigned int a,
     return (a + b - 1) / b;
 }
 
+// MegaKernel-compatible tiled_matmul_qkv: reads A,B,C from ios, M,N,K,TM,TN from args
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_qkv_mk_impl(
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+){
+    __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(ios_ptr[0]);
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(ios_ptr[1]);
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(ios_ptr[2]);
+
+    unsigned int m = (unsigned int)(args_ptr[0]);
+    unsigned int n = (unsigned int)(args_ptr[1]);
+    unsigned int k = (unsigned int)(args_ptr[2]);
+    unsigned int tm = (unsigned int)(args_ptr[3]);
+    unsigned int tn = (unsigned int)(args_ptr[4]);
+
+    unsigned int numRows = (m + tm - 1) / tm;
+    unsigned int numCols = (n + tn - 1) / tn;
+
+    using DispatchPolicy = Gemm::MmadAtlasA2PreloadAsync<1, 2, 4, 2, 2, 0, 1>;
+    using L1TileShape = GemmShape<32, 128, 512>;
+    using L0TileShape = GemmShape<32, 128, 128>;
+
+    using BlockMmad = Gemm::Block::BlockMmad<DispatchPolicy, L1TileShape, L0TileShape,
+                                             AType, BType, CType>;
+    using BlockEpilogue = void;
+    using MatmulKernel = Gemm::Kernel::BasicMatmul<BlockMmad, BlockEpilogue,
+                                                   BlockScheduler>;
+
+    MatmulKernel gemm_op;
+
+    GemmCoord problemShape{m, n, k};
+
+    LayoutA layoutA{m, k};
+    LayoutB layoutB{k, n};
+    LayoutC layoutC{m, n};
+
+    GemmCoord tileShape = {tm, tn, k};
+    GemmCoord tileCoord = {tId / numCols, tId % numCols, 0};
+    GemmCoord tileOffset = tileShape * tileCoord;
+    __gm__ uint8_t *tilePtrA = A + layoutA.GetOffset(tileOffset.GetCoordMK()) *
+                                          sizeof(BlockMmad::ElementA);
+    __gm__ uint8_t *tilePtrB = B + layoutB.GetOffset(tileOffset.GetCoordKN()) *
+                                          sizeof(BlockMmad::ElementB);
+    __gm__ uint8_t *tilePtrC = C + layoutC.GetOffset(tileOffset.GetCoordMN()) *
+                                          sizeof(BlockMmad::ElementC);
+
+    GemmCoord actualTileShape = GemmCoord::Min(tileShape, problemShape - tileOffset);
+    LayoutA layoutATile = layoutA.GetTileLayout(actualTileShape.GetCoordMK());
+    LayoutB layoutBTile = layoutB.GetTileLayout(actualTileShape.GetCoordKN());
+    LayoutC layoutCTile = layoutC.GetTileLayout(actualTileShape.GetCoordMN());
+
+    MatmulKernel::Params params{actualTileShape, tilePtrA, layoutATile,
+                                tilePtrB, layoutBTile, tilePtrC, layoutCTile};
+
+    gemm_op(params);
+}
+
+extern "C" __global__ __aicore__ void tiled_matmul_qkv_mk(){
+    tiled_matmul_qkv_mk_impl(nullptr, nullptr, 0, 0);
+}
+
+// MegaKernel-compatible tiled_matmul_gate: reads A,B,C from ios, M,N,K,TM,TN from args
+// L1TileShape 16x16x1024 (same as DEFINE_TILED_MATMUL(gate,...))
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_gate_mk_impl(
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+){
+    __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(ios_ptr[0]);
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(ios_ptr[1]);
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(ios_ptr[2]);
+
+    unsigned int m = (unsigned int)(args_ptr[0]);
+    unsigned int n = (unsigned int)(args_ptr[1]);
+    unsigned int k = (unsigned int)(args_ptr[2]);
+    unsigned int tm = (unsigned int)(args_ptr[3]);
+    unsigned int tn = (unsigned int)(args_ptr[4]);
+
+    unsigned int numRows = (m + tm - 1) / tm;
+    unsigned int numCols = (n + tn - 1) / tn;
+
+    using DispatchPolicy = Gemm::MmadAtlasA2PreloadAsync<1, 2, 2, 4, 2, 0, 1>;
+    using L1TileShape = GemmShape<16, 16, 1024>;
+    using L0TileShape = GemmShape<16, 16, 256>;
+
+    using BlockMmad = Gemm::Block::BlockMmad<DispatchPolicy, L1TileShape, L0TileShape,
+                                             AType, BType, CType>;
+    using BlockEpilogue = void;
+    using MatmulKernel = Gemm::Kernel::BasicMatmul<BlockMmad, BlockEpilogue,
+                                                   BlockScheduler>;
+
+    MatmulKernel gemm_op;
+
+    GemmCoord problemShape{m, n, k};
+
+    LayoutA layoutA{m, k};
+    LayoutB layoutB{k, n};
+    LayoutC layoutC{m, n};
+
+    GemmCoord tileShape = {tm, tn, k};
+    GemmCoord tileCoord = {tId / numCols, tId % numCols, 0};
+    GemmCoord tileOffset = tileShape * tileCoord;
+    __gm__ uint8_t *tilePtrA = A + layoutA.GetOffset(tileOffset.GetCoordMK()) *
+                                          sizeof(BlockMmad::ElementA);
+    __gm__ uint8_t *tilePtrB = B + layoutB.GetOffset(tileOffset.GetCoordKN()) *
+                                          sizeof(BlockMmad::ElementB);
+    __gm__ uint8_t *tilePtrC = C + layoutC.GetOffset(tileOffset.GetCoordMN()) *
+                                          sizeof(BlockMmad::ElementC);
+
+    GemmCoord actualTileShape = GemmCoord::Min(tileShape, problemShape - tileOffset);
+    LayoutA layoutATile = layoutA.GetTileLayout(actualTileShape.GetCoordMK());
+    LayoutB layoutBTile = layoutB.GetTileLayout(actualTileShape.GetCoordKN());
+    LayoutC layoutCTile = layoutC.GetTileLayout(actualTileShape.GetCoordMN());
+
+    MatmulKernel::Params params{actualTileShape, tilePtrA, layoutATile,
+                                tilePtrB, layoutBTile, tilePtrC, layoutCTile};
+
+    gemm_op(params);
+}
+
+extern "C" __global__ __aicore__ void tiled_matmul_gate_mk(){
+    tiled_matmul_gate_mk_impl(nullptr, nullptr, 0, 0);
+}
+
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){

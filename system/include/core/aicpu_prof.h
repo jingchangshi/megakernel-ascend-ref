@@ -81,7 +81,7 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
 #ifdef ENABLE_PROFILE
 
 #define INIT_PROFILE(cpudim) \
-    p_assert(0 == profile_init(cpudim));
+    MK_ASSERT(0 == profile_init(cpudim));
 
 #define PROFILE_BEGIN_L(EVENT_ID, LEVEL) \
     uint64_t tpBegin##EVENT_ID; \

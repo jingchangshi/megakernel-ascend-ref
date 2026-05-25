@@ -15,7 +15,7 @@ namespace mk::detail {
 
 struct KernelMeta {
     const char *kernelName = "";
-    const char *libraryPath = "";
+    const char *objectName = "";
     const char *sourcePath = "";
     int tileOpType = TileOpTypeCube;
 };
@@ -168,7 +168,7 @@ auto callGraphTensorOp(std::string_view opType,
         mk::OpDefinition<TilingDataType> def{                                           \
             schemaFunc(),                                                               \
             meta.kernelName,                                                            \
-            meta.libraryPath,                                                           \
+            meta.objectName,                                                            \
             meta.sourcePath,                                                            \
             meta.tileOpType,                                                            \
             tilingFunc,                                                                 \

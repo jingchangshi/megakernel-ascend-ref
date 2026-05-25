@@ -26,10 +26,10 @@ struct TileOpIoPlan {
 
 struct OpHandle {
     static constexpr size_t kNameCapacity = 256;
-    static constexpr size_t kIoCapacity = 16;
+    static constexpr size_t kIoCapacity = 32;
 
     char kernelName[kNameCapacity]{};
-    char objectName[kNameCapacity]{};
+    char objectPath[kNameCapacity]{};
     void *io[kIoCapacity]{};
     void *tilingData{nullptr};
     size_t tilingDataSize{0};
@@ -42,7 +42,7 @@ struct OpHandle {
           type(other.type),
           tilingDataAlign_(other.tilingDataAlign_) {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
-        std::memcpy(objectName, other.objectName, sizeof(objectName));
+        std::memcpy(objectPath, other.objectPath, sizeof(objectPath));
         std::memcpy(io, other.io, sizeof(io));
         cloneTilingDataFrom(other);
     }
@@ -51,7 +51,7 @@ struct OpHandle {
         if (this != &other) {
             resetTilingData();
             std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
-            std::memcpy(objectName, other.objectName, sizeof(objectName));
+            std::memcpy(objectPath, other.objectPath, sizeof(objectPath));
             std::memcpy(io, other.io, sizeof(io));
             tilingData = nullptr;
             tilingDataSize = other.tilingDataSize;
@@ -68,7 +68,7 @@ struct OpHandle {
           type(other.type),
           tilingDataAlign_(other.tilingDataAlign_) {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
-        std::memcpy(objectName, other.objectName, sizeof(objectName));
+        std::memcpy(objectPath, other.objectPath, sizeof(objectPath));
         std::memcpy(io, other.io, sizeof(io));
         other.tilingData = nullptr;
         other.tilingDataSize = 0;
@@ -80,7 +80,7 @@ struct OpHandle {
         if (this != &other) {
             resetTilingData();
             std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
-            std::memcpy(objectName, other.objectName, sizeof(objectName));
+            std::memcpy(objectPath, other.objectPath, sizeof(objectPath));
             std::memcpy(io, other.io, sizeof(io));
             tilingData = other.tilingData;
             tilingDataSize = other.tilingDataSize;
@@ -131,7 +131,7 @@ struct OpHandle {
 
     void setKernelInfo(const std::string &kernel, const std::string &object, int typeIn) {
         assignName(kernelName, kernel, "kernelName");
-        assignName(objectName, object, "objectName");
+        assignName(objectPath, object, "objectName");
         type = typeIn;
     }
 
@@ -183,6 +183,7 @@ struct LaunchPlan {
     std::vector<TileOpIoPlan> tileOpIoByOp;
     std::unordered_map<std::string, int> tensorIdByName;
     std::unordered_map<int, std::vector<uint8_t>> tensorInitData;
+    std::vector<void*> externalAddrs;  // External device addresses indexed by tensor id
     // Runtime callback context blob consumed by callback plugins.
     SerializedCbCtx serializedCbCtx;
     Ctx ctx{};
@@ -247,6 +248,7 @@ struct LaunchPlan {
           opHandles(other.opHandles),
           tileOpIoByOp(other.tileOpIoByOp),
           tensorIdByName(other.tensorIdByName),
+          externalAddrs(other.externalAddrs),
           serializedCbCtx(other.serializedCbCtx),
           serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -262,6 +264,7 @@ struct LaunchPlan {
           opHandles(std::move(other.opHandles)),
           tileOpIoByOp(std::move(other.tileOpIoByOp)),
           tensorIdByName(std::move(other.tensorIdByName)),
+          externalAddrs(std::move(other.externalAddrs)),
           serializedCbCtx(std::move(other.serializedCbCtx)),
           serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -273,6 +276,7 @@ struct LaunchPlan {
           opHandles(other.opHandles),
           tileOpIoByOp(other.tileOpIoByOp),
           tensorIdByName(other.tensorIdByName),
+          externalAddrs(other.externalAddrs),
           serializedCbCtx(other.serializedCbCtx),
           serializedCtxIsTyped(other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -285,6 +289,7 @@ struct LaunchPlan {
             opHandles = other.opHandles;
             tileOpIoByOp = other.tileOpIoByOp;
             tensorIdByName = other.tensorIdByName;
+            externalAddrs = other.externalAddrs;
             serializedCbCtx = other.serializedCbCtx;
             serializedCtxIsTyped = other.serializedCtxIsTyped;
             bindCtxFromSerializedCbCtx();
@@ -298,6 +303,7 @@ struct LaunchPlan {
           opHandles(std::move(other.opHandles)),
           tileOpIoByOp(std::move(other.tileOpIoByOp)),
           tensorIdByName(std::move(other.tensorIdByName)),
+          externalAddrs(std::move(other.externalAddrs)),
           serializedCbCtx(std::move(other.serializedCbCtx)),
           serializedCtxIsTyped(other.serializedCtxIsTyped) {
         bindCtxFromSerializedCbCtx();
@@ -310,6 +316,7 @@ struct LaunchPlan {
             opHandles = std::move(other.opHandles);
             tileOpIoByOp = std::move(other.tileOpIoByOp);
             tensorIdByName = std::move(other.tensorIdByName);
+            externalAddrs = std::move(other.externalAddrs);
             serializedCbCtx = std::move(other.serializedCbCtx);
             serializedCtxIsTyped = other.serializedCtxIsTyped;
             bindCtxFromSerializedCbCtx();

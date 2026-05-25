@@ -32,6 +32,8 @@ function(mk_add_example EXAMPLE_NAME)
 
     file(MAKE_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR})
 
+    set(RPATH_VALUE "\$ORIGIN/../lib:${CMAKE_BINARY_DIR}/system/src/core")
+
     add_custom_target(build_${EXAMPLE_NAME} ALL
         COMMAND ${CCEC} ${${EXAMPLE_NAME}_FLAGS}
             ${${EXAMPLE_NAME}_INCLUDE_DIR}
@@ -41,7 +43,8 @@ function(mk_add_example EXAMPLE_NAME)
             -L${CMAKE_BINARY_DIR}/system/src/atrt
             -L${CMAKE_BINARY_DIR}/system/src/core
             -L${CMAKE_BINARY_DIR}/operators
-            -Wl,-rpath,${CMAKE_BINARY_DIR}/system/src/core
+            -Wl,--disable-new-dtags
+            -Wl,-rpath,${RPATH_VALUE}
             -Wl,--whole-archive -lmk_operators -Wl,--no-whole-archive
             -lmk_system_atrt
             -lascendcl -lruntime -lmega -lstdc++ -lnnopbase -lm

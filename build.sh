@@ -52,7 +52,7 @@ EOF
 CLEAN=0
 
 #CANN_DIR=/home/z00963898/Ascend/cann/
-source ${CANN_DIR}/set_env.sh 
+source ${CANN_DIR}/set_env.sh
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -80,6 +80,7 @@ cd "${SCRIPT_DIR}"
 if [ "${CLEAN}" -eq 1 ]; then
     log_info "Cleaning build directory: ${BUILD_DIR}"
     rm -rf "${BUILD_DIR}"
+    rm -rf "${SCRIPT_DIR}/output"
 fi
 
 log_info "Initializing git submodules..."
