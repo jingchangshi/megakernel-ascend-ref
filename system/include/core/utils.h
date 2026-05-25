@@ -162,18 +162,7 @@ struct AicCtx{
 #define ALIGN_UP(val, align)                                                   \
   ALIGN_DOWN(((val) + ((decltype(val))(align)-1)), align)
 
-#define p_err_assert(b, fmt, ...)                                              \
-  {                                                                            \
-    if (unlikely(!(b))) {                                                      \
-      fflush(stdout);                                                          \
-      fprintf(stderr, "MEGA Error " " %s:%d " fmt "\n",          \
-               __FILE__, __LINE__, ##__VA_ARGS__);         \
-      abort();                                                                 \
-    }                                                                          \
-  }
-
-#define p_assert(b) p_err_assert(b, "")
-
+#include "util/logger.h"
 
 struct __attribute__((aligned(64))) CbLoadArgs{
     char kernelName[32];

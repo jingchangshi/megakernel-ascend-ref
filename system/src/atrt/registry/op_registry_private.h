@@ -21,8 +21,9 @@ using InternalOpTilingFn = std::function<InternalOpTilingResult(const OpTilingCo
 
 struct OpRegistryEntry {
     std::string category;
-    std::string tileOpLibraryPath;
     std::string tileOpFunction;
+    std::string tileOpObjectName;
+    std::string tileOpSourcePath;
     int tileOpType{TileOpTypeCube};
     InternalOpTilingFn tilingFunc;
 };

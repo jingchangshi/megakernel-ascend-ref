@@ -7,25 +7,32 @@
 namespace mk {
 
 enum class DType : uint8_t {
-    F16,
-    F32,
-    I32,
+    FP16 = 0,
+    BF16 = 1,
+    F32 = 2,
+    I32 = 3,
+    I64 = 4,
     UNKNOWN,
 };
 
 enum class MemoryPool : uint8_t {
     Persistent = 0,
     Recyclable = 1,
+    External = 2,
 };
 
 inline size_t dtype_size(DType dt) {
     switch (dt) {
-    case DType::F16:
+    case DType::FP16:
+        return 2;
+    case DType::BF16:
         return 2;
     case DType::F32:
         return 4;
     case DType::I32:
         return 4;
+    case DType::I64:
+        return 8;
     default:
         return 0;
     }
@@ -33,12 +40,16 @@ inline size_t dtype_size(DType dt) {
 
 inline std::string dtype_name(DType dt) {
     switch (dt) {
-    case DType::F16:
-        return "f16";
+    case DType::FP16:
+        return "fp16";
+    case DType::BF16:
+        return "bf16";
     case DType::F32:
         return "f32";
     case DType::I32:
         return "i32";
+    case DType::I64:
+        return "i64";
     default:
         return "unknown";
     }

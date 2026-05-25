@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "util/logger.h"
 
 #define CACHELINE_SIZE 64
 #define CACHELINE_MASK (CACHELINE_SIZE - 1)
@@ -197,7 +198,7 @@ static inline int64_t rte_ring_get_memsize_elem(unsigned int count)
     /* count must be a power of 2 */
     if ((!POWEROF2(count)) || (count > RTE_RING_SZ_MASK))
     {
-        p_err("Requested number of elements is invalid, must be power of 2, and not exceed %u\n",
+        mk_err("Requested number of elements is invalid, must be power of 2, and not exceed %u\n",
               RTE_RING_SZ_MASK);
         return -EINVAL;
     }
@@ -312,7 +313,7 @@ static inline int rte_ring_init(struct rte_ring *r, unsigned int count,
     /* future proof flags, only allow supported values */
     if (flags & ~RING_F_MASK)
     {
-        p_err("Unsupported flags requested %#x\n", flags);
+        mk_err("Unsupported flags requested %#x\n", flags);
         return -EINVAL;
     }
 
@@ -333,7 +334,7 @@ static inline int rte_ring_init(struct rte_ring *r, unsigned int count,
     {
         if ((!POWEROF2(count)) || (count > RTE_RING_SZ_MASK))
         {
-            p_err("Requested size is invalid, must be power of 2, and not exceed the size limit %u\n",
+            mk_err("Requested size is invalid, must be power of 2, and not exceed the size limit %u\n",
                   RTE_RING_SZ_MASK);
             return -EINVAL;
         }
@@ -368,7 +369,7 @@ static inline struct rte_ring *rte_ring_create(uint32_t count, uint32_t flags)
     }
     else
     {
-        p_err("Cannot reserve memory\n");
+        mk_err("Cannot reserve memory\n");
     }
     return r;
 }
@@ -384,7 +385,7 @@ static inline struct rte_ring *rte_ring_create(uint32_t count, uint32_t flags, i
     //r = (struct rte_ring *)allocator.alloc(ring_size, numa_id);
     // r = (struct rte_ring *)aligned_alloc(128, ring_size);
     if (ring_size > MAX_BYTE_SIZE) {
-        p_debug("ring_size %ld MAX_BYTE_SIZE %d", ring_size, MAX_BYTE_SIZE);
+        mk_debug("ring_size %ld MAX_BYTE_SIZE %d", ring_size, MAX_BYTE_SIZE);
         exit(-1);
     } 
     r = (struct rte_ring *)(pool);
@@ -394,7 +395,7 @@ static inline struct rte_ring *rte_ring_create(uint32_t count, uint32_t flags, i
     }
     else
     {
-        p_err("Cannot reserve memory\n");
+        mk_err("Cannot reserve memory\n");
     }
     return r;
 }
@@ -403,7 +404,7 @@ static MCAT_ALWAYS_INLINE void
 rte_wait_until_equal_32(volatile uint32_t *addr, uint32_t expected,
                         int memorder)
 {
-    p_assert(memorder == __ATOMIC_ACQUIRE || memorder == __ATOMIC_RELAXED);
+    MK_ASSERT(memorder == __ATOMIC_ACQUIRE || memorder == __ATOMIC_RELAXED);
 
     while (__atomic_load_n(addr, memorder) != expected)
         rte_pause();
@@ -579,7 +580,7 @@ __rte_ring_enqueue_elems(struct rte_ring *r, uint32_t prod_head,
     if (esize == 8)
         __rte_ring_enqueue_elems_64(r, prod_head, obj_table, num);
     else
-        p_assert(0);
+        MK_ASSERT(0);
 }
 
 static MCAT_ALWAYS_INLINE unsigned int
@@ -743,11 +744,11 @@ rte_ring_enqueue_bulk_elem(struct rte_ring *r, const void *obj_table,
             return rte_ring_mp_hts_enqueue_bulk_elem(r, obj_table, esize, n,
                                                      free_space);
         case RTE_RING_SYNC_MT_RTS:
-            p_assert(0);
+            MK_ASSERT(0);
     }
 
     /* valid ring should never reach this point */
-    p_assert(0);
+    MK_ASSERT(0);
     if (free_space != NULL)
         *free_space = 0;
     return 0;
@@ -804,11 +805,11 @@ rte_ring_enqueue_burst_elem(struct rte_ring *r, const void *obj_table,
             return rte_ring_mp_hts_enqueue_burst_elem(r, obj_table, esize,
                                                       n, free_space);
         case RTE_RING_SYNC_MT_RTS:
-            p_assert(0);
+            MK_ASSERT(0);
     }
 
     /* valid ring should never reach this point */
-    p_assert(0);
+    MK_ASSERT(0);
     if (free_space != NULL)
         *free_space = 0;
     return 0;
@@ -870,7 +871,7 @@ __rte_ring_dequeue_elems(struct rte_ring *r, uint32_t cons_head,
     if (esize == 8)
         __rte_ring_dequeue_elems_64(r, cons_head, obj_table, num);
     else
-        p_assert(0);
+        MK_ASSERT(0);
 }
 
 static MCAT_ALWAYS_INLINE unsigned int
@@ -1010,11 +1011,11 @@ rte_ring_dequeue_bulk_elem(struct rte_ring *r, void *obj_table,
             return rte_ring_mc_hts_dequeue_bulk_elem(r, obj_table, esize,
                                                      n, available);
         case RTE_RING_SYNC_MT_RTS:
-            p_assert(0);
+            MK_ASSERT(0);
     }
 
     /* valid ring should never reach this point */
-    p_assert(0);
+    MK_ASSERT(0);
     if (available != NULL)
         *available = 0;
     return 0;
@@ -1072,11 +1073,11 @@ rte_ring_dequeue_burst_elem(struct rte_ring *r, void *obj_table,
             return rte_ring_mc_hts_dequeue_burst_elem(r, obj_table, esize,
                                                       n, available);
         case RTE_RING_SYNC_MT_RTS:
-            p_assert(0);
+            MK_ASSERT(0);
     }
 
     /* valid ring should never reach this point */
-    p_assert(0);
+    MK_ASSERT(0);
     if (available != NULL)
         *available = 0;
     return 0;
@@ -1111,11 +1112,11 @@ static inline rte_scsp_mempool *rte_scsp_mempool_create(int64_t n, size_t size, 
 {
     if (align != -1)
     {
-        p_assert(POWEROF2(align));
+        MK_ASSERT(POWEROF2(align));
         size = ALIGN_UP(size, align);
     }
     rte_ring *r = rte_ring_create(n, RING_F_SC_DEQ | RING_F_SP_ENQ, allocator, numa_id);
-    p_assert(r);
+    MK_ASSERT(r);
     rte_scsp_mempool *pool = (rte_scsp_mempool *)allocator.alloc(
             sizeof(rte_scsp_mempool), numa_id);
     pool->r = r;
@@ -1129,7 +1130,7 @@ static inline rte_scsp_mempool *rte_scsp_mempool_create(int64_t n, size_t size, 
 
     for (int i = 0; i < n; i++)
     {
-        p_err_assert(0 == rte_ring_enqueue(r, &data_ptr[i * size]), "%d", i);
+        MK_ERR_ASSERT(0 == rte_ring_enqueue(r, &data_ptr[i * size]), "%d", i);
     }
     return pool;
 }
@@ -1137,18 +1138,18 @@ static inline rte_scsp_mempool *rte_scsp_mempool_create(int64_t n, size_t size, 
 static inline void *rte_scsp_mempool_get(rte_scsp_mempool *pool)
 {
     void *p;
-    p_assert(0 == rte_ring_dequeue(pool->r, &p));
+    MK_ASSERT(0 == rte_ring_dequeue(pool->r, &p));
     return p;
 }
 
 static inline void rte_scsp_mempool_put(rte_scsp_mempool *pool, void *ele)
 {
-    p_assert(0 == rte_ring_enqueue(pool->r, ele));
+    MK_ASSERT(0 == rte_ring_enqueue(pool->r, ele));
 }
 
 static inline void rte_scsp_mempool_free(rte_scsp_mempool *pool)
 {
-    p_assert(pool);
+    MK_ASSERT(pool);
     pool->allocator->free(pool->buf);
     pool->allocator->free(pool);
 }*/

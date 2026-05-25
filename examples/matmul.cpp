@@ -1,5 +1,6 @@
 #include "atrt/atrt.h"
 #include "core/megakernel.h"
+#include "util/logger.h"
 #include <runtime/runtime/kernel.h>
 
 #include "fp16_t.h"
@@ -22,31 +23,29 @@ int main() {
     int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
     aclrtStream stm = nullptr;
 
-    CHECK_ACL(aclInit(nullptr));
-    CHECK_ACL(aclrtSetDevice(deviceId));
-    CHECK_ACL(aclrtCreateStream(&stm));
+    MK_ASSERT(ACL_ERROR_NONE == aclInit(nullptr));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtSetDevice(deviceId));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtCreateStream(&stm));
 
     // build the graph
     // inputA * inputB * weight
 
     GraphBuilder gb;
-    TensorDesc inputA = TensorDesc::make({128, 256}, DType::F16);
-    TensorDesc inputB = TensorDesc::make({256, 128}, DType::F16);
-    TensorDesc weight = TensorDesc::make({128, 256}, DType::F16).storage(TensorStorageKind::External);
+    GraphTensor inputA = gb.tensor("A", {128, 256}, DType::FP16).pool(MemoryPool::Recyclable);
+    GraphTensor inputB = gb.tensor("B", {256, 128}, DType::FP16);
+    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::FP16).pool(MemoryPool::External);
 
-    int aId = gb.addTensor("A", inputA);
-    int bId = gb.addTensor("B", inputB);
-    int weightId = gb.addTensor("weight", weight);
+    auto mm1 = ops::Matmul(inputA, inputB);
 
-    auto mm1 = ops::Matmul(gb, {aId, bId});
-    auto mm1Out = mm1.output();
+    auto mm2 = ops::Matmul(mm1, weight);
 
-    auto mm2 = ops::Matmul(gb, {mm1Out, weightId});
-    auto result = mm2.output();
+    // gb.fuseOps({mm1.opId, mm2.opId}, {.numCores = 4});
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
-    auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph);
+    mk::CompileOptions compileOpts;
+    compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
+    auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph, compileOpts);
 
     // debug
     TileGraphDumpOptions opts;
@@ -67,12 +66,12 @@ int main() {
 
     // malloc the external npu memory
     void *weightPtr;
-    CHECK_ACL(aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     void *weight1Ptr;
-    CHECK_ACL(aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
-    CHECK_ACL(aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     // 显存管理
     BufferManager bufferManager(plan); // 创建管理器
@@ -82,13 +81,13 @@ int main() {
     bufferManager.updateTensorAddress("weight", weightPtr); // 提供外部指针
     bufferManager.bindOpHandles();
 
-    CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
+    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
         "./output/libprint_callback.so", 
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
-    CHECK_ACL(aclrtSynchronizeStream(stm));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
 
-    bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
+    bufferManager.copyFromTensor(hostResult.data(), mm2.id()); // 获取输出
 
     int err_cnt = 0;
     for(int i = 0; i < 128 * 256; i++){
@@ -109,13 +108,13 @@ int main() {
     bufferManager.updateTensorAddress("weight", weight1Ptr);
     bufferManager.bindOpHandles();
 
-    CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm, 
-        "./output/libprint_callback.so", 
+    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+        "./output/libprint_callback.so",
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
-    CHECK_ACL(aclrtSynchronizeStream(stm));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
 
-    bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
+    bufferManager.copyFromTensor(hostResult.data(), mm2.id()); // 获取输出
 
     err_cnt = 0;
     for(int i = 0; i < 128 * 256; i++){
@@ -132,8 +131,8 @@ int main() {
         std::cout << "Total error count is " << err_cnt << std::endl;
     }
 
-    CHECK_ACL(aclrtDestroyStream(stm));
-    CHECK_ACL(aclrtResetDevice(deviceId));
-    CHECK_ACL(aclFinalize());
+    MK_ASSERT(ACL_ERROR_NONE == aclrtDestroyStream(stm));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtResetDevice(deviceId));
+    MK_ASSERT(ACL_ERROR_NONE == aclFinalize());
     return 0;
 }

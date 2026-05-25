@@ -185,9 +185,6 @@ static void recordProducerCoarseNode(const OpGraph &g, CoarseNode *producer) {
     for (auto completedOp : completedOpIds) {
         // inputs: update refCount
         for (auto inputId : g.op(completedOp).inputs) {
-            if (g.tensor(inputId).desc.storageKind == TensorStorageKind::External) {
-                continue;
-            }
             if (g.tensor(inputId).desc.poolHint != MemoryPool::Recyclable) {
                 continue;
             }
@@ -200,9 +197,6 @@ static void recordProducerCoarseNode(const OpGraph &g, CoarseNode *producer) {
         }
         // Isolated outputs: no user.
         for (auto outputId : g.op(completedOp).outputs) {
-            if (g.tensor(outputId).desc.storageKind == TensorStorageKind::External) {
-                continue;
-            }
             if (g.tensor(outputId).desc.poolHint != MemoryPool::Recyclable) {
                 continue;
             }
@@ -232,9 +226,6 @@ static void recordConsumerCoarseNode(const OpGraph &g, CoarseNode *consumer) {
                     postOpIds.push(opId);
                 }
             }
-            if (g.tensor(outputId).desc.storageKind == TensorStorageKind::External) {
-                continue;
-            }
             if (g.tensor(outputId).desc.poolHint != MemoryPool::Recyclable) {
                 continue;
             }
@@ -243,9 +234,6 @@ static void recordConsumerCoarseNode(const OpGraph &g, CoarseNode *consumer) {
         // workspace
         for (auto inputId : g.op(curOpId).inputs) {
             if (judgeOutTensor.count(inputId)) {
-                continue;
-            }
-            if (g.tensor(inputId).desc.storageKind == TensorStorageKind::External) {
                 continue;
             }
             if (g.tensor(inputId).desc.poolHint != MemoryPool::Recyclable) {
@@ -436,9 +424,6 @@ static void greedyMatch(CoarseNode *consumerCoarseNode, const std::unordered_set
 static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g, CoarseNodePtr coarseNodeTree) {
     std::unordered_map<int, MemoryBlockPtr> tensorMemoryInfos;
     for (const auto &t : g.tensors) {
-        if (t.desc.storageKind == TensorStorageKind::External) {
-            continue;
-        }
         if (t.desc.poolHint != MemoryPool::Recyclable) {
             continue;
         }
@@ -497,13 +482,12 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     for (const auto &t : g.tensors) {
         TensorAddr addr;
         addr.bytes = t.desc.bytes();
-        if (t.desc.storageKind == TensorStorageKind::External) {
-            addr.kind = TensorAddrKind::ExternalBinding;
+        if (t.desc.poolHint == MemoryPool::External) {
+            addr.pool = MemoryPool::External;
             plan.addrByTensor[static_cast<size_t>(t.id)] = addr;
             continue;
         }
 
-        addr.kind = TensorAddrKind::ManagedPool;
         addr.pool = t.desc.poolHint;
 
         if (addr.pool == MemoryPool::Recyclable) {

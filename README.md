@@ -147,9 +147,9 @@ const char* devIdEnv = std::getenv("DEVICE_ID");
 int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
 aclrtStream stm = nullptr;
 
-CHECK_ACL(aclInit(nullptr));
-CHECK_ACL(aclrtSetDevice(deviceId));
-CHECK_ACL(aclrtCreateStream(&stm));
+MK_ASSERT(ACL_ERROR_NONE == aclInit(nullptr));
+MK_ASSERT(ACL_ERROR_NONE == aclrtSetDevice(deviceId));
+MK_ASSERT(ACL_ERROR_NONE == aclrtCreateStream(&stm));
 ```
 
 ### 2. 构建 OpGraph
@@ -173,9 +173,9 @@ CHECK_ACL(aclrtCreateStream(&stm));
 
 ```cpp
 GraphBuilder gb;
-TensorDesc inputA = TensorDesc::make({128, 256}, DType::F16);
-TensorDesc inputB = TensorDesc::make({256, 128}, DType::F16);
-TensorDesc weight = TensorDesc::make({128, 256}, DType::F16).storage(TensorStorageKind::External);
+TensorDesc inputA = TensorDesc::make({128, 256}, DType::BF16);
+TensorDesc inputB = TensorDesc::make({256, 128}, DType::BF16);
+TensorDesc weight = TensorDesc::make({128, 256}, DType::BF16).storage(TensorStorageKind::External);
 
 int aId = gb.addTensor("A", inputA);
 int bId = gb.addTensor("B", inputB);
@@ -240,8 +240,8 @@ for (int i = 0; i < 128 * 256; i++) {
 
 // 为外部 Tensor 在设备侧分配内存并拷入数据
 void *weightPtr;
-CHECK_ACL(aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
-CHECK_ACL(aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2,
+MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2,
                        aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
 // 显存管理
@@ -266,11 +266,11 @@ bufferManager.bindOpHandles();                   // 将地址绑定到 OpHandle
 - `cbCtx` / `cbCtxSize`：传给 `cbFunc` 的序列化上下文数据。
 
 ```cpp
-CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
         "./output/libprint_callback.so",
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
-CHECK_ACL(aclrtSynchronizeStream(stm));
+MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
 
 bufferManager.copyFromTensor(result, hostResult.data()); // 获取输出
 ```
@@ -287,8 +287,8 @@ for (int i = 0; i < 128 * 256; i++) {
 }
 
 void *weight1Ptr;
-CHECK_ACL(aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
-CHECK_ACL(aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2,
+MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weight1Ptr, 256 * 128 * 2, hostWeight1.data(), 256 * 128 * 2,
                        aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
 // 更新权重地址并重新绑定
@@ -296,11 +296,11 @@ bufferManager.updateTensorAddress("weight", weight1Ptr);
 bufferManager.bindOpHandles();
 
 // 再次执行
-CHECK_ACL(aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
         "./output/libprint_callback.so",
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
-CHECK_ACL(aclrtSynchronizeStream(stm));
+MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
 
 bufferManager.copyFromTensor(result, hostResult.data());
 ```
@@ -308,8 +308,8 @@ bufferManager.copyFromTensor(result, hostResult.data());
 ### 7. 清理
 
 ```cpp
-CHECK_ACL(aclrtDestroyStream(stm));
-CHECK_ACL(aclrtResetDevice(deviceId));
+MK_ASSERT(ACL_ERROR_NONE == aclrtDestroyStream(stm));
+MK_ASSERT(ACL_ERROR_NONE == aclrtResetDevice(deviceId));
 aclFinalize();
 ```
 

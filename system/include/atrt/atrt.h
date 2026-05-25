@@ -17,4 +17,4 @@
 #include "atrt/buffer/tensor_bindings.h"
 #include "atrt/tiling/tile_graph.h"
 #include "atrt/tiling/tile_graph_debug.h"
-#include "atrt/acl_check.h"
+#include "util/logger.h"
