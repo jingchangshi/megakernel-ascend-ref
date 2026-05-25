@@ -22,8 +22,8 @@
 #include "atrt/runtime/launch_plan.h"
 #include "atrt/common/types.h"
 #include "atrt/graph/tensor.h"
-#include "../../../callbacks/print_callback.h"
-#include "../../../operators/matmul/register_matmul.h"
+#include "../../callbacks/print_callback.h"
+#include "../../operators/matmul/register_matmul.h"
 
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
