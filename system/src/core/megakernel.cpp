@@ -17,6 +17,7 @@
 #include <chrono>
 #include <dlfcn.h>
 #include "tracer.h"
+#include "utils.h"
 
 
 uint64_t rdtsc_resolution_hz = 0;
@@ -213,7 +214,9 @@ bool parse_nm_result(const std::string &nmStr, const std::string &baseName, cons
             if (symbolStr == baseName) {
                 baseAddr = std::stoul(addrStr, nullptr, 16);
                 findFlag++;
-            } else if (symbolStr == targetName) {
+            }
+
+            if (symbolStr == targetName) {
                 targetAddr = std::stoul(addrStr, nullptr, 16);
                 findFlag++;
             }
@@ -251,12 +254,13 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAi
 
     auto ret = true;
     auto name = std::string(handle.kernelName);
-    if (handle.type == 0 || handle.type == 1) { // 0:aic 1:aiv
-        ret = parse_nm_result(result, name, name + "_impl", addrOffset);
+    std::string impl_suffix = (handle.type & TRITON_FLAG) ? "" : "_impl";
+    if (is_aiv_op_type(handle.type) || is_aic_op_type(handle.type)) { // 0:aic 1:aiv
+        ret = parse_nm_result(result, name, name + impl_suffix, addrOffset);
         mixAivOffset = 0;
-    } else if (handle.type == 2) {  // 2:mix
-        ret = parse_nm_result(result, name + "_mix_aic", name + "_impl_mix_aic", addrOffset);
-        ret = ret && parse_nm_result(result, name + "_impl_mix_aic", name + "_impl_mix_aiv", mixAivOffset);
+    } else if (is_mix_op_type(handle.type)) {  // 2:mix
+        ret = parse_nm_result(result, name + "_mix_aic", name + impl_suffix + "_mix_aic", addrOffset);
+        ret = ret && parse_nm_result(result, name + impl_suffix + "_mix_aic", name + impl_suffix + "_mix_aiv", mixAivOffset);
     } else {
         ret = false;
     }

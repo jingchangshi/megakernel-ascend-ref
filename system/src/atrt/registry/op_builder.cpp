@@ -9,6 +9,8 @@
 #include "registry/op_registry_private.h"
 #include "registry/op_schema_private.h"
 
+extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
+
 namespace mk::detail {
 
 enum class ViewTransformKind : uint8_t {

@@ -1,6 +1,8 @@
-#include "operators/matmul/register_matmul.h"
+#include "register_matmul.h"
 
 #include "atrt/atrt.h"
+
+extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 namespace mk::operators {
 
