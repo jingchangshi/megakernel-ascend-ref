@@ -9,27 +9,46 @@
 namespace mk::callbacks {
 
 struct SkipInactiveCtx : CbCtxBase {
-    const uint8_t *inactive_tiles{nullptr}; // [tiles_all]
-    uint8_t *skip_entire_op{nullptr};       // [op_num], optional op-level cache
+    const uint8_t *inactiveTiles{nullptr}; // [totalTileCount]
+    uint8_t *groupList{nullptr};           // device pointer — persisted via groupListAddr
+    uint8_t *skipEntireOp{nullptr};        // [opCount], optional op-level cache
+    uint32_t numExperts{0};                // groupList length = expert count
+    uint64_t groupListAddr{0};             // serialized device address of groupList
 
-    size_t serialized_size() const {
-        size_t cursor = CbCtxBase::serialized_size();
-        cursor += static_cast<size_t>(tiles_all) * sizeof(uint8_t);
-        cursor += static_cast<size_t>(op_num) * sizeof(uint8_t);
+    static size_t alignUp(size_t v, size_t a) {
+        return (v + a - 1) & ~(a - 1);
+    }
+
+    size_t serializedSize() const {
+        size_t cursor = CbCtxBase::serializedSize();
+        cursor += static_cast<size_t>(totalTileCount) * sizeof(uint8_t);
+        cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        cursor += sizeof(uint32_t);       // numExperts
+        cursor = alignUp(cursor, alignof(uint64_t));
+        cursor += sizeof(uint64_t);       // groupListAddr
         return cursor;
     }
 
     std::vector<uint8_t> serialize() const {
         std::vector<uint8_t> blob = CbCtxBase::serialize();
-        size_t cursor = CbCtxBase::serialized_size();
-        blob.resize(serialized_size(), 0);
-        if (inactive_tiles && tiles_all > 0) {
-            std::memcpy(blob.data() + cursor, inactive_tiles, static_cast<size_t>(tiles_all));
+        size_t cursor = CbCtxBase::serializedSize();
+        blob.resize(serializedSize(), 0);
+        if (inactiveTiles && totalTileCount > 0) {
+            std::memcpy(blob.data() + cursor, inactiveTiles, static_cast<size_t>(totalTileCount));
         }
-        cursor += static_cast<size_t>(tiles_all);
-        if (skip_entire_op && op_num > 0) {
-            std::memcpy(blob.data() + cursor, skip_entire_op, static_cast<size_t>(op_num));
+        cursor += static_cast<size_t>(totalTileCount);
+        if (skipEntireOp && opCount > 0) {
+            std::memcpy(blob.data() + cursor, skipEntireOp, static_cast<size_t>(opCount));
         }
+        cursor += static_cast<size_t>(opCount);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(blob.data() + cursor, &numExperts, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        // Persist the device address of groupList so it survives serialization round-trip.
+        uint64_t addr = groupList ? reinterpret_cast<uint64_t>(groupList) : 0;
+        cursor = alignUp(cursor, alignof(uint64_t));
+        std::memcpy(blob.data() + cursor, &addr, sizeof(uint64_t));
         return blob;
     }
 
@@ -38,11 +57,19 @@ struct SkipInactiveCtx : CbCtxBase {
             return false;
         }
         const auto *bytes = static_cast<const uint8_t *>(raw_ctx);
-        size_t cursor = CbCtxBase::serialized_size();
-        inactive_tiles = tiles_all > 0 ? bytes + cursor : nullptr;
-        cursor += static_cast<size_t>(tiles_all);
-        skip_entire_op =
-            op_num > 0 ? const_cast<uint8_t *>(bytes + cursor) : nullptr;
+        size_t cursor = CbCtxBase::serializedSize();
+        inactiveTiles = totalTileCount > 0 ? bytes + cursor : nullptr;
+        cursor += static_cast<size_t>(totalTileCount);
+        skipEntireOp =
+            opCount > 0 ? const_cast<uint8_t *>(bytes + cursor) : nullptr;
+        cursor += static_cast<size_t>(opCount);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(&numExperts, bytes + cursor, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        // Restore the device pointer from the persisted address.
+        cursor = alignUp(cursor, alignof(uint64_t));
+        std::memcpy(&groupListAddr, bytes + cursor, sizeof(uint64_t));
+        groupList = groupListAddr ? reinterpret_cast<uint8_t *>(groupListAddr) : nullptr;
         return true;
     }
 };

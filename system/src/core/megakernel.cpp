@@ -1,5 +1,6 @@
 #include "megakernel.h"
 #include "utils.h"
+#include <cinttypes>
 #include <runtime/runtime/kernel.h>
 #include <runtime/runtime/dev.h>
 #include <driver/ascend_hal.h>
@@ -18,17 +19,8 @@
 #include "tracer.h"
 #include "utils.h"
 
-FILE *g_logfp = fopen("/tmp/mk_qwen30b.log", "a+");
 
 uint64_t rdtsc_resolution_hz = 0;
-#define CHECK_RT(x)                                                                        \
-    do {                                                                                   \
-        aclError __ret = x;                                                                \
-        if (__ret != ACL_ERROR_NONE) {                                                     \
-            std::cerr << __FILE__ << ":" << __LINE__ << " rtError:" << __ret << std::endl; \
-            return x;                                                                      \
-        }                                                                                  \
-    } while (0);
 
 extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
@@ -46,9 +38,9 @@ struct tagRegBaseAddr {
     bool flag;
     uint64_t regBaseAddr;
     tagRegBaseAddr():flag(false), regBaseAddr(0) {}
- 
+
 };
-tagRegBaseAddr regBaseAddrArray[DEVICE_NUM]; 
+tagRegBaseAddr regBaseAddrArray[DEVICE_NUM];
 
 struct DevEnv{
     aclrtStream aicStream = NULL;
@@ -102,23 +94,27 @@ void mega_init_routine(){
     }
 }*/
 int mega_init_device(uint32_t devId){
-    p_assert(devId < sizeof(g_devEnv)/sizeof(g_devEnv[0]));
+    mk_logger_init();
+    MK_ASSERT(devId < sizeof(g_devEnv)/sizeof(g_devEnv[0]));
     auto &env = g_devEnv[devId];
     if(env.inited)return 0;
     mega_register_kernel(&env.aicHdl);
 
     env.devId = devId;
-    p_assert(0 == aclrtCreateStream(&env.aicStream));
-    p_assert(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
-    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
-    p_assert(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
-    p_assert(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtCreateStream(&env.aicStream));
+    MK_ASSERT(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
+    MK_ASSERT(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
+    printf("[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n", devId, env.aicDim, env.aivDim, env.aivDim/env.aicDim);
+    fflush(stdout);
+    if (g_logfp) { fprintf(g_logfp, "[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n", devId, env.aicDim, env.aivDim, env.aivDim/env.aicDim); fflush(g_logfp); }
+    MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
 #ifdef ENABLE_PROFILE
-    p_assert(0 == aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
 #endif
-    p_assert(0 == aclrtMalloc(&env.cbData, MEGA_MAX_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_MAX_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
 
-    p_assert(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
     env.inited = true;
     return 0;
 }
@@ -128,19 +124,19 @@ uint64_t get_register_base_addr(int32_t deviceId) {
         printf("Invalid device ID %d.\n", deviceId);
         return 0;
     }
- 
+
     if (regBaseAddrArray[deviceId].flag == true) {
-        printf("register base addr 0x%llx.\n", regBaseAddrArray[deviceId].regBaseAddr);
+        printf("register base addr 0x%" PRIx64 ".\n", regBaseAddrArray[deviceId].regBaseAddr);
         return regBaseAddrArray[deviceId].regBaseAddr;
-    } 
- 
+    }
+
     auto halFunc = (int (*)(int type, void *paramValue, size_t paramValueSize, void *outValue,
         size_t *outSizeRet))dlsym(nullptr, "halMemCtl");
     if (halFunc == nullptr) {
         printf("Hal function not found.");
         return 0;
     }
- 
+
     struct AddrMapInPara inMapPara;
     struct AddrMapOutPara outMapPara;
     inMapPara.devid = deviceId;
@@ -155,12 +151,12 @@ uint64_t get_register_base_addr(int32_t deviceId) {
     regBaseAddrArray[deviceId].regBaseAddr = outMapPara.ptr;
     regBaseAddrArray[deviceId].flag = true;
     return outMapPara.ptr;
-} 
+}
 
 int mega_launch_aicpu(
     const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags) {
     int ret = 0;
-    p_assert(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
+    MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
     AicpuCtxArgs args;
     strcpy(args.kernelName, "testFunc");
     strcpy(args.soName, "libaicpu_manager.so");
@@ -238,7 +234,7 @@ bool parse_nm_result(const std::string &nmStr, const std::string &baseName, cons
 
 bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAivOffset)
 {
-    std::string command = "nm -C " + std::string(handle.objectName) + " | grep " + std::string(handle.kernelName);
+    std::string command = "nm -C " + std::string(handle.objectPath) + " | grep " + std::string(handle.kernelName);
     FILE *pipe = popen(command.c_str(), "r");
     if (!pipe) {
         printf("Failed to execute command: %s\n", command.c_str());
@@ -275,16 +271,24 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
 {
     void *buf = NULL;
     long size = 0;
-    std::cout << "open op: " << handle.objectName << std::endl;
-    FILE *fp = fopen(handle.objectName, "r");
-    p_assert(fp);
+    std::cout << "open op: " << handle.objectPath << std::endl;
+    FILE *fp = fopen(handle.objectPath, "r");
+    if (!fp) {
+        std::cerr << "MEGA Error: cannot open " << handle.objectPath << " errno=" << errno << std::endl;
+        abort();
+    }
     fseek(fp, 0, SEEK_END);
-    buf = malloc(size = ftell(fp));
+    size = ftell(fp);
+    buf = malloc(size);
     fseek(fp, 0, SEEK_SET);
-    p_assert(fread(buf, size, 1, fp) == 1);
+    if (fread(buf, size, 1, fp) != 1) {
+        std::cerr << "MEGA Error: fread failed for " << handle.objectPath << std::endl;
+        fclose(fp);
+        free(buf);
+        abort();
+    }
     fclose(fp);
 
-    // 函数注册
     uint32_t magic = RT_DEV_BINARY_MAGIC_ELF;
     if (handle.type == 1) {
         magic = RT_DEV_BINARY_MAGIC_ELF_AIVEC;
@@ -296,34 +300,52 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
             .length = (uint64_t)size,
     };
     void *binHdl = NULL;
-    CHECK_RT(rtDevBinaryRegister(&binary, &binHdl));
+    aclError rtRet = rtDevBinaryRegister(&binary, &binHdl);
+    if (rtRet != ACL_ERROR_NONE) {
+        std::cerr << "MEGA Error: rtDevBinaryRegister failed for " << handle.kernelName
+                  << " type=" << handle.type << " ret=" << rtRet << std::endl;
+        free(buf);
+        return rtRet;
+    }
     auto ret = rtFunctionRegister(binHdl, handle.kernelName, handle.kernelName, handle.kernelName, 0);
     if (ret != ACL_ERROR_NONE) {
         if (ret != ACL_ERROR_RT_KERNEL_DUPLICATE) {
             printf("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernelName, ret);
+            free(buf);
             return ret;
         }
         printf("[WARN] kernel %s has registered before.\n", handle.kernelName);
     }
 
-    // 获取函数地址
     void *stubFunc;
-    CHECK_RT(rtGetFunctionByName(handle.kernelName, &stubFunc))
+    rtRet = rtGetFunctionByName(handle.kernelName, &stubFunc);
+    if (rtRet != ACL_ERROR_NONE) {
+        std::cerr << "MEGA Error: rtGetFunctionByName failed for " << handle.kernelName
+                  << " ret=" << rtRet << std::endl;
+        free(buf);
+        return rtRet;
+    }
     if (rtGetAddrByFun((void *)((char *)stubFunc), &baseAddr)) {
-        printf("cannot get addr by fun for %s\n", handle.kernelName);
+        std::cerr << "MEGA Error: rtGetAddrByFun failed for " << handle.kernelName << std::endl;
+        free(buf);
         abort();
     }
-    if (buf != nullptr) {
-        free(buf);
-    }
+    free(buf);
     return 0;
 }
 
 int get_op_addr(const OpHandle &handle, void *&addr, int64_t &mixAivoffset)
 {
-    p_assert(register_and_get_base_addr(handle, addr) == 0);
+    int ret = register_and_get_base_addr(handle, addr);
+    if (ret != 0) {
+        std::cerr << "MEGA Error: register_and_get_base_addr failed for " << handle.kernelName << " ret=" << ret << std::endl;
+        return ret;
+    }
     int64_t addrOffset = 0;
-    p_assert(get_addr_offset(handle, addrOffset, mixAivoffset) == true);
+    if (!get_addr_offset(handle, addrOffset, mixAivoffset)) {
+        std::cerr << "MEGA Error: get_addr_offset failed for " << handle.kernelName << std::endl;
+        return -1;
+    }
     addr = (void *)((uintptr_t)addr + addrOffset);
     return 0;
 }
@@ -332,9 +354,16 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
                   size_t cbDataSize, aclrtStream aicpuStream)
 {
     int ret;
+    printf("[mega_init_ctx] devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
+           env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim);
+    fflush(stdout);
+    {
+        FILE *f = fopen("/tmp/mk_core_info.txt", "w");
+        if (f) { fprintf(f, "devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n", env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim); fclose(f); }
+    }
     // cbData copy
     if (cbData != nullptr) {
-        p_assert(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize, 
+        MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     }
     if (!g_aicCopyBuf) {
@@ -370,12 +399,21 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
             y.mix_aiv_offset = env.opMap[x.kernelName].mix_aiv_offset;
         }
         else {
-            p_assert(get_op_addr(x, y.addr, y.mix_aiv_offset) == 0);
+            ret = get_op_addr(x, y.addr, y.mix_aiv_offset);
+            if (ret != 0) {
+                std::cerr << "MEGA Error: get_op_addr failed for op[" << i << "] kernel=" << x.kernelName << std::endl;
+                return ret;
+            }
             env.opMap.insert({x.kernelName, {y.addr, y.mix_aiv_offset}});
         }
         y.args_offset = args_start - (char *)g_aicCopyBuf;
         y.type = OP_TYPE_CUBE + x.type;
-        p_assert(y.args_offset + x.tilingDataSize <= MEGA_MAX_AIC_CTX_SIZE);
+        if (y.args_offset + x.tilingDataSize > MEGA_MAX_AIC_CTX_SIZE) {
+            std::cerr << "MEGA Error: args_offset+tilingSize=" << (y.args_offset + x.tilingDataSize)
+                      << " exceeds MEGA_MAX_AIC_CTX_SIZE=" << MEGA_MAX_AIC_CTX_SIZE
+                      << " for op[" << i << "] kernel=" << x.kernelName << std::endl;
+            return -1;
+        }
         // copy the ios
         memcpy(args_start, x.io, sizeof(void*) * OpHandle::kIoCapacity);
         args_start += sizeof(void*) * OpHandle::kIoCapacity;
@@ -388,22 +426,31 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
-    p_assert(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
+    MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
 #endif
-    p_assert(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
+    MK_ASSERT(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
                                    ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
-    p_assert(0 == aclrtRecordEvent(env.ev, env.aicStream));
+    MK_ASSERT(0 == aclrtRecordEvent(env.ev, env.aicStream));
     if(env.cbMap.find(cb) == env.cbMap.end()){
         // 第一次调用
         FILE *fp = fopen(cb.c_str(), "r");
-        p_assert(fp);
+        if (!fp) {
+            std::cerr << "MEGA Error: cannot open callback library: " << cb
+                      << " (errno=" << errno << ")" << std::endl;
+            return -1;
+        }
         fseek(fp, 0, SEEK_END);
         size_t size;
         size = ftell(fp);
         CbLoadArgs *args = (CbLoadArgs *)malloc(sizeof(CbLoadArgs) + size);
         args->bufSize = size;
         fseek(fp, 0, SEEK_SET);
-        p_assert(fread(args->soBuf, size, 1, fp) == 1);
+        if (fread(args->soBuf, size, 1, fp) != 1) {
+            std::cerr << "MEGA Error: fread failed for callback library: " << cb << std::endl;
+            fclose(fp);
+            free(args);
+            return -1;
+        }
         fclose(fp);
 
         strcpy(args->kernelName, "loadCb");
@@ -459,8 +506,8 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
 
-    p_assert(0 == aclrtRecordEvent(env.ev, aicpuStream));
-    p_assert(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
+    MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
+    MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 
     return ret;
 }

@@ -1,4 +1,4 @@
-# this is to build the aicore kernel
+ # this is to build the aicore kernel
 set(AICORE_FLAGS
     -c 
     -O2
@@ -21,6 +21,7 @@ set(AICORE_INCLUDE_DIR
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime
+    -I${MK_INCLUDE_DIR}
     -I${MK_INCLUDE_DIR}/core
 )
 
@@ -158,6 +159,7 @@ add_custom_command(
             -mno-outline-atomics
             -shared
             ${LIBMEGA_EXTRA_FLAGS}
+            -I${MK_INCLUDE_DIR}
             -I${MK_INCLUDE_DIR}/core
             ${AICPU_MANAGER_SRC}
             -o ${AICPU_MANAGER_LIB_PATH}

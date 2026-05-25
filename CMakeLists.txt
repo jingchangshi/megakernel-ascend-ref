@@ -25,7 +25,7 @@ set(MK_OPERATOR_DIR ${MK_SOURCE_DIR}/operators)
 set(REGISTRY_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/system/src/atrt)
 file(MAKE_DIRECTORY ${MK_OUTPUT_DIR})
 
-set(3RDPARTY_SRD_DIR ${MK_SOURCE_DIR}/3rdparty)
+set(3RDPARTY_SRC_DIR ${MK_SOURCE_DIR}/3rdparty)
 
 set(CCEC ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ccec)
 set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ld.lld)

@@ -13,6 +13,7 @@ struct CompileOptions {
     bool enableCache{true};
     bool enableOpOpt{true};
     bool enableTileOpt{true};
+    std::string mega_kernel_home;  // Output directory for operator .o files (e.g. /path/to/megakernel/output)
 };
 
 class LaunchPlanner {
@@ -33,6 +34,7 @@ public:
             typed.opHandles = std::move(plan.opHandles);
             typed.tileOpIoByOp = std::move(plan.tileOpIoByOp);
             typed.tensorIdByName = std::move(plan.tensorIdByName);
+            typed.externalAddrs = std::move(plan.externalAddrs);
             typed.serializedCbCtx = std::move(plan.serializedCbCtx);
             typed.serializedCtxIsTyped = false;
             typed.bindCtxFromSerializedCbCtx();

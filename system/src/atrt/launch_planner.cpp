@@ -4,8 +4,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
+#include <unistd.h>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "atrt/optimizer/op_graph_optimizer.h"
@@ -18,6 +18,19 @@
 namespace mk {
 
 namespace {
+
+/// Resolve operator .o file path based on megaHome and objectName.
+/// Convention: <megaHome>/operators/<objectName>/<objectName>.o
+std::string resolveObjectPath(const std::string &megaHome,
+                              const std::string &objectName) {
+    std::string path = megaHome + "/operators/" + objectName + "/" + objectName + ".o";
+    if (access(path.c_str(), F_OK) != 0) {
+        throw std::runtime_error(
+            "kernel object not found: " + path +
+            " (megaHome=" + megaHome + ", objectName=" + objectName + ")");
+    }
+    return path;
+}
 
 struct BuiltCbCtxData {
     std::vector<OpRange> opRangesBuf;
@@ -162,7 +175,6 @@ static void appendTensorDesc(std::ostringstream &oss, const TensorDesc &desc) {
     oss << ":dtype=" << dtype_name(desc.dtype);
     oss << ":layout=" << static_cast<int>(desc.layout);
     oss << ":pool=" << static_cast<int>(desc.poolHint);
-    oss << ":storage=" << static_cast<int>(desc.storageKind);
 }
 
 static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
@@ -181,7 +193,7 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
         if (const auto *entry = globalOpRegistry().find(op.type)) {
             oss << "|category:" << entry->category;
             oss << "|kernel:" << entry->tileOpFunction;
-            oss << "|library:" << entry->tileOpLibraryPath;
+            oss << "|object:" << entry->tileOpObjectName;
             oss << "|tileOpType:" << entry->tileOpType;
         }
         oss << "|inputs";
@@ -191,6 +203,10 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
         oss << "|outputs";
         for (int outputId : op.outputs) {
             oss << "," << outputId;
+        }
+        oss << "|workspaces";
+        for (int workspaceId : op.workspaces) {
+            oss << "," << workspaceId;
         }
         appendAttrs(oss, op.attrs);
     }
@@ -279,7 +295,7 @@ static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingRes
     out.opTileRanges[static_cast<size_t>(op.id)] = {start, canonicalTileCount};
 }
 
-static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
+static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const std::string &megaHome) {
     const auto *entry = globalOpRegistry().find(op.type);
     if (!entry) {
         throw std::runtime_error("no type registration for op type: " + op.type);
@@ -310,7 +326,7 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
     resolved.tileSizes = std::move(tilingResult.tileSizes);
     resolved.opHandle = std::move(tilingResult.opHandle);
     resolved.opHandle.setKernelInfo(
-        entry->tileOpFunction, entry->tileOpLibraryPath, entry->tileOpType);
+        entry->tileOpFunction, resolveObjectPath(megaHome, entry->tileOpObjectName), entry->tileOpType);
 
     resolved.tileMeta.coarse = schema->coarse;
 
@@ -399,26 +415,6 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op) {
         resolved.tileMeta.outputs.push_back(std::move(outMeta));
     }
 
-    if (!resolved.tileMeta.outputs.empty()) {
-        std::unordered_set<int> coveredTensorIds;
-        for (const auto &om : resolved.tileMeta.outputs) {
-            coveredTensorIds.insert(om.outputTensorId);
-        }
-        const auto &firstPartition = resolved.tileMeta.outputs[0].partition;
-        for (size_t oi = 0; oi < op.outputs.size(); ++oi) {
-            int tid = op.outputs[oi];
-            if (coveredTensorIds.count(tid)) continue;
-            // Co-produced output — inherits the primary partition.
-            OutputTileMeta coMeta;
-            coMeta.outputName = "co_out" + std::to_string(oi);
-            coMeta.outputTensorId = tid;
-            coMeta.dimExtents = g.tensor(tid).desc.shape;
-            coMeta.partition = firstPartition;
-            // No inputRegions — dependency edges come from the primary output's reads.
-            resolved.tileMeta.outputs.push_back(std::move(coMeta));
-        }
-    }
-
     return resolved;
 }
 
@@ -443,13 +439,13 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
     std::vector<OpHandle> opHandles(g.ops.size());
     std::vector<TileOpIoPlan> tileOpIoByOp(g.ops.size());
     for (auto &op : g.ops) {
-        ResolvedOpInfo resolved = resolveOpInfo(g, op);
+        ResolvedOpInfo resolved = resolveOpInfo(g, op, opts.mega_kernel_home);
         op.attrs = resolved.resolvedAttrs;
         opHandles[static_cast<size_t>(op.id)] = resolved.opHandle;
-        if (op.inputs.size() + op.outputs.size() > OpHandle::kIoCapacity) {
+        if (op.inputs.size() + op.outputs.size() + op.workspaces.size() > OpHandle::kIoCapacity) {
             throw std::runtime_error("op IO count exceeds OpHandle capacity for op: " + op.type);
         }
-        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs};
+        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs, op.workspaces};
         emitNodesForOp(op, resolved, tiling);
         tiling.opTileMetaByOp[static_cast<size_t>(op.id)] = std::move(resolved.tileMeta);
     }
@@ -469,6 +465,14 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
     plan.tileOpIoByOp = std::move(tileOpIoByOp);
     plan.memoryPlan = std::move(mem);
     plan.tensorIdByName = buildTensorIdByName(g);
+    plan.tensorInitData = g.tensorInitData;
+    // Collect External tensor device addresses from OpGraph
+    plan.externalAddrs.resize(g.tensors.size(), nullptr);
+    for (const auto &t : g.tensors) {
+        if (t.desc.poolHint == MemoryPool::External) {
+            plan.externalAddrs[static_cast<size_t>(t.id)] = t.desc.externalAddr;
+        }
+    }
     auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp);
     plan.ctx = makeCbCtxView(cbCtxData);
     plan.syncSerializedCbCtx();

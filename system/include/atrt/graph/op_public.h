@@ -32,6 +32,7 @@ struct OpNode {
     std::string name;
     std::vector<int> inputs;  // tensor ids
     std::vector<int> outputs; // tensor ids
+    std::vector<int> workspaces; // hidden tensor ids, bound after outputs
     OpAttributes attrs;
 };
 

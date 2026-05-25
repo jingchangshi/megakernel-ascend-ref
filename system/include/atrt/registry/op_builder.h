@@ -12,6 +12,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <iostream>
+
 
 #include "atrt/graph/affine.h"
 #include "atrt/graph/op_public.h"
@@ -70,7 +72,6 @@ public:
     TensorHandle &dtype(DType dtype);
     TensorHandle &layout(LayoutTag layout);
     TensorHandle &poolHint(MemoryPool pool);
-    TensorHandle &storageKind(TensorStorageKind storage);
     TensorHandle &shape(std::initializer_list<ShapeDimExpr> dims);
     TensorHandle &shape(std::vector<ShapeDimExpr> dims);
 
@@ -81,6 +82,7 @@ private:
     enum class Kind : uint8_t {
         Input,
         Output,
+        Workspace,
         View,
     };
 
@@ -99,6 +101,7 @@ private:
 
 using InputHandle = TensorHandle;
 using OutputHandle = TensorHandle;
+using WorkspaceHandle = TensorHandle;
 using ViewHandle = TensorHandle;
 
 class OutputTileBuilder {
@@ -134,7 +137,7 @@ public:
 
     SchemaBuilder &inputs(std::initializer_list<std::string_view> names);
     SchemaBuilder &outputs(std::initializer_list<std::string_view> names);
-    SchemaBuilder &elementwiseLike();
+    SchemaBuilder &workspaces(std::initializer_list<std::string_view> names);
     SchemaBuilder &coarse();
 
     template <class... Names>
@@ -147,8 +150,14 @@ public:
         return outputs({std::string_view(names)...});
     }
 
+    template <class... Names>
+    SchemaBuilder &workspaces(Names... names) {
+        return workspaces({std::string_view(names)...});
+    }
+
     InputHandle input(std::string_view name) const;
     OutputHandle output(std::string_view name) const;
+    WorkspaceHandle workspace(std::string_view name) const;
     OutputTileBuilder outputTile(std::string_view name) const;
 
     const std::string &opType() const;
@@ -171,9 +180,11 @@ template <class TilingData>
 struct OpDefinition {
     SchemaBuilder schema;
     std::string kernelName;
-    std::string libraryPath;
+    std::string objectName;
+    std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     TilingFunc<TilingData> tilingFunc;
+    size_t expectedOutputCount{0};
 };
 
 namespace detail {
@@ -181,9 +192,11 @@ namespace detail {
 struct SerializedOpDefinition {
     SchemaBuilder schema;
     std::string kernelName;
-    std::string libraryPath;
+    std::string objectName;
+    std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     std::function<SerializedTilingPayload(const OpTilingContext &)> tilingFunc;
+    size_t expectedOutputCount{0};
 };
 
 } // namespace detail
@@ -196,7 +209,8 @@ void registerOp(OpDefinition<TilingData> def) {
     detail::SerializedOpDefinition erased{
         .schema = std::move(def.schema),
         .kernelName = std::move(def.kernelName),
-        .libraryPath = std::move(def.libraryPath),
+        .objectName = std::move(def.objectName),
+        .sourcePath = std::move(def.sourcePath),
         .tileOpType = def.tileOpType,
         .tilingFunc =
             [tilingFunc = std::move(def.tilingFunc)](
@@ -210,7 +224,9 @@ void registerOp(OpDefinition<TilingData> def) {
             std::memcpy(payload.tilingData.data(), &tilingData, sizeof(TilingData));
             return payload;
         },
+        .expectedOutputCount = def.expectedOutputCount,
     };
+    std::cout<<"registerOp:"<<erased.kernelName<<std::endl;
     detail::registerOpSerialized(std::move(erased));
 }
 

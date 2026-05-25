@@ -1,8 +1,5 @@
 add_library(mk_operators)
-
-set_target_properties(mk_operators PROPERTIES
-    POSITION_INDEPENDENT_CODE ON
-)
+set_target_properties(mk_operators PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_include_directories(mk_operators
     PUBLIC
@@ -18,6 +15,16 @@ target_link_libraries(mk_operators
 set(MK_CCE_COMMON_DEFINES
     -DCATLASS_ARCH=2201
 )
+if(DEFINED ENV{SHMEM_HOME_PATH})
+    set(SHMEM_INCLUDE_DIR "$ENV{SHMEM_HOME_PATH}/shmem/include")
+    set(SMEM_INCLUDE_DIR "$ENV{SHMEM_HOME_PATH}/memfabric_hybrid/include/smem/device")
+else()
+    set(SHMEM_INCLUDE_DIR "/usr/local/Ascend/shmem/latest/shmem/include")
+    set(SMEM_INCLUDE_DIR "/usr/local/Ascend/shmem/latest/memfabric_hybrid/include/smem/device")
+    if(NOT EXISTS ${SHMEM_INCLUDE_DIR})
+        message(WARNING "SHMEM_HOME_PATH not set and default ${SHMEM_INCLUDE_DIR} not found; all_reduce kernel may fail to build")
+    endif()
+endif()
 
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
@@ -28,14 +35,18 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
-    -I${3RDPARTY_SRD_DIR}/catlass/include
+    -I${3RDPARTY_SRC_DIR}/catlass/include
+    -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
+    -I${SHMEM_INCLUDE_DIR}
+    -I${SMEM_INCLUDE_DIR}
 )
 
 set(MK_CCE_COMMON_FLAGS
     -c
     -O2
-    -x cce
+    -xcce
     -std=c++17
     --cce-aicore-only
     -D__ENABLE_ASCENDC_PRINTF__
@@ -54,6 +65,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
     endif()
 
     set(REGISTER_SRC "${CMAKE_CURRENT_SOURCE_DIR}/register_${OP_NAME}.cpp")
+    file(GLOB TILING_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tiling/*.cpp")
     set(KERNEL_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/kernel/${OP_NAME}.cpp")
 
     set(KERNEL_TMP_OBJ   "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}.tmp.o")
@@ -63,6 +75,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
     target_sources(mk_operators
         PRIVATE
             ${REGISTER_SRC}
+            ${TILING_SRC}
     )
 
     add_custom_command(
@@ -91,7 +104,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
     )
 
     install(FILES ${KERNEL_OBJ}
-        DESTINATION ${MK_OUTPUT_DIR}
+        DESTINATION ${MK_OUTPUT_DIR}/operators/${OP_NAME}
     )
 endfunction()
 

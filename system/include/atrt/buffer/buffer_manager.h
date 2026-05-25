@@ -3,13 +3,16 @@
 #include <cstddef>
 #include <cstring>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <iostream>
 
 #include "atrt/buffer/tensor_bindings.h"
 #include "atrt/memory_planner.h"
 #include "atrt/runtime/launch_plan.h"
-#include "atrt/acl_check.h"
+#include "util/error_code.h"
+#include <acl/acl.h>
 
 namespace mk {
 
@@ -20,7 +23,7 @@ public:
 
     void allocate() {
         memoryState_.reset();
-        constexpr size_t kPoolCount = static_cast<size_t>(MemoryPool::Recyclable) + 1;
+        constexpr size_t kPoolCount = static_cast<size_t>(MemoryPool::External) + 1;
         memoryState_.managedBasePtrs.resize(kPoolCount, nullptr);
         memoryState_.externalPtrByTensor.resize(plan_.memoryPlan.addrByTensor.size(), nullptr);
 
@@ -28,26 +31,48 @@ public:
         const size_t recyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::Recyclable);
         void *Pptr = nullptr, *Rptr = nullptr;
         if (persistentBytes) {
-            CHECK_ACL(aclrtMalloc(&Pptr, persistentBytes, ACL_MEM_MALLOC_HUGE_FIRST));
+            MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Pptr, persistentBytes, ACL_MEM_MALLOC_HUGE_FIRST));
         }
         if (recyclableBytes) {
-            CHECK_ACL(aclrtMalloc(&Rptr, recyclableBytes, ACL_MEM_MALLOC_HUGE_FIRST));
+            MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Rptr, recyclableBytes, ACL_MEM_MALLOC_HUGE_FIRST));
         }
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Persistent)] = Pptr;
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Recyclable)] = Rptr;
+
+        // Auto-initialize special tensors (e.g., fusion scoreboards).
+        for (const auto &[tensorId, initData] : plan_.tensorInitData) {
+            void *ptr = resolveManagedPtr(tensorId);
+            if (ptr && !initData.empty()) {
+                MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(ptr, initData.size(), initData.data(), initData.size(), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+            }
+        }
+
+        // Auto-fill External tensor addresses from LaunchPlan.externalAddrs
+        for (size_t i = 0; i < memoryState_.externalPtrByTensor.size(); ++i) {
+            if (plan_.memoryPlan.addrByTensor[i].pool == MemoryPool::External) {
+                memoryState_.externalPtrByTensor[i] = plan_.externalAddrs[i];
+            }
+        }
     }
 
     void updateTensorAddress(std::string_view tensorName, void *devicePtr) {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
+        const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
+        if (addr.pool != MemoryPool::External) {
+            throw std::runtime_error(
+                "updateTensorAddress requires External tensor: " + std::string(tensorName));
+        }
         memoryState_.externalPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
     }
 
     void copyToTensor(int tensorId, const void *dataPtr) {
-        const size_t bytes = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId)).bytes;
-        if (bytes == 0) {
-            return;
+        const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
+        if (addr.pool == MemoryPool::External) {
+            throw std::runtime_error(
+                "copyToTensor is not allowed for External tensor id: " + std::to_string(tensorId));
         }
-        CHECK_ACL(aclrtMemcpy(resolveManagedPtr(tensorId), bytes, dataPtr, bytes, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
+        const size_t bytes = addr.bytes;
+        MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(resolveManagedPtr(tensorId), bytes, dataPtr, bytes, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
     }
 
     void copyToTensor(std::string_view tensorName, const void *dataPtr) {
@@ -55,17 +80,17 @@ public:
         copyToTensor(tensorId, dataPtr);
     }
 
-    void copyFromTensor(int tensorId, void *dataPtr) {
+    void copyFromTensor(void *dataPtr, int tensorId) {
         const size_t bytes = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId)).bytes;
         if (bytes == 0) {
             return;
         }
-        CHECK_ACL(aclrtMemcpy(dataPtr, bytes, resolveManagedPtr(tensorId), bytes, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+        MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(dataPtr, bytes, resolveDevicePtr(tensorId), bytes, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     }
 
-    void copyFromTensor(std::string_view tensorName, void *dataPtr) {
+    void copyFromTensor(void *dataPtr, std::string_view tensorName) {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
-        copyFromTensor(tensorId, dataPtr);
+        copyFromTensor(dataPtr, tensorId);
     }
 
     void bindOpHandles() {
@@ -79,6 +104,26 @@ public:
             }
             for (int tensorId : io.outputTensorIds) {
                 handle.io[slot++] = resolveDevicePtr(tensorId);
+            }
+            for (int tensorId : io.workspaceTensorIds) {
+                handle.io[slot++] = resolveDevicePtr(tensorId);
+            }
+        }
+    }
+
+    void dumpOpHandles() {
+        for (size_t opId = 0; opId < plan_.opHandles.size(); ++opId) {
+            std::cout << "opId:" << opId;
+            auto &handle = plan_.opHandles[opId];
+            printf("opName:%s\n", handle.kernelName);
+            const auto &io = plan_.tileOpIoByOp[opId];
+            //handle.clearIo();
+            size_t slot = 0;
+            for (int tensorId : io.inputTensorIds) {
+                std::cout <<"io["<<slot<<"]input:"<< handle.io[slot++] << std::endl;
+            }
+            for (int tensorId : io.outputTensorIds) {
+                std::cout <<"io["<<slot<<"]output:"<< handle.io[slot++] << std::endl;
             }
         }
     }
@@ -94,8 +139,14 @@ public:
 
     void *resolveDevicePtr(int tensorId) const {
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
-        if (addr.kind == TensorAddrKind::ExternalBinding) {
-            return memoryState_.externalPtrByTensor.at(static_cast<size_t>(tensorId));
+        if (addr.pool == MemoryPool::External) {
+            void *ptr = memoryState_.externalPtrByTensor.at(static_cast<size_t>(tensorId));
+            if (!ptr) {
+                throw std::runtime_error(
+                    "External tensor address is not bound for tensor id: " +
+                    std::to_string(tensorId));
+            }
+            return ptr;
         }
         return resolveManagedPtr(tensorId);
     }
