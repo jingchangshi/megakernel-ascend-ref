@@ -5,7 +5,7 @@ namespace mk {
 void TensorMemoryState::reset() {
     // for (void *ptr : managedBasePtrs) {
     //     if (ptr != nullptr) {
-    //         CHECK_ACL(aclrtFree(ptr));
+    //         MK_ASSERT(ACL_ERROR_NONE == aclrtFree(ptr));
     //     }
     // }
     managedBasePtrs.clear();

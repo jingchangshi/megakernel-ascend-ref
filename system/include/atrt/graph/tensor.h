@@ -19,6 +19,7 @@ struct TensorDesc {
     DType dtype{DType::UNKNOWN};
     LayoutTag layout{LayoutTag::RowMajor};
     MemoryPool poolHint{MemoryPool::Persistent};
+    void* externalAddr{nullptr};  // Device address for External tensors
 
     int64_t numel() const {
         int64_t n = 1;
@@ -60,6 +61,7 @@ struct TensorDesc {
 
     TensorDesc &withDtype(DType dt) { dtype = dt; return *this; }
     TensorDesc &pool(MemoryPool p) { poolHint = p; return *this; }
+    TensorDesc &addr(void* a) { externalAddr = a; return *this; }
     TensorDesc &withLayout(LayoutTag lt) {
         layout = lt;
         stride = defaultStride(shape, layout);

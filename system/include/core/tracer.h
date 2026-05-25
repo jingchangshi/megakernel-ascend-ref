@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <time.h>
 #include <unistd.h>
-#include "logger.h"
+#include "util/logger.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -177,7 +177,7 @@ STATIC_INLINE uint64_t rdtsc_elapsed_ns(uint64_t before, uint64_t after)
 #define GET_CURRENT_TIME rdtsc()
 #ifdef ENABLE_PROFILE
 #define INIT_TRACE \
-p_assert(0 == rdtsc_init());
+MK_ASSERT(0 == rdtsc_init());
 
 
 #define TRACE_BEGIN_HOST(EVENT_ID) \
@@ -188,20 +188,20 @@ uint64_t tpEnd##EVENT_ID = rdtsc();
 
 #define TRACE_END_PRINT_HOST(EVENT_ID) \
 uint64_t tpEnd##EVENT_ID = rdtsc(); \
-p_debug("%s timecost %d ns",  #EVENT_ID, (rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)))
+mk_debug("%s timecost %d ns",  #EVENT_ID, (rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)))
 
 #define TRACE_BEGIN(TP_ID) \
 tpBegin##TP_ID = rdtsc();
 
 #define TRACE_END_PRINT(TP_ID) \
 uint64_t tpEnd##TP_ID = rdtsc(); \
-p_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(tpBegin##TP_ID, tpEnd##TP_ID)))
+mk_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(tpBegin##TP_ID, tpEnd##TP_ID)))
 
 #define TRACE_END(TP_ID) \
 tpEnd##TP_ID = rdtsc();
 
 #define TRACE_PRINT(TP_ID) \
-p_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(tpBegin##TP_ID, tpEnd##TP_ID)))
+mk_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(tpBegin##TP_ID, tpEnd##TP_ID)))
 
 // #define TRACE_RECORD(TP_ID) \
 // uint64_t tpEnd##TP_ID = GetTimeNs(); \
@@ -215,10 +215,10 @@ uint64_t tpRecord##TP_ID = 0;
 tpRecord##TP_ID += (DIFF_TIME_NS);
 
 #define TRACE_RECORD_PRINT(TP_ID) \
-p_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(0, tpRecord##TP_ID)))
+mk_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(0, tpRecord##TP_ID)))
 
 #define TRACE_RECORD_COUNT(TP_ID) \
-p_debug("%s count %d",  #TP_ID, tpRecord##TP_ID)
+mk_debug("%s count %d",  #TP_ID, tpRecord##TP_ID)
 
 #else
 #define INIT_TRACE

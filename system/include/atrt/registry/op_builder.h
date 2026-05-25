@@ -12,6 +12,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <iostream>
+
 
 #include "atrt/graph/affine.h"
 #include "atrt/graph/op_public.h"
@@ -147,7 +149,7 @@ public:
     SchemaBuilder &outputs(Names... names) {
         return outputs({std::string_view(names)...});
     }
-    
+
     template <class... Names>
     SchemaBuilder &workspaces(Names... names) {
         return workspaces({std::string_view(names)...});
@@ -178,7 +180,7 @@ template <class TilingData>
 struct OpDefinition {
     SchemaBuilder schema;
     std::string kernelName;
-    std::string libraryPath;
+    std::string objectName;
     std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     TilingFunc<TilingData> tilingFunc;
@@ -190,7 +192,7 @@ namespace detail {
 struct SerializedOpDefinition {
     SchemaBuilder schema;
     std::string kernelName;
-    std::string libraryPath;
+    std::string objectName;
     std::string sourcePath;
     int tileOpType{TileOpTypeCube};
     std::function<SerializedTilingPayload(const OpTilingContext &)> tilingFunc;
@@ -207,7 +209,7 @@ void registerOp(OpDefinition<TilingData> def) {
     detail::SerializedOpDefinition erased{
         .schema = std::move(def.schema),
         .kernelName = std::move(def.kernelName),
-        .libraryPath = std::move(def.libraryPath),
+        .objectName = std::move(def.objectName),
         .sourcePath = std::move(def.sourcePath),
         .tileOpType = def.tileOpType,
         .tilingFunc =
@@ -224,6 +226,7 @@ void registerOp(OpDefinition<TilingData> def) {
         },
         .expectedOutputCount = def.expectedOutputCount,
     };
+    std::cout<<"registerOp:"<<erased.kernelName<<std::endl;
     detail::registerOpSerialized(std::move(erased));
 }
 

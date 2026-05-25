@@ -7,7 +7,7 @@
 
 #include "atrt/common/atomic.h"
 #include "atrt/runtime/cb_ctx.h"
-#include "core/logger.h"
+#include "util/logger.h"
 
 extern "C" {
 __attribute__((weak)) int lazyTileLaunch(int opId, int tileId, int tileCnt, void *data) {

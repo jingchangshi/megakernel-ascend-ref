@@ -70,6 +70,9 @@ int GraphBuilder::addTensor(const std::string &name, const TensorDesc &desc) {
     if (tensorIdByName_.find(name) != tensorIdByName_.end()) {
         throw std::runtime_error("duplicate tensor name in graph builder: " + name);
     }
+    if (desc.poolHint == MemoryPool::External && desc.externalAddr == nullptr) {
+        throw std::runtime_error("External tensor must specify non-null address: " + name);
+    }
     int id = static_cast<int>(g_.tensors.size());
     Tensor t;
     t.id = id;
@@ -598,7 +601,7 @@ OpGraph GraphBuilder::buildOpGraph() {
             auto *entry = const_cast<OpRegistryEntry *>(
                 globalOpRegistry().find(fusedType));
             if (entry) {
-                entry->tileOpLibraryPath = oFile;
+                entry->tileOpObjectName = oFile;
                 entry->tileOpType = fusionResult.ioLayout.fusedOpType;
             }
 
