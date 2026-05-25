@@ -40,6 +40,9 @@ struct IsGraphOpNameArg
           std::is_same<std::decay_t<T>, std::string>,
           std::is_same<std::decay_t<T>, std::string_view>> {};
 
+template <class T>
+struct IsOpAttributes : std::is_same<std::decay_t<T>, OpAttributes> {};
+
 inline std::string_view toOpNameView(std::string_view name) {
     return name;
 }
@@ -53,30 +56,28 @@ inline std::string_view toOpNameView(const char *name) {
 }
 
 template <size_t OutputCount>
-StaticOpResult<OutputCount> makeStaticOpResult(GraphBuilder &graph, const OpResult &result) {
+auto makeGraphOpReturn(GraphBuilder &graph, const OpResult &result) {
     if (result.outputs.size() != OutputCount) {
         throw std::runtime_error("registered op output count does not match wrapper arity");
     }
-    StaticOpResult<OutputCount> typed;
-    typed.opId = result.opId;
-    for (size_t i = 0; i < OutputCount; ++i) {
-        typed.outputs[i] = graph.tensor(result.outputs[i], result.opId);
-    }
-    return typed;
-}
 
-template <size_t OutputCount>
-auto toGraphOpReturn(GraphBuilder &graph, const OpResult &result) {
-    auto typed = makeStaticOpResult<OutputCount>(graph, result);
     if constexpr (OutputCount == 1) {
-        return typed.outputs[0];
+        return graph.tensor(result.outputs[0], result.opId);
     } else {
+        StaticOpResult<OutputCount> typed;
+        typed.opId = result.opId;
+        for (size_t i = 0; i < OutputCount; ++i) {
+            typed.outputs[i] = graph.tensor(result.outputs[i], result.opId);
+        }
         return typed;
     }
 }
 
 template <size_t OutputCount, class... Inputs>
-auto callGraphTensorOp(std::string_view opType, std::string_view name, const Inputs &...inputs) {
+auto callGraphTensorOp(std::string_view opType,
+    std::string_view name,
+    const OpAttributes &attrs,
+    const Inputs &...inputs) {
     static_assert(sizeof...(Inputs) > 0, "GraphTensor op wrapper requires at least one input");
     GraphBuilder *graph = nullptr;
     std::vector<int> inputIds;
@@ -87,7 +88,8 @@ auto callGraphTensorOp(std::string_view opType, std::string_view name, const Inp
     }
     std::string typeString(opType);
     std::string nameString(name);
-    return toGraphOpReturn<OutputCount>(*graph, graph->addOpWithShapeInfer(typeString, nameString, inputIds));
+    return makeGraphOpReturn<OutputCount>(
+        *graph, graph->addOpWithShapeInfer(typeString, nameString, inputIds, attrs));
 }
 
 } // namespace mk::detail
@@ -105,18 +107,36 @@ auto callGraphTensorOp(std::string_view opType, std::string_view name, const Inp
     }                                                                                   \
     namespace mk::ops {                                                                 \
     template <class First, class... Rest,                                                \
-        std::enable_if_t<!mk::detail::IsGraphOpNameArg<First>::value, int> = 0>         \
+        std::enable_if_t<!mk::detail::IsGraphOpNameArg<First>::value &&                 \
+                             !mk::detail::IsOpAttributes<First>::value,                 \
+            int> = 0>                                                                   \
     inline auto Name(const First &first, const Rest &...rest) {                         \
         return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
-            mk::op_defs::Name::type, mk::op_defs::Name::type, first, rest...);          \
+            mk::op_defs::Name::type, mk::op_defs::Name::type, mk::OpAttributes{},       \
+            first, rest...);                                                           \
+    }                                                                                   \
+    template <class... Inputs>                                                          \
+    inline auto Name(const mk::OpAttributes &attrs, const Inputs &...inputs) {           \
+        return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
+            mk::op_defs::Name::type, mk::op_defs::Name::type, attrs, inputs...);        \
+    }                                                                                   \
+    template <class NameArg, class First, class... Rest,                                 \
+        std::enable_if_t<mk::detail::IsGraphOpNameArg<NameArg>::value &&                 \
+                             !mk::detail::IsOpAttributes<First>::value,                 \
+            int> = 0>                                                                   \
+    inline auto Name(NameArg &&name, const First &first, const Rest &...rest) {          \
+        auto instanceName = mk::detail::toOpNameView(std::forward<NameArg>(name));       \
+        return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
+            mk::op_defs::Name::type, instanceName, mk::OpAttributes{}, first, rest...); \
     }                                                                                   \
     template <class NameArg, class... Inputs,                                            \
         std::enable_if_t<mk::detail::IsGraphOpNameArg<NameArg>::value, int> = 0>         \
-    inline auto Name(NameArg &&name, const Inputs &...inputs) {                         \
+    inline auto Name(NameArg &&name, const mk::OpAttributes &attrs,                      \
+        const Inputs &...inputs) {                                                       \
         auto instanceName = mk::detail::toOpNameView(std::forward<NameArg>(name));       \
         return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
-            mk::op_defs::Name::type, instanceName, inputs...);                          \
-    }                                                                                    \
+            mk::op_defs::Name::type, instanceName, attrs, inputs...);                   \
+    }                                                                                   \
     } /* namespace mk::ops */
 
 /// MK_DEFINE_OP(Name, TilingData, schemaFunc, tilingFunc, { .kernelName=..., ... })
