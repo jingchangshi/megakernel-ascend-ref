@@ -174,6 +174,9 @@ install(FILES ${AICPU_MANAGER_LIB_PATH}
     DESTINATION ${MK_OUTPUT_DIR}
 )
 
+install(PROGRAMS ${LIBMEGA_PATH}
+    DESTINATION ${MK_OUTPUT_DIR}/lib
+)
 
 # ==========================================
 # Python Binding 编译 (新增部分)
