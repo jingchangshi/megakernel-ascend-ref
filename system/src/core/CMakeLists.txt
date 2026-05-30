@@ -98,7 +98,7 @@ add_custom_target(build_libregistry ALL
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libregistry.o -c ${MK_SRC_DIR}/atrt/registry/op_registry.cpp
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopBuilder.o -c ${MK_SRC_DIR}/atrt/registry/op_builder.cpp
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopSchema.o -c ${MK_SRC_DIR}/atrt/registry/op_schema.cpp
-COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
+COMMAND g++ -mno-outline-atomics -DENABLE_MK_DEFINE_OP ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
 COMMAND g++ -shared -static-libgcc -o ${LIBREGISTRY_PATH} libregistry.o libopBuilder.o libopSchema.o liboperators.o
 WORKING_DIRECTORY ${REGISTRY_BUILD_DIR}
 )
@@ -130,7 +130,8 @@ COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBU
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libgraphCache.o -c ${MK_SRC_DIR}/atrt/graph_cache.cpp
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphDebug.o -c ${MK_SRC_DIR}/atrt/tiling/tile_graph_debug.cpp
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libbufferManager.o -c ${MK_SRC_DIR}/atrt/buffer/buffer_manager.cpp
-COMMAND g++ -shared -static-libgcc -o ${LIBBUILDGRAPH_PATH} libgraph.o liblaunchPlanner.o libmemoryPlanner.o libopGraphOptimizer.o libtileGraphOptimizer.o libtileGraphBuilder.o libpartition.o libcbCtx.o libgraphCache.o libtileGraphDebug.o libbufferManager.o
+COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libkernelFusion.o -c ${MK_SRC_DIR}/atrt/fusion/kernel_fusion.cpp
+COMMAND g++ -shared -static-libgcc -o ${LIBBUILDGRAPH_PATH} libgraph.o liblaunchPlanner.o libmemoryPlanner.o libopGraphOptimizer.o libtileGraphOptimizer.o libtileGraphBuilder.o libpartition.o libcbCtx.o libgraphCache.o libtileGraphDebug.o libbufferManager.o libkernelFusion.o
 WORKING_DIRECTORY ${REGISTRY_BUILD_DIR}
 )
 
@@ -188,10 +189,26 @@ install(PROGRAMS ${LIBMEGA_PATH}
 # 需要确保环境中安装了 pybind11 (pip install pybind11)
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(pybind11 REQUIRED)
+find_library(ATEN_LIBRARY ATen HINTS /path/to/aten/lib)
+
+execute_process(
+         COMMAND ${Python3_EXECUTABLE} -c
+         "import torch; print(torch.__path__[0])"
+         OUTPUT_VARIABLE TORCH_PYTHON_PATH
+         OUTPUT_STRIP_TRAILING_WHITESPACE
+         ERROR_QUIET
+)
+if(TORCH_PYTHON_PATH)
+     set(TORCH_PYTHON_INCLUDE_DIR "${TORCH_PYTHON_PATH}/include")
+     set(TORCH_LIB_DIR "${TORCH_PYTHON_PATH}/lib")
+     message(STATUS "Found torch include at ${TORCH_PYTHON_INCLUDE_DIR}")
+else()
+     message(FATAL_ERROR "torch not found via Python")
+endif()
 
 # 定义 Python 模块名 (生成的文件名为 ascendmk_rt.cpython-xxx.so)
 pybind11_add_module(ascendmk_rt
-        ${MK_SOURCE_DIR}/system/binding.cpp
+        ${MK_SOURCE_DIR}/python/binding.cpp
 )
 
 # 设置 C++17 标准
@@ -215,6 +232,10 @@ target_include_directories(ascendmk_rt PRIVATE
         ${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
         ${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc
         ${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
+        ${Python3_LIBRARY_DIRS}/python3.11/site-packages/torch/include
+        ${Python3_LIBRARY_DIRS}/python3.11/site-packages/torch/include/torch/csrc/api/include
+        ${TORCH_PYTHON_INCLUDE_DIR}
+        ${TORCH_PYTHON_INCLUDE_DIR}/torch/csrc/api/include
 )
 
 # 链接 libmega.so 和 ACL 库
@@ -226,6 +247,10 @@ target_link_libraries(ascendmk_rt PRIVATE
         ${REGISTRY_BUILD_DIR}/libregistry.so
         ${REGISTRY_BUILD_DIR}/libbuildGraph.so
         ${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64/libascendcl.so
+        ${Python3_LIBRARY_DIRS}/python3.11/site-packages/torch/lib/libc10.so
+        ${Python3_LIBRARY_DIRS}/python3.11/site-packages/torch/lib/libtorch.so
+        ${Python3_LIBRARY_DIRS}/python3.11/site-packages/torch/lib/libtorch_python.so
+        ${Python3_LIBRARY_DIRS}/python3.11/site-packages/torch_npu/lib/libtorch_npu.so
 )
 
 # 安装 Python 模块

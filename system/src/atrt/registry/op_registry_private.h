@@ -32,7 +32,7 @@ class OpRegistry {
 public:
     const OpRegistryEntry *find(const std::string &type) const;
     void registerEntry(std::string key, OpRegistryEntry entry);
-    void registerTritonTileinfo(InternalOpTilingResult &tilingResult,
+    void registerTritonTileInfo(InternalOpTilingResult &tilingResult,
         std::vector<std::vector<TileSpan>> &tileSpan);
     std::optional<InternalOpTilingResult> getTilingRsult();
     std::vector<std::vector<TileSpan>> getTileSpan();
