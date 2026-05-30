@@ -98,7 +98,7 @@ add_custom_target(build_libregistry ALL
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libregistry.o -c ${MK_SRC_DIR}/atrt/registry/op_registry.cpp
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopBuilder.o -c ${MK_SRC_DIR}/atrt/registry/op_builder.cpp
 COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopSchema.o -c ${MK_SRC_DIR}/atrt/registry/op_schema.cpp
-COMMAND g++ -mno-outline-atomics ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
+COMMAND g++ -mno-outline-atomics -DENABLE_MK_DEFINE_OP ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
 COMMAND g++ -shared -static-libgcc -o ${LIBREGISTRY_PATH} libregistry.o libopBuilder.o libopSchema.o liboperators.o
 WORKING_DIRECTORY ${REGISTRY_BUILD_DIR}
 )

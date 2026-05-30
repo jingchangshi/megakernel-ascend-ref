@@ -18,18 +18,6 @@ using bfloat16 = op::bfloat16;
 int main() {
     using namespace mk;
 
-    MK_DEFINE_OP(Matmul,
-        mk::operators::MatmulOpArgs,
-        mk::operators::defineMatmulSchema,
-        mk::operators::MatmulTilingFunc,
-        {
-            "tiled_matmul",
-            "matmul",
-            "./operators/matmul/kernel/matmul.cpp",
-            mk::TileOpTypeCube,
-        }
-    );
-
     // prepare the device
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;

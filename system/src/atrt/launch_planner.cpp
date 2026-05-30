@@ -296,7 +296,8 @@ static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingRes
 }
 
 static void resolveOutputTile(const OpGraph &g, const OpNode &op, ResolvedOpInfo& resolved,
-    const OpSchema * schema, OpTileSpec tileSpec) {
+    const OpSchema * schema, OpTileSpec tileSpec)
+{
     // Build a map from output name to TileSize
     std::unordered_map<std::string, size_t> tileSizeByName;
     for (size_t i = 0; i < resolved.tileSizes.size(); ++i) {
@@ -374,7 +375,8 @@ static void resolveOutputTile(const OpGraph &g, const OpNode &op, ResolvedOpInfo
     }
 }
 
-static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const std::string &megaHome) {
+static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const std::string &megaHome)
+{
     const auto *entry = globalOpRegistry().find(op.type);
     if (!entry) {
         throw std::runtime_error("no type registration for op type: " + op.type);
