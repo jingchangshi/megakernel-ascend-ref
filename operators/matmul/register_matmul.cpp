@@ -32,15 +32,3 @@ std::vector<mk::TileSize> MatmulTilingFunc(
 }
 
 } // namespace mk::operators
-
-MK_DEFINE_OP(Matmul, 
-    mk::operators::MatmulOpArgs, 
-    mk::operators::defineMatmulSchema, 
-    mk::operators::MatmulTilingFunc, 
-    {
-        "tiled_matmul",
-        "matmul",
-        "./operators/matmul/kernel/matmul.cpp",
-        mk::TileOpTypeCube,
-    }
-);
