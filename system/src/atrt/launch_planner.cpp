@@ -295,56 +295,13 @@ static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingRes
     out.opTileRanges[static_cast<size_t>(op.id)] = {start, canonicalTileCount};
 }
 
-static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const std::string &megaHome) {
-    const auto *entry = globalOpRegistry().find(op.type);
-    if (!entry) {
-        throw std::runtime_error("no type registration for op type: " + op.type);
-    }
-    const auto *schema = defaultOpSchemaRegistry().find(entry->category);
-    if (!schema) {
-        throw std::runtime_error("no op schema for category: " + entry->category +
-                                 " (type: " + op.type + ")");
-    }
-
-    std::vector<TensorDesc> inputs = collectDescs(g, op.inputs);
-    std::vector<TensorDesc> outputs = collectDescs(g, op.outputs);
-
-    ResolvedOpInfo resolved;
-    resolved.resolvedAttrs = op.attrs;
-
-    const OpTilingContext tilingCtx{
-        op.type,
-        inputs,
-        outputs,
-        op.attrs,
-    };
-    InternalOpTilingResult tilingResult = globalOpRegistry().getTilingRsult().value();
-    std::string kernelObjectPath = entry->tileOpSourcePath;
-    if (!globalOpRegistry().isTritonFlag()) {
-        printf("Execute tiling func to obtain tile information.\n");
-        tilingResult = entry->tilingFunc(tilingCtx);
-        kernelObjectPath = resolveObjectPath(megaHome, entry->tileOpObjectName);
-    }
-    resolved.tileSizes = std::move(tilingResult.tileSizes);
-    resolved.opHandle = std::move(tilingResult.opHandle);
-    resolved.opHandle.setKernelInfo(
-        entry->tileOpFunction, resolveObjectPath(megaHome, entry->tileOpObjectName), entry->tileOpType);
-
-    resolved.tileMeta.coarse = schema->coarse;
-
+static void resolveOutputTile(const OpGraph &g, const OpNode &op, ResolvedOpInfo& resolved,
+    const OpSchema * schema, OpTileSpec tileSpec) {
     // Build a map from output name to TileSize
     std::unordered_map<std::string, size_t> tileSizeByName;
     for (size_t i = 0; i < resolved.tileSizes.size(); ++i) {
         tileSizeByName[resolved.tileSizes[i].outputName] = i;
     }
-
-    // Every registered schema provides a tileSpec (coarse schemas also emit
-    // one — see registerOpSerialized).
-    if (!schema->tileSpec) {
-        throw std::runtime_error("op schema missing tileSpec for op: " + op.type);
-    }
-    OpTileSpec tileSpec = schema->tileSpec(inputs, outputs, op.attrs);
-
     for (size_t outSpecIdx = 0; outSpecIdx < tileSpec.outputs.size(); ++outSpecIdx) {
         const auto &outSpec = tileSpec.outputs[outSpecIdx];
 
@@ -370,8 +327,7 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const st
         }
 
         // Validate tileDimNames count matches output tensor rank
-        if (!outMeta.dimExtents.empty() &&
-            outSpec.tileDimNames.size() != outMeta.dimExtents.size()) {
+        if (!outMeta.dimExtents.empty() && outSpec.tileDimNames.size() != outMeta.dimExtents.size()) {
             throw std::runtime_error(
                 "tileDimNames count (" + std::to_string(outSpec.tileDimNames.size()) +
                 ") does not match output tensor rank (" +
@@ -416,6 +372,48 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const st
 
         resolved.tileMeta.outputs.push_back(std::move(outMeta));
     }
+}
+
+static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const std::string &megaHome) {
+    const auto *entry = globalOpRegistry().find(op.type);
+    if (!entry) {
+        throw std::runtime_error("no type registration for op type: " + op.type);
+    }
+    const auto *schema = defaultOpSchemaRegistry().find(entry->category);
+    if (!schema) {
+        throw std::runtime_error("no op schema for category: " + entry->category +
+                                 " (type: " + op.type + ")");
+    }
+
+    std::vector<TensorDesc> inputs = collectDescs(g, op.inputs);
+    std::vector<TensorDesc> outputs = collectDescs(g, op.outputs);
+
+    ResolvedOpInfo resolved;
+    resolved.resolvedAttrs = op.attrs;
+
+    const OpTilingContext tilingCtx{op.type, inputs, outputs, op.attrs};
+    InternalOpTilingResult tilingResult = globalOpRegistry().getTilingRsult().value();
+    std::string kernelObjectPath = entry->tileOpSourcePath;
+    if (!globalOpRegistry().isTritonFlag()) {
+        printf("Execute tiling func to obtain tile information.\n");
+        tilingResult = entry->tilingFunc(tilingCtx);
+        kernelObjectPath = resolveObjectPath(megaHome, entry->tileOpObjectName);
+    }
+    resolved.tileSizes = std::move(tilingResult.tileSizes);
+    resolved.opHandle = std::move(tilingResult.opHandle);
+    resolved.opHandle.setKernelInfo(
+        entry->tileOpFunction, kernelObjectPath, entry->tileOpType);
+
+    resolved.tileMeta.coarse = schema->coarse;
+
+    // Every registered schema provides a tileSpec (coarse schemas also emit
+    // one — see registerOpSerialized).
+    if (!schema->tileSpec) {
+        throw std::runtime_error("op schema missing tileSpec for op: " + op.type);
+    }
+    OpTileSpec tileSpec = schema->tileSpec(inputs, outputs, op.attrs);
+
+    resolveOutputTile(g, op, resolved, schema, tileSpec);
 
     return resolved;
 }

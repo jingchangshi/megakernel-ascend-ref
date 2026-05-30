@@ -25,7 +25,7 @@
 #include "atrt/common/types.h"
 #include "atrt/graph/tensor.h"
 #include "atrt/graph/graph.h"
-#include "../../callbacks/print_callback.h"
+#include "../callbacks/print_callback.h"
 
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
@@ -87,7 +87,7 @@ std::vector<bfloat16> run(int &outPut, mk::LaunchPlan<mk::callbacks::PrintCtx> &
     bufferManager.bindOpHandles();
 
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),
-                                    block_dim, aicpu_block_dim, stm, lib_file, plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
+        block_dim, aicpu_block_dim, stm, lib_file, plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
     MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
 
     std::vector<bfloat16> hostResult(g_outshapeSize);
@@ -96,7 +96,7 @@ std::vector<bfloat16> run(int &outPut, mk::LaunchPlan<mk::callbacks::PrintCtx> &
 }
 
 // 计算输出的大小
-int calculate_out_size(std::vector<int64_t> shape)
+int calculateOutSize(std::vector<int64_t> shape)
 {
     int size = 1;
     for (int i = 0; i < shape.size(); i++) {
@@ -105,7 +105,7 @@ int calculate_out_size(std::vector<int64_t> shape)
     return size;
 }
 
-int py_aclrt_add_tensor(std::string name, const at::Tensor& py_tensor)
+int pyAclrtAddTensor(std::string name, const at::Tensor& py_tensor)
 {
     if (py_tensor.scalar_type() != at::kBFloat16) {
         throw std::runtime_error("Tensor must be of type bfloat16");
@@ -117,17 +117,17 @@ int py_aclrt_add_tensor(std::string name, const at::Tensor& py_tensor)
     return input.id();
 }
 
-int py_aclrt_matmul_tensor(int tensorAId, int tensorBId, std::vector<int64_t> out_shape)
+int pyAclrtMatmulTensor(int tensorAId, int tensorBId, std::vector<int64_t> out_shape)
 {
     TritonTensor tensorA = g_tensorMap[tensorAId];
     TritonTensor tensorB = g_tensorMap[tensorBId];
-    g_outshapeSize = calculate_out_size(out_shape);
+    g_outshapeSize = calculateOutSize(out_shape);
     auto mm = mk::ops::Matmul(tensorA.gTensor, tensorB.gTensor);
     auto outPutId = mm.id();
     return outPutId;
 }
 
-void py_aclrt_registry_tile(std::vector<uint64_t> tiling_data,
+void pyAclrtRegistryTile(std::vector<uint64_t> tiling_data,
     std::vector<std::vector<std::vector<int64_t>>> tiling_info)
 {
     mk::InternalOpTilingResult tilling_result = handleTilingResult("C", tiling_data);
@@ -136,7 +136,7 @@ void py_aclrt_registry_tile(std::vector<uint64_t> tiling_data,
     mk::globalOpRegistry().setTritonFlag(true);
 }
 
-void py_aclrt_registry_binary(const std::string kernel_name, const std::string object_name,
+void pyAclrtRegistryBinary(const std::string kernel_name, const std::string object_name,
     const std::string binary_file_path)
 {
     MK_KernelType tile_op_type = mk::globalOpRegistry().isTritonFlag() ?
@@ -152,7 +152,7 @@ void py_aclrt_registry_binary(const std::string kernel_name, const std::string o
     mk::registerOp<mk::operators::MatmulOpArgs>(std::move(def));
 }
 
-void py_aclrt_build_and_run(int output_id, std::string lib_file, int device_id, int block_dim, int aicpu_block_dim)
+void pyAclrtBuildAndRun(int output_id, std::string lib_file, int device_id, int block_dim, int aicpu_block_dim)
 {
     aclrtStream stm = nullptr;
     MK_ASSERT(ACL_ERROR_NONE == aclrtSetDevice(device_id));
@@ -178,14 +178,14 @@ PYBIND11_MODULE(ascendmk_rt, m) {
     m.doc() = "Unified Binding for registry and graph";
 
     m.def("aclrt_add_tensor",
-        &py_aclrt_add_tensor,
+        &pyAclrtAddTensor,
         "add tensor in graph",
         py::arg("name"),
         py::arg("py_tensor")
     );
 
     m.def("aclrt_matmul_tensor",
-        &py_aclrt_matmul_tensor,
+        &pyAclrtMatmulTensor,
         "matmul tensor in graph",
         py::arg("tensorAId"),
         py::arg("tensorBId"),
@@ -193,14 +193,14 @@ PYBIND11_MODULE(ascendmk_rt, m) {
     );
 
     m.def("aclrt_registry_tile",
-        &py_aclrt_registry_tile,
+        &pyAclrtRegistryTile,
         "registry tiling data",
         py::arg("tiling_data"),
         py::arg("tiling_info")
     );
 
     m.def("aclrt_registry_binary",
-        &py_aclrt_registry_binary,
+        &pyAclrtRegistryBinary,
         "registry binary file",
         py::arg("kernel_name"),
         py::arg("object_name"),
@@ -208,7 +208,7 @@ PYBIND11_MODULE(ascendmk_rt, m) {
     );
 
     m.def("aclrt_run",
-        &py_aclrt_build_and_run,
+        &pyAclrtBuildAndRun,
         "build graph and run",
         py::arg("output_id"),
         py::arg("lib_file"),
