@@ -5,7 +5,6 @@ set(AICORE_FLAGS
     -xcce 
     -std=c++17
     --cce-aicore-only
-    --cce-enable-print
     -fno-finite-loops
     -mllvm -cce-aicore-stack-size=0x8000
     -mllvm -cce-aicore-function-stack-size=0x8000
@@ -14,6 +13,7 @@ set(AICORE_FLAGS
     -mllvm -cce-aicore-dcci-insert-for-scalar=false
     -D__MIX__
 )
+# !!禁用--cce-enable-print编译选项，接入sglang后aicore Kernel调用会有问题，仅在单算子调试可用!!
 
 set(AICORE_INCLUDE_DIR
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
@@ -28,15 +28,15 @@ set(AICORE_INCLUDE_DIR
 set(AICORE_AIC_FLAGS
     -D__AIC__ 
     --cce-aicore-arch=dav-c220-cube
-    -D__ENABLE_ASCENDC_PRINTF__
-    -DASCENDC_DUMP
+    #-D__ENABLE_ASCENDC_PRINTF__
+    #-DASCENDC_DUMP
 )
 
 set(AICORE_AIV_FLAGS
     -D__AIV__ 
     --cce-aicore-arch=dav-c220-vec
-    -D__ENABLE_ASCENDC_PRINTF__
-    -DASCENDC_DUMP
+    #-D__ENABLE_ASCENDC_PRINTF__
+    #-DASCENDC_DUMP
 )
 
 set(AI_KERNEL_SRC ${MK_SOURCE_DIR}/system/src/core/aicore.cpp)

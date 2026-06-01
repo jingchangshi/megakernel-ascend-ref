@@ -71,24 +71,23 @@ Megakernel 的核心执行流程如下：
 
 ## Quick Start
 
-### 环境准备
-
-```bash
-# 环境变量配置，容器内/外都要配置
-export CANN_DIR=***/Ascend/cann/ # 设置CANN包路径
-source ${CANN_DIR}/set_env.sh 
-export DEVICE_ID=12 # 任意设备号均可
-export NPU_ID=6 # NPU卡的编号,通常为DEVICE_ID / 2
-```
-
 ### 编译
 
 ```bash
-# 编译与安装
-bash ./build.sh -c
-source ./prepare.sh (需要在容器外执行一次关闭验签，出现询问一路y即可)
-source ./prepare.sh (需要在容器内执行一次配置环境变量)
+# 设置 Ascend 工具链环境，当前仅测试了9.0.0环境(其余环境算子内打印功能、头文件路径不同)
+source /home/cann/9.0.0/cann/set_env.sh
 
+# 编译与安装
+cmake -S . -B build
+cmake --build build -j
+cmake --install build
+```
+
+### 环境准备
+
+```bash
+export DEVICE_ID=2 # 任意设备号均可
+bash prepare.sh    # 配置设备，通常仅需执行一次；若配置被其他用户覆盖，则需要重新执行
 ```
 
 ### 执行样例

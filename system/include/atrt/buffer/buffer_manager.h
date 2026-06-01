@@ -26,6 +26,7 @@ public:
         constexpr size_t kPoolCount = static_cast<size_t>(MemoryPool::External) + 1;
         memoryState_.managedBasePtrs.resize(kPoolCount, nullptr);
         memoryState_.externalPtrByTensor.resize(plan_.memoryPlan.addrByTensor.size(), nullptr);
+        memoryState_.shmemPtrByTensor.resize(plan_.memoryPlan.addrByTensor.size(), nullptr);
 
         const size_t persistentBytes = poolSize(plan_.memoryPlan, MemoryPool::Persistent);
         const size_t recyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::Recyclable);
@@ -55,6 +56,10 @@ public:
         }
     }
 
+    void setShmemBase(void *shmemBase) {
+        memoryState_.shmemBasePtr = shmemBase;
+    }
+
     void updateTensorAddress(std::string_view tensorName, void *devicePtr) {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
@@ -64,6 +69,22 @@ public:
         }
         memoryState_.externalPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
     }
+
+    void updateTensorAddress(int tensorId, void *devicePtr) {
+        //const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
+        memoryState_.externalPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
+    }
+
+    void updateShmemTensorAddress(int tensorId, void *devicePtr) {
+        memoryState_.shmemPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
+    }
+
+    void updateShmemTensorAddress(std::string_view tensorName, void *devicePtr) {
+        const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
+        memoryState_.shmemPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
+    }
+
+
 
     void copyToTensor(int tensorId, const void *dataPtr) {
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));

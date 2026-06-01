@@ -183,4 +183,12 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     FlushMetricStatistic(metrics);
 #endif
     SetStatus(lctx, STAGE_QUIT);
+
+    for(;;){
+        auto sts = GetStatus(lctx);
+        if(sts == STAGE_QUIT_ACK)break;
+    }
+#if KERNEL_PRINTF_ENABLE
+    asm __volatile__("END\n":); // 仅在开启printf后用于强制退出,--cce-enable-print编译选项开启后如不强制退出会出现CCU PC地址异常等问题
+#endif
 }

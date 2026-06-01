@@ -29,11 +29,24 @@ int main() {
 
     // build the graph
     // inputA * inputB * weight
+    // malloc the cpu memory
+    std::vector<bfloat16> hostA(128 * 256), hostB(256 * 128), hostWeight(128 * 256), hostResult(128 * 256), hostWeight1(128 * 256);
+    for(int i = 0; i < 128 * 256; i++) {
+        hostA[i] = (bfloat16)1;
+        hostB[i] = (bfloat16)2;
+        hostWeight[i] = (bfloat16)1;
+        hostWeight1[i] = (bfloat16)0.5;
+    }
+
+    // malloc the external npu memory
+    void *weightPtr;
+    MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     GraphBuilder gb;
     GraphTensor inputA = gb.tensor("A", {128, 256}, DType::FP16).pool(MemoryPool::Recyclable);
     GraphTensor inputB = gb.tensor("B", {256, 128}, DType::FP16);
-    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::FP16).pool(MemoryPool::External);
+    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::FP16).pool(MemoryPool::External).addr(weightPtr);
 
     auto mm1 = ops::Matmul(inputA, inputB);
 
@@ -54,20 +67,6 @@ int main() {
 
     // 自填充自定义信息
     plan.ctx.totalTiles = 0;
-
-    // malloc the cpu memory
-    std::vector<bfloat16> hostA(128 * 256), hostB(256 * 128), hostWeight(128 * 256), hostResult(128 * 256), hostWeight1(128 * 256);
-    for(int i = 0; i < 128 * 256; i++) {
-        hostA[i] = (bfloat16)1;
-        hostB[i] = (bfloat16)2;
-        hostWeight[i] = (bfloat16)1;
-        hostWeight1[i] = (bfloat16)0.5;
-    }
-
-    // malloc the external npu memory
-    void *weightPtr;
-    MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&weightPtr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));
-    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     void *weight1Ptr;
     MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&weight1Ptr, 256 * 128 * 2, ACL_MEM_MALLOC_HUGE_FIRST));

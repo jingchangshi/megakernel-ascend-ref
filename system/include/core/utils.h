@@ -16,6 +16,7 @@ enum AicDfxSts{
     STAGE_READY, //3
     STAGE_START_LOOP,
     STAGE_QUIT,
+    STAGE_QUIT_ACK
 };
 
 #define QUIT_OPCODE ((uint16_t)(-1))
@@ -92,9 +93,9 @@ struct __attribute__((aligned(64))) OpCtx{
 };
 
 struct AicCtx{
-    __gm__ struct AicLocal* local;
+    __gm__ struct AicLocal* local = nullptr;
   #ifdef ENABLE_PROFILE
-    __gm__ struct Metrics* profSts;
+    __gm__ struct Metrics* profSts = nullptr;
   #endif
     size_t cbHash;
     uint16_t opLen;
@@ -126,16 +127,16 @@ struct AicCtx{
 #include "util/logger.h"
 
 struct __attribute__((aligned(64))) CbLoadArgs{
-    char kernelName[32];
-    char soName[32];
+    char kernelName[64]={'\0'};
+    char soName[64]={'\0'};
     size_t hash;
     size_t bufSize;
     char soBuf[0];
 };
 
 struct __attribute__((aligned(64))) AicpuCtxArgs{
-    char kernelName[32];
-    char soName[32];
+    char kernelName[64]={'\0'};
+    char soName[64]={'\0'};
     void *cbData;
     int32_t aicpuDim;
     AicCtx *ctx;
@@ -149,8 +150,8 @@ struct set_aic_id_arg {
 struct set_dev_id_arg {
     uint32_t dev_id;
 };
-#define IOCTRL_SET_DEV_ID _IOWR('D', 1, set_dev_id_arg)
-#define IOCTRL_SET_AIC_ID _IOWR('D', 2, set_aic_id_arg)
+#define IOCTRL_SET_DEV_ID _IOWR('D', 11, set_dev_id_arg)
+#define IOCTRL_SET_AIC_ID _IOWR('D', 12, set_aic_id_arg)
 
 struct __attribute__((aligned(64))) PreloadDesc {
     bool needPreload = false; // 算子是否预加载

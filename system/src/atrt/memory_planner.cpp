@@ -478,6 +478,7 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     plan.addrByTensor.resize(g.tensors.size());
     size_t curPersistent = 0;
     size_t curRecyclable = 0;
+    size_t curShmem = 0;
 
     for (const auto &t : g.tensors) {
         TensorAddr addr;
@@ -487,6 +488,15 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
             plan.addrByTensor[static_cast<size_t>(t.id)] = addr;
             continue;
         }
+
+        // if (t.desc.storageKind == TensorStorageKind::Shmem) {
+        //     addr.kind = TensorAddrKind::ShmemBinding;
+        //     addr.offset = curShmem;
+        //     uint64_t bytes = (addr.bytes + defaultMemAlign - 1) / defaultMemAlign * defaultMemAlign;
+        //     curShmem += bytes;
+        //     plan.addrByTensor[static_cast<size_t>(t.id)] = addr;
+        //     continue;
+        // }
 
         addr.pool = t.desc.poolHint;
 
@@ -515,6 +525,7 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
 
     plan.poolBytesPersistent = curPersistent;
     plan.poolBytesRecyclable = curRecyclable;
+    plan.poolBytesShmem = curShmem;
     return plan;
 }
 } // namespace mk

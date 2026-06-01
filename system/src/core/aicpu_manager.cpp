@@ -36,7 +36,9 @@ unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
 int g_cpu_dim = 0;
 profile_level_t g_profile_filter_level = LOG_LEVEL_0;
 PreloadTaskInfo g_preload_tileinfo[MAX_CPU_DIM];
-//const char *g_ko_filename = "/dev/aic-pt";
+#if MEGAKERNEL_KO_ENABLE
+const char *g_ko_filename = "/dev/aic-pt";
+#endif
 struct alignas(64) bool_aligned64 {
     bool value;
 };
@@ -169,7 +171,10 @@ std::mutex g_lk;
 bool g_inited = false;
 std::atomic<int32_t> g_devId{-1};
 void* g_aicRegBase = NULL;
-//int g_ko_fd = -1;
+#if MEGAKERNEL_KO_ENABLE
+int g_ko_fd = -1;
+#endif
+
 pthread_barrier_t g_barrier;
 
 // first version queue, TODO: lockfree
@@ -259,39 +264,6 @@ void setReg(uint32_t globalBlockID, uint32_t reg, uint64_t val)
 #endif
 }
 
-static inline void setRegStnp(uint32_t globalBlockID, uint32_t reg, uint8_t data)
-{
-    // unsigned long val = data;  // 8位扩展到64位
-    //unsigned int val = data;  // 8位扩展到64位
-    auto& ci = g_lctx.coreInfo[globalBlockID];
-    auto addr = (volatile uint64_t*)((char*)ci.regBase + reg);
-    // unsigned long old_low, old_high;
-    // unsigned long new_low;
-    unsigned int old_low, old_high;
-    unsigned int new_low;
-
-    /* 读取当前16字节 */
-    __asm__ volatile(
-        "ldnp %0, %1, [%2]"
-        : "=r" (old_low), "=r" (old_high)
-        : "r" (addr)
-        : "memory"
-    );
-    
-    /* 只修改低8位 */
-    new_low = (old_low & ~0xFFULL) | data;
-    
-    /* 写回 */
-    __asm__ volatile(
-        // "dsb sy\n\t"
-        "stnp %0, %1, [%2]\n\t"
-        // "dsb sy\n\t"
-        :
-        : "r" (new_low), "r" (old_high), "r" (addr)
-        : "memory"
-    );
-}
-
 void setReg32(uint32_t globalBlockID, uint32_t reg, uint32_t val, bool addClean = false, uint32_t cleanVal = 0)
 {
     //mk_info("set block %u reg %u to %lu", globalBlockID, reg, val);
@@ -312,6 +284,72 @@ uint64_t getReg32(uint32_t globalBlockID, uint32_t reg)
     auto& ci = g_lctx.coreInfo[globalBlockID];
     auto d = (volatile uint32_t*)((char*)ci.regBase + reg);
     return *d;
+}
+
+static inline void setRegStnpHigh(uint32_t globalBlockID, uint32_t reg, uint32_t data)
+{
+    unsigned long val = data;
+    auto& ci = g_lctx.coreInfo[globalBlockID];
+    auto addr = (volatile uint64_t*)((char*)ci.regBase + reg);
+    unsigned long old_low, old_high;
+    unsigned long new_low;
+
+    // spin_lock(&reg_lock);
+    /* 读取当前16字节 */
+    __asm__ volatile(
+        "dsb sy\n\t"
+        "ldnp %0, %1, [%2]"
+        : "=r" (old_low), "=r" (old_high)
+        : "r" (addr)
+        : "memory"
+    );
+
+    /* 只修改old_low高32bit */
+    new_low = (old_low & ~0xFFFFFFFF00000000ULL) | (val << 32);
+
+    /* 写回 */
+    __asm__ volatile(
+        "dsb sy\n\t"
+        "stnp %0, %1, [%2]\n\t"
+        "dsb sy\n\t"
+        :
+        : "r" (new_low), "r" (old_high), "r" (addr)
+        : "memory"
+    );
+    // spin_unlock(&reg_lock);
+}
+
+static inline void setRegStnpLow(uint32_t globalBlockID, uint32_t reg, uint32_t data)
+{
+    unsigned long val = data;
+    auto& ci = g_lctx.coreInfo[globalBlockID];
+    auto addr = (volatile uint64_t*)((char*)ci.regBase + reg);
+    unsigned long old_low, old_high;
+    unsigned long new_low;
+
+    // spin_lock(&reg_lock);
+    /* 读取当前16字节 */
+    __asm__ volatile(
+        "dsb sy\n\t"
+        "ldnp %0, %1, [%2]"
+        : "=r" (old_low), "=r" (old_high)
+        : "r" (addr)
+        : "memory"
+    );
+
+    /* 只修改old_low低32bit */
+    new_low = (old_low & ~0xFFFFFFFFULL) | val;
+
+    /* 写回 */
+    __asm__ volatile(
+        "dsb sy\n\t"
+        "stnp %0, %1, [%2]\n\t"
+        "dsb sy\n\t"
+        :
+        : "r" (new_low), "r" (old_high), "r" (addr)
+        : "memory"
+    );
+    // spin_unlock(&reg_lock);
 }
 
 int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
@@ -395,13 +433,15 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     g_lctx.coreInfo.resize(totalHSCnt);
     g_lctx.preloadFlags.resize(totalHSCnt);
 
-    // if (g_ko_fd == -1) {
-    //     g_ko_fd = open(g_ko_filename, O_RDWR);
-    //     MK_ERR_ASSERT(g_ko_fd >= 0, "%d %d", g_ko_fd, errno);
-    //     set_dev_id_arg arg;
-    //     arg.dev_id = g_devId.load();
-    //     MK_ASSERT(0 == ioctl(g_ko_fd, IOCTRL_SET_DEV_ID, &arg));
-    // }
+#if MEGAKERNEL_KO_ENABLE
+    if (g_ko_fd == -1) {
+        g_ko_fd = open(g_ko_filename, O_RDWR);
+        MK_ERR_ASSERT(g_ko_fd >= 0, "%d %d", g_ko_fd, errno);
+        set_dev_id_arg arg;
+        arg.dev_id = g_devId.load();
+        MK_ASSERT(0 == ioctl(g_ko_fd, IOCTRL_SET_DEV_ID, &arg));
+    }
+#endif
 
     auto al = ctx->local;
     //handshake aic
@@ -426,11 +466,13 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 ci.finishedIdx = 0;
                 ci.lastDMB = 0;
                 ci.preLoadFlag = 0;
-                // if (dfxVal & DFX_AIC_FLAG) {
-                //     MK_ASSERT(ci.globalBlockID < totalDim);
-                //     arg.aic_id = ci.coreID;
-                //     MK_ASSERT(0 == ioctl(g_ko_fd, IOCTRL_SET_AIC_ID, &arg));
-                // }
+#if MEGAKERNEL_KO_ENABLE
+                if (dfxVal & DFX_AIC_FLAG) {
+                    MK_ASSERT(ci.globalBlockID < totalDim);
+                    arg.aic_id = ci.coreID;
+                    MK_ASSERT(0 == ioctl(g_ko_fd, IOCTRL_SET_AIC_ID, &arg));
+                }
+#endif
                 if (dfxVal & DFX_AIV_FLAG) {
                     MK_ASSERT(ci.globalBlockID >= totalDim && ci.globalBlockID < totalHSCnt);
                 }
@@ -438,9 +480,11 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 ci.al = &al[i];
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN, true,
                          REG_SPR_FAST_PATH_CLOSE);
-                setRegStnp(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
+                setRegStnpLow(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
                 //setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
-                //setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
+#if MEGAKERNEL_KO_ENABLE
+                setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
+#endif
                 mb();
                 /*
                  * issue遗留：cache冲突问题，会带来哪些未知BUG？
@@ -452,27 +496,26 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     }
     mk_info("handshake done");
 }
+pthread_once_t g_doOnce = PTHREAD_ONCE_INIT;
+void onceRoutine()
+{
+    int32_t devId = g_devId.load();
+    MK_ASSERT(devId != -1);
 // pthread_once_t g_doOnce = PTHREAD_ONCE_INIT;
-// void onceRoutine()
-// {
-//     int32_t devId = g_devId.load();
-//     MK_ASSERT(devId != -1);
-
-//     {  //set mmap
-// #define MB (1UL << 20)
-// #define MMAP_SIZE 200
-//         set_dev_id_arg arg;
-//         arg.dev_id = devId;
-//         int fd = open(g_ko_filename, O_RDWR);
-//         MK_ERR_ASSERT(fd >= 0, "%d %d %s", fd, errno, g_ko_filename);
-//         MK_ASSERT(0 == ioctl(fd, IOCTRL_SET_DEV_ID, &arg));
-//         g_aicRegBase = mmap(NULL, MMAP_SIZE * MB, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 1 << 12);
-//         MK_ASSERT(g_aicRegBase != MAP_FAILED);
-//         close(fd);
-//         mk_info("set mmap at %lx", (unsigned long)g_aicRegBase);
-//     }
-
-// }
+    {  //set mmap
+#define MB (1UL << 20)
+#define MMAP_SIZE 200
+        set_dev_id_arg arg;
+        arg.dev_id = devId;
+        int fd = open(g_ko_filename, O_RDWR);
+        MK_ASSERT(fd >= 0);
+        MK_ASSERT(0 == ioctl(fd, IOCTRL_SET_DEV_ID, &arg));
+        g_aicRegBase = mmap(NULL, MMAP_SIZE * MB, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 1 << 12);
+        MK_ASSERT(g_aicRegBase != MAP_FAILED);
+        close(fd);
+        mk_info("set mmap at %lx", (unsigned long)g_aicRegBase);
+    }
+}
 int getCIDToLaunch(int tid, uint32_t type)
 {
     auto& ti = g_lctx.tInfo[tid];
@@ -544,7 +587,7 @@ int doLaunch(int cid, const TaskEle& ele)
 // #ifdef FAST_PATH_OPEN_CLOSE_EACH_TIME
 //     setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
 // #endif
-    setRegStnp(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
+    setRegStnpLow(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
 //     // setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, (((uint64_t)(ci.preLoadFlag) << PRELOAD_FLAG_SHIFT_BITS) | (++ci.lastDMB)));
 // #ifdef FAST_PATH_OPEN_CLOSE_EACH_TIME
 //     setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
@@ -857,7 +900,7 @@ extern "C" int notifyPreTileRun(int cid, int opId, int tileId, int* sbp)
 #endif
     // PROFILE_BEGIN_L(n, 0)
     // setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, (((uint64_t)(++ci.preLoadFlag) << PRELOAD_FLAG_SHIFT_BITS) | (ci.lastDMB)));
-    setRegStnp(cid, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG+4, ++g_lctx.preloadFlags[cid]);
+    setRegStnpHigh(cid, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++g_lctx.preloadFlags[cid]);
     // PROFILE_END_L(n, 0, curTid)
 #ifdef FAST_PATH_OPEN_CLOSE_EACH_TIME
     setReg32(cid, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
@@ -975,7 +1018,9 @@ extern "C" int testFunc(void* _args)
     {
         int32_t tmp_val = -1;
         g_devId.compare_exchange_weak(tmp_val, ctx->devId);
-        // pthread_once(&g_doOnce, onceRoutine);
+#if MEGAKERNEL_KO_ENABLE
+        pthread_once(&g_doOnce, onceRoutine);
+#endif
     }
 
     int tid = -1, totalThread = args->aicpuDim, totalDim = ctx->blockDim;
@@ -1003,11 +1048,12 @@ extern "C" int testFunc(void* _args)
             g_lctx.opCtx = ctx->opCtx;
             g_aicRegBase = (void *)args->regBaseAddr;
             handShakeAic(ctx, totalDim, totalThread);
-
+#if MEGAKERNEL_KO_ENABLE
             for (int i = 0; i < totalDim + totalDim * g_lctx.vdc; i++) {
                 auto& ci = g_lctx.coreInfo[i];
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
             }
+#endif
             memset(g_rings_pool, 0, sizeof(int8_t)*NUM_RINGS*MAX_BYTE_SIZE);
             g_taskQueueAic = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[0]);
             g_taskQueueAiv = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[1]);
@@ -1315,6 +1361,33 @@ extern "C" int testFunc(void* _args)
             doLaunch(totalDim + bid * g_lctx.vdc + sbid, quitEle);
         }
     }
+    const int totalHSCnt = totalDim + totalDim * g_lctx.vdc;
+    //const int totalCnt = ctx->aivCnt + ctx->aicCnt;
+    auto al = ctx->local;
+    int quitCnt = 0;
+    for (int i = 0; i < totalHSCnt; i++) {
+        auto& x = al[i];
+        int retry = 0;
+        while ((__atomic_load_n(&x.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) != STAGE_QUIT) {
+            cpu_relax();
+            mk_debug("STAGE_QUIT:%d wait\n", i);
+            struct timespec sleeptime = {.tv_nsec = (long)NS_PER_SEC / 5}; /* 1/10 second */
+            nanosleep(&sleeptime, NULL);
+            if (retry++ > 20) {
+                mk_debug("STAGE_QUIT:%d wait timeout\n", i);
+                return false;
+            }
+        }
+        mk_debug("STAGE_QUIT:%d ok\n", i);
+        quitCnt++;
+    }
+    if (quitCnt == totalHSCnt) {
+        mk_debug("STAGE_QUIT status check ok\n");
+    } else {
+        mk_debug("STAGE_QUIT status check fail (%d of %d ok)\n", quitCnt, totalHSCnt);
+        return false;
+    }
+    mb();
     PROFILE_END_L(quitLoop, LOG_LEVEL_0, curTid)
     pthread_barrier_wait(&g_barrier);
     //quit all aicore
@@ -1339,8 +1412,21 @@ extern "C" int testFunc(void* _args)
     //mk_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
 #endif
     if (!tid) {
+        for (int i = 0; i < totalHSCnt; i++) {
+            auto& ci = g_lctx.coreInfo[i];
+            setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
+        }
+        mb();
+        for (int i = 0; i < totalHSCnt; i++) {
+            auto& x = al[i];
+            __atomic_store_n(&x.dfxSts, STAGE_QUIT_ACK, __ATOMIC_RELEASE);
+        }
+
         // 正常退出关闭REG_SPR_FAST_PATH_ENABLE寄存器
-        regFastPathClose(ctx);
+        if (g_ko_fd >= 0) {
+            close(g_ko_fd);
+            g_ko_fd = -1;
+        }
         pthread_barrier_destroy(&g_barrier);
     }
     return 0;
@@ -1349,7 +1435,6 @@ extern "C" int testFunc(void* _args)
 extern "C" int loadCb(void* ctx)
 {
     mk_info("loadCb start %s", (char*)ctx);
-    mk_debug("loadCb start");
     CbLoadArgs* args = (CbLoadArgs*)ctx;
     mk_debug("loadCb: hash=%zu bufSize=%zu kernelName=%s soName=%s",
            (size_t)args->hash, (size_t)args->bufSize, args->kernelName, args->soName);

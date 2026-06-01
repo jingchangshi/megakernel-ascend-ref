@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <iostream>
 
 #include "atrt/memory_planner.h"
 #include "atrt/runtime/cb_ctx.h"
@@ -195,6 +196,28 @@ struct LaunchPlan {
             return -1;
         }
         return it->second;
+    }
+
+    void DumpTensors(void) const {
+        for (auto &tensorIdByNameI:tensorIdByName){
+            std::cout<<tensorIdByNameI.first<<":"<<tensorIdByNameI.second<<std::endl;
+        }
+    }
+
+    void DumpOpHandles() const {
+        for (size_t opId = 0; opId < this->opHandles.size(); ++opId) {
+            std::cout << "opId:" << opId;
+            auto &handle = this->opHandles[opId];
+            printf("opName:%s\n", handle.kernelName);
+            const auto &io = this->tileOpIoByOp[opId];
+            size_t slot = 0;
+            for (int tensorId : io.inputTensorIds) {
+                std::cout <<"io["<<slot<<"]input:"<< handle.io[slot++] << std::endl;
+            }
+            for (int tensorId : io.outputTensorIds) {
+                std::cout <<"io["<<slot<<"]output:"<< handle.io[slot++] << std::endl;
+            }
+        }
     }
 
     void bindBaseCtxFromSerializedCbCtx() {

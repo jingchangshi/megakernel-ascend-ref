@@ -61,6 +61,11 @@ GraphTensor &GraphTensor::pool(MemoryPool pool) {
     return *this;
 }
 
+GraphTensor &GraphTensor::addr(void *addr) {
+    graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc.addr(addr);
+    return *this;
+}
+
 GraphTensor &GraphTensor::withLayout(LayoutTag layout) {
     graph().g_.tensors.at(static_cast<size_t>(tensorId_)).desc.withLayout(layout);
     return *this;
@@ -190,7 +195,7 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
             oname += std::to_string(i);
         outputIds.push_back(addTensor(oname, outs[i]));
     }
-    
+
     std::vector<int> workspaceIds;
     if (schema->inferWorkspaces) {
         auto workspaceDescs = schema->inferWorkspaces(inputDescs, outs, attrs);
@@ -483,7 +488,7 @@ OpGraph GraphBuilder::buildOpGraph() {
                     }
                     tileSizes.push_back(TileSize{"out" + std::to_string(oi), sizes});
                 }
-                
+
                 // Pack each original op's TilingData into one buffer.
                 OpHandle packedHandle;
                 std::vector<uint8_t> packedBlob;
@@ -557,7 +562,7 @@ OpGraph GraphBuilder::buildOpGraph() {
                     includes += " -I" + dir;
                 }
             }
-            const std::string flags = 
+            const std::string flags =
                 "-c -O2 -xcce -std=c++17 "
                 "--cce-aicore-only "
                 "-DCATLASS_ARCH=2201 "
@@ -577,12 +582,12 @@ OpGraph GraphBuilder::buildOpGraph() {
             }
             const std::string cmd1 =
                 "ccec " + flags + " " + includes + " " +
-                "--cce-aicore-arch=" + arch + " " + 
+                "--cce-aicore-arch=" + arch + " " +
                 "-o " + tmpOFile + " " + srcFile + " 2>&1";
-            const std::string cmd2 = 
+            const std::string cmd2 =
                 "ld.lld -m aicorelinux -Ttext=0 -static "
                 "-o " + oFile + " " + tmpOFile + " 2>&1";
-            
+
             const int ret1 = std::system(cmd1.c_str());
             if (ret1 != 0) {
                 throw std::runtime_error(

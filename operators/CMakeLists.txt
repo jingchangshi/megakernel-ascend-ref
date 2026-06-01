@@ -49,8 +49,8 @@ set(MK_CCE_COMMON_FLAGS
     -xcce
     -std=c++17
     --cce-aicore-only
-    -D__ENABLE_ASCENDC_PRINTF__
-    -DASCENDC_DUMP
+    #-D__ENABLE_ASCENDC_PRINTF__
+    #-DASCENDC_DUMP
 )
 
 function(mk_add_operator OP_NAME ARCH_KIND)
@@ -109,3 +109,17 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 endfunction()
 
 add_subdirectory(matmul)
+add_subdirectory(add_rms_norm)
+add_subdirectory(rms_norm)
+add_subdirectory(rope)
+add_subdirectory(gather_v2)
+add_subdirectory(reshape_and_cache_nd)
+add_subdirectory(fai)
+add_subdirectory(moe_gating_topk_softmax)
+add_subdirectory(moe_finalize_routing_v2)
+add_subdirectory(swiglu_forward)
+add_subdirectory(moe_init_routing)
+add_subdirectory(moe_compute_expert_tokens)
+add_subdirectory(grouped_matmul)
+add_subdirectory(all_reduce)
+add_subdirectory(all_gather)
