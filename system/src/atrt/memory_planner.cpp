@@ -488,7 +488,7 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
             plan.addrByTensor[static_cast<size_t>(t.id)] = addr;
             continue;
         }
-
+        // TODO : Add shmem support
         // if (t.desc.storageKind == TensorStorageKind::Shmem) {
         //     addr.kind = TensorAddrKind::ShmemBinding;
         //     addr.offset = curShmem;

@@ -496,6 +496,8 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     }
     mk_info("handshake done");
 }
+
+#if MEGAKERNEL_KO_ENABLE
 pthread_once_t g_doOnce = PTHREAD_ONCE_INIT;
 void onceRoutine()
 {
@@ -516,6 +518,8 @@ void onceRoutine()
         mk_info("set mmap at %lx", (unsigned long)g_aicRegBase);
     }
 }
+#endif
+
 int getCIDToLaunch(int tid, uint32_t type)
 {
     auto& ti = g_lctx.tInfo[tid];
@@ -1422,11 +1426,13 @@ extern "C" int testFunc(void* _args)
             __atomic_store_n(&x.dfxSts, STAGE_QUIT_ACK, __ATOMIC_RELEASE);
         }
 
+#if MEGAKERNEL_KO_ENABLE
         // 正常退出关闭REG_SPR_FAST_PATH_ENABLE寄存器
         if (g_ko_fd >= 0) {
             close(g_ko_fd);
             g_ko_fd = -1;
         }
+#endif
         pthread_barrier_destroy(&g_barrier);
     }
     return 0;

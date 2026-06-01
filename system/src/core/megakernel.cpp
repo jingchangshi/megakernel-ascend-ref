@@ -505,10 +505,10 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
 
-    // p_assert(0 == aclrtRecordEvent(env.ev, aicpuStream));
-    // p_assert(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
-    aclrtSynchronizeStream(g_devEnv[devId].aicStream);
-    aclrtSynchronizeStream(aicpuStream);
+    MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
+    MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
+    // aclrtSynchronizeStream(g_devEnv[devId].aicStream);
+    // aclrtSynchronizeStream(aicpuStream);
     printf("aclrtLaunchMega OK\n");fflush(stdout);
     return ret;
 }
