@@ -182,6 +182,6 @@ auto callGraphTensorOp(std::string_view opType,
 
 #else
 
-#define MK_DEFINE_OP(Name, TilingDataType, schemaFunc, tilingFunc, ...) {}
+#define MK_DEFINE_OP(Name, TilingDataType, schemaFunc, tilingFunc, ...) 
 
 #endif
