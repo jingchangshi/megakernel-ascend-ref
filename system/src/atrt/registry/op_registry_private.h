@@ -4,9 +4,11 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <optional>
 
 #include "atrt/registry/op_builder.h"
 #include "atrt/runtime/launch_plan.h"
+#include "../tiling/tile_partition_private.h"
 
 namespace mk {
 
@@ -30,10 +32,21 @@ class OpRegistry {
 public:
     const OpRegistryEntry *find(const std::string &type) const;
     void registerEntry(std::string key, OpRegistryEntry entry);
+    void registerTritonTileInfo(InternalOpTilingResult &tilingResult,
+        std::vector<std::vector<TileSpan>> &tileSpan);
+    std::optional<InternalOpTilingResult> getTilingRsult();
+    std::vector<std::vector<TileSpan>> getTileSpan();
+    mk::GraphBuilder &getGrappBuilder();
+    void setTritonFlag(bool flag);
+    bool isTritonFlag();
     uint64_t version() const { return version_; }
 
 private:
     std::unordered_map<std::string, OpRegistryEntry> mapKey_;
+    InternalOpTilingResult tilingResult_;
+    std::vector<std::vector<TileSpan>> tileSpan_;
+    mk::GraphBuilder graphBuilder_;
+    bool isTritonFlag_ = false;
     uint64_t version_{0};
 };
 

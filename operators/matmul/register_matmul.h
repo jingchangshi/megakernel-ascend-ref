@@ -10,6 +10,9 @@ struct MatmulOpArgs {
     uint32_t useShmem = 0;
 };
 
+mk::SchemaBuilder defineMatmulSchema();
+std::vector<mk::TileSize> MatmulTilingFunc(const OpTilingContext &ctx, MatmulOpArgs &tilingData);
+
 } // namespace mk::operators
 
 MK_DECLARE_OP(Matmul, 1);

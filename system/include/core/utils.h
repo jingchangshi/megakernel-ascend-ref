@@ -77,6 +77,44 @@ struct __attribute__((aligned(64))) AicLocal{
     TaskEle ring[TASK_RING_SIZE]__attribute__((aligned(64))); //aicore read-only, or will have data inconsistency
 };
 
+
+constexpr uint32_t TRITON_FLAG = 0x0100;
+constexpr uint32_t OP_TYPE_MASK = 0x00FF;
+
+enum class MK_KernelType: uint32_t {
+    // Base types (in lower bits)
+    CUBE = 0,
+    VEC  = 1,
+    MIX  = 2,
+
+    // AscendC variants (no extra flag)
+    AscendC_CUBE = CUBE,
+    AscendC_VEC  = VEC,
+    AscendC_MIX  = MIX,
+
+    // Triton variants (with TRITON_FLAG set)
+    TRITON_CUBE = TRITON_FLAG | CUBE,
+    TRITON_VEC  = TRITON_FLAG | VEC,
+    TRITON_MIX  = TRITON_FLAG | MIX
+};
+
+bool is_mix_op_type(uint32_t type)
+{
+    return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::MIX);
+}
+
+bool is_aic_op_type(uint32_t type)
+{
+    // AIC = AscendC_CUBE → op type == CUBE
+    return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::CUBE);
+}
+
+bool is_aiv_op_type(uint32_t type)
+{
+    // AIV = AscendC_VEC → op type == VEC
+    return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::VEC);
+}
+
 enum{
     OP_TYPE_CUBE = 101,
     OP_TYPE_VEC,
@@ -105,6 +143,7 @@ struct AicCtx{
     uint64_t fftsAddr;
     uint16_t ioCapacity;
     struct OpCtx opCtx[0];
+    uintptr_t workspace;
 };
 
 

@@ -1,4 +1,5 @@
 #include "tiling/tile_partition_private.h"
+#include "../registry/op_registry_private.h"
 
 #include <algorithm>
 #include <functional>
@@ -92,7 +93,8 @@ TilePartitionPlan makeRegularPartition(
     }
     validatePositive(dimExtents, "dimExtents");
     validatePositive(tileSizes, "tileSizes");
-    auto spans = buildRegularSpans(dimExtents, tileSizes);
+    auto spans = globalOpRegistry().isTritonFlag() ?
+        globalOpRegistry().getTileSpan() : buildRegularSpans(dimExtents, tileSizes);
     return buildFromSpans(spans, TilePartitionSpace::Regular);
 }
 

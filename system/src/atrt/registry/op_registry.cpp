@@ -1,6 +1,8 @@
 #include "registry/op_registry_private.h"
 #include "tiling/affine_utils_private.h"
 
+extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
+
 namespace mk {
 
 std::vector<int64_t> defaultTilingSizes(
@@ -29,6 +31,32 @@ const OpRegistryEntry *OpRegistry::find(const std::string &key) const {
     if (it == mapKey_.end())
         return nullptr;
     return &it->second;
+}
+
+void OpRegistry::registerTritonTileInfo(InternalOpTilingResult &tilingResult,
+                                        std::vector<std::vector<TileSpan>> &tileSpan) {
+    tilingResult_ = std::move(tilingResult);
+    tileSpan_ = std::move(tileSpan);
+}
+
+std::optional<InternalOpTilingResult> OpRegistry::getTilingRsult() {
+    return tilingResult_;
+}
+
+std::vector<std::vector<TileSpan>> OpRegistry::getTileSpan() {
+    return tileSpan_;
+}
+
+mk::GraphBuilder &OpRegistry::getGrappBuilder() {
+    return graphBuilder_;
+}
+
+void OpRegistry::setTritonFlag(bool flag) {
+    isTritonFlag_ = flag;
+}
+
+bool OpRegistry::isTritonFlag() {
+    return isTritonFlag_;
 }
 
 OpRegistry &globalOpRegistry() {
