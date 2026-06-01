@@ -290,8 +290,9 @@ static inline void setRegStnpHigh(uint32_t globalBlockID, uint32_t reg, uint32_t
 {
     unsigned long val = data;
     auto& ci = g_lctx.coreInfo[globalBlockID];
-    auto addr = (volatile uint64_t*)((char*)ci.regBase + reg);
-    unsigned long old_low, old_high;
+    volatile uint64_t* addr = reinterpret_cast<volatile uint64_t*>(reinterpret_cast<char*>(ci.regBase) + reg);
+    unsigned long old_low;
+    unsigned long old_high;
     unsigned long new_low;
 
     // spin_lock(&reg_lock);
@@ -323,8 +324,9 @@ static inline void setRegStnpLow(uint32_t globalBlockID, uint32_t reg, uint32_t 
 {
     unsigned long val = data;
     auto& ci = g_lctx.coreInfo[globalBlockID];
-    auto addr = (volatile uint64_t*)((char*)ci.regBase + reg);
-    unsigned long old_low, old_high;
+    volatile uint64_t* addr = reinterpret_cast<volatile uint64_t*>(reinterpret_cast<char*>(ci.regBase) + reg);
+    unsigned long old_low;
+    unsigned long old_high;
     unsigned long new_low;
 
     // spin_lock(&reg_lock);
@@ -1375,9 +1377,9 @@ extern "C" int testFunc(void* _args)
         while ((__atomic_load_n(&x.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) != STAGE_QUIT) {
             cpu_relax();
             mk_debug("STAGE_QUIT:%d wait\n", i);
-            struct timespec sleeptime = {.tv_nsec = (long)NS_PER_SEC / 5}; /* 1/10 second */
-            nanosleep(&sleeptime, NULL);
-            if (retry++ > 20) {
+            struct timespec sleeptime = {.tv_nsec = (long)NS_PER_SEC / 100}; /* 1/100 second */
+            nanosleep(&sleeptime, nullptr);
+            if (retry++ > 10) {
                 mk_debug("STAGE_QUIT:%d wait timeout\n", i);
                 return false;
             }

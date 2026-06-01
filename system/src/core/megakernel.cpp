@@ -504,12 +504,17 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega launch aicpu error\n");
         return ret;
     }
-
+#if LAUNCH_MAGA_SYNCHRONIZE
+    // not enable LAUNCH_MAGA_SYNC by default
+    // wait for aicore and aicpu to finish
+    aclrtSynchronizeStream(g_devEnv[devId].aicStream);
+    aclrtSynchronizeStream(aicpuStream);
+#else
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
-    // aclrtSynchronizeStream(g_devEnv[devId].aicStream);
-    // aclrtSynchronizeStream(aicpuStream);
-    printf("aclrtLaunchMega OK\n");fflush(stdout);
+#endif
+    printf("aclrtLaunchMega OK\n");
+    fflush(stdout);
     return ret;
 }
 

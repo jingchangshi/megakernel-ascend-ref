@@ -166,16 +166,16 @@ struct AicCtx{
 #include "util/logger.h"
 
 struct __attribute__((aligned(64))) CbLoadArgs{
-    char kernelName[64]={'\0'};
-    char soName[64]={'\0'};
+    char kernelName[64] = {'\0'};
+    char soName[64] = {'\0'};
     size_t hash;
     size_t bufSize;
     char soBuf[0];
 };
 
 struct __attribute__((aligned(64))) AicpuCtxArgs{
-    char kernelName[64]={'\0'};
-    char soName[64]={'\0'};
+    char kernelName[64] = {'\0'};
+    char soName[64] = {'\0'};
     void *cbData;
     int32_t aicpuDim;
     AicCtx *ctx;

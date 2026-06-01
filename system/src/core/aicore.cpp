@@ -139,17 +139,10 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         if(ele.opId == QUIT_OPCODE)
             break;
 
-        // uint64_t preTime = get_sys_cnt();
         uint32_t oldFlag = preloadFlag;
         while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
             preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
-//             if (get_sys_cnt() - preTime > 50 * 3000) {
-// #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-//                 AddMetricStatistic(metrics, ele.opId, ele.tileId, preTime);
-// #endif
-//                 break;
-//             }
         }
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
@@ -189,7 +182,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 #endif
         set_cond(++lastCond);
     }
-    //lctx->_lastInfo = lastDMB;
+
     lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
     dcci(&lctx->_lastInfo, SINGLE_CACHE_LINE, CACHELINE_OUT);
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
@@ -197,9 +190,11 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 #endif
     SetStatus(lctx, STAGE_QUIT);
 
-    for(;;){
+    while (true) {
         auto sts = GetStatus(lctx);
-        if(sts == STAGE_QUIT_ACK)break;
+        if (sts == STAGE_QUIT_ACK) {
+            break;
+        }
     }
 #if KERNEL_PRINTF_ENABLE
     asm __volatile__("END\n":); // 仅在开启printf后用于强制退出,--cce-enable-print编译选项开启后如不强制退出会出现CCU PC地址异常等问题
