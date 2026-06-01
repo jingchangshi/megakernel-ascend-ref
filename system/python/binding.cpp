@@ -25,7 +25,7 @@
 #include "atrt/common/types.h"
 #include "atrt/graph/tensor.h"
 #include "atrt/graph/graph.h"
-#include "../callbacks/print_callback.h"
+#include "../../callbacks/print_callback.h"
 
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
@@ -35,7 +35,7 @@ namespace py = pybind11;
 struct TritonTensor{
     std::string name;
     std::vector<int64_t> shape;
-    void* tensor;
+    at::Tensor tensor;
     mk::GraphTensor gTensor;
 };
 
@@ -58,7 +58,7 @@ mk::InternalOpTilingResult handleTilingResult(const std::string &output_name, st
     mk::OpHandle handle;
     if (!payload.tilingData.empty()) {
         handle.assignTilingDataBytes(payload.tilingData.data(), payload.tilingData.size(), payload.tilingDataAlign);
-        handle.type = 256;
+        handle.type = static_cast<int>(MK_KernelType::TRITON_CUBE);
     }
     return {std::move(payload.tileSizes), std::move(handle)};
 }
@@ -82,7 +82,7 @@ std::vector<bfloat16> run(int &outPut, mk::LaunchPlan<mk::callbacks::PrintCtx> &
     mk::BufferManager bufferManager(plan); // 创建管理器
     bufferManager.allocate(); // 分配显存
     for (const auto& pair : g_tensorMap) {
-        bufferManager.copyToTensor(pair.second.name, pair.second.tensor); // 提供输入
+        bufferManager.copyToTensor(pair.second.name, pair.second.tensor.data_ptr()); // 提供输入
     }
     bufferManager.bindOpHandles();
 
@@ -107,13 +107,11 @@ int calculateOutSize(std::vector<int64_t> shape)
 
 int pyAclrtAddTensor(std::string name, const at::Tensor& py_tensor)
 {
-    if (py_tensor.scalar_type() != at::kBFloat16) {
-        throw std::runtime_error("Tensor must be of type bfloat16");
-    }
+    at::Tensor cTensor = py_tensor.contiguous();
     mk::GraphBuilder &gb = mk::globalOpRegistry().getGrappBuilder();
-    std::vector<int64_t> shape = py_tensor.sizes().vec();
+    std::vector<int64_t> shape = cTensor.sizes().vec();
     mk::GraphTensor input = gb.tensor(name, shape, mk::DType::FP16);
-    g_tensorMap[input.id()] = TritonTensor{name, shape, py_tensor.data_ptr<c10::BFloat16>(), input};
+    g_tensorMap[input.id()] = TritonTensor{name, shape, cTensor, input};
     return input.id();
 }
 
@@ -139,14 +137,12 @@ void pyAclrtRegistryTile(std::vector<uint64_t> tiling_data,
 void pyAclrtRegistryBinary(const std::string kernel_name, const std::string object_name,
     const std::string binary_file_path)
 {
-    MK_KernelType tile_op_type = mk::globalOpRegistry().isTritonFlag() ?
-                                                                       MK_KernelType::TRITON_CUBE : MK_KernelType::CUBE;
     mk::OpDefinition<mk::operators::MatmulOpArgs> def{
         mk::operators::defineMatmulSchema(),
         kernel_name,
         object_name,
         binary_file_path,
-        static_cast<int>(tile_op_type),
+        static_cast<int>(MK_KernelType::TRITON_CUBE),
         mk::operators::MatmulTilingFunc
     };
     mk::registerOp<mk::operators::MatmulOpArgs>(std::move(def));
