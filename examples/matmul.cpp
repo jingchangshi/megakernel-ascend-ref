@@ -44,9 +44,9 @@ int main() {
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     GraphBuilder gb;
-    GraphTensor inputA = gb.tensor("A", {128, 256}, DType::FP16).pool(MemoryPool::Recyclable);
-    GraphTensor inputB = gb.tensor("B", {256, 128}, DType::FP16);
-    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::FP16).pool(MemoryPool::External).addr(weightPtr);
+    GraphTensor inputA = gb.tensor("A", {128, 256}, DType::BF16).pool(MemoryPool::Recyclable);
+    GraphTensor inputB = gb.tensor("B", {256, 128}, DType::BF16);
+    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::BF16).pool(MemoryPool::External).addr(weightPtr);
 
     auto mm1 = ops::Matmul(inputA, inputB);
 

@@ -51,9 +51,6 @@ EOF
 
 CLEAN=0
 
-#CANN_DIR=/home/z00963898/Ascend/cann/
-source ${CANN_DIR}/set_env.sh
-
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -c|--clean)  CLEAN=1; shift ;;
@@ -64,16 +61,32 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# ── Compile options (build-only) ─────────────────────────────────────────
+# WARNING: ENABLE_PROFILE must stay OFF to avoid 507018 aicpu exception
+export ENABLE_PROFILE="${ENABLE_PROFILE:-OFF}"
+export ENABLE_PROFILE_AICORE="${ENABLE_PROFILE_AICORE:-OFF}"
+export ENABLE_PLATFORM_A3="${ENABLE_PLATFORM_A3:-ON}"
+
 if [ -z "${ASCEND_TOOLKIT_HOME:-}" ]; then
     log_error "ASCEND_TOOLKIT_HOME is not set."
-    log_error "Please run: source /path/to/ascend-toolkit/set_env.sh"
-    log_error "Or export:  export ASCEND_TOOLKIT_HOME=/path/to/ascend-toolkit"
+    log_error "Please run: source set_env.sh  (which sources CANN set_env.sh)"
     exit 1
 fi
 
-log_info "ASCEND_TOOLKIT_HOME = ${ASCEND_TOOLKIT_HOME}"
-log_info "Build type          = ${BUILD_TYPE}"
-log_info "Parallel jobs       = ${JOBS}"
+if [ -z "${MEGA_KERNEL_HOME:-}" ]; then
+    log_error "MEGA_KERNEL_HOME is not set."
+    log_error "Please run: source set_env.sh"
+    exit 1
+fi
+
+log_info "Environment check passed"
+log_info "  ASCEND_TOOLKIT_HOME  = ${ASCEND_TOOLKIT_HOME}"
+log_info "  MEGA_KERNEL_HOME     = ${MEGA_KERNEL_HOME}"
+log_info "  ENABLE_PROFILE       = ${ENABLE_PROFILE}"
+log_info "  ENABLE_PROFILE_AICORE= ${ENABLE_PROFILE_AICORE}"
+log_info "  ENABLE_PLATFORM_A3   = ${ENABLE_PLATFORM_A3}"
+log_info "  Build type           = ${BUILD_TYPE}"
+log_info "  Parallel jobs        = ${JOBS}"
 
 cd "${SCRIPT_DIR}"
 
