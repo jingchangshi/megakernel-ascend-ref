@@ -21,11 +21,13 @@ class BufferManager {
 public:
     explicit BufferManager(LaunchPlan<Ctx> &plan) : plan_(plan) {}
 
-    void allocate() {
+    void allocate()
+    {
         memoryState_.reset();
         constexpr size_t kPoolCount = static_cast<size_t>(MemoryPool::External) + 1;
         memoryState_.managedBasePtrs.resize(kPoolCount, nullptr);
         memoryState_.externalPtrByTensor.resize(plan_.memoryPlan.addrByTensor.size(), nullptr);
+        memoryState_.shmemPtrByTensor.resize(plan_.memoryPlan.addrByTensor.size(), nullptr);
 
         const size_t persistentBytes = poolSize(plan_.memoryPlan, MemoryPool::Persistent);
         const size_t recyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::Recyclable);
@@ -55,7 +57,13 @@ public:
         }
     }
 
-    void updateTensorAddress(std::string_view tensorName, void *devicePtr) {
+    void setShmemBase(void *shmemBase)
+    {
+        memoryState_.shmemBasePtr = shmemBase;
+    }
+
+    void updateTensorAddress(std::string_view tensorName, void *devicePtr)
+    {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
         if (addr.pool != MemoryPool::External) {
@@ -65,7 +73,24 @@ public:
         memoryState_.externalPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
     }
 
-    void copyToTensor(int tensorId, const void *dataPtr) {
+    void updateTensorAddress(int tensorId, void *devicePtr)
+    {
+        memoryState_.externalPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
+    }
+
+    void updateShmemTensorAddress(int tensorId, void *devicePtr)
+    {
+        memoryState_.shmemPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
+    }
+
+    void updateShmemTensorAddress(std::string_view tensorName, void *devicePtr)
+    {
+        const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
+        memoryState_.shmemPtrByTensor[static_cast<size_t>(tensorId)] = devicePtr;
+    }
+
+    void copyToTensor(int tensorId, const void *dataPtr)
+    {
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
         if (addr.pool == MemoryPool::External) {
             throw std::runtime_error(
@@ -75,12 +100,14 @@ public:
         MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(resolveManagedPtr(tensorId), bytes, dataPtr, bytes, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
     }
 
-    void copyToTensor(std::string_view tensorName, const void *dataPtr) {
+    void copyToTensor(std::string_view tensorName, const void *dataPtr)
+    {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
         copyToTensor(tensorId, dataPtr);
     }
 
-    void copyFromTensor(void *dataPtr, int tensorId) {
+    void copyFromTensor(void *dataPtr, int tensorId)
+    {
         const size_t bytes = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId)).bytes;
         if (bytes == 0) {
             return;
@@ -88,12 +115,14 @@ public:
         MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(dataPtr, bytes, resolveDevicePtr(tensorId), bytes, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
     }
 
-    void copyFromTensor(void *dataPtr, std::string_view tensorName) {
+    void copyFromTensor(void *dataPtr, std::string_view tensorName)
+    {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
         copyFromTensor(dataPtr, tensorId);
     }
 
-    void bindOpHandles() {
+    void bindOpHandles()
+    {
         for (size_t opId = 0; opId < plan_.opHandles.size(); ++opId) {
             auto &handle = plan_.opHandles[opId];
             const auto &io = plan_.tileOpIoByOp[opId];
@@ -111,7 +140,8 @@ public:
         }
     }
 
-    void dumpOpHandles() {
+    void dumpOpHandles()
+    {
         for (size_t opId = 0; opId < plan_.opHandles.size(); ++opId) {
             std::cout << "opId:" << opId;
             auto &handle = plan_.opHandles[opId];
@@ -128,16 +158,19 @@ public:
         }
     }
 
-    void *devicePtr(int tensorId) const {
+    void *devicePtr(int tensorId) const
+    {
         return resolveDevicePtr(tensorId);
     }
 
-    void *devicePtr(std::string_view tensorName) const {
+    void *devicePtr(std::string_view tensorName) const
+    {
         const int tensorId = plan_.tensorIdByName.at(std::string(tensorName));
         return resolveDevicePtr(tensorId);
     }
 
-    void *resolveDevicePtr(int tensorId) const {
+    void *resolveDevicePtr(int tensorId) const
+    {
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
         if (addr.pool == MemoryPool::External) {
             void *ptr = memoryState_.externalPtrByTensor.at(static_cast<size_t>(tensorId));
@@ -152,7 +185,8 @@ public:
     }
 
 private:
-    static size_t poolSize(const MemoryPlan &plan, MemoryPool pool) {
+    static size_t poolSize(const MemoryPlan &plan, MemoryPool pool)
+    {
         switch (pool) {
         case MemoryPool::Persistent:
             return plan.poolBytesPersistent;
@@ -163,7 +197,8 @@ private:
         }
     }
 
-    void *resolveManagedPtr(int tensorId) const {
+    void *resolveManagedPtr(int tensorId) const
+    {
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
         auto *base =
             static_cast<uint8_t *>(memoryState_.managedBasePtrs.at(static_cast<size_t>(addr.pool)));

@@ -49,8 +49,8 @@ set(MK_CCE_COMMON_FLAGS
     -xcce
     -std=c++17
     --cce-aicore-only
-    -D__ENABLE_ASCENDC_PRINTF__
-    -DASCENDC_DUMP
+    #-D__ENABLE_ASCENDC_PRINTF__
+    #-DASCENDC_DUMP
 )
 
 function(mk_add_operator OP_NAME ARCH_KIND)

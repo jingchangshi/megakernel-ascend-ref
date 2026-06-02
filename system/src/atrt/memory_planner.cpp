@@ -478,6 +478,7 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     plan.addrByTensor.resize(g.tensors.size());
     size_t curPersistent = 0;
     size_t curRecyclable = 0;
+    size_t curShmem = 0;
 
     for (const auto &t : g.tensors) {
         TensorAddr addr;
@@ -515,6 +516,7 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
 
     plan.poolBytesPersistent = curPersistent;
     plan.poolBytesRecyclable = curRecyclable;
+    plan.poolBytesShmem = curShmem;
     return plan;
 }
 } // namespace mk

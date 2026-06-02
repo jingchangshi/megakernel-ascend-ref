@@ -10,6 +10,8 @@ void TensorMemoryState::reset() {
     // }
     managedBasePtrs.clear();
     externalPtrByTensor.clear();
+    shmemBasePtr = nullptr;
+    shmemPtrByTensor.clear();
 }
 
 } // namespace mk

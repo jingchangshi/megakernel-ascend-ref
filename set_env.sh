@@ -13,8 +13,11 @@ if [ -z "${MEGA_KERNEL_HOME}" ]; then
     export MEGA_KERNEL_HOME
 fi
 
+# ── MEGA_KERNEL_DIR (project root, REQUIRED for no-KO mode) ──────────────────
+export MEGA_KERNEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # ── CANN ──────────────────────────────────────────────────────────────────
-CANN_DIR="${CANN_DIR:-/home/l00944123/Ascend/9.0.0/cann}"
+CANN_DIR="${CANN_DIR:-/home/x00464572/Ascend/9.0.0/cann-9.0.0-beta.1}"
 export CANN_DIR
 
 if [ -f "${CANN_DIR}/set_env.sh" ]; then
@@ -29,15 +32,15 @@ if [ -f "${SHMEM_DIR}/set_env.sh" ]; then
 fi
 
 # ── NPU / Device ──────────────────────────────────────────────────────────
-export NPU_ID="${NPU_ID:-6}"
-export DEVICE_ID="${DEVICE_ID:-12}"
+export NPU_ID="${NPU_ID:-5}"
+export DEVICE_ID="${DEVICE_ID:-10}"
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 
 # PROFILE  ──────────────────────────────────────────────────────────
 # WARNING: DO NOT enable ENABLE_PROFILE / ENABLE_PROFILE_AICORE / ENABLE_PLATFORM_A3
 # They add profSts to AicCtx, shifting cbHash offset → 507018 aicpu exception
-export ENABLE_PROFILE=ON
-export ENABLE_PROFILE_AICORE=ON
+export ENABLE_PROFILE=OFF
+export ENABLE_PROFILE_AICORE=OFF
 export ENABLE_PLATFORM_A3=ON
 
 # ── Library path ──────────────────────────────────────────────────────────
