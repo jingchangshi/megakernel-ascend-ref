@@ -8,8 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#ifndef ASCEND_OPS_SWIGLU_TILING_DATA_H
-#define ASCEND_OPS_SWIGLU_TILING_DATA_H
+#ifndef ASCEND_OPS_GATHER_V2_TILING_DATA_H
+#define ASCEND_OPS_GATHER_V2_TILING_DATA_H
 
 #include <cstdint>
 
@@ -22,13 +22,13 @@ enum DATA_TYPE{
 namespace TileOps {
 struct GatherV2TilingData {
     int32_t needCoreNum;
-    int64_t batchSize; // 
-    int64_t outerSize; // 
-    int64_t gatherDimSize; // 
-    int64_t gatherSize; // 
-    int64_t innerSize; // 
-    int64_t xSize; // 
-    int64_t indicesSize; // 
+    int64_t batchSize; 
+    int64_t outerSize;  
+    int64_t gatherDimSize;  
+    int64_t gatherSize;  
+    int64_t innerSize;  
+    int64_t xSize;  
+    int64_t indicesSize;  
     int64_t ySize;
     bool negativeIndexSupport;
     int64_t perCoreElements;

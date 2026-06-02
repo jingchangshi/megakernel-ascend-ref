@@ -27,20 +27,15 @@ uint32_t GatherV2Tiling(
     GatherV2TilingData &tilingData, 
     const uint32_t tileCount, const uint32_t dim)
 {
-//    MKI_LOG(INFO) << "----- [ Enter GatherV2Tiling ] -----";
     uint32_t totalCore = tileCount;  // batch_size * seq_len = 32
-    //uint32_t ubSize = PlatformInfo::Instance().GetUbSize();  // A2: 192K
     uint32_t ubSize = 192 * 1024;
-//    MKI_LOG(INFO) << "----- ubSize -----" << ubSize;
     if (totalCore >= 128 || ubSize <= 0) {
-//        return Status::FailStatus(ERROR_INVALID_VALUE, "Compile Info is invalid, coreNum: " +
-//            std::to_string(totalCore) + ", ubSize: " + std::to_string(ubSize));
         return 1;
     }
     // X [vocabe_size, hidden_state]
     // indices [batch_size, indices_num]
 
-    
+    if (inShape.size() < 4) { return 1; }
     int64_t batchSize = inShape[0];  // 1
     int64_t innerSize = inShape[1]; // hiddenSize // 2048
     int64_t gatherDimSize = inShape[2]; //vocabSize 151936
@@ -50,6 +45,9 @@ uint32_t GatherV2Tiling(
     int64_t gatherSize = indicesSize / batchSize; //1 / 1 = 1
 
     int64_t blockFactor = batchSize * outerSize * gatherSize / totalCore; // 1 * 1 * 1 / 2 = 0
+    if (blockFactor == 0) {
+        return 1;
+    }
     int64_t tailBlockFactor = batchSize * outerSize * gatherSize - blockFactor * totalCore; // 1 * 1 * 1 - 1 * 0 = 1
     int64_t ySize = batchSize * outerSize * gatherSize * innerSize; // 1 * 1 * 32 * 512 = 16384
     // TODO   32/sizeof(dataType)

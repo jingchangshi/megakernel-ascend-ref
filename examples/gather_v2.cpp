@@ -118,7 +118,7 @@ int main() {
             float abs_err = std::abs(actual - expected);
             float rel_err = (expected != 0) ? abs_err / std::abs(expected) : abs_err;
 
-            if (abs_err > atol && rel_err > rtol) {
+            if (abs_err > atol || rel_err > rtol) {
                 if (err_cnt < 5) {
                     std::cout << "At [" << i << "," << h << "] "
                               << "index=" << idx

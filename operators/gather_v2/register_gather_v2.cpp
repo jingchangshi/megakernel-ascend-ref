@@ -40,6 +40,9 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
     }
 
     int64_t blockFactor = batchSize * outerSize * gatherSize / totalCore;
+    if (blockFactor == 0) {
+        blockFactor = 1;
+    }
     int64_t tailBlockFactor = batchSize * outerSize * gatherSize - blockFactor * totalCore;
     int64_t ySize = batchSize * outerSize * gatherSize * innerSize;
 

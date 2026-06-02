@@ -7,8 +7,8 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
-#ifndef ASCEND_OP_SWIGLU_TILING_H
-#define ASCEND_OP_SWIGLU_TILING_H
+#ifndef ASCEND_OP_GATHER_V2_TILING_H
+#define ASCEND_OP_GATHER_V2_TILING_H
 #include "tiling_data.h"
 #include <vector>
 namespace TileOps {
