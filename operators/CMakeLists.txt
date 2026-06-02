@@ -111,4 +111,5 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 endfunction()
 
 add_subdirectory(matmul)
+add_subdirectory(add_rms_norm)
 add_subdirectory(gather_v2)

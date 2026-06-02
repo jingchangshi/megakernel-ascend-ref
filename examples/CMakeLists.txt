@@ -63,4 +63,5 @@ function(mk_add_example EXAMPLE_NAME)
 endfunction()
 
 mk_add_example(matmul)
+mk_add_example(add_rms_norm)
 mk_add_example(gather_v2)
