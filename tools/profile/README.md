@@ -8,7 +8,7 @@
 
 ## 原理介绍
 打点流程如下图所示：
-- 配置mega_env.sh，开启profile编译选项ENABLE_PROFILE=ON
+- 编译时开启profile选项：`ENABLE_PROFILE=ON bash build.sh -c`
 - 修改需要打点测试的代码，
     - 引用头文件aicpu_prof.h
     - 调用宏INIT_PROFILE，进行profile初始化，传入参数args->aicpuDim代表aicpu个数
