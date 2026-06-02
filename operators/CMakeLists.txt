@@ -5,6 +5,7 @@ target_include_directories(mk_operators
     PUBLIC
         "${PROJECT_SOURCE_DIR}"
         "${PROJECT_SOURCE_DIR}/system/include"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/"
 )
 
 target_link_libraries(mk_operators
@@ -41,6 +42,7 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
     -I${SHMEM_INCLUDE_DIR}
     -I${SMEM_INCLUDE_DIR}
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/
 )
 
 set(MK_CCE_COMMON_FLAGS
@@ -65,8 +67,8 @@ function(mk_add_operator OP_NAME ARCH_KIND)
     endif()
 
     set(REGISTER_SRC "${CMAKE_CURRENT_SOURCE_DIR}/register_${OP_NAME}.cpp")
-    file(GLOB TILING_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tiling/*.cpp")
-    set(KERNEL_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/kernel/${OP_NAME}.cpp")
+    file(GLOB TILING_SRC "${CMAKE_CURRENT_SOURCE_DIR}/op_host/*.cpp")
+    set(KERNEL_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/op_kernel/${OP_NAME}.cpp")
 
     set(KERNEL_TMP_OBJ   "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}.tmp.o")
 
@@ -109,3 +111,4 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 endfunction()
 
 add_subdirectory(matmul)
+add_subdirectory(gather_v2)
