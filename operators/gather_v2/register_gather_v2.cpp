@@ -2,6 +2,7 @@
 #include "operators/gather_v2/op_host/gather_v2_tiling.h"
 
 #include "atrt/atrt.h"
+#include <cassert>
 
 namespace mk::operators {
 mk::SchemaBuilder defineGatherV2Schema()
@@ -40,9 +41,7 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
     }
 
     int64_t blockFactor = batchSize * outerSize * gatherSize / totalCore;
-    if (blockFactor == 0) {
-        blockFactor = 1;
-    }
+    assert(blockFactor != 0 && "blockFactor cannot be zero");
     int64_t tailBlockFactor = batchSize * outerSize * gatherSize - blockFactor * totalCore;
     int64_t ySize = batchSize * outerSize * gatherSize * innerSize;
 
