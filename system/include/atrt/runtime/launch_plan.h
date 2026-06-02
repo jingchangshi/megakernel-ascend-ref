@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <iostream>
 
 #include "atrt/memory_planner.h"
 #include "atrt/runtime/cb_ctx.h"
@@ -40,14 +41,16 @@ struct OpHandle {
     OpHandle(const OpHandle &other)
         : tilingDataSize(other.tilingDataSize),
           type(other.type),
-          tilingDataAlign_(other.tilingDataAlign_) {
+          tilingDataAlign_(other.tilingDataAlign_)
+    {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
         std::memcpy(objectPath, other.objectPath, sizeof(objectPath));
         std::memcpy(io, other.io, sizeof(io));
         cloneTilingDataFrom(other);
     }
 
-    OpHandle &operator=(const OpHandle &other) {
+    OpHandle &operator=(const OpHandle &other)
+    {
         if (this != &other) {
             resetTilingData();
             std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
@@ -66,7 +69,8 @@ struct OpHandle {
         : tilingData(other.tilingData),
           tilingDataSize(other.tilingDataSize),
           type(other.type),
-          tilingDataAlign_(other.tilingDataAlign_) {
+          tilingDataAlign_(other.tilingDataAlign_)
+    {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
         std::memcpy(objectPath, other.objectPath, sizeof(objectPath));
         std::memcpy(io, other.io, sizeof(io));
@@ -76,7 +80,8 @@ struct OpHandle {
         std::memset(other.io, 0, sizeof(other.io));
     }
 
-    OpHandle &operator=(OpHandle &&other) noexcept {
+    OpHandle &operator=(OpHandle &&other) noexcept
+    {
         if (this != &other) {
             resetTilingData();
             std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
@@ -94,24 +99,30 @@ struct OpHandle {
         return *this;
     }
 
-    ~OpHandle() { resetTilingData(); }
+    ~OpHandle()
+    {
+        resetTilingData();
+    }
 
     template <class TilingData>
-    TilingData *tilingDataAs() {
+    TilingData *tilingDataAs()
+    {
         static_assert(std::is_trivially_copyable_v<TilingData>,
             "TilingData must be trivially copyable");
         return reinterpret_cast<TilingData *>(tilingData);
     }
 
     template <class TilingData>
-    const TilingData *tilingDataAs() const {
+    const TilingData *tilingDataAs() const
+    {
         static_assert(std::is_trivially_copyable_v<TilingData>,
             "TilingData must be trivially copyable");
         return reinterpret_cast<const TilingData *>(tilingData);
     }
 
     template <class TilingData>
-    void assignTilingData(const TilingData &value) {
+    void assignTilingData(const TilingData &value)
+    {
         static_assert(std::is_trivially_copyable_v<TilingData>,
             "TilingData must be trivially copyable");
         resetTilingData();
@@ -121,7 +132,8 @@ struct OpHandle {
         tilingDataSize = sizeof(TilingData);
     }
 
-    void assignTilingDataBytes(const void *data, size_t size, size_t align) {
+    void assignTilingDataBytes(const void *data, size_t size, size_t align)
+    {
         resetTilingData();
         tilingDataAlign_ = align;
         allocateTilingData(size);
@@ -129,7 +141,8 @@ struct OpHandle {
         tilingDataSize = size;
     }
 
-    void setKernelInfo(const std::string &kernel, const std::string &object, int typeIn) {
+    void setKernelInfo(const std::string &kernel, const std::string &object, int typeIn)
+    {
         assignName(kernelName, kernel, "kernelName");
         assignName(objectPath, object, "objectName");
         type = typeIn;
@@ -141,7 +154,8 @@ struct OpHandle {
 
 private:
     static void assignName(
-        char (&dst)[kNameCapacity], const std::string &src, const char *fieldName) {
+        char (&dst)[kNameCapacity], const std::string &src, const char *fieldName)
+    {
         if (src.size() >= kNameCapacity) {
             throw std::runtime_error(std::string(fieldName) + " exceeds OpHandle capacity");
         }
@@ -149,11 +163,13 @@ private:
         std::memcpy(dst, src.c_str(), src.size() + 1);
     }
 
-    void allocateTilingData(size_t size) {
+    void allocateTilingData(size_t size)
+    {
         tilingData = ::operator new(size, std::align_val_t(tilingDataAlign_));
     }
 
-    void resetTilingData() {
+    void resetTilingData()
+    {
         if (tilingData) {
             ::operator delete(tilingData, std::align_val_t(tilingDataAlign_));
         }
@@ -162,7 +178,8 @@ private:
         tilingDataAlign_ = alignof(std::max_align_t);
     }
 
-    void cloneTilingDataFrom(const OpHandle &other) {
+    void cloneTilingDataFrom(const OpHandle &other)
+    {
         if (other.tilingData) {
             allocateTilingData(other.tilingDataSize);
             std::memcpy(tilingData, other.tilingData, other.tilingDataSize);
@@ -183,13 +200,14 @@ struct LaunchPlan {
     std::vector<TileOpIoPlan> tileOpIoByOp;
     std::unordered_map<std::string, int> tensorIdByName;
     std::unordered_map<int, std::vector<uint8_t>> tensorInitData;
-    std::vector<void*> externalAddrs;  // External device addresses indexed by tensor id
+    std::vector<void*> externalAddrs; // External device addresses indexed by tensor id
     // Runtime callback context blob consumed by callback plugins.
     SerializedCbCtx serializedCbCtx;
     Ctx ctx{};
     bool serializedCtxIsTyped{std::is_same_v<Ctx, CbCtxBase>};
 
-    int findTensorIdByName(std::string_view name) const {
+    int findTensorIdByName(std::string_view name) const
+    {
         auto it = tensorIdByName.find(std::string(name));
         if (it == tensorIdByName.end()) {
             return -1;
@@ -197,7 +215,34 @@ struct LaunchPlan {
         return it->second;
     }
 
-    void bindBaseCtxFromSerializedCbCtx() {
+    void DumpTensors(void) const
+    {
+        for (auto &tensorIdByNameI:tensorIdByName) {
+            std::cout<<tensorIdByNameI.first<<":"<<tensorIdByNameI.second<<std::endl;
+        }
+    }
+
+    void DumpOpHandles() const
+    {
+        for (size_t opId = 0; opId < this->opHandles.size(); ++opId) {
+            std::cout << "opId:" << opId;
+            auto &handle = this->opHandles[opId];
+            printf("opName:%s\n", handle.kernelName);
+            const auto &io = this->tileOpIoByOp[opId];
+            size_t slot = 0;
+            for (int tensorId : io.inputTensorIds) {
+                std::cout <<"io["<<slot<<"]input:"<< handle.io[slot] << std::endl;
+                slot++;
+            }
+            for (int tensorId : io.outputTensorIds) {
+                std::cout <<"io["<<slot<<"]output:"<< handle.io[slot] << std::endl;
+                slot++;
+            }
+        }
+    }
+
+    void bindBaseCtxFromSerializedCbCtx()
+    {
         ctx = Ctx{};
         if (serializedCbCtx.blob.empty()) {
             return;
@@ -210,7 +255,8 @@ struct LaunchPlan {
         static_cast<CbCtxBase &>(ctx) = base;
     }
 
-    void bindCtxFromSerializedCbCtx() {
+    void bindCtxFromSerializedCbCtx()
+    {
         if constexpr (std::is_same_v<Ctx, CbCtxBase>) {
             if (serializedCbCtx.blob.empty()) {
                 ctx = Ctx{};
@@ -230,7 +276,8 @@ struct LaunchPlan {
         ctx.deserialize(serializedCbCtx.data());
     }
 
-    void syncSerializedCbCtx() {
+    void syncSerializedCbCtx()
+    {
         serializedCbCtx.blob = ctx.serialize();
         serializedCtxIsTyped = true;
         bindCtxFromSerializedCbCtx();
@@ -250,7 +297,8 @@ struct LaunchPlan {
           tensorIdByName(other.tensorIdByName),
           externalAddrs(other.externalAddrs),
           serializedCbCtx(other.serializedCbCtx),
-          serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
+          serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped)
+    {
         bindCtxFromSerializedCbCtx();
     }
 
@@ -266,7 +314,8 @@ struct LaunchPlan {
           tensorIdByName(std::move(other.tensorIdByName)),
           externalAddrs(std::move(other.externalAddrs)),
           serializedCbCtx(std::move(other.serializedCbCtx)),
-          serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped) {
+          serializedCtxIsTyped(std::is_same_v<Ctx, CbCtxBase> ? true : other.serializedCtxIsTyped)
+    {
         bindCtxFromSerializedCbCtx();
     }
 
@@ -278,11 +327,13 @@ struct LaunchPlan {
           tensorIdByName(other.tensorIdByName),
           externalAddrs(other.externalAddrs),
           serializedCbCtx(other.serializedCbCtx),
-          serializedCtxIsTyped(other.serializedCtxIsTyped) {
+          serializedCtxIsTyped(other.serializedCtxIsTyped)
+    {
         bindCtxFromSerializedCbCtx();
     }
 
-    LaunchPlan &operator=(const LaunchPlan &other) {
+    LaunchPlan &operator=(const LaunchPlan &other)
+    {
         if (this != &other) {
             tileGraph = other.tileGraph;
             memoryPlan = other.memoryPlan;
@@ -305,11 +356,13 @@ struct LaunchPlan {
           tensorIdByName(std::move(other.tensorIdByName)),
           externalAddrs(std::move(other.externalAddrs)),
           serializedCbCtx(std::move(other.serializedCbCtx)),
-          serializedCtxIsTyped(other.serializedCtxIsTyped) {
+          serializedCtxIsTyped(other.serializedCtxIsTyped)
+    {
         bindCtxFromSerializedCbCtx();
     }
 
-    LaunchPlan &operator=(LaunchPlan &&other) noexcept {
+    LaunchPlan &operator=(LaunchPlan &&other) noexcept
+    {
         if (this != &other) {
             tileGraph = std::move(other.tileGraph);
             memoryPlan = std::move(other.memoryPlan);

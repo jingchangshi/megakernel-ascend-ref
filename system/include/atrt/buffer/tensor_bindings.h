@@ -8,6 +8,8 @@ namespace mk {
 struct TensorMemoryState {
     std::vector<void *> managedBasePtrs;
     std::vector<void *> externalPtrByTensor;
+    void *shmemBasePtr{nullptr};
+    std::vector<void *> shmemPtrByTensor;
 
     TensorMemoryState() = default;
     TensorMemoryState(const TensorMemoryState &) = delete;
@@ -15,9 +17,13 @@ struct TensorMemoryState {
 
     TensorMemoryState(TensorMemoryState &&other) noexcept
         : managedBasePtrs(std::move(other.managedBasePtrs)),
-          externalPtrByTensor(std::move(other.externalPtrByTensor)) {
+          externalPtrByTensor(std::move(other.externalPtrByTensor)),
+          shmemBasePtr(other.shmemBasePtr),
+          shmemPtrByTensor(std::move(other.shmemPtrByTensor)) {
         other.managedBasePtrs.clear();
         other.externalPtrByTensor.clear();
+        other.shmemBasePtr = nullptr;
+        other.shmemPtrByTensor.clear();
     }
 
     TensorMemoryState &operator=(TensorMemoryState &&other) noexcept {
@@ -25,8 +31,12 @@ struct TensorMemoryState {
             reset();
             managedBasePtrs = std::move(other.managedBasePtrs);
             externalPtrByTensor = std::move(other.externalPtrByTensor);
+            shmemBasePtr = other.shmemBasePtr;
+            shmemPtrByTensor = std::move(other.shmemPtrByTensor);
             other.managedBasePtrs.clear();
             other.externalPtrByTensor.clear();
+            other.shmemBasePtr = nullptr;
+            other.shmemPtrByTensor.clear();
         }
         return *this;
     }

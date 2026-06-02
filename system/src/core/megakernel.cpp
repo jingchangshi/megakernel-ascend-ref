@@ -493,7 +493,6 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega init ctx wrong\n");
         return ret;
     }
-
     // launch aicore
     if((ret = mega_launch_aicore(env, blockDim))){
         printf("mega launch aicore error\n");
@@ -505,10 +504,17 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         printf("mega launch aicpu error\n");
         return ret;
     }
-
+#if LAUNCH_MAGA_SYNCHRONIZE
+    // not enable LAUNCH_MAGA_SYNC by default
+    // wait for aicore and aicpu to finish
+    aclrtSynchronizeStream(g_devEnv[devId].aicStream);
+    aclrtSynchronizeStream(aicpuStream);
+#else
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
-
+#endif
+    printf("aclrtLaunchMega OK\n");
+    fflush(stdout);
     return ret;
 }
 

@@ -151,6 +151,8 @@ auto callGraphTensorOp(std::string_view opType,
 ///
 /// The last argument is a brace-init for mk::detail::KernelMeta.
 /// Must be placed OUTSIDE any anonymous namespace.
+#ifndef ENABLE_MK_DEFINE_OP
+
 #define MK_DEFINE_OP(Name, TilingDataType, schemaFunc, tilingFunc, ...)                 \
     static_assert(std::is_trivially_copyable_v<TilingDataType>,                         \
         #Name ": TilingData must be trivially copyable");                               \
@@ -177,3 +179,9 @@ auto callGraphTensorOp(std::string_view opType,
         mk::registerOp<TilingDataType>(std::move(def));                                 \
         return 0;                                                                       \
     }()
+
+#else
+
+#define MK_DEFINE_OP(Name, TilingDataType, schemaFunc, tilingFunc, ...)
+
+#endif
