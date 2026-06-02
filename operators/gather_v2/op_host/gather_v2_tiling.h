@@ -11,8 +11,9 @@
 #define ASCEND_OP_GATHER_V2_TILING_H
 #include "tiling_data.h"
 #include <vector>
+#include "ge_error_codes.h"
 namespace TileOps {
-    uint32_t GatherV2Tiling(std::vector<int64_t> inShape, void *inData, void *indices, void *axis, void *outData, void *workspace, const uint32_t dataType,
+    ge::graphStatus GatherV2Tiling(std::vector<int64_t> inShape, void *inData, void *indices, void *axis, void *outData, void *workspace, const uint32_t dataType,
                            GatherV2TilingData &tilingData, const uint32_t tileCount, const uint32_t dim);
 } // namespace TileOps
 #endif // ASCEND_OP_SWIGLU_TILING_H

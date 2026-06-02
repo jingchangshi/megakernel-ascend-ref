@@ -11,12 +11,19 @@
 #include "tiling_data.h"
 #include "gather_v2_tiling.h"
 #include <iostream>
+#include "ge_error_codes.h"
 
 namespace TileOps {
 const static int64_t BUFFER_NUM = 2;
 const static int64_t INDICES_SIZE = 8192;
-
-uint32_t GatherV2Tiling(
+enum GatherDimIndex {
+    GATHER_BATCH_SIZE = 0,
+    GATHER_INNER_SIZE = 1,
+    GATHER_DIM_SIZE = 2,
+    GATHER_INDICES_SIZE = 3,
+    GATHER_INPUT_OUTPUT_SIZE = 4
+};
+ge::graphStatus GatherV2Tiling(
     std::vector<int64_t> inShape,
     void *inData, 
     void *indices, 
@@ -30,37 +37,34 @@ uint32_t GatherV2Tiling(
     uint32_t totalCore = tileCount;  // batch_size * seq_len = 32
     uint32_t ubSize = 192 * 1024;
     if (totalCore >= 128 || ubSize <= 0) {
-        return 1;
+        return ge::GRAPH_FAILED;
     }
     // X [vocabe_size, hidden_state]
     // indices [batch_size, indices_num]
 
-    if (inShape.size() < 4) { return 1; }
-    int64_t batchSize = inShape[0];  // 1
-    int64_t innerSize = inShape[1]; // hiddenSize // 2048
-    int64_t gatherDimSize = inShape[2]; //vocabSize 151936
-    int64_t indicesSize = inShape[3]; // batch_size * seq_len = 1 * 1 = 1
+    if (inShape.size() < GATHER_INPUT_OUTPUT_SIZE) { 
+        return ge::GRAPH_FAILED; 
+    }
+    int64_t batchSize = inShape[GATHER_BATCH_SIZE];  
+    int64_t innerSize = inShape[GATHER_INNER_SIZE]; // hiddenSize // 2048
+    int64_t gatherDimSize = inShape[GATHER_INDICES_SIZE]; //vocabSize 151936
+    int64_t indicesSize = inShape[GATHER_INDICES_SIZE]; 
     int64_t outerSize = 1;
 
-    int64_t gatherSize = indicesSize / batchSize; //1 / 1 = 1
+    int64_t gatherSize = indicesSize / batchSize; 
 
-    int64_t blockFactor = batchSize * outerSize * gatherSize / totalCore; // 1 * 1 * 1 / 2 = 0
+    int64_t blockFactor = batchSize * outerSize * gatherSize / totalCore; 
     if (blockFactor == 0) {
-        return 1;
+        return ge::GRAPH_FAILED;
     }
-    int64_t tailBlockFactor = batchSize * outerSize * gatherSize - blockFactor * totalCore; // 1 * 1 * 1 - 1 * 0 = 1
-    int64_t ySize = batchSize * outerSize * gatherSize * innerSize; // 1 * 1 * 32 * 512 = 16384
-    // TODO   32/sizeof(dataType)
+    int64_t tailBlockFactor = batchSize * outerSize * gatherSize - blockFactor * totalCore; 
+    int64_t ySize = batchSize * outerSize * gatherSize * innerSize; 
     int64_t ubBlockSize = 32;
-    // TODO improveDtypeSize_ = sizeof(dataType)
+    
     int64_t improveDtypeSize = 4;
     int64_t ubAviable = (ubSize - INDICES_SIZE) / ubBlockSize * ubBlockSize / improveDtypeSize / BUFFER_NUM;
     int64_t needCoreNum = tailBlockFactor;
 
-    tilingData.inData = inData;
-    tilingData.indices = indices;
-    tilingData.axis = axis;
-    tilingData.outData = outData;
     tilingData.needCoreNum = needCoreNum;
     tilingData.batchSize = batchSize;
     tilingData.outerSize = outerSize;
@@ -78,7 +82,7 @@ uint32_t GatherV2Tiling(
     tilingData.dtypeSize = 4;
     tilingData.supportOutOfBoundIndex = 0;
 
-    return 0;
+    return ge::GRAPH_SUCCESS;;
 }
 
 } // namespace TileOps

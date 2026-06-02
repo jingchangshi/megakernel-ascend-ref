@@ -5,7 +5,7 @@
 using bfloat16 = op::bfloat16;
 
 #include "operators/gather_v2/register_gather_v2.h"
-#include "operators/gather_v2/kernel/tiling_data.h"
+#include "operators/gather_v2/op_host/tiling_data.h"
 
 #include <iostream>
 #include <vector>

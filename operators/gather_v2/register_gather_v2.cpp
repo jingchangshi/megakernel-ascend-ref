@@ -1,5 +1,5 @@
 #include "operators/gather_v2/register_gather_v2.h"
-#include "operators/gather_v2/kernel/gather_v2_tiling.h"
+#include "operators/gather_v2/op_host/gather_v2_tiling.h"
 
 #include "atrt/atrt.h"
 

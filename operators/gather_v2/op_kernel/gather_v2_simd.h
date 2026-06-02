@@ -22,7 +22,7 @@
 #define GATHER_V2_SIMD_H
 
 #include "kernel_operator.h"
-#include "tiling_data.h"
+#include "../op_host/tiling_data.h"
 
 namespace gatherv2 {
 using namespace AscendC;
@@ -78,29 +78,13 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::Init(GM_ADDR x, GM_ADDR indices,
                                                      TileOps::GatherV2TilingData *tilingData)
 {
     tilingData_ = tilingData;
-    // blockIdx_ = static_cast<int32_t>(GetBlockIdx());
-    // needCoreNum_ = static_cast<int32_t>(tilingData_->needCoreNum);
-    // threadNum_ = static_cast<int32_t>(tilingData_->threadNum);
-    // batchSize_ = static_cast<int64_t>(tilingData_->batchSize);
     outerSize_ = static_cast<int64_t>(tilingData_->outerSize);
     gatherDimSize_ = static_cast<int64_t>(tilingData_->gatherDimSize);
     gatherSize_ = static_cast<int64_t>(tilingData_->gatherSize);
     innerSize_ = static_cast<int64_t>(tilingData_->innerSize);
-
-    // xSize_ = static_cast<int64_t>(tilingData_->xSize);
-    // indicesSize_ = static_cast<int64_t>(tilingData_->indicesSize);
-    // ySize_ = static_cast<int64_t>(tilingData_->ySize);
     negativeIndexSupport_ = static_cast<bool>(tilingData_->negativeIndexSupport);
 
     xGm_.SetGlobalBuffer((__gm__ int8_t *)x);
-
-    // if (GetBlockIdx() < tilingData_->lastCoreElements) {
-    //    yOffsetBase_ = (tilingData_->perCoreElements + 1) * GetBlockIdx();
-    //    currentCoreElements_ = tilingData_->perCoreElements + 1;
-    // } else {
-    //    yOffsetBase_ = tilingData_->perCoreElements * GetBlockIdx() + tilingData_->lastCoreElements;
-    //    currentCoreElements_ = tilingData_->perCoreElements;
-    // }
 
     indicesGm_.SetGlobalBuffer((__gm__ INDICES_T *)indices);
     yGm_.SetGlobalBuffer((__gm__ int8_t *)y);
@@ -212,7 +196,6 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::NoSplitColProcess(int64_t colsAl
             } else {
                 assert((tilingData_->supportOutOfBoundIndex == 1), "Index %d out of range[%d %d)!\n", index, 0,
                        gatherDimSize_);
-                // Duplicate<int8_t>(xLocal[j * colsAlign], 0, tilingData_->innerSize * tilingData_->dtypeSize);
             }
         }
         inQueue_.EnQue<int8_t>(xLocal);
@@ -257,7 +240,6 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::SplitColProcess(int64_t colsAlig
                 event_t eventIdMTE3toV = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_V));
                 SetFlag<HardEvent::MTE3_V>(eventIdMTE3toV);
                 WaitFlag<HardEvent::MTE3_V>(eventIdMTE3toV);
-                // Duplicate<int8_t>(xLocal[0], 0, cols * tilingData_->dtypeSize);
             }
             inQueue_.EnQue<int8_t>(xLocal);
             int64_t yOffset = (yIndex + j * tilingData_->maxElement) * tilingData_->dtypeSize;
@@ -269,9 +251,6 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::SplitColProcess(int64_t colsAlig
 template <typename INDICES_T>
 __aicore__ inline void Gatherv2Simd<INDICES_T>::Process(uint16_t i, uint16_t j)
 {
-//     if (i >= tilingData_->needCoreNum) {
-//        return;
-//     }
     if (i < tilingData_->lastCoreElements) {
         yOffsetBase_ = (tilingData_->perCoreElements + 1) * i;
         currentCoreElements_ = tilingData_->perCoreElements + 1;
@@ -279,7 +258,6 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::Process(uint16_t i, uint16_t j)
         yOffsetBase_ = tilingData_->perCoreElements * i + tilingData_->lastCoreElements;
         currentCoreElements_ = tilingData_->perCoreElements;
     }
-    // int64_t ubBlockSize = static_cast<int64_t>(platform::GetUbBlockSize());
     int64_t ubBlockSize = 32;
     // innerSize: 512 dtypeSize = 4
     int64_t colsAlign = (tilingData_->innerSize * tilingData_->dtypeSize + ubBlockSize - 1) / ubBlockSize * ubBlockSize; // 2048
