@@ -22,25 +22,25 @@ void dumpTileGraph(const TileGraph &g, std::ostream &os,
         os << "\n";
     }
 
-    if (opts.showNodes) {
-        os << "Nodes:\n";
-        for (const auto &n : g.nodes) {
-            os << "  id=" << n.id << " op=" << n.opId << " tile=" << n.tileId << "\n";
-        }
-    }
+    // if (opts.showNodes) {
+    //     os << "Nodes:\n";
+    //     for (const auto &n : g.nodes) {
+    //         os << "  id=" << n.id << " op=" << n.opId << " tile=" << n.tileId << "\n";
+    //     }
+    // }
 
-    if (opts.showEdges) {
-        os << "Edges (max " << opts.maxEdges << "):\n";
-        size_t limit = std::min(opts.maxEdges, g.edges.size());
-        for (size_t i = 0; i < limit; ++i) {
-            const auto &e = g.edges[i];
-            os << "  " << e.src << " -> " << e.dst
-               << " origin=" << (e.origin == EdgeOrigin::Exact ? "exact" : "cons") << "\n";
-        }
-        if (g.edges.size() > limit) {
-            os << "  ... " << (g.edges.size() - limit) << " more edges\n";
-        }
-    }
+    // if (opts.showEdges) {
+    //     os << "Edges (max " << opts.maxEdges << "):\n";
+    //     size_t limit = std::min(opts.maxEdges, g.edges.size());
+    //     for (size_t i = 0; i < limit; ++i) {
+    //         const auto &e = g.edges[i];
+    //         os << "  " << e.src << " -> " << e.dst
+    //            << " origin=" << (e.origin == EdgeOrigin::Exact ? "exact" : "cons") << "\n";
+    //     }
+    //     if (g.edges.size() > limit) {
+    //         os << "  ... " << (g.edges.size() - limit) << " more edges\n";
+    //     }
+    // }
 }
 
 } // namespace mk
