@@ -67,4 +67,4 @@ mk_add_example(add_rms_norm)
 mk_add_example(gather_v2)
 mk_add_example(swiglu_forward)
 mk_add_example(rope)
-
+mk_add_example(reshape_and_cache_nd)

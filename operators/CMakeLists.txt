@@ -115,4 +115,4 @@ add_subdirectory(add_rms_norm)
 add_subdirectory(gather_v2)
 add_subdirectory(swiglu_forward)
 add_subdirectory(rope)
-
+add_subdirectory(reshape_and_cache_nd)
