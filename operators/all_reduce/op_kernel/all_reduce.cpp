@@ -1,6 +1,6 @@
 #include "kernel_operator.h"
 #include "shmem.h"
-#include "../tiling/allreduce_tiling.h"
+#include "../op_host/allreduce_tiling.h"
 #include "allreduce.h"
 
 inline __aicore__ void all_reduce_identity(GM_ADDR inData, GM_ADDR outData, uint32_t len)

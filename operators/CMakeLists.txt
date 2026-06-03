@@ -16,16 +16,8 @@ target_link_libraries(mk_operators
 set(MK_CCE_COMMON_DEFINES
     -DCATLASS_ARCH=2201
 )
-if(DEFINED ENV{SHMEM_HOME_PATH})
-    set(SHMEM_INCLUDE_DIR "$ENV{SHMEM_HOME_PATH}/shmem/include")
-    set(SMEM_INCLUDE_DIR "$ENV{SHMEM_HOME_PATH}/memfabric_hybrid/include/smem/device")
-else()
-    set(SHMEM_INCLUDE_DIR "/usr/local/Ascend/shmem/latest/shmem/include")
-    set(SMEM_INCLUDE_DIR "/usr/local/Ascend/shmem/latest/memfabric_hybrid/include/smem/device")
-    if(NOT EXISTS ${SHMEM_INCLUDE_DIR})
-        message(WARNING "SHMEM_HOME_PATH not set and default ${SHMEM_INCLUDE_DIR} not found; all_reduce kernel may fail to build")
-    endif()
-endif()
+set(SHMEM_INSTALL_DIR "$ENV{SHMEM_HOME_PATH}")
+message("OP SHMEM_INSTALL_DIR:${SHMEM_INSTALL_DIR}")
 
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
@@ -40,9 +32,10 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
     -I${3RDPARTY_SRC_DIR}/catlass/include
     -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
-    -I${SHMEM_INCLUDE_DIR}
-    -I${SMEM_INCLUDE_DIR}
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/
+    -I${SHMEM_INSTALL_DIR}/shmem/include
+    -I${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device
+    -I${SHMEM_INSTALL_DIR}/shmem/src/device
 )
 
 set(MK_CCE_COMMON_FLAGS

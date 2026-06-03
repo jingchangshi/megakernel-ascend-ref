@@ -1,6 +1,6 @@
 #pragma once
 #include "atrt/atrt.h"
-#include "tiling/allgather_tiling.h"
+#include "op_host/allgather_tiling.h"
 
 namespace mk::operators {
 

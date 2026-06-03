@@ -1,6 +1,6 @@
 #include "kernel_operator.h"
 #include "shmem.h"
-#include "../tiling/allgather_tiling.h"
+#include "../op_host/allgather_tiling.h"
 #include "allgather.h"
 
 inline __aicore__ void all_gather_identity(GM_ADDR inData, GM_ADDR outData, uint32_t len)
