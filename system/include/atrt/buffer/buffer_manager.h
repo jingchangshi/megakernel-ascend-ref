@@ -31,12 +31,17 @@ public:
 
         const size_t persistentBytes = poolSize(plan_.memoryPlan, MemoryPool::Persistent);
         const size_t recyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::Recyclable);
+        const size_t shmemBytes = poolSize(plan_.memoryPlan, MemoryPool::ShmemRecyclable);
         void *Pptr = nullptr, *Rptr = nullptr;
         if (persistentBytes) {
             MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Pptr, persistentBytes, ACL_MEM_MALLOC_HUGE_FIRST));
         }
         if (recyclableBytes) {
             MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Rptr, recyclableBytes, ACL_MEM_MALLOC_HUGE_FIRST));
+        }
+        if (shmemBytes) {
+            MK_ASSERT(memoryState_.shmemBasePtr != nullptr );
+            MK_ASSERT(shmemBytes < memoryState_.shmemSize);
         }
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Persistent)] = Pptr;
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Recyclable)] = Rptr;
@@ -57,9 +62,12 @@ public:
         }
     }
 
-    void setShmemBase(void *shmemBase)
+    void setShmemMemory(void *shmemBase, int shmemSize)
     {
         memoryState_.shmemBasePtr = shmemBase;
+        memoryState_.shmemSize = shmemSize;
+        printf("[setShmemMemory]shmemBasePtr:%llx, shmemSize:%d\n", shmemBase, shmemSize);
+        fflush(stdout);
     }
 
     void updateTensorAddress(std::string_view tensorName, void *devicePtr)
@@ -140,23 +148,6 @@ public:
         }
     }
 
-    void dumpOpHandles()
-    {
-        for (size_t opId = 0; opId < plan_.opHandles.size(); ++opId) {
-            std::cout << "opId:" << opId;
-            auto &handle = plan_.opHandles[opId];
-            printf("opName:%s\n", handle.kernelName);
-            const auto &io = plan_.tileOpIoByOp[opId];
-            //handle.clearIo();
-            size_t slot = 0;
-            for (int tensorId : io.inputTensorIds) {
-                std::cout <<"io["<<slot<<"]input:"<< handle.io[slot++] << std::endl;
-            }
-            for (int tensorId : io.outputTensorIds) {
-                std::cout <<"io["<<slot<<"]output:"<< handle.io[slot++] << std::endl;
-            }
-        }
-    }
 
     void *devicePtr(int tensorId) const
     {
@@ -173,15 +164,13 @@ public:
     {
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
         if (addr.pool == MemoryPool::External) {
-            void *ptr = memoryState_.externalPtrByTensor.at(static_cast<size_t>(tensorId));
-            if (!ptr) {
-                throw std::runtime_error(
-                    "External tensor address is not bound for tensor id: " +
-                    std::to_string(tensorId));
-            }
-            return ptr;
+            return resolveExternalPtr(tensorId);
+        } else if ((addr.pool == MemoryPool::Recyclable) || (addr.pool == MemoryPool::Persistent)) {
+            return resolveManagedPtr(tensorId);
+        } else if (addr.pool == MemoryPool::ShmemRecyclable) {
+            return resolveShmemRecyclablePtr(tensorId);
         }
-        return resolveManagedPtr(tensorId);
+        return nullptr;
     }
 
 private:
@@ -192,6 +181,8 @@ private:
             return plan.poolBytesPersistent;
         case MemoryPool::Recyclable:
             return plan.poolBytesRecyclable;
+        case MemoryPool::ShmemRecyclable:
+            return plan.poolBytesShmem;
         default:
             return 0;
         }
@@ -202,6 +193,26 @@ private:
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
         auto *base =
             static_cast<uint8_t *>(memoryState_.managedBasePtrs.at(static_cast<size_t>(addr.pool)));
+        if (!base) {
+            return nullptr;
+        }
+        return base + addr.offset;
+    }
+
+    void *resolveExternalPtr(int tensorId) const {
+        void *ptr = memoryState_.externalPtrByTensor.at(static_cast<size_t>(tensorId));
+        if (!ptr) {
+            throw std::runtime_error(
+                "External tensor address is not bound for tensor id: " +
+                std::to_string(tensorId));
+        }
+        return ptr;
+    }
+
+    void *resolveShmemRecyclablePtr(int tensorId) const {
+        const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
+        auto *base = static_cast<uint8_t *>(memoryState_.shmemBasePtr);
+        //    static_cast<uint8_t *>(memoryState_.managedBasePtrs.at(static_cast<size_t>(addr.pool)));
         if (!base) {
             return nullptr;
         }

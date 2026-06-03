@@ -8,6 +8,7 @@
 
 namespace mk {
 #define defaultMemAlign 128
+#define BLOCK_MB_SIZE (100 * 1024 * 1024)
 static inline size_t alignUp(size_t size, size_t align) {
     return (size + align - 1) & ~(align - 1);
 }
@@ -481,6 +482,16 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     size_t curShmem = 0;
 
     for (const auto &t : g.tensors) {
+#if TENSOR_SHAPE_PRINT_ENABLE
+        std::string tensorName = t.name;
+        TensorDesc tensorDesc = t.desc;
+        Shape tensorShape = tensorDesc.shape;
+        printf("tensor:%s shape:", tensorName.c_str());
+        for (auto &shapeI:tensorShape) {
+            printf("%d ", shapeI);
+        }
+        printf("\n");
+#endif
         TensorAddr addr;
         addr.bytes = t.desc.bytes();
         if (t.desc.poolHint == MemoryPool::External) {
@@ -505,6 +516,21 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
                 addr.offset = curRecyclable;
                 auto bytes = alignUp(addr.bytes, defaultMemAlign);
                 curRecyclable += bytes;
+            }
+        } else if (addr.pool == MemoryPool::ShmemRecyclable) {
+            if (tensorMemoryInfos.count(t.id)) {
+                if (tensorMemoryInfos[t.id]->offset != -1) {
+                    addr.offset = tensorMemoryInfos[t.id]->offset;
+                } else {
+                    addr.offset = curShmem;
+                    tensorMemoryInfos[t.id]->offset = static_cast<int>(curShmem);
+                    auto bytes = alignUp(tensorMemoryInfos[t.id]->size, defaultMemAlign);
+                    curShmem += bytes;
+                }
+            } else {
+                addr.offset = curShmem;
+                auto bytes = alignUp(addr.bytes, defaultMemAlign); // BLOCK_MB_SIZE
+                curShmem += bytes;
             }
         } else {
             addr.offset = curPersistent;

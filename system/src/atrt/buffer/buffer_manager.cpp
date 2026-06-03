@@ -10,7 +10,7 @@ void TensorMemoryState::reset() {
     // }
     managedBasePtrs.clear();
     externalPtrByTensor.clear();
-    shmemBasePtr = nullptr;
+    // shmemBasePtr = nullptr; 不重置shmemBasePtr!!!
     shmemPtrByTensor.clear();
 }
 
