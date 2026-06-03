@@ -728,8 +728,7 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
         return mk::MErrorCode::ERR_INVALID_PARAM;
     }
 
-    aclrtStream launchStream = nullptr;
-    MK_ASSERT(ACL_ERROR_NONE == aclrtCreateStream(&launchStream));
+    aclrtStream launchStream = stream_;
 
 #ifdef ENABLE_PLATFORM_A3
     uint32_t aiCoreCount = 24;
@@ -810,8 +809,6 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
             MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
         }
     }
-
-    MK_ASSERT(ACL_ERROR_NONE == aclrtDestroyStream(launchStream));
 
     lastOutputPtrs_.outputDevPtr = args.hiddenStatesPtr;
     lastOutputPtrs_.outputBytes = numTokens_ * hiddenSize_ * sizeof(uint16_t);
