@@ -82,7 +82,7 @@ ge::graphStatus GatherV2Tiling(
     tilingData.dtypeSize = 4;
     tilingData.supportOutOfBoundIndex = 0;
 
-    return ge::GRAPH_SUCCESS;;
+    return ge::GRAPH_SUCCESS;
 }
 
 } // namespace TileOps
