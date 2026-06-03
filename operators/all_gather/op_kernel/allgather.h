@@ -3,7 +3,7 @@
 
 #include "kernel_operator.h"
 #include "shmem.h"
-#include "../tiling/allgather_tiling.h"
+#include "../op_host/allgather_tiling.h"
 using namespace AscendC;
 constexpr size_t AG_MB_SIZE = 1024 * 1024;
 constexpr size_t AG_FLAG_STRIDE = 16;

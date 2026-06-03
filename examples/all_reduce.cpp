@@ -2,7 +2,7 @@
 #include "core/megakernel.h"
 
 #include "operators/all_reduce/register_all_reduce.h"
-#include "operators/all_reduce/tiling/allreduce_tiling.h"
+#include "operators/all_reduce/op_host/allreduce_tiling.h"
 
 #include <iostream>
 #include <vector>

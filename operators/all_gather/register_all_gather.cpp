@@ -1,5 +1,5 @@
 #include "operators/all_gather/register_all_gather.h"
-#include "operators/all_gather/tiling/allgather_tiling.h"
+#include "operators/all_gather/op_host/allgather_tiling.h"
 #include "atrt/atrt.h"
 
 namespace mk::operators {

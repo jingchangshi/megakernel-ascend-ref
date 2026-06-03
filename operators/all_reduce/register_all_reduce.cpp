@@ -1,5 +1,5 @@
 #include "operators/all_reduce/register_all_reduce.h"
-#include "operators/all_reduce/tiling/allreduce_tiling.h"
+#include "operators/all_reduce/op_host/allreduce_tiling.h"
 #include "atrt/atrt.h"
 
 namespace mk::operators {
