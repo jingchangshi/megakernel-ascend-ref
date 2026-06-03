@@ -1,0 +1,1 @@
+mk_add_operator(moe_compute_expert_tokens vec)
