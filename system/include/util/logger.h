@@ -63,7 +63,7 @@ static inline void mk_logger_init()
     if (log_path && log_path[0] != '\0') {
         g_logfp = fopen(log_path, "a+");
         if (g_logfp) {
-            (void)freopen(log_path, "a+", stdout);
+            auto _ret = freopen(log_path, "a+", stdout); (void)_ret;
         }
     }
 }

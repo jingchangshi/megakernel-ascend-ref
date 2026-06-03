@@ -541,7 +541,7 @@ OpGraph GraphBuilder::buildOpGraph()
             // Write source to file.
             const std::string fusionDir =
                 std::string(MK_BUILD_DIR) + "/fusion";
-            std::system(("mkdir -p " + fusionDir).c_str());
+            { int _r = std::system(("mkdir -p " + fusionDir).c_str()); (void)_r; }
             const std::string srcFile = fusionDir + "/" + fusedType + ".cpp";
             const std::string tmpOFile = fusionDir + "/" + fusedType + ".tmp.o";
             const std::string oFile = fusionDir + "/" + fusedType + ".o";
