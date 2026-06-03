@@ -1,0 +1,1 @@
+mk_add_operator(reshape_and_cache_nd vec)
