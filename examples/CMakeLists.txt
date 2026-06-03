@@ -63,10 +63,8 @@ function(mk_add_example EXAMPLE_NAME)
 endfunction()
 
 mk_add_example(matmul)
-<<<<<<< HEAD
 mk_add_example(add_rms_norm)
 mk_add_example(gather_v2)
-=======
-mk_add_example(gather_v2)
 mk_add_example(swiglu_forward)
->>>>>>> 8d5699e800f47d95b551e20419fea4953dcd1d05
+mk_add_example(rope)
+

@@ -111,10 +111,8 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 endfunction()
 
 add_subdirectory(matmul)
-<<<<<<< HEAD
 add_subdirectory(add_rms_norm)
 add_subdirectory(gather_v2)
-=======
-add_subdirectory(gather_v2)
 add_subdirectory(swiglu_forward)
->>>>>>> 8d5699e800f47d95b551e20419fea4953dcd1d05
+add_subdirectory(rope)
+
