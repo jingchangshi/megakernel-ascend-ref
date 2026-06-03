@@ -22,7 +22,7 @@ constexpr uint32_t MAX_REP_NUM = 255;
 constexpr uint32_t ELEM_PER_REP_FP32 = 64;
 constexpr uint32_t ELEM_PER_BLK_FP32 = 8;
 constexpr float ZERO = 0;
-constexpr int32_t HALf_INTERVAL = 2;
+constexpr int32_t HALF_INTERVAL = 2;
 
 __aicore__ inline void ReduceSumForSmallReduceDimPreRepeat(const LocalTensor<float> &dstLocal,
     const LocalTensor<float> &srcLocal, const LocalTensor<float> &tmpLocal, const uint32_t elemNum,
@@ -145,7 +145,7 @@ __aicore__ inline void ReduceSumHalfInterval(
             AscendC::PipeBarrier<PIPE_V>();
         }
         while (bodyCount > ELEM_PER_REP_FP32) {
-            bodyCount = bodyCount / HALf_INTERVAL;
+            bodyCount = bodyCount / HALF_INTERVAL;
             Add(src_local, src_local, src_local[bodyCount], bodyCount);
             AscendC::PipeBarrier<PIPE_V>();
         }
@@ -179,7 +179,7 @@ __aicore__ inline float ReduceSumHalfInterval(const LocalTensor<float> &src_loca
             AscendC::PipeBarrier<PIPE_V>();
         }
         while (bodyCount > ELEM_PER_REP_FP32) {
-            bodyCount = bodyCount / HALf_INTERVAL;
+            bodyCount = bodyCount / HALF_INTERVAL;
             Add(src_local, src_local, src_local[bodyCount], bodyCount);
             AscendC::PipeBarrier<PIPE_V>();
         }

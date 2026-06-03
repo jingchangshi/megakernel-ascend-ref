@@ -8,12 +8,6 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineAddRmsNormSchema() {
     using namespace mk;
-    // Schema declares only "y" as output to avoid multi-output tId/tCnt mismatch.
-    // The kernel internally writes x (ios[4]) and rstd (ios[5]) too, but the
-    // framework only creates tile nodes for declared outputs. With 1 output,
-    // tId/tCnt match the kernel's expectations.
-    // ios layout: [0]=x1, [1]=x2, [2]=gamma, [3]=y, [4]=x, [5]=rstd
-    // io[4] and io[5] must be set to valid device buffers (scratch) after bindOpHandles.
     auto op = schemaBuilder("add_rms_norm").inputs("x1", "x2", "gamma").outputs("y","x","rstd");
     op.output("y").like(op.input("x1")).shape({dim("x1", 0), dim("x1", 1)}).poolHint(MemoryPool::Recyclable);
     op.output("x").like(op.input("x1")).shape({dim("x1", 0), dim("x1", 1)}).poolHint(MemoryPool::Recyclable);

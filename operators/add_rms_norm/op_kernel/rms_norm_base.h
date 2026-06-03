@@ -16,7 +16,7 @@
 #define RMS_NORM_BASE_H_
 #include "kernel_operator.h"
 #include "reduce_common.h"
-#include "add_rms_norm_tiling.h"
+#include "../op_host/add_rms_norm_tiling.h"
 
 using namespace AscendC;
 
@@ -36,7 +36,7 @@ constexpr float MINUS_HALF = -0.5;
 constexpr uint32_t ZERO_UINT = 0;
 constexpr float ONE = 1;
 constexpr int32_t SECOND_LOOP = 2;
-constexpr int32_t MAX_REAPEAT = 255;
+constexpr int32_t MAX_REPEAT = 255;
 constexpr int32_t DIM_NUM = 2;
 
 template <typename T>
@@ -75,11 +75,11 @@ __aicore__ inline void ReduceSumHalfIntervalToRepeat(
             AscendC::PipeBarrier<PIPE_V>();
         }
         while (bodyCount > SECOND_LOOP * NUM_PER_BLK_FP32) {
-            bodyCount = bodyCount / HALf_INTERVAL;
+            bodyCount = bodyCount / HALF_INTERVAL;
             Add(src_local, src_local, src_local[bodyCount], bodyCount);
             AscendC::PipeBarrier<PIPE_V>();
         }
-        bodyCount = bodyCount / HALf_INTERVAL;
+        bodyCount = bodyCount / HALF_INTERVAL;
         Add(dst_local, src_local, src_local[bodyCount], bodyCount);
         AscendC::PipeBarrier<PIPE_V>();
     }

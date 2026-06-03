@@ -25,7 +25,7 @@ public:
         GM_ADDR x1, GM_ADDR x2, GM_ADDR gamma, GM_ADDR y, GM_ADDR rstd, GM_ADDR x, const AddRmsNormForwardTilingData *tiling,
         TPipe *tPipe, uint16_t current_work_idx, uint16_t total_work_num)
     {
-        // ASSERT(GetBlockNum() != 0 && "Block dim can not be zero!");
+        ASSERT(tiling->blockFactor != 0 && "Block dim can not be zero!");
         this->numRow = tiling->numRow;
         this->numCol = tiling->numCol;
         uint32_t numPerBlock = ONE_BLK_SIZE / sizeof(T);

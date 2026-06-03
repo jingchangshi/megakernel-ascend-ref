@@ -45,6 +45,7 @@ public:
         } else if (blockIdx_ == total_work_num - 1) {
             this->rowWork = numRow - (total_work_num - 1) * blockFactor;
         } else {
+            return;
         }
         // get start index for current core, core parallel
         x1Gm.SetGlobalBuffer((__gm__ T*)x1 + blockIdx_ * blockFactor * numCol, rowWork * numCol);

@@ -85,6 +85,9 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
                             uint32_t strideIn /* QKV stride */, uint32_t offset, uint32_t tileSize /* tileSize */,
                             uint32_t blockFactor = 1)
 {
+    if (InputX == nullptr || InputGamma == nullptr || OutputY == nullptr || OutputRstd == nullptr) {
+        return puts("intput or output is nullptr"), WRONG_STATUS;
+    }
     if (tiling_ == nullptr) {
         return puts("tiling ptr is null"), WRONG_STATUS;
     }

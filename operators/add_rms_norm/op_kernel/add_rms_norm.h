@@ -14,7 +14,7 @@
  */
 #ifndef ADD_RMS_NORM_H_
 #define ADD_RMS_NORM_H_
-#include "../op_host/rms_norm_base.h"
+#include "rms_norm_base.h"
 
 using namespace AscendC;
 

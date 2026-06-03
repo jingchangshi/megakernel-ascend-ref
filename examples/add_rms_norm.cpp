@@ -35,7 +35,7 @@ int main() {
     GraphTensor gamma = gb.tensor("gamma", {N}, DType::BF16).pool(MemoryPool::Recyclable);
 
     auto result = ops::add_rms_norm(x1, x2, gamma);
-int y_id = result.outputs[0].id();
+    int y_id = result.outputs[0].id();
     int x_id = result.outputs[1].id();
     int rstd_id = result.outputs[2].id();
 
@@ -67,17 +67,6 @@ int y_id = result.outputs[0].id();
     bufferManager.copyToTensor("X2", hostX2.data());
     bufferManager.copyToTensor("gamma", hostGamma.data());
     bufferManager.bindOpHandles();
-
-    // Kernel writes ios[4]=x (residual, same shape as y) and ios[5]=rstd (float per row)
-    // Framework only declares 1 output, so ios[4] and ios[5] are null after bindOpHandles.
-    // Must allocate scratch buffers for them.
-    // void* scratchBuf = nullptr;
-    // size_t scratchSize = M * N * sizeof(half) + M * sizeof(float) + 1024;
-    // MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&scratchBuf, scratchSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    // for (auto& h : plan.opHandles) {
-    //     h.io[4] = scratchBuf;                                    // x (residual output)
-    //     h.io[5] = (void*)((uintptr_t)scratchBuf + M * N * sizeof(half)); // rstd output
-    // }
 
     aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),
                     24, 1, stm,

@@ -13,10 +13,10 @@
  * \brief
  */
 #include "add_rms_norm.h"
-#include "../op_host/add_rms_norm_split_d.h"
-#include "../op_host/add_rms_norm_merge_n.h"
-#include "../op_host/add_rms_norm_multi_n.h"
-#include "../op_host/add_rms_norm_single_n.h"
+#include "add_rms_norm_split_d.h"
+#include "add_rms_norm_merge_n.h"
+#include "add_rms_norm_multi_n.h"
+#include "add_rms_norm_single_n.h"
 #include "../op_host/add_rms_norm_tiling.h"
 
 using namespace AscendC;
