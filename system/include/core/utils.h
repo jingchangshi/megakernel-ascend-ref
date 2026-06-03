@@ -155,8 +155,12 @@ struct AicCtx{
 #include <stddef.h>
 
 #define BUILD_BUG_ON(condition) ((void)sizeof(char[1 - 2 * !!(condition)]))
+#ifndef likely
 #define likely(x) __builtin_expect(!!(x), 1)
+#endif
+#ifndef unlikely
 #define unlikely(x) __builtin_expect(!!(x), 0)
+#endif
 #define UNUSED(x) ((void)(x))
 #define ALIGN_DOWN(val, align)                                                 \
   (decltype(val))((val) & (~((decltype(val))((align)-1))))

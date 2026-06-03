@@ -44,7 +44,7 @@ set(MEGA_KERNEL_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR})
 add_custom_target(build_kernel_host ALL
     COMMAND ${CCEC} ${AICORE_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${AICORE_INCLUDE_DIR} ${AICORE_AIC_FLAGS} -o kernel_aic.o ${AI_KERNEL_SRC}
     COMMAND ${CCEC} ${AICORE_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${AICORE_INCLUDE_DIR} ${AICORE_AIV_FLAGS} -DTILING_KEY_VAR -o kernel_aiv.o ${AI_KERNEL_SRC}
-    COMMAND ${ASCEND_LD} -m aicorelinux -Ttext=0 -static -n -o kernel.o kernel_aic.o kernel_aiv.o
+    COMMAND ${ASCEND_LD} -m aicorelinux -Ttext=0 -static -o kernel.o kernel_aic.o kernel_aiv.o
     COMMAND ld -r -b binary -o kernel_host.o kernel.o
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
 )

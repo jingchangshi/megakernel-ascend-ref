@@ -1,0 +1,1 @@
+mk_add_operator(swiglu_forward vec)
