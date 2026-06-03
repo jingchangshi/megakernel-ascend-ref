@@ -1,0 +1,1 @@
+mk_add_operator(moe_gating_topk_softmax vec)
