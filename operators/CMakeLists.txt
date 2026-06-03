@@ -112,3 +112,4 @@ endfunction()
 
 add_subdirectory(matmul)
 add_subdirectory(gather_v2)
+add_subdirectory(swiglu_forward)

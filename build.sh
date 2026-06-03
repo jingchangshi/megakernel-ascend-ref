@@ -72,16 +72,8 @@ if [ -z "${ASCEND_TOOLKIT_HOME:-}" ]; then
     log_error "Please run: source set_env.sh  (which sources CANN set_env.sh)"
     exit 1
 fi
-
-if [ -z "${MEGA_KERNEL_HOME:-}" ]; then
-    log_error "MEGA_KERNEL_HOME is not set."
-    log_error "Please run: source set_env.sh"
-    exit 1
-fi
-
 log_info "Environment check passed"
 log_info "  ASCEND_TOOLKIT_HOME  = ${ASCEND_TOOLKIT_HOME}"
-log_info "  MEGA_KERNEL_HOME     = ${MEGA_KERNEL_HOME}"
 log_info "  ENABLE_PROFILE       = ${ENABLE_PROFILE}"
 log_info "  ENABLE_PROFILE_AICORE= ${ENABLE_PROFILE_AICORE}"
 log_info "  ENABLE_PLATFORM_A3   = ${ENABLE_PLATFORM_A3}"

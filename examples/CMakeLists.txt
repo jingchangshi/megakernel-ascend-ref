@@ -64,3 +64,4 @@ endfunction()
 
 mk_add_example(matmul)
 mk_add_example(gather_v2)
+mk_add_example(swiglu_forward)
