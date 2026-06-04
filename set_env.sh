@@ -25,9 +25,9 @@ fi
 export ASCEND_TOOLKIT_HOME="${CANN_DIR}"
 
 # ── Shmem ────────────────────────────────────────────────────────────────
-SHMEM_DIR="${SHMEM_DIR:-/usr/local/Ascend/shmem/latest}"
-if [ -f "${SHMEM_DIR}/set_env.sh" ]; then
-    source "${SHMEM_DIR}/set_env.sh"
+SHMEM_HOME_PATH="${SHMEM_HOME_PATH:-/home/l00586294/shmem/install}"
+if [ -f "${SHMEM_HOME_PATH}/set_env.sh" ]; then
+    source "${SHMEM_HOME_PATH}/set_env.sh"
 fi
 
 # ── NPU / Device (runtime: C++ tests read DEVICE_ID, profile uses DEVICE_IP) ──
