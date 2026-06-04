@@ -10,6 +10,7 @@ struct TensorMemoryState {
     std::vector<void *> externalPtrByTensor;
     void *shmemBasePtr{nullptr};
     std::vector<void *> shmemPtrByTensor;
+    int shmemSize = 0;
 
     TensorMemoryState() = default;
     TensorMemoryState(const TensorMemoryState &) = delete;

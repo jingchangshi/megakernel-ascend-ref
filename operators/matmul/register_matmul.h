@@ -7,7 +7,6 @@ namespace mk::operators {
 struct MatmulOpArgs {
     uint64_t M, N, K; // the shape of io tensor
     uint64_t TM, TN; // the shape of o tile
-    uint32_t useShmem = 0;
 };
 
 mk::SchemaBuilder defineMatmulSchema();
