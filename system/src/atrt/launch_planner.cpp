@@ -336,39 +336,25 @@ static void resolveOutputTile(const OpGraph &g, const OpNode &op, ResolvedOpInfo
                 outSpec.outputName + "' in op: " + op.type);
         }
 
-        // Build the partition.
-        // - If the tilingFunc supplied a TileSize for this output, use it
-        //   (works for both exact and coarse schemas).
-        // - Exact ops without a matching TileSize are a user error.
-        // - Coarse ops without a matching TileSize fall back to a single tile
-        //   covering the whole output; dependency edges are Conservative
-        //   either way, so the user opts into TileSize only when they want
-        //   multiple tile nodes.
         auto tileSizeIt = tileSizeByName.find(outSpec.outputName);
+        if (outMeta.dimExtents.empty()) {
+            throw std::runtime_error(
+                "cannot build regular/irregular/repeated partition without dimExtents for output '" +
+                outSpec.outputName + "' in op: " + op.type);
+        }
         if (tileSizeIt != tileSizeByName.end()) {
             const auto &tileSize = resolved.tileSizes[tileSizeIt->second];
             if (auto *regular = std::get_if<std::vector<int64_t>>(&tileSize.sizes)) {
-                if (outMeta.dimExtents.empty()) {
-                    throw std::runtime_error(
-                        "cannot build regular partition without dimExtents for output '" +
-                        outSpec.outputName + "' in op: " + op.type);
-                }
                 outMeta.partition = makeRegularPartition(outMeta.dimExtents, *regular);
-            } else if (auto *irregular =
-                           std::get_if<std::vector<std::vector<int64_t>>>(&tileSize.sizes)) {
-                if (outMeta.dimExtents.empty()) {
-                    throw std::runtime_error(
-                        "cannot build irregular partition without dimExtents for output '" +
-                        outSpec.outputName + "' in op: " + op.type);
-                }
+            } else if (auto *irregular = std::get_if<std::vector<std::vector<int64_t>>>(&tileSize.sizes)) {
                 outMeta.partition = makeIrregularPartition(outMeta.dimExtents, *irregular);
+            } else if (auto *repeated = std::get_if<RepeatedTile>(&tileSize.sizes)) {
+                outMeta.partition = makeRepeatedPartition(outMeta.dimExtents, repeated->tileSizes, repeated->repeat);
             }
         } else if (schema->coarse) {
-            outMeta.partition =
-                makeRegularPartition(outMeta.dimExtents, outMeta.dimExtents);
+            outMeta.partition = makeRegularPartition(outMeta.dimExtents, outMeta.dimExtents);
         } else {
-            throw std::runtime_error("no TileSize for output '" + outSpec.outputName +
-                                     "' in op: " + op.type);
+            throw std::runtime_error("no TileSize for output '" + outSpec.outputName + "' in op: " + op.type);
         }
 
         resolved.tileMeta.outputs.push_back(std::move(outMeta));
