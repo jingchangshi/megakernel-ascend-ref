@@ -5,6 +5,7 @@ target_include_directories(mk_operators
     PUBLIC
         "${PROJECT_SOURCE_DIR}"
         "${PROJECT_SOURCE_DIR}/system/include"
+        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/"
 )
 
 target_link_libraries(mk_operators
@@ -15,16 +16,8 @@ target_link_libraries(mk_operators
 set(MK_CCE_COMMON_DEFINES
     -DCATLASS_ARCH=2201
 )
-if(DEFINED ENV{SHMEM_HOME_PATH})
-    set(SHMEM_INCLUDE_DIR "$ENV{SHMEM_HOME_PATH}/shmem/include")
-    set(SMEM_INCLUDE_DIR "$ENV{SHMEM_HOME_PATH}/memfabric_hybrid/include/smem/device")
-else()
-    set(SHMEM_INCLUDE_DIR "/usr/local/Ascend/shmem/latest/shmem/include")
-    set(SMEM_INCLUDE_DIR "/usr/local/Ascend/shmem/latest/memfabric_hybrid/include/smem/device")
-    if(NOT EXISTS ${SHMEM_INCLUDE_DIR})
-        message(WARNING "SHMEM_HOME_PATH not set and default ${SHMEM_INCLUDE_DIR} not found; all_reduce kernel may fail to build")
-    endif()
-endif()
+set(SHMEM_INSTALL_DIR "$ENV{SHMEM_HOME_PATH}")
+message("OP SHMEM_INSTALL_DIR:${SHMEM_INSTALL_DIR}")
 
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
@@ -39,8 +32,10 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
     -I${3RDPARTY_SRC_DIR}/catlass/include
     -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
-    -I${SHMEM_INCLUDE_DIR}
-    -I${SMEM_INCLUDE_DIR}
+    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/
+    -I${SHMEM_INSTALL_DIR}/shmem/include
+    -I${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device
+    -I${SHMEM_INSTALL_DIR}/shmem/src/device
 )
 
 set(MK_CCE_COMMON_FLAGS
@@ -65,8 +60,8 @@ function(mk_add_operator OP_NAME ARCH_KIND)
     endif()
 
     set(REGISTER_SRC "${CMAKE_CURRENT_SOURCE_DIR}/register_${OP_NAME}.cpp")
-    file(GLOB TILING_SRC "${CMAKE_CURRENT_SOURCE_DIR}/tiling/*.cpp")
-    set(KERNEL_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/kernel/${OP_NAME}.cpp")
+    file(GLOB TILING_SRC "${CMAKE_CURRENT_SOURCE_DIR}/op_host/*.cpp")
+    set(KERNEL_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/op_kernel/${OP_NAME}.cpp")
 
     set(KERNEL_TMP_OBJ   "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}.tmp.o")
 
@@ -109,3 +104,17 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 endfunction()
 
 add_subdirectory(matmul)
+add_subdirectory(grouped_matmul)
+add_subdirectory(add_rms_norm)
+add_subdirectory(rms_norm)
+add_subdirectory(gather_v2)
+add_subdirectory(swiglu_forward)
+add_subdirectory(rope)
+add_subdirectory(reshape_and_cache_nd)
+add_subdirectory(moe_init_routing)
+add_subdirectory(moe_finalize_routing_v2)
+add_subdirectory(moe_compute_expert_tokens)
+add_subdirectory(moe_gating_topk_softmax)
+add_subdirectory(fai)
+add_subdirectory(all_reduce)
+add_subdirectory(all_gather)

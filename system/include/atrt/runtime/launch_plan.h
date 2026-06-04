@@ -222,24 +222,25 @@ struct LaunchPlan {
         }
     }
 
-    void DumpOpHandles() const
-    {
+    void DumpOpHandles(int rankId = 0) const {
+        printf("[DumpOpHandles]=====BEGIN=====\n");
         for (size_t opId = 0; opId < this->opHandles.size(); ++opId) {
-            std::cout << "opId:" << opId;
+            std::cout << "rank:" << rankId;
+            std::cout << " opId:" << opId;
             auto &handle = this->opHandles[opId];
-            printf("opName:%s\n", handle.kernelName);
+            printf(" opName:%s\n", handle.kernelName);
             const auto &io = this->tileOpIoByOp[opId];
             size_t slot = 0;
             for (int tensorId : io.inputTensorIds) {
-                std::cout <<"io["<<slot<<"]input:"<< handle.io[slot] << std::endl;
-                slot++;
+                std::cout <<"io["<<slot<<"]input:"<< handle.io[slot++] << std::endl;
             }
             for (int tensorId : io.outputTensorIds) {
-                std::cout <<"io["<<slot<<"]output:"<< handle.io[slot] << std::endl;
-                slot++;
+                std::cout <<"io["<<slot<<"]output:"<< handle.io[slot++] << std::endl;
             }
         }
+        printf("[DumpOpHandles]===== END =====\n");
     }
+
 
     void bindBaseCtxFromSerializedCbCtx()
     {

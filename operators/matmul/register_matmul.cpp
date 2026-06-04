@@ -26,7 +26,7 @@ std::vector<mk::TileSize> MatmulTilingFunc(
     tilingData.K = ctx.inputs[1].shape[0];
     tilingData.TM = 32;
     tilingData.TN = 32;
-    std::vector<int64_t> sizes = {tilingData.TM, tilingData.TN};
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
     return {{"C", sizes}};
 }
@@ -40,7 +40,7 @@ std::vector<mk::TileSize> MatmulTilingFuncLmHead(
     tilingData.K = ctx.inputs[1].shape[0];
     tilingData.TM = 32;
     tilingData.TN = 3200;
-    std::vector<int64_t> sizes = {tilingData.TM, tilingData.TN};
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
     return {{"C", sizes}};
 }

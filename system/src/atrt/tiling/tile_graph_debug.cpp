@@ -1,16 +1,16 @@
 #include "atrt/tiling/tile_graph_debug.h"
-
+ 
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
 #include <map>
-
+ 
 namespace mk {
-
+ 
 void dumpTileGraph(const TileGraph &g, std::ostream &os,
     const TileGraphDumpOptions &opts) {
     os << "TileGraph: nodes=" << g.nodes.size() << " edges=" << g.edges.size() << "\n";
-
+ 
     if (opts.showOpSummary) {
         std::map<uint16_t, uint32_t> counts;
         for (const auto &n : g.nodes)
@@ -21,14 +21,14 @@ void dumpTileGraph(const TileGraph &g, std::ostream &os,
         }
         os << "\n";
     }
-
+ 
     if (opts.showNodes) {
         os << "Nodes:\n";
         for (const auto &n : g.nodes) {
             os << "  id=" << n.id << " op=" << n.opId << " tile=" << n.tileId << "\n";
         }
     }
-
+ 
     if (opts.showEdges) {
         os << "Edges (max " << opts.maxEdges << "):\n";
         size_t limit = std::min(opts.maxEdges, g.edges.size());
@@ -42,5 +42,5 @@ void dumpTileGraph(const TileGraph &g, std::ostream &os,
         }
     }
 }
-
+ 
 } // namespace mk

@@ -48,7 +48,7 @@ mk::InternalOpTilingResult handleTilingResult(const std::string &output_name, st
 {
     mk::operators::MatmulOpArgs tilingData{tiling_data[0], tiling_data[1],
         tiling_data[2], tiling_data[3], tiling_data[4]};
-    std::vector<int64_t> tileSize = {tiling_data[3], tiling_data[4]};
+    std::vector<int64_t> tileSize = {static_cast<int64_t>(tiling_data[3]), static_cast<int64_t>(tiling_data[4])};
     std::vector<mk::TileSize> tileSizes = {{output_name, tileSize}};
     mk::detail::SerializedTilingPayload payload;
     payload.tileSizes = std::move(tileSizes);

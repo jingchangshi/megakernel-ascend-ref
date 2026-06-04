@@ -44,9 +44,9 @@ int main() {
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(weightPtr, 256 * 128 * 2, hostWeight.data(), 256 * 128 * 2, aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 
     GraphBuilder gb;
-    GraphTensor inputA = gb.tensor("A", {128, 256}, DType::FP16).pool(MemoryPool::Recyclable);
-    GraphTensor inputB = gb.tensor("B", {256, 128}, DType::FP16);
-    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::FP16).pool(MemoryPool::External).addr(weightPtr);
+    GraphTensor inputA = gb.tensor("A", {128, 256}, DType::BF16).pool(MemoryPool::Recyclable);
+    GraphTensor inputB = gb.tensor("B", {256, 128}, DType::BF16);
+    GraphTensor weight = gb.tensor("weight", {128, 256}, DType::BF16).pool(MemoryPool::External).addr(weightPtr);
 
     auto mm1 = ops::Matmul(inputA, inputB);
 
@@ -58,6 +58,7 @@ int main() {
     LaunchPlanner planner;
     mk::CompileOptions compileOpts;
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
+    // printf("MEGA_KERNEL_HOME = %s\n", compileOpts.mega_kernel_home.c_str());
     auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(graph, compileOpts);
 
     // debug
@@ -80,9 +81,12 @@ int main() {
     bufferManager.updateTensorAddress("weight", weightPtr); // 提供外部指针
     bufferManager.bindOpHandles();
 
+    std::string result = compileOpts.mega_kernel_home + "/libprint_callback.so";
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
-        "./output/libprint_callback.so", 
+        compileOpts.mega_kernel_home + "/libprint_callback.so", 
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
+
+    // printf("result = %s\n", result.c_str());
 
     MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
 
@@ -108,7 +112,7 @@ int main() {
     bufferManager.bindOpHandles();
 
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
-        "./output/libprint_callback.so",
+        compileOpts.mega_kernel_home + "/libprint_callback.so",
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
     MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
