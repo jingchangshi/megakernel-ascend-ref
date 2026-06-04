@@ -66,7 +66,7 @@ public:
     {
         memoryState_.shmemBasePtr = shmemBase;
         memoryState_.shmemSize = shmemSize;
-        printf("[setShmemMemory]shmemBasePtr:%llx, shmemSize:%d\n", shmemBase, shmemSize);
+        printf("[setShmemMemory]shmemBasePtr:%p, shmemSize:%d\n", shmemBase, shmemSize);
         fflush(stdout);
     }
 

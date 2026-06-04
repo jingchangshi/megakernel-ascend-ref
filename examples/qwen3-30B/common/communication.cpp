@@ -11,7 +11,7 @@ uint64_t g_local_mem_block = 0;
 
 Result ShmemInit(uint32_t rank_id, uint32_t n_ranks, uint64_t local_mem_size, std::string ipport)
 {
-    printf("[ShmemInit]rank_id:%d n_ranks:%d local_mem_size:%d ipport:%s\n" , rank_id, n_ranks, local_mem_size, ipport.c_str());
+    printf("[ShmemInit]rank_id:%d n_ranks:%d local_mem_size:%ld ipport:%s\n" , rank_id, n_ranks, local_mem_size, ipport.c_str());
     auto ret = shmem_set_conf_store_tls(false, nullptr, 0);
     std::cout << "init shmem tls result:" << ret << std::endl;
     shmem_init_attr_t attributes;
