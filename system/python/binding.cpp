@@ -32,7 +32,8 @@ using bfloat16 = op::bfloat16;
 
 namespace py = pybind11;
 
-struct TritonTensor{
+struct TritonTensor
+{
     std::string name;
     std::vector<int64_t> shape;
     at::Tensor tensor;
@@ -45,14 +46,16 @@ int g_outshapeSize; // 记录输出tensor的shape
 class OutputTileBuilderBind {
 public:
     mk::OutputTileBuilder builder_;
-    OutputTileBuilderBind(mk::OutputTileBuilder builder): builder_(builder) {}
+    explicit OutputTileBuilderBind(mk::OutputTileBuilder builder): builder_(builder) {}
 
-    OutputTileBuilderBind &tileDims(std::vector<std::string_view> names) {
+    OutputTileBuilderBind &tileDims(std::vector<std::string_view> names) 
+    {
         builder_.tileDims(names);
         return *this;
     }
 
-    OutputTileBuilderBind &reads(std::string inputName, std::vector<mk::AxisMap> axes) {
+    OutputTileBuilderBind &reads(std::string inputName, std::vector<mk::AxisMap> axes) 
+    {
         builder_.reads(inputName, axes);
         return *this;
     }
@@ -63,43 +66,52 @@ public:
     mk::SchemaBuilder builder_;
     explicit SchemaBuilderBind(std::string opType): builder_(opType) {}
 
-    SchemaBuilderBind &inputs(std::vector<std::string_view> names) {
+    SchemaBuilderBind &inputs(std::vector<std::string_view> names) 
+    {
         builder_.inputs(names);
         return *this;
     }
 
-    SchemaBuilderBind &outputs(std::vector<std::string_view> names) {
+    SchemaBuilderBind &outputs(std::vector<std::string_view> names) 
+    {
         builder_.outputs(names);
         return *this;
     }
 
-    SchemaBuilderBind &workspaces(std::vector<std::string_view> names) {
+    SchemaBuilderBind &workspaces(std::vector<std::string_view> names) 
+    {
         builder_.workspaces(names);
         return *this;
     }
 
-    SchemaBuilderBind &coarse() {
+    SchemaBuilderBind &coarse() 
+    {
         builder_.coarse();
         return *this;
     }
 
-    mk::TensorHandle input(std::string_view name) {
+    mk::TensorHandle input(std::string_view name) 
+    {
         return builder_.input(name);
     }
 
-    mk::TensorHandle output(std::string_view name) {
+    mk::TensorHandle output(std::string_view name) 
+    {
         return builder_.output(name);
     }
 
-    mk::TensorHandle workspace(std::string_view name) {
+    mk::TensorHandle workspace(std::string_view name) 
+    {
         return builder_.workspace(name);
     }
 
-    OutputTileBuilderBind outputTile(std::string_view name) {
+    OutputTileBuilderBind outputTile(std::string_view name) 
+    {
         return OutputTileBuilderBind(builder_.outputTile(name));
     }
 
-    const std::string &opType() const {
+    const std::string &opType() const 
+    {
         return builder_.opType();
     }
 };

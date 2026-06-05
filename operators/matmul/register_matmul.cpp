@@ -8,7 +8,7 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
-    auto op = schemaBuilder("matmul").inputs("A", "B").outputs("C");
+    auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
     // op.coarse();
     op.outputTile("C")
@@ -80,7 +80,7 @@ mk::SchemaBuilder defineMatmulLmHeadSchema() {
 
 } // namespace mk::operators
 
-MK_DEFINE_OP(matmul,
+MK_DEFINE_OP(Matmul,
     mk::operators::MatmulOpArgs,
     mk::operators::defineMatmulSchema,
     mk::operators::MatmulTilingFunc,
@@ -125,7 +125,7 @@ MK_DEFINE_OP(matmul_lmhead,
     mk::operators::defineMatmulLmHeadSchema,
     mk::operators::MatmulTilingFuncLmHead,
     {
-        "tiled_matmul_lmhead_mk",
+        "tiled_matmul",
         "matmul",
         "./operators/matmul/kernel/matmul.cpp",
         mk::TileOpTypeCube,
