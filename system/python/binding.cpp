@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ * This file is a part of the CANN Open Software.
+ * Licensed under CANN Open Software License Agreement Version 1.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
@@ -32,8 +42,7 @@ using bfloat16 = op::bfloat16;
 
 namespace py = pybind11;
 
-struct TritonTensor
-{
+struct TritonTensor {
     std::string name;
     std::vector<int64_t> shape;
     at::Tensor tensor;
@@ -48,69 +57,70 @@ public:
     mk::OutputTileBuilder builder_;
     explicit OutputTileBuilderBind(mk::OutputTileBuilder builder): builder_(builder) {}
 
-    OutputTileBuilderBind &tileDims(std::vector<std::string_view> names) 
+    OutputTileBuilderBind& tileDims(std::vector<std::string_view> names) 
     {
         builder_.tileDims(names);
         return *this;
     }
 
-    OutputTileBuilderBind &reads(std::string inputName, std::vector<mk::AxisMap> axes) 
+    OutputTileBuilderBind& reads(std::string inputName, std::vector<mk::AxisMap> axes) 
     {
         builder_.reads(inputName, axes);
         return *this;
     }
 };
 
-class SchemaBuilderBind{
+class SchemaBuilderBind
+{
 public:
     mk::SchemaBuilder builder_;
     explicit SchemaBuilderBind(std::string opType): builder_(opType) {}
 
-    SchemaBuilderBind &inputs(std::vector<std::string_view> names) 
+    SchemaBuilderBind& inputs(std::vector<std::string_view> names)
     {
         builder_.inputs(names);
         return *this;
     }
 
-    SchemaBuilderBind &outputs(std::vector<std::string_view> names) 
+    SchemaBuilderBind& outputs(std::vector<std::string_view> names)
     {
         builder_.outputs(names);
         return *this;
     }
 
-    SchemaBuilderBind &workspaces(std::vector<std::string_view> names) 
+    SchemaBuilderBind& workspaces(std::vector<std::string_view> names)
     {
         builder_.workspaces(names);
         return *this;
     }
 
-    SchemaBuilderBind &coarse() 
+    SchemaBuilderBind& coarse()
     {
         builder_.coarse();
         return *this;
     }
 
-    mk::TensorHandle input(std::string_view name) 
+    mk::TensorHandle input(std::string_view name)
     {
         return builder_.input(name);
     }
 
-    mk::TensorHandle output(std::string_view name) 
+    mk::TensorHandle output(std::string_view name)
     {
         return builder_.output(name);
     }
 
-    mk::TensorHandle workspace(std::string_view name) 
+    mk::TensorHandle workspace(std::string_view name)
     {
         return builder_.workspace(name);
     }
 
-    OutputTileBuilderBind outputTile(std::string_view name) 
+    OutputTileBuilderBind outputTile(std::string_view name)
     {
         return OutputTileBuilderBind(builder_.outputTile(name));
     }
 
-    const std::string &opType() const 
+    const std::string& opType() const
     {
         return builder_.opType();
     }
@@ -127,7 +137,7 @@ mk::InternalOpTilingResult handleTilingResult(const std::string &output_name, st
     payload.tileSizes = std::move(tileSizes);
     payload.tilingData.resize(sizeof(mk::operators::MatmulOpArgs));
     payload.tilingDataAlign = alignof(mk::operators::MatmulOpArgs);
-    std::memcpy(payload.tilingData.data(), &tilingData, sizeof(mk::operators::MatmulOpArgs));
+    std::memcpy(payload.tilingData.data(), sizeof(payload.tilingData.data()), &tilingData, strlen(&tilingData));
     mk::OpHandle handle;
     if (!payload.tilingData.empty()) {
         handle.assignTilingDataBytes(payload.tilingData.data(), payload.tilingData.size(), payload.tilingDataAlign);
@@ -237,47 +247,18 @@ void pyAclrtBuildAndRun(int output_id, std::string lib_file, int device_id, int 
 PYBIND11_MODULE(ascendmk_rt, m) {
     m.doc() = "Unified Binding for registry and graph";
 
-    m.def("aclrt_add_tensor",
-        &pyAclrtAddTensor,
-        "add tensor in graph",
-        py::arg("name"),
-        py::arg("py_tensor")
-    );
+    m.def("aclrt_add_tensor", &pyAclrtAddTensor, py::arg("name"), py::arg("py_tensor"));
 
-    m.def("aclrt_operator_tensor",
-        &pyAclrtOperatorTensor,
-        "operator tensor in graph",
-        py::arg("kernel_name"),
-        py::arg("tensorAId"),
-        py::arg("tensorBId"),
-        py::arg("numel")
-    );
+    m.def("aclrt_operator_tensor", &pyAclrtOperatorTensor, 
+        py::arg("kernel_name"), py::arg("tensorAId"), py::arg("tensorBId"), py::arg("numel"));
 
-    m.def("aclrt_registry_tile",
-        &pyAclrtRegistryTile,
-        "registry tiling data",
-        py::arg("tiling_data"),
-        py::arg("tiling_info")
-    );
+    m.def("aclrt_registry_tile", &pyAclrtRegistryTile, py::arg("tiling_data"), py::arg("tiling_info"));
 
-    m.def("aclrt_registry_binary",
-        &pyAclrtRegistryBinary,
-        "registry binary file",
-        py::arg("kernel_name"),
-        py::arg("object_name"),
-        py::arg("binary_file_path"),
-        py::arg("schema_builder")
-    );
+    m.def("aclrt_registry_binary", &pyAclrtRegistryBinary, "registry binary file",
+        py::arg("kernel_name"), py::arg("object_name"), py::arg("binary_file_path"), py::arg("schema_builder"));
 
-    m.def("aclrt_run",
-        &pyAclrtBuildAndRun,
-        "build graph and run",
-        py::arg("output_id"),
-        py::arg("lib_file"),
-        py::arg("device_id"),
-        py::arg("block_dim"),
-        py::arg("aicpu_block_dim")
-    );
+    m.def("aclrt_run", &pyAclrtBuildAndRun, py::arg("output_id"), py::arg("lib_file"),
+        py::arg("device_id"), py::arg("block_dim"), py::arg("aicpu_block_dim"));
 
     py::class_<OutputTileBuilderBind>(m, "OutputTileBuilder")
         .def(py::init<mk::OutputTileBuilder>())
