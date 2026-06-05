@@ -9,6 +9,7 @@ namespace mk {
 enum class TilePartitionSpace : uint8_t {
     Regular,
     Irregular,
+    Repeated,
 };
 
 struct TileSpan {
@@ -32,5 +33,10 @@ TilePartitionPlan makeRegularPartition(
 TilePartitionPlan makeIrregularPartition(
     const std::vector<int64_t> &dimExtents,
     const std::vector<std::vector<int64_t>> &splitsByDim);
+
+TilePartitionPlan makeRepeatedPartition(
+    const std::vector<int64_t> &dimExtents,
+    const std::vector<int64_t> &tileSizes,
+    uint32_t repeat);
 
 } // namespace mk

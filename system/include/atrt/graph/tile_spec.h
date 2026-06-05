@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -54,13 +56,33 @@ struct OutputTileSpec {
 
 // --- TileSize: tilingFunc return type ---
 
+struct RepeatedTile {
+    std::vector<int64_t> tileSizes;  // physical output partition tile sizes
+    uint32_t repeat{1};              // logical tiles per physical tile
+};
+
 struct TileSize {
     std::string outputName;
     std::variant<
         std::vector<int64_t>,              // Regular: one size per tileDim
-        std::vector<std::vector<int64_t>>  // Irregular: per-tile sizes per tileDim
+        std::vector<std::vector<int64_t>>,  // Irregular: per-tile sizes per tileDim
+        RepeatedTile                       // Repeated: repeat every physical tile
     > sizes;
 };
+
+inline TileSize repeatedTile(
+    std::string_view outputName,
+    std::vector<int64_t> tileSizes,
+    int64_t repeat)
+{
+    if (repeat <= 0) {
+        throw std::runtime_error("repeatedTile repeat must be positive");
+    }
+    return TileSize{
+        std::string(outputName),
+        RepeatedTile{std::move(tileSizes), static_cast<uint32_t>(repeat)},
+    };
+}
 
 // --- OpTileSpec: all outputs' tile specs for one operator ---
 
