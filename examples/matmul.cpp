@@ -48,9 +48,9 @@ int main() {
     GraphTensor inputB = gb.tensor("B", {256, 128}, DType::BF16);
     GraphTensor weight = gb.tensor("weight", {128, 256}, DType::BF16).pool(MemoryPool::External).addr(weightPtr);
 
-    auto mm1 = ops::Matmul(inputA, inputB);
+    auto mm1 = ops::matmul(inputA, inputB);
 
-    auto mm2 = ops::Matmul(mm1, weight);
+    auto mm2 = ops::matmul(mm1, weight);
 
     // gb.fuseOps({mm1.opId, mm2.opId}, {.numCores = 4});
 

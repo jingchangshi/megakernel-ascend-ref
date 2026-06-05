@@ -647,7 +647,7 @@ const std::string &TensorHandle::name() const {
     throw std::runtime_error("unsupported handle kind");
 }
 
-OutputTileBuilder &OutputTileBuilder::tileDims(std::initializer_list<std::string_view> dims) {
+OutputTileBuilder &OutputTileBuilder::tileDims(std::vector<std::string_view> dims) {
     detail::require(static_cast<bool>(state_), "OutputTileBuilder is not bound to a schema");
     detail::require(outputIndex_ < state_->outputTileStates.size(),
         "OutputTileBuilder output index out of range");
@@ -679,7 +679,7 @@ SchemaBuilder::SchemaBuilder(std::string opType)
     state_->opType = std::move(opType);
 }
 
-SchemaBuilder &SchemaBuilder::inputs(std::initializer_list<std::string_view> names) {
+SchemaBuilder &SchemaBuilder::inputs(std::vector<std::string_view> names) {
     for (auto nameView : names) {
         std::string name(nameView);
         detail::require(!name.empty(), "input name must not be empty");
@@ -691,7 +691,7 @@ SchemaBuilder &SchemaBuilder::inputs(std::initializer_list<std::string_view> nam
     return *this;
 }
 
-SchemaBuilder &SchemaBuilder::outputs(std::initializer_list<std::string_view> names) {
+SchemaBuilder &SchemaBuilder::outputs(std::vector<std::string_view> names) {
     for (auto nameView : names) {
         std::string name(nameView);
         detail::require(!name.empty(), "output name must not be empty");
@@ -704,7 +704,7 @@ SchemaBuilder &SchemaBuilder::outputs(std::initializer_list<std::string_view> na
     return *this;
 }
 
-SchemaBuilder &SchemaBuilder::workspaces(std::initializer_list<std::string_view> names) {
+SchemaBuilder &SchemaBuilder::workspaces(std::vector<std::string_view> names) {
     for (auto nameView : names) {
         std::string name(nameView);
         detail::require(!name.empty(), "workspace name must not be empty");
@@ -813,7 +813,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
                                   const std::vector<TensorDesc> &outputs,
                                   const OpAttributes &attrs) {
             (void)attrs;
-            OpTileSpec spec = lowerAsOpTileSpec(*state, inputs);
+            OpTileSpec spec = lowerAsOpTileSpec(*state, inputs); // 生成操作的切片规范 OpTileSpec
             for (size_t oi = 0; oi < spec.outputs.size(); ++oi) {
                 const auto &outSpec = spec.outputs[oi];
                 // tileDims count must match the actual output rank.

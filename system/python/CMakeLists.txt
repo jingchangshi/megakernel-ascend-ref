@@ -16,8 +16,9 @@ add_custom_target(build_libregistry ALL
         COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libregistry.o -c ${MK_SRC_DIR}/atrt/registry/op_registry.cpp
         COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopBuilder.o -c ${MK_SRC_DIR}/atrt/registry/op_builder.cpp
         COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopSchema.o -c ${MK_SRC_DIR}/atrt/registry/op_schema.cpp
+        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libkernelOperator.o -c ${MK_SRC_DIR}/atrt/registry/kernel_operator.cpp
         COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
-        COMMAND g++ -shared -fPIC -static-libgcc -o libregistry.so libregistry.o libopBuilder.o libopSchema.o liboperators.o
+        COMMAND g++ -shared -fPIC -static-libgcc -o libregistry.so libregistry.o libopBuilder.o libopSchema.o liboperators.o libkernelOperator.o
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         )
 

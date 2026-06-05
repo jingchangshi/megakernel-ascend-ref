@@ -14,7 +14,7 @@ std::vector<mk::TileSize> MatmulTilingFunc(const OpTilingContext &ctx, MatmulOpA
 
 } // namespace mk::operators
 
-MK_DECLARE_OP(Matmul, 1);
+MK_DECLARE_OP(matmul, 1);
 MK_DECLARE_OP(matmul_qkv, 1);
 MK_DECLARE_OP(matmul_gate, 1);
 MK_DECLARE_OP(matmul_lmhead, 1);

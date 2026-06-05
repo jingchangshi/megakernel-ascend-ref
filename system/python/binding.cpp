@@ -14,7 +14,7 @@
 #include "atrt/atrt.h"
 #include "core/megakernel.h"
 #include "core/utils.h"
-#include "operators/matmul/register_matmul.h"
+#include "atrt/registry/kernel_operator.h"
 #include "callbacks/print_callback.h"
 #include "atrt/graph/tile_spec.h"
 #include "atrt/registry/op_builder.h"
@@ -24,8 +24,8 @@
 #include "atrt/runtime/launch_plan.h"
 #include "atrt/common/types.h"
 #include "atrt/graph/tensor.h"
-#include "atrt/graph/graph.h"
 #include "../../callbacks/print_callback.h"
+#include "atrt/graph/tile_spec.h"
 
 using fp16_t = op::fp16_t;
 using bfloat16 = op::bfloat16;
@@ -39,9 +39,70 @@ struct TritonTensor{
     mk::GraphTensor gTensor;
 };
 
-
 std::map<int, TritonTensor> g_tensorMap; // 记录输入tensor数据
 int g_outshapeSize; // 记录输出tensor的shape
+
+class OutputTileBuilderBind {
+public:
+    mk::OutputTileBuilder builder_;
+    OutputTileBuilderBind(mk::OutputTileBuilder builder): builder_(builder) {}
+
+    OutputTileBuilderBind &tileDims(std::vector<std::string_view> names) {
+        builder_.tileDims(names);
+        return *this;
+    }
+
+    OutputTileBuilderBind &reads(std::string inputName, std::vector<mk::AxisMap> axes) {
+        builder_.reads(inputName, axes);
+        return *this;
+    }
+};
+
+class SchemaBuilderBind{
+public:
+    mk::SchemaBuilder builder_;
+    explicit SchemaBuilderBind(std::string opType): builder_(opType) {}
+
+    SchemaBuilderBind &inputs(std::vector<std::string_view> names) {
+        builder_.inputs(names);
+        return *this;
+    }
+
+    SchemaBuilderBind &outputs(std::vector<std::string_view> names) {
+        builder_.outputs(names);
+        return *this;
+    }
+
+    SchemaBuilderBind &workspaces(std::vector<std::string_view> names) {
+        builder_.workspaces(names);
+        return *this;
+    }
+
+    SchemaBuilderBind &coarse() {
+        builder_.coarse();
+        return *this;
+    }
+
+    mk::TensorHandle input(std::string_view name) {
+        return builder_.input(name);
+    }
+
+    mk::TensorHandle output(std::string_view name) {
+        return builder_.output(name);
+    }
+
+    mk::TensorHandle workspace(std::string_view name) {
+        return builder_.workspace(name);
+    }
+
+    OutputTileBuilderBind outputTile(std::string_view name) {
+        return OutputTileBuilderBind(builder_.outputTile(name));
+    }
+
+    const std::string &opType() const {
+        return builder_.opType();
+    }
+};
 
 // 处理tile信息生成运行时元数据
 mk::InternalOpTilingResult handleTilingResult(const std::string &output_name, std::vector<uint64_t> &tiling_data)
@@ -92,17 +153,8 @@ std::vector<bfloat16> run(int &outPut, mk::LaunchPlan<mk::callbacks::PrintCtx> &
 
     std::vector<bfloat16> hostResult(g_outshapeSize);
     bufferManager.copyFromTensor(hostResult.data(), outPut);
+    std::cout<<"resutl is "<<hostResult[0]<<std::endl;
     return hostResult;
-}
-
-// 计算输出的大小
-int calculateOutSize(std::vector<int64_t> shape)
-{
-    int size = 1;
-    for (int i = 0; i < shape.size(); i++) {
-        size *= shape[i];
-    }
-    return size;
 }
 
 int pyAclrtAddTensor(std::string name, const at::Tensor& py_tensor)
@@ -115,14 +167,14 @@ int pyAclrtAddTensor(std::string name, const at::Tensor& py_tensor)
     return input.id();
 }
 
-int pyAclrtMatmulTensor(int tensorAId, int tensorBId, std::vector<int64_t> out_shape)
+int pyAclrtOperatorTensor(std::string kernel_name, int tensorAId, int tensorBId, int numel)
 {
+    g_outshapeSize = numel;
     TritonTensor tensorA = g_tensorMap[tensorAId];
     TritonTensor tensorB = g_tensorMap[tensorBId];
-    g_outshapeSize = calculateOutSize(out_shape);
-    auto mm = mk::ops::Matmul(tensorA.gTensor, tensorB.gTensor);
-    auto outPutId = mm.id();
-    return outPutId;
+    auto mm = mk::operatorKernel(kernel_name, tensorA.gTensor, tensorB.gTensor);
+    auto outId = mm.id();
+    return outId;
 }
 
 void pyAclrtRegistryTile(std::vector<uint64_t> tiling_data,
@@ -135,10 +187,10 @@ void pyAclrtRegistryTile(std::vector<uint64_t> tiling_data,
 }
 
 void pyAclrtRegistryBinary(const std::string kernel_name, const std::string object_name,
-    const std::string binary_file_path)
+    const std::string binary_file_path, SchemaBuilderBind schema_builder)
 {
     mk::OpDefinition<mk::operators::MatmulOpArgs> def{
-        mk::operators::defineMatmulSchema(),
+        schema_builder.builder_,
         kernel_name,
         object_name,
         binary_file_path,
@@ -180,12 +232,13 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         py::arg("py_tensor")
     );
 
-    m.def("aclrt_matmul_tensor",
-        &pyAclrtMatmulTensor,
-        "matmul tensor in graph",
+    m.def("aclrt_operator_tensor",
+        &pyAclrtOperatorTensor,
+        "operator tensor in graph",
+        py::arg("kernel_name"),
         py::arg("tensorAId"),
         py::arg("tensorBId"),
-        py::arg("out_shape")
+        py::arg("numel")
     );
 
     m.def("aclrt_registry_tile",
@@ -200,7 +253,8 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         "registry binary file",
         py::arg("kernel_name"),
         py::arg("object_name"),
-        py::arg("binary_file_path")
+        py::arg("binary_file_path"),
+        py::arg("schema_builder")
     );
 
     m.def("aclrt_run",
@@ -212,4 +266,106 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         py::arg("block_dim"),
         py::arg("aicpu_block_dim")
     );
+
+    py::class_<OutputTileBuilderBind>(m, "OutputTileBuilder")
+        .def(py::init<mk::OutputTileBuilder>())
+        .def("tileDims", &OutputTileBuilderBind::tileDims)
+        .def("reads", &OutputTileBuilderBind::reads);
+
+    py::class_<SchemaBuilderBind>(m, "SchemaBuilder")
+        .def(py::init<std::string>(), py::arg("opType"))
+        .def("inputs", &SchemaBuilderBind::inputs, py::arg("names"))
+        .def("outputs", &SchemaBuilderBind::outputs, py::arg("names"))
+        .def("workspaces", &SchemaBuilderBind::workspaces, py::arg("names"))
+        .def("coarse", &SchemaBuilderBind::coarse)
+        .def("input", &SchemaBuilderBind::input, py::arg("name"))
+        .def("output", &SchemaBuilderBind::output, py::arg("name"))
+        .def("workspace", &SchemaBuilderBind::workspace, py::arg("name"))
+        .def("outputTile", &SchemaBuilderBind::outputTile, py::arg("name"))
+        .def("opType", &SchemaBuilderBind::opType);
+
+    py::class_<mk::TensorHandle>(m, "TensorHandle")
+        .def(py::init<>())  // 默认构造函数
+        .def("slice", (mk::TensorHandle (mk::TensorHandle::*)(int64_t) const) &mk::TensorHandle::slice, py::arg("index"))
+        .def("slice", (mk::TensorHandle (mk::TensorHandle::*)(size_t, int64_t) const) &mk::TensorHandle::slice, py::arg("axis"), py::arg("index"))
+        .def("offset", &mk::TensorHandle::offset, py::arg("axis"), py::arg("delta"))
+        .def("take", &mk::TensorHandle::take, py::arg("axis"), py::arg("extent"))
+        .def("affineView", &mk::TensorHandle::affineView, py::arg("name"), py::arg("shape"), py::arg("sourceMap"))
+        .def("shapeLike", &mk::TensorHandle::shapeLike, py::arg("other"))
+        .def("like", &mk::TensorHandle::like, py::arg("other"))
+        .def("dtype", &mk::TensorHandle::dtype, py::arg("dtype"))
+        .def("layout", &mk::TensorHandle::layout, py::arg("layout"))
+        .def("poolHint", &mk::TensorHandle::poolHint, py::arg("pool"))
+        .def("shape", py::overload_cast<std::vector<mk::ShapeDimExpr>>(&mk::TensorHandle::shape), py::arg("dims"))
+        .def("shape", py::overload_cast<std::initializer_list<mk::ShapeDimExpr>>(&mk::TensorHandle::shape), py::arg("dims"))
+        .def("name", &mk::TensorHandle::name)
+        .def("valid", &mk::TensorHandle::valid);
+
+    py::enum_<mk::ShapeDimExpr::Kind>(m, "Kind")
+        .value("Constant", mk::ShapeDimExpr::Kind::Constant)
+        .value("TensorDim", mk::ShapeDimExpr::Kind::TensorDim)
+        .value("Add", mk::ShapeDimExpr::Kind::Add)
+        .value("Sub", mk::ShapeDimExpr::Kind::Sub)
+        .value("Mul", mk::ShapeDimExpr::Kind::Mul)
+        .value("Div", mk::ShapeDimExpr::Kind::Div)
+        .export_values();
+
+    py::class_<mk::ShapeDimExpr>(m, "ShapeDimExpr")
+        .def(py::init<>())
+        .def_readwrite("kind", &mk::ShapeDimExpr::kind)
+        .def_readwrite("constant", &mk::ShapeDimExpr::constant)
+        .def_readwrite("tensorName", &mk::ShapeDimExpr::tensorName)
+        .def_readwrite("axis", &mk::ShapeDimExpr::axis)
+        .def_readwrite("lhs", &mk::ShapeDimExpr::lhs)
+        .def_readwrite("rhs", &mk::ShapeDimExpr::rhs)
+        .def_static("constantValue", &mk::ShapeDimExpr::constantValue, py::arg("value"))
+        .def_static("tensorDim", &mk::ShapeDimExpr::tensorDim, py::arg("name"), py::arg("axisIndex"));
+
+    py::enum_<mk::AxisMap::Kind>(m, "AxisMapKind")
+        .value("Dim", mk::AxisMap::Kind::Dim)
+        .value("All", mk::AxisMap::Kind::All)
+        .value("Slice", mk::AxisMap::Kind::Slice)
+        .value("Offset", mk::AxisMap::Kind::Offset)
+        .value("Affine", mk::AxisMap::Kind::Affine)
+        .value("DataDependent", mk::AxisMap::Kind::DataDependent)
+        .export_values();
+
+    py::class_<mk::AxisMap>(m, "AxisMap")
+        .def(py::init<>())
+        .def_readwrite("kind", &mk::AxisMap::kind)
+        .def_readwrite("dimRef", &mk::AxisMap::dimRef)
+        .def_readwrite("lo", &mk::AxisMap::lo)
+        .def_readwrite("hi", &mk::AxisMap::hi)
+        .def_readwrite("offset", &mk::AxisMap::offset)
+        .def_readwrite("offsetExpr", &mk::AxisMap::offsetExpr)
+        .def_readwrite("affineExpr", &mk::AxisMap::affineExpr)
+        .def_readwrite("affineHiExpr", &mk::AxisMap::affineHiExpr)
+        .def_readwrite("hasTwoExpr", &mk::AxisMap::hasTwoExpr);
+    
+    py::enum_<mk::AffineExprKind>(m, "AffineExprKind")
+        .value("Dim", mk::AffineExprKind::Dim)
+        .value("Symbol", mk::AffineExprKind::Symbol)
+        .value("Constant", mk::AffineExprKind::Constant)
+        .value("Add", mk::AffineExprKind::Add)
+        .value("Mul", mk::AffineExprKind::Mul)
+        .value("FloorDiv", mk::AffineExprKind::FloorDiv)
+        .value("Mod", mk::AffineExprKind::Mod)
+        .export_values();
+
+    py::class_<mk::AffineExpr>(m, "AffineExpr")
+        .def(py::init<>())
+        .def_readwrite("kind", &mk::AffineExpr::kind)
+        .def_readwrite("value", &mk::AffineExpr::value)
+        .def_readwrite("dimOrSym", &mk::AffineExpr::dimOrSym)
+        .def_readwrite("a", &mk::AffineExpr::a)
+        .def_readwrite("b", &mk::AffineExpr::b);
+
+    m.def("dim", &mk::axismap::dim, py::arg("name"));
+    m.def("all", &mk::axismap::all);
+    m.def("slice", &mk::axismap::slice, py::arg("lo"), py::arg("hi"));
+    m.def("offset", (mk::AxisMap (*)(std::string_view, int64_t)) &mk::axismap::offset, py::arg("name"), py::arg("off"));
+    m.def("offset", (mk::AxisMap (*)(std::string_view, mk::ShapeDimExpr)) &mk::axismap::offset, py::arg("name"), py::arg("off"));
+    m.def("affine", (mk::AxisMap (*)(mk::AffineExpr)) &mk::axismap::affine, py::arg("expr"));
+    m.def("affine", (mk::AxisMap (*)(mk::AffineExpr, mk::AffineExpr)) &mk::axismap::affine, py::arg("loExpr"), py::arg("hiExpr"));
+    m.def("dataDep", &mk::axismap::dataDep);
 }
