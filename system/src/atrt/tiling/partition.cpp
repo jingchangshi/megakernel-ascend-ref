@@ -109,5 +109,31 @@ TilePartitionPlan makeIrregularPartition(
     return buildFromSpans(spans, TilePartitionSpace::Irregular);
 }
 
+TilePartitionPlan makeRepeatedPartition(
+    const std::vector<int64_t> &dimExtents,
+    const std::vector<int64_t> &tileSizes,
+    uint32_t repeat)
+{
+    if (repeat == 0) {
+        throw std::runtime_error("repeated partition repeat must be positive");
+    }
+    if (dimExtents.size() != tileSizes.size()) {
+        throw std::runtime_error("dimExtents/tileSizes size mismatch");
+    }
+    validatePositive(dimExtents, "dimExtents");
+    validatePositive(tileSizes, "tileSizes");
+
+    auto physical = buildFromSpans(
+        buildRegularSpans(dimExtents, tileSizes), TilePartitionSpace::Repeated);
+    std::vector<TileDescriptor> expanded;
+    expanded.reserve(physical.tiles.size() * static_cast<size_t>(repeat));
+    for (const auto &tile : physical.tiles) {
+        for (uint32_t r = 0; r < repeat; ++r) {
+            expanded.push_back(tile);
+        }
+    }
+    physical.tiles = std::move(expanded);
+    return physical;
+}
 
 } // namespace mk

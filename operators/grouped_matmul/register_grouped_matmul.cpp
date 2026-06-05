@@ -48,7 +48,7 @@ MK_DEFINE_OP(tiled_grouped_matmul_up_gate,
     mk::operators::defineGroupedMatmulUpGateSchema,
     mk::operators::GroupedMatmulTilingFunc,
     {
-        "tiled_grouped_matmul_up_gate_mk", "grouped_matmul", "./operators/grouped_matmul/kernel/tiled_grouped_matmul_op.cpp", mk::TileOpTypeCube,
+        "tiled_grouped_matmul_up_gate_mk", "grouped_matmul", "./operators/grouped_matmul/kernel/grouped_matmul.cpp", mk::TileOpTypeCube,
     }
 );
 
@@ -57,6 +57,6 @@ MK_DEFINE_OP(tiled_grouped_matmul_down,
     mk::operators::defineGroupedMatmulDownSchema,
     mk::operators::GroupedMatmulTilingFunc,
     {
-        "tiled_grouped_matmul_down_mk", "grouped_matmul", "./operators/grouped_matmul/kernel/tiled_grouped_matmul_op.cpp", mk::TileOpTypeCube,
+        "tiled_grouped_matmul_down_mk", "grouped_matmul", "./operators/grouped_matmul/kernel/grouped_matmul.cpp", mk::TileOpTypeCube,
     }
 );
