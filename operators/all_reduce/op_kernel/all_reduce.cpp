@@ -25,13 +25,6 @@ extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm_
     uint32_t rankSize = tiling_ptr->rankSize;
     uint32_t useShmem = tiling_ptr->useShmem;
 
-    // AscendC::printf("[allreduce]len:%d\n", len);
-    // AscendC::printf("[allreduce]rank:%d\n", rank);
-    // AscendC::printf("[allreduce]rankSize:%d\n", rankSize);
-    // AscendC::printf("[allreduce]useShmem:%d\n", useShmem);
-    // AscendC::printf("[allreduce]inData:%llx\n", inData);
-    // AscendC::printf("[allreduce]outData:%llx\n", outData);
-
     if (useShmem) {
         if (tileI >= rankSize) {
             return;
