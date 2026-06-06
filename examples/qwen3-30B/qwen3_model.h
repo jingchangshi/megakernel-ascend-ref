@@ -110,6 +110,9 @@ private:
     int32_t numBlocks_;
     int32_t maskType_;
 
+    // Maximum context length for FAI workspace sizing — derived from max_position_embeddings
+    int32_t maxContextLen_;
+
     // Dimensions (matching Python Qwen3MoeAttention attributes)
     int64_t vocabSize_, hiddenSize_, numTokens_;
     int64_t numHeads_, numKvHeads_, headDim_;

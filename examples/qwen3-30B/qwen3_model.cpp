@@ -42,9 +42,10 @@ using namespace mk;
 // ============================================================================
 
 Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t aicpuDim, int32_t qSeqLens,
-                       int32_t deviceId, aclrtStream stream, const std::string& libcbPath,
-                       const std::string& megaHome, int32_t tpSize, int32_t rankId,
-                       int32_t numBlocks, int32_t maskType, mk::GraphCache *planCache)
+                        int32_t deviceId, aclrtStream stream, const std::string& libcbPath,
+                        const std::string& megaHome, int32_t tpSize, int32_t rankId,
+                        int32_t numBlocks, int32_t maskType,
+                        mk::GraphCache *planCache)
     : deviceId_(deviceId),
       stream_(stream),
       libcbPath_(libcbPath),
@@ -75,10 +76,13 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
                 .ranks = tpSize,
                 .vocab_size = modelArgs.count("vocab_size") ? modelArgs.at("vocab_size") : 151936,
                 .seq_len = qSeqLens};
-
+    maxContextLen_ = opsArgs_.max_position_embeddings;
     vocabSize_ = opsArgs_.vocab_size;
     hiddenSize_ = opsArgs_.hidden_size;
-    numTokens_ = opsArgs_.batch_size * opsArgs_.seq_len;
+    // numTokens_ = batch_size * seq_len — determines the size of intermediate buffers
+    // (allReduce, zeros, etc.) and must accommodate the largest batch that will ever
+    // run through this model instance.
+    numTokens_ = static_cast<int64_t>(opsArgs_.batch_size) * opsArgs_.seq_len;
     numHeads_ = opsArgs_.num_head;
     numKvHeads_ = opsArgs_.kvHeads;
     headDim_ = opsArgs_.head_dim;
@@ -193,21 +197,27 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .addr((void*)extAddrs_.sinCosPtr);
 
     // rope_flat: inputs("position", "query", "key", "cosSinCache") → StaticOpResult<2> (queryOut, keyOut)
-    auto ropeResult = ops::rope(position, qNormOutput, kNormOutput, cosSin);
+    OpAttributes ropeAttrs;
+    ropeAttrs.items["num_q_heads"] = static_cast<int64_t>(numHeads_);
+    ropeAttrs.items["num_kv_heads"] = static_cast<int64_t>(numKvHeads_);
+    auto ropeResult = ops::rope(ropeAttrs, position, qNormOutput, kNormOutput, cosSin);
     GraphTensor qRopeOutput = ropeResult.outputs[0];  // queryOut
     GraphTensor kRopeOutput = ropeResult.outputs[1];  // keyOut
 
     // --- Reshape and Cache: write K/V to KV cache ---
+    // KV cache layout: [numBlocks*blockSize*headDim, kvHeads] — matches POC op_reshape_cache.cpp
+    // This is the interleaved-per-head layout that the reshape_and_cache_nd kernel expects.
+    // Each row = one KV slot containing kvHeads values (one per head, each of headDim elements
+    // is stored contiguously per head across rows).
     int32_t numSlots = numBlocks_ * opsArgs_.KVBlockSize;
-    int32_t kvDim = static_cast<int32_t>(kvSize_);
 
     GraphTensor kCache = gb_->tensor(
-        prefixAttn + ".k_cache", {numSlots, kvDim}, DType::BF16)
+        prefixAttn + ".k_cache", {numSlots * static_cast<int32_t>(headDim_), static_cast<int32_t>(numKvHeads_)}, DType::BF16)
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.kCache[layerId]);
 
     GraphTensor vCache = gb_->tensor(
-        prefixAttn + ".v_cache", {numSlots, kvDim}, DType::BF16)
+        prefixAttn + ".v_cache", {numSlots * static_cast<int32_t>(headDim_), static_cast<int32_t>(numKvHeads_)}, DType::BF16)
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.vCache[layerId]);
 
@@ -219,8 +229,17 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     OpAttributes reshapeAttrs;
     reshapeAttrs.items["kv_heads"] = static_cast<int64_t>(numKvHeads_);
     reshapeAttrs.items["head_dim"] = static_cast<int64_t>(headDim_);
+    // offsetK: K starts at offset 0 in the QKV tensor (after Q norm, K is at the beginning of rope output)
     reshapeAttrs.items["offsetK"] = static_cast<int64_t>(0);
+    // offsetV: V starts after Q+K in the QKV tensor: offsetV = qSize_ + kvSize_
+    // Match POC: offsetV = (numHeads + kvHeads) * headDim = qSize_ + kvSize_
     reshapeAttrs.items["offsetV"] = static_cast<int64_t>(qSize_ + kvSize_);
+    // strideK/strideV: row stride for K and V inputs.
+    // Match POC op_reshape_cache.cpp:
+    //   keyIn = kRopeOutput [numTokens, kvSize] → strideK = kvSize_ = headDim*kvHeads
+    //   valueIn = qkvOutput [numTokens, qkvSize] → strideV = qkvSize_ = (numHeads+kvHeads*2)*headDim
+    reshapeAttrs.items["strideK"] = static_cast<int64_t>(kvSize_);
+    reshapeAttrs.items["strideV"] = static_cast<int64_t>(qkvSize_);
 
     // reshape_and_cache_nd: inputs("keyIn", "valueIn", "keyCacheIn", "valueCacheIn", "slotMapping")
     // keyIn = kRopeOutput, valueIn = qkvOutput (the full qkv tensor, offsetV extracts V portion)
