@@ -24,7 +24,7 @@ template <typename T>
 inline void copyTensorH2D(std::vector<T> &host_tensor, void *&dev_tensor)
 {
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(dev_tensor, host_tensor.size() * sizeof(T), host_tensor.data(),
-                          host_tensor.size() * sizeof(T), aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+                          host_tensor.size() * sizeof(T), aclrtMemcpyKind::ACL_MEMCPY_HOST_TO_DEVICE));
 }
 
 template <typename T>

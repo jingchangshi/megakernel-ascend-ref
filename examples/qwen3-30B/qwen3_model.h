@@ -86,7 +86,8 @@ private:
     mk::GraphTensor buildDecoderLayer(int32_t layerId, const mk::GraphTensor& hiddenInput);
     mk::GraphTensor buildSelfAttention(int32_t layerId, const mk::GraphTensor& inputTensor);
     mk::GraphTensor buildMoeMLP(int32_t layerId, const mk::GraphTensor& mlpInput, const mk::GraphTensor& residual);
-    mk::GraphTensor buildMoeSparseMoeBlock(int32_t layerId, const mk::GraphTensor& gateOutput, const mk::GraphTensor& residual);
+    mk::GraphTensor buildMoeSparseMoeBlock(int32_t layerId, const mk::GraphTensor& gateOutput,
+                                            const mk::GraphTensor& mlpInput, const mk::GraphTensor& residual);
     mk::GraphTensor buildLMHead(const mk::GraphTensor& mlpOutput, const mk::GraphTensor& residual);
 
     // External addresses (set at build time)
@@ -165,7 +166,8 @@ private:
 #endif
     uint8_t *groupList_g_ = nullptr;
     void *g_allReduceBuffer = nullptr;
-    void *g_allReduceBuffer1 = nullptr;
+    void *g_moeAllReduceBuffer = nullptr;
+    void *g_zerosBuffer = nullptr;
     mk::GraphCache *planCache = nullptr;
 };
 

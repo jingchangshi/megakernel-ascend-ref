@@ -136,6 +136,9 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     if (layerId == 0) {
         // rms_norm: inputs("x", "gamma")
         normOutput = ops::rms_norm(inputTensor, layernormWeight);
+        // Layer 0 has no prior residual — save inputTensor as the residual
+        // so post-attention add_rms_norm can use layerResidual_ uniformly.
+        layerResidual_ = inputTensor;
     } else {
         // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3> (y, x, rstd)
         auto addRmsResult = ops::add_rms_norm(inputTensor, layerResidual_, layernormWeight);
@@ -353,7 +356,11 @@ GraphTensor Qwen3Model::buildDecoderLayer(int32_t layerId, const GraphTensor& hi
         .addr((void*)weightCache_[layerWeightPrefix + ".post_attention_layernorm.weight"]);
 
     // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3>
-    auto addRmsNormResult = ops::add_rms_norm(attnOutput, hiddenInput, postAttnNormWeight);
+    // Fix: use layerResidual_ (accumulated hidden state from self_attn's add_rms_norm)
+    // instead of hiddenInput (raw MoE output from previous layer).
+    // For layer 0, layerResidual_ was set to inputTensor in buildSelfAttention, so this is equivalent.
+    // For layers 1+, layerResidual_ holds the full accumulated residual (all prior skip connections).
+    auto addRmsNormResult = ops::add_rms_norm(attnOutput, layerResidual_, postAttnNormWeight);
     attnOps_.addRmsNormId = addRmsNormResult.opId;
     GraphTensor mlpInput = addRmsNormResult.outputs[0];  // y
     layerResidual_ = addRmsNormResult.outputs[1];  // x (residual)
@@ -386,7 +393,7 @@ GraphTensor Qwen3Model::buildMoeMLP(int32_t layerId, const GraphTensor& mlpInput
     moeOps_.gateId = gateOutput_.producerOpId();
 
     // --- MoE Gating TopK Softmax → Init Routing → ... → Finalize Routing ---
-    GraphTensor moeOutput = buildMoeSparseMoeBlock(layerId, gateOutput_, residual);
+    GraphTensor moeOutput = buildMoeSparseMoeBlock(layerId, gateOutput_, mlpInput, residual);
     return moeOutput;
 }
 
@@ -395,7 +402,8 @@ GraphTensor Qwen3Model::buildMoeMLP(int32_t layerId, const GraphTensor& mlpInput
 // topk → init_routing → compute_expert_tokens → gmm_up_gate → swiglu → gmm_down → finalize_routing
 // ============================================================================
 
-GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTensor& gateOutput, const GraphTensor& residual)
+GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTensor& gateOutput,
+                                                const GraphTensor& mlpInput, const GraphTensor& residual)
 {
     auto prefix = "layers." + std::to_string(layerId);
     auto layerWeightPrefix = "model.layers." + std::to_string(layerId);
@@ -423,8 +431,8 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .pool(MemoryPool::Recyclable);
 
     // moe_init_routing: inputs("x", "rowIdx", "expertIdx", "workspace")
-    // x=residual, rowIdx=topkSourceRows, expertIdx=topkIndices
-    auto initRoutingResult = ops::moe_init_routing(residual, topkSourceRows, topkIndices, initRoutingWorkspace);
+    // Fix #4: x=mlpInput (the normed input to MoE), NOT residual (the sum from add_rms_norm)
+    auto initRoutingResult = ops::moe_init_routing(mlpInput, topkSourceRows, topkIndices, initRoutingWorkspace);
     moeOps_.initRoutingId = initRoutingResult.opId;
     GraphTensor initRoutingOutput = initRoutingResult.outputs[0];      // expandedX
     GraphTensor initRoutingRowIdx = initRoutingResult.outputs[1];      // expandedRowIdx
@@ -484,6 +492,15 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     moeOps_.gmmDownId = gmmDownOutput.producerOpId();
 
     // --- MoE Finalize Routing V2 ---
+    // Fix #4: Use a zero buffer as skip1 instead of residual.
+    // The residual connection is handled by add_rms_norm between layers,
+    // NOT inside finalize_routing. Passing residual as skip1 would cause
+    // double-counting: once in finalize_routing, once in the next layer's add_rms_norm.
+    GraphTensor finalizeSkip1 = gb_->tensor(prefix + ".finalize_skip1",
+        {numTokens_, hiddenSize_}, DType::BF16)
+        .pool(MemoryPool::External)
+        .addr(g_zerosBuffer);
+
     GraphTensor finalizeSkip2 = gb_->tensor(prefix + ".finalize_skip2",
         {0, hiddenSize_}, DType::BF16)
         .pool(MemoryPool::Persistent);
@@ -498,12 +515,13 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .pool(MemoryPool::Recyclable);
 
     OpAttributes finalizeAttrs;
+    finalizeAttrs.items["skip1_is_null"] = static_cast<int64_t>(0);  // skip1 is a zero buffer, not null
     finalizeAttrs.items["skip2_is_null"] = static_cast<int64_t>(1);
     finalizeAttrs.items["bias_is_null"] = static_cast<int64_t>(1);
 
     // moe_finalize_routing_v2: inputs("expanded_x", "expanded_row_idx", "skip1", "skip2", "bias", "scales", "expert_idx", "userWS")
     GraphTensor finalizeOutput = ops::moe_finalize_routing_v2(finalizeAttrs,
-        gmmDownOutput, initRoutingRowIdx, residual, finalizeSkip2,
+        gmmDownOutput, initRoutingRowIdx, finalizeSkip1, finalizeSkip2,
         finalizeBias, topkOutput_, topkIndices, finalizeUserWS);
     moeOps_.finalizeRoutingId = finalizeOutput.producerOpId();
 
@@ -517,13 +535,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         moeAllReduceAttrs.items["rank_size"] = static_cast<int64_t>(opsArgs_.ranks);
         moeAllReduceAttrs.items["use_shmem"] = static_cast<int64_t>(1);
 
-        std::cout<<"rank:"<<opsArgs_.rankId<<"rank_size:"<<opsArgs_.ranks<<std::endl;
-        moeOutput = ops::all_reduce(moeAllReduceAttrs, finalizeOutput).pool(MemoryPool::External).addr(g_allReduceBuffer);
-        // moeOutput.addr(g_allReduceBuffer1);
-        std::cout<<"g_allReduceBuffer:"<<g_allReduceBuffer<<std::endl;
-        // moeOutput = allReduceOutput;
-        // moeOutput = gb_->tensor("moe_output", {numTokens_, opsArgs_.hidden_size}, DType::BF16).pool(MemoryPool::External);
-        // moeOutput.addr(g_allReduceBuffer);
+        moeOutput = ops::all_reduce(moeAllReduceAttrs, finalizeOutput).pool(MemoryPool::External).addr(g_moeAllReduceBuffer);
     } else {
         moeOutput = finalizeOutput;
     }
@@ -545,7 +557,7 @@ GraphTensor Qwen3Model::buildLMHead(const GraphTensor& mlpOutput, const GraphTen
     GraphTensor normOutput = normResult.outputs[0];
 
     // --- LM Head ---
-    GraphTensor lmHeadWeight = gb_->tensor("lm_head.weight", {hiddenSize_, vocabSize_}, DType::BF16)
+    GraphTensor lmHeadWeight = gb_->tensor("lm_head.weight", {hiddenSize_, vocabSize_ / opsArgs_.ranks}, DType::BF16)
         .pool(MemoryPool::External)
         .addr((void*)weightCache_["lm_head.weight"]);
 
@@ -583,17 +595,26 @@ mk::MErrorCode Qwen3Model::buildGraph()
     if (this->g_allReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
-        std::cout<<"buildGraph alloc tmpPtr ok:"<<tmpPtr<<std::endl;
+        std::cout<<"buildGraph alloc attn allReduceBuffer ok:"<<tmpPtr<<std::endl;
         this->g_allReduceBuffer = tmpPtr;
     }
-    std::cout<<"buildGraph alloc g_allReduceBuffer ok:"<<g_allReduceBuffer<<std::endl;
-    if (this->g_allReduceBuffer1 == nullptr) {
+    if (opsArgs_.ranks > 1 && this->g_moeAllReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
-        std::cout<<"buildGraph alloc tmpPtr1 ok:"<<tmpPtr<<std::endl;
-        this->g_allReduceBuffer1 = tmpPtr;
+        std::cout<<"buildGraph alloc moe allReduceBuffer ok:"<<tmpPtr<<std::endl;
+        this->g_moeAllReduceBuffer = tmpPtr;
     }
-    std::cout<<"buildGraph alloc g_allReduceBuffer1 ok:"<<g_allReduceBuffer1<<std::endl;
+    // Allocate a zero-filled device buffer for finalize_routing skip1 (no residual add inside MoE)
+    if (this->g_zerosBuffer == nullptr) {
+        void *tmpPtr;
+        size_t zerosBytes = numTokens_ * hiddenSize_ * sizeof(uint16_t);
+        aclrtMalloc(&tmpPtr, zerosBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+        // Zero-fill the buffer so finalize_routing skip1 adds nothing
+        aclrtMemset(tmpPtr, zerosBytes, 0, zerosBytes);
+        std::cout<<"buildGraph alloc zerosBuffer ok:"<<tmpPtr<<std::endl;
+        this->g_zerosBuffer = tmpPtr;
+    }
+    std::cout<<"buildGraph alloc g_allReduceBuffer ok:"<<g_allReduceBuffer<<std::endl;
 
     // 1. Embedding
     GraphTensor hiddenStates = buildEmbedding();
@@ -753,7 +774,8 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
             return mk::MErrorCode::ERR_INVALID_PARAM;
         }
         size_t outputBytes = plan_->memoryPlan.addrByTensor[outputId].bytes;
-        size_t dstMaxBytes = numTokens_ * hiddenSize_ * sizeof(uint16_t);
+        // Fix: lm_head output is [numTokens, vocabSize], not [numTokens, hiddenSize]
+        size_t dstMaxBytes = numTokens_ * vocabSize_ * sizeof(uint16_t);
         if (outputBytes > dstMaxBytes) outputBytes = dstMaxBytes;
         MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)args.hiddenStatesPtr, outputBytes, outputDevicePtr, outputBytes,
                                    ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
@@ -811,7 +833,8 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
     }
 
     lastOutputPtrs_.outputDevPtr = args.hiddenStatesPtr;
-    lastOutputPtrs_.outputBytes = numTokens_ * hiddenSize_ * sizeof(uint16_t);
+    // Fix: lm_head output is [numTokens, vocabSize], not [numTokens, hiddenSize]
+    lastOutputPtrs_.outputBytes = numTokens_ * vocabSize_ * sizeof(uint16_t);
     lastOutputPtrs_.faiDevPtr = dump.faiOutput;
     lastOutputPtrs_.faiBytes = numTokens_ * qSize_ * sizeof(uint16_t);
     lastOutputPtrs_.gateDevPtr = dump.gateOutputPtr;
