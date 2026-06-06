@@ -44,6 +44,7 @@ set(MK_CCE_COMMON_FLAGS
     -xcce
     -std=c++17
     --cce-aicore-only
+    -Wno-macro-redefined
     #-D__ENABLE_ASCENDC_PRINTF__
     #-DASCENDC_DUMP
 )

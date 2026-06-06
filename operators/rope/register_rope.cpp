@@ -10,16 +10,16 @@ mk::SchemaBuilder defineRopeSchema() {
     op.output("queryOut").shapeLike(op.input("query"));
     op.output("keyOut").shapeLike(op.input("key"));
     op.outputTile("queryOut")
-        .tileDims("s", "h", "d")
-        .reads("query", {axismap::dim("s"), axismap::all(), axismap::dim("d")})
-        .reads("key", {axismap::dim("s"), axismap::all(), axismap::dim("d")})
+        .tileDims("s", "hd")
+        .reads("query", {axismap::dim("s"), axismap::all()})
+        .reads("key", {axismap::dim("s"), axismap::all()})
         .reads("position", {axismap::dim("s")})
-        .reads("cosSinCache", {axismap::all(), axismap::dim("d")});
+        .reads("cosSinCache", {axismap::all(), axismap::all()});
     op.outputTile("keyOut")
-        .tileDims("s", "h", "d")
-        .reads("key", {axismap::dim("s"), axismap::all(), axismap::dim("d")})
+        .tileDims("s", "hd")
+        .reads("key", {axismap::dim("s"), axismap::all()})
         .reads("position", {axismap::dim("s")})
-        .reads("cosSinCache", {axismap::all(), axismap::dim("d")});
+        .reads("cosSinCache", {axismap::all(), axismap::all()});
     return op;
 }
 
@@ -48,8 +48,8 @@ std::vector<mk::TileSize> RopeTilingFunc(
     tilingData.dataType = dataType;
 
     return {
-        TileSize{"queryOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(numHeads), static_cast<int64_t>(headDim)}},
-        TileSize{"keyOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(kvHeads), static_cast<int64_t>(headDim)}}
+        TileSize{"queryOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(numHeads * headDim)}},
+        TileSize{"keyOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(kvHeads * headDim)}}
     };
 }
 
