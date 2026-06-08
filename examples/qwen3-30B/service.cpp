@@ -45,10 +45,17 @@ int GetAvailablePort(const char* ip)
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_PASSIVE;
 
-    getaddrinfo(ip, "0", &hints, &res);  // "0" 让系统分配端口
+    if (getaddrinfo(ip, "0", &hints, &res) != 0) { // "0" 让系统分配端口
+        throw std::runtime_error("getaddrinfo failed");
+    }
     
     int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    bind(fd, res->ai_addr, res->ai_addrlen);
+    if (fd == -1) {
+        throw std::runtime_error("socket creation failed");
+    }
+    if (bind(fd, res->ai_addr, res->ai_addrlen) != 0) {
+        throw std::runtime_error("bind failed");
+    }
     
     sockaddr_storage addr;
     socklen_t len = sizeof(addr);
@@ -70,8 +77,13 @@ std::string GetAvailableIPPort(int rankId)
         port = GetAvailablePort(ip.c_str());
         // rank0: 创建共享内存和semaphore，写入port后通知其他rank
         int shm_fd = shm_open("/mega_shmem_port", O_CREAT | O_RDWR, 0666);
-        ftruncate(shm_fd, sizeof(uint32_t));
+        if (ftruncate(shm_fd, sizeof(uint32_t)) != 0) {
+            throw std::runtime_error("ftruncate failed");
+        }
         void* addr = mmap(NULL, sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
+        if (addr == MAP_FAILED) {
+            throw std::runtime_error("mmap failed");
+        }
         memcpy(addr, &port, sizeof(port));
         munmap(addr, sizeof(uint32_t));
         close(shm_fd);
@@ -87,6 +99,9 @@ std::string GetAvailableIPPort(int rankId)
 
         int shm_fd = shm_open("/mega_shmem_port", O_RDWR, 0666);
         void* addr = mmap(NULL, sizeof(uint32_t), PROT_READ, MAP_SHARED, shm_fd, 0);
+        if (addr == MAP_FAILED) {
+            throw std::runtime_error("mmap failed");
+        }
         memcpy(&port, addr, sizeof(uint32_t));
         munmap(addr, sizeof(uint32_t));
         close(shm_fd);
