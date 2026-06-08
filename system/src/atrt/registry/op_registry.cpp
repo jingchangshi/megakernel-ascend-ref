@@ -59,6 +59,14 @@ bool OpRegistry::isTritonFlag() {
     return isTritonFlag_;
 }
 
+void OpRegistry::setOpType(std::string opType) {
+    opType_ = opType;
+}
+
+std::string OpRegistry::getOpType() {
+    return opType_;
+}
+
 OpRegistry &globalOpRegistry() {
     static OpRegistry reg;
     return reg;

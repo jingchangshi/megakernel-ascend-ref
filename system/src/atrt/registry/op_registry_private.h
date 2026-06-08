@@ -39,6 +39,8 @@ public:
     mk::GraphBuilder &getGrappBuilder();
     void setTritonFlag(bool flag);
     bool isTritonFlag();
+    void setOpType(std::string opType);
+    std::string getOpType();
     uint64_t version() const { return version_; }
 
 private:
@@ -47,6 +49,7 @@ private:
     std::vector<std::vector<TileSpan>> tileSpan_;
     mk::GraphBuilder graphBuilder_;
     bool isTritonFlag_ = false;
+    std::string opType_;
     uint64_t version_{0};
 };
 
