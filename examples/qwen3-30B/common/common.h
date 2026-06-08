@@ -36,6 +36,7 @@ do { \
     MK_ASSERT(ACL_ERROR_NONE == aclrtMallocHost((void **)(&var), size)); \
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(var, size, src_array[src_idx], size, ACL_MEMCPY_DEVICE_TO_HOST)); \
     bool write_success_##var = WriteFile(dataPath, #var, op_name, var, size); \
+    aclrtFreeHost(var); \
 } while(0)
 
 #define DUMP_INPUT(var, op_name, idx, size) \
@@ -191,8 +192,12 @@ inline bool WriteFile(const std::string &dataPath, std::string binName, std::str
     while (remaining > 0) {
         size_t chunk = std::min(remaining, static_cast<size_t>(1 << 20));
         ssize_t written = write(fd, ptr, chunk);
-        if (written != static_cast<ssize_t>(chunk)) {
+        if (written < 0) {
             std::cerr << "Failed to write to file: " << strerror(errno) << std::endl;
+            break;
+        }
+        if (written != static_cast<ssize_t>(chunk)) {
+            std::cerr << "Partial write to file: " << strerror(errno) << std::endl;
         }
         ptr += written;
         remaining -= written;

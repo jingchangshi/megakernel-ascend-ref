@@ -14,7 +14,6 @@ extern "C" __attribute__((noinline)) __aicore__ void rope_with_sin_cos_cache_imp
                                                                                   __gm__ uint8_t* args, uint16_t tId,
                                                                                   uint16_t tCnt)
 {
-    return;
     __gm__ uint64_t* args_ptr = (__gm__ uint64_t*)((__gm__ char*)ios);
     __gm__ uint8_t* position = (__gm__ uint8_t*)(args_ptr[0]);
     __gm__ uint8_t* query = (__gm__ uint8_t*)(args_ptr[1]);

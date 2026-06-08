@@ -8,6 +8,7 @@ using namespace AscendC;
 extern "C" __attribute__((noinline)) __aicore__ void reshape_and_cache_nd_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt)
 {
+    return;
     // ios: 输入输出tensor指针
     __gm__ uint64_t* args_ptr = (__gm__ uint64_t*)((__gm__ char*)ios);
     __gm__ uint8_t *keyIn = (__gm__ uint8_t*)(args_ptr[0]);
