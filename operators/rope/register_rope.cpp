@@ -10,16 +10,16 @@ mk::SchemaBuilder defineRopeSchema() {
     op.output("queryOut").shapeLike(op.input("query"));
     op.output("keyOut").shapeLike(op.input("key"));
     op.outputTile("queryOut")
-        .tileDims("s", "h", "d")
-        .reads("query", {axismap::dim("s"), axismap::all(), axismap::dim("d")})
-        .reads("key", {axismap::dim("s"), axismap::all(), axismap::dim("d")})
+        .tileDims("s", "hd")
+        .reads("query", {axismap::dim("s"), axismap::all()})
+        .reads("key", {axismap::dim("s"), axismap::all()})
         .reads("position", {axismap::dim("s")})
-        .reads("cosSinCache", {axismap::all(), axismap::dim("d")});
+        .reads("cosSinCache", {axismap::all(), axismap::all()});
     op.outputTile("keyOut")
-        .tileDims("s", "h", "d")
-        .reads("key", {axismap::dim("s"), axismap::all(), axismap::dim("d")})
+        .tileDims("s", "hd")
+        .reads("key", {axismap::dim("s"), axismap::all()})
         .reads("position", {axismap::dim("s")})
-        .reads("cosSinCache", {axismap::all(), axismap::dim("d")});
+        .reads("cosSinCache", {axismap::all(), axismap::all()});
     return op;
 }
 
@@ -31,10 +31,10 @@ std::vector<mk::TileSize> RopeTilingFunc(
     uint64_t dataType = static_cast<uint64_t>(dtypeAttr);
     int32_t numTokens = ctx.inputs[1].shape[0];
     uint32_t tileNum = numTokens;
-    int32_t numHeads = ctx.inputs[1].shape[1];
-    int32_t kvHeads = ctx.inputs[2].shape[1];
-    int32_t headDim = ctx.inputs[1].shape[2];
-    int32_t rotaryDim = ctx.inputs[3].shape[1];
+    int32_t headDim = ctx.inputs[3].shape[1];
+    int32_t rotaryDim = headDim;
+    int32_t numHeads = static_cast<int32_t>(ctx.attrs.get<int64_t>("num_q_heads", ctx.inputs[1].shape[1] / headDim));
+    int32_t kvHeads = static_cast<int32_t>(ctx.attrs.get<int64_t>("num_kv_heads", ctx.inputs[2].shape[1] / headDim));
     int32_t qStride = numHeads * headDim;
     int32_t kStride = kvHeads * headDim;
     bool isNeoxStyle = true;
@@ -48,8 +48,8 @@ std::vector<mk::TileSize> RopeTilingFunc(
     tilingData.dataType = dataType;
 
     return {
-        TileSize{"queryOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(numHeads), static_cast<int64_t>(headDim)}},
-        TileSize{"keyOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(kvHeads), static_cast<int64_t>(headDim)}}
+        TileSize{"queryOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(numHeads * headDim)}},
+        TileSize{"keyOut", std::vector<int64_t>{static_cast<int64_t>(numTokens / tileNum), static_cast<int64_t>(kvHeads * headDim)}}
     };
 }
 

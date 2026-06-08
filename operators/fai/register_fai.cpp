@@ -25,7 +25,7 @@ mk::SchemaBuilder defineFaiSchema() {
         .reads("k", {axismap::all(), axismap::all()})
         .reads("v", {axismap::all(), axismap::all()})
         .reads("mask", {axismap::all(), axismap::all()})
-        .reads("blockTables", {axismap::all(), axismap::all()})
+        .reads("blockTables", {axismap::all()})
         .reads("qSeq", {axismap::all()})
         .reads("kvSeq", {axismap::all()});
     return op;
