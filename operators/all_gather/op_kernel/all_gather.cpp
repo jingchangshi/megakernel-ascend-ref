@@ -17,7 +17,8 @@ extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm
 {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t *)ios;
     GM_ADDR inData = (GM_ADDR)(ios_ptr[0]);
-    GM_ADDR outData = (GM_ADDR)(ios_ptr[1]);
+    // ios: [x, allgather_ranks, y] — output is at index 2
+    GM_ADDR outData = (GM_ADDR)(ios_ptr[2]);
 
     __gm__ AllGatherTilingData *tiling_ptr = (__gm__ AllGatherTilingData *)args;
     uint32_t len = tiling_ptr->len;
