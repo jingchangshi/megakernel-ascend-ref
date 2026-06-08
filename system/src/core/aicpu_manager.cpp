@@ -136,7 +136,7 @@ void sigHandler(int signum)
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
     int cpu = sched_getcpu();
-    std::string log_path = "/tmp/pk_log_" + std::to_string(0) + ".log";
+    std::string log_path = "/tmp/pk_log_" + std::to_string(cpu) + ".log";
     mk_logger_init_with_path(log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);

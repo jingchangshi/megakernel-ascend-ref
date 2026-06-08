@@ -243,17 +243,32 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
 
     // reshape_and_cache_nd: inputs("keyIn", "valueIn", "keyCacheIn", "valueCacheIn", "slotMapping")
     // keyIn = kRopeOutput, valueIn = qkvOutput (the full qkv tensor, offsetV extracts V portion)
-    auto reshapeResult = ops::reshape_and_cache_nd(reshapeAttrs,
+    GraphTensor kCacheOut = gb_->tensor(
+        prefixAttn + ".k_cache_out", {numSlots, static_cast<int32_t>(headDim_)}, DType::BF16)
+        .pool(MemoryPool::External)
+        .addr((void*)extAddrs_.kCache[layerId]);
+
+    GraphTensor vCacheOut = gb_->tensor(
+        prefixAttn + ".v_cache_out", {numSlots, static_cast<int32_t>(headDim_)}, DType::BF16)
+        .pool(MemoryPool::External)
+        .addr((void*)extAddrs_.vCache[layerId]);
+    // gb_->addOp("reshape_and_cache_nd", "reshape_and_cache_nd", {kRopeOutput.id(), qkvOutput.id(), kCache.id(), vCache.id(), slotMapping.id()},
+    //     {kCacheOut.id(), vCacheOut.id()}, reshapeAttrs);
+    ops::reshape_and_cache_nd(reshapeAttrs,{kCacheOut, vCacheOut},
         kRopeOutput, qkvOutput, kCache, vCache, slotMapping);
 
     // Store output GraphTensors for updateTensorAddress in allocateBuffers
-    kCacheOutTensors_[layerId] = reshapeResult.outputs[0];  // keyCacheOut
-    vCacheOutTensors_[layerId] = reshapeResult.outputs[1];  // valueCacheOut
+    kCacheOutTensors_[layerId] = kCacheOut;  // keyCacheOut
+    vCacheOutTensors_[layerId] = vCacheOut;  // valueCacheOut
 
     // --- Flash Attention ---
-    // K/V cache: reuse reshape_and_cache output GraphTensors to enforce graph dependency.
-    GraphTensor faiK = kCacheOutTensors_[layerId];  // keyCacheOut
-    GraphTensor faiV = vCacheOutTensors_[layerId];  // valueCacheOut
+    // K/V cache: read from reshape_and_cache_nd outputs.
+    // These are Recyclable by default (addOpWithShapeInfer overrides poolHint),
+    // but their addresses are patched to point to the real KV cache in allocateBuffers().
+    // Using the reshape outputs creates a proper graph dependency: reshape must complete
+    // before FAI reads the cache.
+    GraphTensor faiK = kCacheOut;  // keyCacheOut (patched to kCache addr)
+    GraphTensor faiV = vCacheOut;  // valueCacheOut (patched to vCache addr)
 
     GraphTensor faiMask = gb_->tensor(
         prefixAttn + ".fai_mask",
