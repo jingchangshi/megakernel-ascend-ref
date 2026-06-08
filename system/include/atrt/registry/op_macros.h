@@ -35,7 +35,8 @@ inline void appendGraphTensorInput(
 }
 
 inline void appendGraphTensorOutput(
-    GraphBuilder *&graph, std::vector<int> &outputIds, const GraphTensor &tensor) {
+    GraphBuilder *&graph, std::vector<int> &outputIds, const GraphTensor &tensor)
+{
     if (!tensor.valid()) {
         throw std::runtime_error("invalid GraphTensor output");
     }
@@ -114,7 +115,8 @@ void callGraphTensorOp(std::string_view opType,
     std::string_view name,
     const OpAttributes &attrs,
     const std::vector<GraphTensor> &outputs,
-    const Inputs &...inputs) {
+    const Inputs &...inputs)
+    {
     static_assert(sizeof...(Inputs) > 0, "GraphTensor op wrapper requires at least one input");
     if (outputs.size() != OutputCount) {
         throw std::runtime_error("explicit output count does not match wrapper arity");
