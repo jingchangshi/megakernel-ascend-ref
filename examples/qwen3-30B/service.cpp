@@ -1,15 +1,23 @@
+#include <sys/socket.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <semaphore.h>
+
 #include <cstdint>
 #include <vector>
-#include <acl/acl.h>
 #include <cstring>
 #include <memory>
+#include <string>
+
+#include <acl/acl.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
-#include <string>
 
 #include "helper_funcs.hpp"
 #include "util/logger.h"
-
 #include "common.h"
 #include "communication.h"
 #include "qwen3_model.h"
@@ -27,6 +35,65 @@ std::string megaHome_;  // output directory for operator .o files
 static std::unique_ptr<Qwen3Model> g_model;
 
 mk::GraphCache g_planCache(256);
+
+
+
+int GetAvailablePort(const char* ip)
+{
+    struct addrinfo hints{}, *res;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE;
+
+    getaddrinfo(ip, "0", &hints, &res);  // "0" 让系统分配端口
+    
+    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    bind(fd, res->ai_addr, res->ai_addrlen);
+    
+    sockaddr_storage addr;
+    socklen_t len = sizeof(addr);
+    getsockname(fd, (sockaddr*)&addr, &len);
+    
+    uint16_t port = ntohs(((sockaddr_in*)&addr)->sin_port);
+    
+    freeaddrinfo(res);
+    close(fd);
+    return port;
+}
+
+std::string GetAvailableIPPort(int rankId)
+{
+    std::string ip = "127.0.0.1";
+    std::string ipPort = "tcp://" + ip + ":";
+    uint32_t port;
+    if (rankId == 0) {
+        port = GetAvailablePort(ip.c_str());
+        // rank0: 创建共享内存和semaphore，写入port后通知其他rank
+        int shm_fd = shm_open("/mega_shmem_port", O_CREAT | O_RDWR, 0666);
+        ftruncate(shm_fd, sizeof(uint32_t));
+        void* addr = mmap(NULL, sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
+        memcpy(addr, &port, sizeof(port));
+        munmap(addr, sizeof(uint32_t));
+        close(shm_fd);
+
+        sem_t* sem = sem_open("/mega_shmem_sem", O_CREAT, 0666, 0);
+        sem_post(sem);
+        sem_close(sem);
+    } else {
+        // 非rank0: 等待semaphore，然后从共享内存读取port
+        sem_t* sem = sem_open("/mega_shmem_sem", O_CREAT, 0666, 0);
+        sem_wait(sem);
+        sem_close(sem);
+
+        int shm_fd = shm_open("/mega_shmem_port", O_RDWR, 0666);
+        void* addr = mmap(NULL, sizeof(uint32_t), PROT_READ, MAP_SHARED, shm_fd, 0);
+        memcpy(&port, addr, sizeof(uint32_t));
+        munmap(addr, sizeof(uint32_t));
+        close(shm_fd);
+    }
+    ipPort = ipPort + std::to_string(port);
+    return ipPort;
+}
 
 void megaInit(uint64_t streamAddress, std::string libCbPath, std::string megaKernelDir,
               int32_t deviceID, int32_t tpSize, int32_t rankId)
@@ -52,12 +119,7 @@ void megaInit(uint64_t streamAddress, std::string libCbPath, std::string megaKer
     megaHome_ = megaKernelDir;
 
     if (tpSize > 1) {
-        std::string ipPort = "tcp://127.0.0.1:";
-        uint32_t port = 6780 + deviceId_;
-        if (tpSize > 1) {
-            port = 6750 + (deviceID / tpSize) * tpSize;
-        }
-        ipPort = ipPort + std::to_string(port);
+        std::string ipPort = GetAvailableIPPort(rankId);
         uint64_t localMemSize = 1024UL * 1024UL * 1024UL;
         std::cout << "ShmemInit rankId " << rankId << " tpSize " << tpSize << " ipPort " << ipPort.c_str() << std::endl;
         ShmemInit(rankId, tpSize, localMemSize, ipPort.c_str());
