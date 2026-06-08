@@ -156,7 +156,9 @@ std::map<std::string, uint64_t> megaForward(const std::map<std::string, int>& mo
                   int32_t numBlocks, int32_t maskType, int32_t tpSize, int rankId, bool checkAccuracy, std::map<std::string, int64_t> dumpOutput)
 try {
     std::map<std::string, uint64_t> result;
-    if (!g_model) {
+    // if (!g_model) {
+    // todo: Add tiling cache support,reduce model build cost
+    if (true) {
         g_model = std::make_unique<Qwen3Model>(modelArgs, aicpuDim, qSeqLens, deviceId_, stm_, libcbPath_, megaHome_,
                                                tpSize, rankId, numBlocks, maskType, &g_planCache);
         // Build-time External addresses
