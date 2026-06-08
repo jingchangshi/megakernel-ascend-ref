@@ -193,10 +193,12 @@ find_library(ATEN_LIBRARY ATen HINTS /path/to/aten/lib)
 execute_process(
          COMMAND ${Python3_EXECUTABLE} -c
          "import torch; print(torch.__path__[0])"
-         OUTPUT_VARIABLE TORCH_PYTHON_PATH
+         OUTPUT_VARIABLE TORCH_PYTHON_PATH_RAW
          OUTPUT_STRIP_TRAILING_WHITESPACE
          ERROR_QUIET
 )
+# torch import 可能向 stdout 输出 TDT 日志，只取第一行
+string(REGEX MATCH "^[^\n]+" TORCH_PYTHON_PATH "${TORCH_PYTHON_PATH_RAW}")
 if(TORCH_PYTHON_PATH)
      set(TORCH_PYTHON_INCLUDE_DIR "${TORCH_PYTHON_PATH}/include")
      set(TORCH_LIB_DIR "${TORCH_PYTHON_PATH}/lib")
