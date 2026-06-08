@@ -333,8 +333,8 @@ def main():
 
     # Output buffers
     q_dim = cfg["num_attention_heads"] * cfg["head_dim"]
-    # hidden_states receives the final pipeline output (o_proj: [num_tokens, hidden_size])
-    hidden_states = torch.empty(num_tokens, cfg["hidden_size"], dtype=torch.bfloat16).npu()
+    # hidden_states receives the final pipeline output (lm_head: [num_tokens, vocab_size])
+    hidden_states = torch.empty(num_tokens, cfg["vocab_size"], dtype=torch.bfloat16).npu()
     # FAI output buffer: still needed for io[7] in FAI kernel
     # (even though framework manages the internal buffer for o_proj,
     #  we keep fai_output for standalone FAI verification)
@@ -501,6 +501,7 @@ def main():
         "batch_size": BATCH_SIZE,
         "topk": cfg["num_experts_per_tok"],
         "hidden_size": cfg["hidden_size"],
+        "vocab_size": cfg["vocab_size"],
         "num_experts": cfg["num_experts"],
         "head_dim": cfg["head_dim"],
         "num_attention_heads": cfg["num_attention_heads"],
@@ -631,7 +632,7 @@ def main():
         print("[9] FAI output D2H failed, skipping")
         fai_out = None
 
-    # ── 9b. Verify final output (finalize_routing = MoE output) ────────────
+    # ── 9b. Verify final output (lm_head logits) ────────────
     # Prefer D2H from the kernel's output device pointer (fwd_result) over the
     # Python-allocated buffer, since D2D copy may have been skipped.
     output_dev_ptr = fwd_result.get('output_dev_ptr', 0) if fwd_result else 0
@@ -642,8 +643,8 @@ def main():
     else:
         final_bytes = npu_d2h_raw(hidden_states, hidden_states.nbytes)
     if final_bytes:
-        final_out = torch.frombuffer(final_bytes, dtype=torch.bfloat16).to(torch.float).reshape(num_tokens, cfg["hidden_size"])
-        print(f"[9b] Final output (MoE finalize_routing) shape: {final_out.shape}")
+        final_out = torch.frombuffer(final_bytes, dtype=torch.bfloat16).to(torch.float).reshape(num_tokens, cfg["vocab_size"])
+        print(f"[9b] Final output (lm_head logits) shape: {final_out.shape}")
         print(f"     Output[0, :5] = {final_out[0, :5].tolist()}")
         final_has_nonzero = (final_out.abs() > 1e-6).any().item()
         final_has_nan = torch.isnan(final_out).any().item()
@@ -797,11 +798,8 @@ def main():
         moe_weighted_sum = moe_out_ref - add_norm_ref
         print(f"[DEBUG-REF] moe_weighted_sum[:5] = {moe_weighted_sum[0, :5].tolist()}")
         print(f"[DEBUG-REF] add_norm_ref[:5] = {add_norm_ref[0, :5].tolist()}")
-        # Compute MK's weighted sum from the finalize_routing output minus skip1
-        # MK skip1 is the add_rms_norm output (same as add_norm_ref in theory)
-        mk_weighted_sum = final_out[0, :5] - add_norm_ref[0, :5]
-        print(f"[DEBUG-REF] MK final - add_norm = {mk_weighted_sum.tolist()}")
-        print(f"[DEBUG-REF] moe_weighted_sum - mk_weighted_sum[:5] = {(moe_weighted_sum[0, :5] - mk_weighted_sum).tolist()}")
+        # MK's final_out is lm_head logits [num_tokens, vocab_size], not MoE output,
+        # so weighted sum comparison is not applicable here.
 
         # Also check: does MK's gmm_down match the reference per-expert down_out?
         # Read gmm_down from the C++ D2H debug output
@@ -823,15 +821,11 @@ def main():
                 down_out = hidden_state @ down_w_e.t()
                 print(f"[DEBUG-REF] expert {expert_id} scale={scale:.6f} down_out[0,0]={down_out[0,0].item():.6f} down_out[0,:5]={down_out[0,:5].tolist()}")
 
-        # Finalize routing accuracy check
+        # MoE accuracy check: final_out is lm_head logits [num_tokens, vocab_size],
+        # not MoE output, so direct comparison with moe_out_ref is not applicable.
+        # TODO: Add separate MoE output extraction for accuracy check.
         if final_has_nonzero and not final_has_nan:
-            final_diff = (final_out - moe_out_ref).abs().max().item()
-            print(f"     Max diff vs PyTorch MoE ref: {final_diff}")
-            print(f"     MK[:5]={final_out[0, :5].tolist()} ref[:5]={moe_out_ref[0, :5].tolist()}")
-            if final_diff < 1.0:
-                print("     MoE finalize_routing accuracy check PASSED")
-            else:
-                print(f"     MoE finalize_routing accuracy check FAILED (diff={final_diff} > 1.0)")
+            print("     MoE accuracy check: skipped (final_out is lm_head logits, not MoE output)")
         else:
             print("     Final output is all zeros or contains NaN - skipping MoE accuracy check")
 
