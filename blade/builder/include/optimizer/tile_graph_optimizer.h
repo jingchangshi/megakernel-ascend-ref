@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tiling/tile_graph.h"
+#include "graph/graph.h"
 
 namespace mk {
 
@@ -9,6 +10,7 @@ struct TileGraphOptimizeOptions {
     uint32_t maxNodesForTr{200000};
 };
 
-void optimizeTileGraph(TileGraph &g, const TileGraphOptimizeOptions &opts = {});
+
+void optimizeTileGraph(OpGraph &g, TileGraph &tg, std::vector<std::pair<int, int>> &coarseBinding, const TileGraphOptimizeOptions &opts = {});
 
 } // namespace mk

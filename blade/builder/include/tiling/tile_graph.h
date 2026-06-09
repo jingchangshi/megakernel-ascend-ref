@@ -5,8 +5,11 @@
 
 namespace mk {
 
-enum class EdgeOrigin : uint8_t { Exact,
-    Conservative };
+enum class EdgeOrigin : uint8_t {
+    Exact,
+    Conservative,
+    Hidden,
+};
 
 struct TileNode {
     uint32_t id{0};
