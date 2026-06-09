@@ -169,6 +169,19 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
     return OpResult{id, outputs};
 }
 
+const OpSchema* getSchema(std::string &opTypeStr)
+{
+    const auto *entry = globalOpRegistry().find(opTypeStr);
+    if (!entry) {
+        throw std::runtime_error("no type registration for op type: " + opTypeStr);
+    }
+    const auto *schema = defaultOpSchemaRegistry().find(entry->category);
+    if (!schema) {
+        throw std::runtime_error("no op schema for category: " + entry->category + " (type: " + opTypeStr + ")");
+    }
+    return schema;
+}
+
 OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::string &name,
     const std::vector<int> &inputs, const OpAttributes &attrs, MemoryPool outputMemoryPool)
 {
@@ -179,14 +192,7 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
     }
 
     std::string opTypeStr = globalOpRegistry().getOpType().empty() ? opType : globalOpRegistry().getOpType();
-    const auto *entry = globalOpRegistry().find(opTypeStr);
-    if (!entry) {
-        throw std::runtime_error("no type registration for op type: " + opTypeStr);
-    }
-    const auto *schema = defaultOpSchemaRegistry().find(entry->category);
-    if (!schema) {
-        throw std::runtime_error("no op schema for category: " + entry->category + " (type: " + opTypeStr + ")");
-    }
+    const auto *schema = getSchema(opTypeStr);
 
     std::vector<TensorDesc> outs;
     if (!schema->inferOutputs) {

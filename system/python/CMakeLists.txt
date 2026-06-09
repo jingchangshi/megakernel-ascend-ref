@@ -90,9 +90,9 @@ else()
     message(FATAL_ERROR "torch not found via Python")
 endif()
 
-# 定义 Python 模块名 (生成的文件名为 ascendmk_rt.cpython-xxx.so)
+# 绑定注册、组图和运行接口
 pybind11_add_module(ascendmk_rt
-        ${MK_SOURCE_DIR}/system/python/binding.cpp
+        ${MK_SOURCE_DIR}/system/python/rtBind.cpp
         )
 
 # 设置 C++17 标准
@@ -139,5 +139,44 @@ target_link_libraries(ascendmk_rt PRIVATE
 
 # 安装 Python 模块
 install(TARGETS ascendmk_rt
+        LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib/
+        )
+
+# 绑定依赖语义接口
+pybind11_add_module(ascendmk_dp
+        ${MK_SOURCE_DIR}/system/python/dpBind.cpp
+        )
+
+# 设置 C++17 标准
+target_compile_features(ascendmk_dp PRIVATE cxx_std_17)
+
+target_include_directories(ascendmk_dp PRIVATE
+        ${MK_INCLUDE_DIR}
+        ${MK_SRC_DIR}
+        ${MK_SRC_DIR}/atrt/registry
+        ${MK_SOURCE_DIR}
+        ${PYTHON_SITE_PACKAGES}/torch/include
+        ${PYTHON_SITE_PACKAGES}/torch/include/torch/csrc/api/include
+        ${TORCH_PYTHON_INCLUDE_DIR}
+        ${TORCH_PYTHON_INCLUDE_DIR}/torch/csrc/api/include
+        )
+
+# 链接 libmega.so 和 ACL 库
+# 注意：ascendmk_rt 必须依赖 build_libmega，否则链接时找不到 libmega.so
+add_dependencies(ascendmk_dp build_libmega build_libregistry)
+
+target_link_libraries(ascendmk_dp PRIVATE
+        ${LIBMEGA_BUILD_DIR}/libmega.so
+        ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so
+        ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so
+        ${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64/libascendcl.so
+        ${PYTHON_SITE_PACKAGES}/torch/lib/libc10.so
+        ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
+        ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so
+        ${PYTHON_SITE_PACKAGES}/torch_npu/lib/libtorch_npu.so
+        )
+
+# 安装 Python 模块
+install(TARGETS ascendmk_dp
         LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib/
         )
