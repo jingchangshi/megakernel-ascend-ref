@@ -56,9 +56,8 @@ PYBIND11_MODULE(ascendmk_dp, m) {
         .def_readwrite("rhs", &mk::ShapeDimExpr::rhs).def_static("constantValue", &mk::ShapeDimExpr::constantValue, py::arg("value"))
         .def_static("tensorDim", &mk::ShapeDimExpr::tensorDim, py::arg("name"), py::arg("axisIndex"));
 
-    py::enum_<mk::AxisMap::Kind>(m, "AxisMapKind").value("Dim", mk::AxisMap::Kind::Dim)
-        .value("All", mk::AxisMap::Kind::All).value("Slice", mk::AxisMap::Kind::Slice)
-        .value("Offset", mk::AxisMap::Kind::Offset).value("Affine", mk::AxisMap::Kind::Affine)
+    py::enum_<mk::AxisMap::Kind>(m, "AxisMapKind").value("Dim", mk::AxisMap::Kind::Dim).value("All", mk::AxisMap::Kind::All)
+        .value("Slice", mk::AxisMap::Kind::Slice).value("Offset", mk::AxisMap::Kind::Offset).value("Affine", mk::AxisMap::Kind::Affine)
         .value("DataDependent", mk::AxisMap::Kind::DataDependent).export_values();
 
     py::class_<mk::AxisMap>(m, "AxisMap").def(py::init<>()).def_readwrite("kind", &mk::AxisMap::kind)
@@ -67,18 +66,17 @@ PYBIND11_MODULE(ascendmk_dp, m) {
         .def_readwrite("offsetExpr", &mk::AxisMap::offsetExpr).def_readwrite("affineExpr", &mk::AxisMap::affineExpr)
         .def_readwrite("affineHiExpr", &mk::AxisMap::affineHiExpr).def_readwrite("hasTwoExpr", &mk::AxisMap::hasTwoExpr);
     
-    py::enum_<mk::AffineExprKind>(m, "AffineExprKind").value("Dim", mk::AffineExprKind::Dim)
-        .value("Symbol", mk::AffineExprKind::Symbol).value("Constant", mk::AffineExprKind::Constant)
-        .value("Add", mk::AffineExprKind::Add).value("Mul", mk::AffineExprKind::Mul)
+    py::enum_<mk::AffineExprKind>(m, "AffineExprKind").value("Dim", mk::AffineExprKind::Dim).value("Symbol", mk::AffineExprKind::Symbol)
+        .value("Constant", mk::AffineExprKind::Constant).value("Add", mk::AffineExprKind::Add).value("Mul", mk::AffineExprKind::Mul)
         .value("FloorDiv", mk::AffineExprKind::FloorDiv).value("Mod", mk::AffineExprKind::Mod).export_values();
 
     py::class_<mk::AffineExpr>(m, "AffineExpr").def(py::init<>()).def_readwrite("kind", &mk::AffineExpr::kind)
         .def_readwrite("value", &mk::AffineExpr::value).def_readwrite("dimOrSym", &mk::AffineExpr::dimOrSym)
         .def_readwrite("a", &mk::AffineExpr::a).def_readwrite("b", &mk::AffineExpr::b);
 
-    m.def("dim", &mk::axismap::dim, py::arg("name"));
+    m.def("dim", &mk::axismap::dim);
     m.def("all", &mk::axismap::all);
-    m.def("slice", &mk::axismap::slice, py::arg("lo"), py::arg("hi"));
+    m.def("slice", &mk::axismap::slice);
     m.def("offset", (mk::AxisMap (*)(std::string_view, int64_t)) &mk::axismap::offset, py::arg("name"), py::arg("off"));
     m.def("offset", (mk::AxisMap (*)(std::string_view, mk::ShapeDimExpr)) &mk::axismap::offset, py::arg("name"), py::arg("off"));
     m.def("affine", (mk::AxisMap (*)(mk::AffineExpr)) &mk::axismap::affine, py::arg("expr"));
