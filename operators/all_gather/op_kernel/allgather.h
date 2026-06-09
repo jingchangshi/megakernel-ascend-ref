@@ -67,7 +67,6 @@ inline __aicore__ void ag_CopyGMToGM(
 inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
 {
     size_t flag_offset = 99 * AG_MB_SIZE;
-
     __gm__ int32_t* flag_ptr = (__gm__ int32_t*)(shmemPtr + flag_offset);
     __gm__ int32_t* local_flag_ptr = flag_ptr + (i + rankSize) * AG_FLAG_STRIDE;
     int32_t local_flag_value = *local_flag_ptr;

@@ -31,13 +31,7 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
     opArgs.tilingData.rankSize = rankSize;
     opArgs.tilingData.useShmem = useShmem;
 
-    std::vector<mk::TileSize> tiles;
-    uint32_t numTiles = useShmem ? rankSize : 1;
-    for (int32_t i = 0; i < numTiles - 1; i++) {
-        tiles.push_back(mk::TileSize{"y", std::vector<int64_t>{dim0, 1}});
-    } // n维度"切分"，凑tile数, 后面算子都是m-dim的切分，依赖完整的n-dim，因而没有影响
-    tiles.push_back(mk::TileSize{"y", std::vector<int64_t>{dim0, dim1 - numTiles + 1}});
-    return tiles;
+    return {mk::repeatedTile("y", {dim0, dim1}, rankSize)};
 }
 
 } // namespace mk::operators
@@ -47,6 +41,6 @@ MK_DEFINE_OP(all_reduce,
     mk::operators::defineAllReduceSchema,
     mk::operators::AllReduceTilingFunc,
     {
-        "allreduce_kernel", "all_reduce", "./operators/all_reduce/kernel/all_reduce.cpp", mk::TileOpTypeVector,
+        "allreduce_kernel", "all_reduce", "./operators/all_reduce/op_kernel/all_reduce.cpp", mk::TileOpTypeVector,
     }
 );

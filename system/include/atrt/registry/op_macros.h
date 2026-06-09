@@ -34,11 +34,29 @@ inline void appendGraphTensorInput(
     inputIds.push_back(tensor.id());
 }
 
+inline void appendGraphTensorOutput(
+    GraphBuilder *&graph, std::vector<int> &outputIds, const GraphTensor &tensor)
+{
+    if (!tensor.valid()) {
+        throw std::runtime_error("invalid GraphTensor output");
+    }
+    GraphBuilder *tensorGraph = &tensor.graph();
+    if (!graph) {
+        graph = tensorGraph;
+    } else if (graph != tensorGraph) {
+        throw std::runtime_error("all GraphTensor inputs and outputs must belong to the same GraphBuilder");
+    }
+    outputIds.push_back(tensor.id());
+}
+
 template <class T>
 struct IsGraphOpNameArg
     : std::disjunction<std::is_convertible<std::decay_t<T>, const char *>,
           std::is_same<std::decay_t<T>, std::string>,
           std::is_same<std::decay_t<T>, std::string_view>> {};
+
+template <class T>
+struct IsGraphTensorVector : std::is_same<std::decay_t<T>, std::vector<GraphTensor>> {};
 
 template <class T>
 struct IsOpAttributes : std::is_same<std::decay_t<T>, OpAttributes> {};
@@ -92,7 +110,37 @@ auto callGraphTensorOp(std::string_view opType,
         *graph, graph->addOpWithShapeInfer(typeString, nameString, inputIds, attrs));
 }
 
+template <size_t OutputCount, class... Inputs>
+void callGraphTensorOp(std::string_view opType,
+    std::string_view name,
+    const OpAttributes &attrs,
+    const std::vector<GraphTensor> &outputs,
+    const Inputs &...inputs)
+    {
+    static_assert(sizeof...(Inputs) > 0, "GraphTensor op wrapper requires at least one input");
+    if (outputs.size() != OutputCount) {
+        throw std::runtime_error("explicit output count does not match wrapper arity");
+    }
+
+    GraphBuilder *graph = nullptr;
+    std::vector<int> outputIds;
+    outputIds.reserve(outputs.size());
+    for (const GraphTensor &output : outputs) {
+        appendGraphTensorOutput(graph, outputIds, output);
+    }
+
+    std::vector<int> inputIds;
+    inputIds.reserve(sizeof...(Inputs));
+    (appendGraphTensorInput(graph, inputIds, inputs), ...);
+    if (!graph) {
+        throw std::runtime_error("GraphTensor op wrapper has no graph");
+    }
+    std::string typeString(opType);
+    std::string nameString(name);
+    graph->addOp(typeString, nameString, inputIds, outputIds, attrs);
+}
 } // namespace mk::detail
+
 
 /// MK_DECLARE_OP(Name, OutputCount) — Place in a header to declare ops::Name() and ops::NameOut().
 /// Both accept an optional `name` parameter for explicit instance naming.
@@ -108,7 +156,8 @@ auto callGraphTensorOp(std::string_view opType,
     namespace mk::ops {                                                                 \
     template <class First, class... Rest,                                                \
         std::enable_if_t<!mk::detail::IsGraphOpNameArg<First>::value &&                 \
-                             !mk::detail::IsOpAttributes<First>::value,                 \
+                             !mk::detail::IsOpAttributes<First>::value &&               \
+                             !mk::detail::IsGraphTensorVector<First>::value,            \
             int> = 0>                                                                   \
     inline auto Name(const First &first, const Rest &...rest) {                         \
         return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
@@ -116,13 +165,29 @@ auto callGraphTensorOp(std::string_view opType,
             first, rest...);                                                           \
     }                                                                                   \
     template <class... Inputs>                                                          \
+    inline void Name(const std::vector<mk::GraphTensor> &outputs,                        \
+        const Inputs &...inputs) {                                                       \
+        mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(                   \
+            mk::op_defs::Name::type, mk::op_defs::Name::type, mk::OpAttributes{},       \
+            outputs, inputs...);                                                       \
+    }                                                                                   \
+    template <class... Inputs>                                                          \
     inline auto Name(const mk::OpAttributes &attrs, const Inputs &...inputs) {           \
         return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
             mk::op_defs::Name::type, mk::op_defs::Name::type, attrs, inputs...);        \
     }                                                                                   \
+    template <class... Inputs>                                                          \
+    inline void Name(const mk::OpAttributes &attrs,                                      \
+        const std::vector<mk::GraphTensor> &outputs,                                     \
+        const Inputs &...inputs) {                                                       \
+        mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(                   \
+            mk::op_defs::Name::type, mk::op_defs::Name::type, attrs, outputs,           \
+            inputs...);                                                                 \
+    }                                                                                   \
     template <class NameArg, class First, class... Rest,                                 \
         std::enable_if_t<mk::detail::IsGraphOpNameArg<NameArg>::value &&                 \
-                             !mk::detail::IsOpAttributes<First>::value,                 \
+                             !mk::detail::IsOpAttributes<First>::value &&               \
+                             !mk::detail::IsGraphTensorVector<First>::value,            \
             int> = 0>                                                                   \
     inline auto Name(NameArg &&name, const First &first, const Rest &...rest) {          \
         auto instanceName = mk::detail::toOpNameView(std::forward<NameArg>(name));       \
@@ -131,11 +196,30 @@ auto callGraphTensorOp(std::string_view opType,
     }                                                                                   \
     template <class NameArg, class... Inputs,                                            \
         std::enable_if_t<mk::detail::IsGraphOpNameArg<NameArg>::value, int> = 0>         \
+    inline void Name(NameArg &&name,                                                     \
+        const std::vector<mk::GraphTensor> &outputs,                                     \
+        const Inputs &...inputs) {                                                       \
+        auto instanceName = mk::detail::toOpNameView(std::forward<NameArg>(name));       \
+        mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(                   \
+            mk::op_defs::Name::type, instanceName, mk::OpAttributes{}, outputs,         \
+            inputs...);                                                                 \
+    }                                                                                   \
+    template <class NameArg, class... Inputs,                                            \
+        std::enable_if_t<mk::detail::IsGraphOpNameArg<NameArg>::value, int> = 0>         \
     inline auto Name(NameArg &&name, const mk::OpAttributes &attrs,                      \
         const Inputs &...inputs) {                                                       \
         auto instanceName = mk::detail::toOpNameView(std::forward<NameArg>(name));       \
         return mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(            \
             mk::op_defs::Name::type, instanceName, attrs, inputs...);                   \
+    }                                                                                   \
+    template <class NameArg, class... Inputs,                                            \
+        std::enable_if_t<mk::detail::IsGraphOpNameArg<NameArg>::value, int> = 0>         \
+    inline void Name(NameArg &&name, const mk::OpAttributes &attrs,                      \
+        const std::vector<mk::GraphTensor> &outputs,                                     \
+        const Inputs &...inputs) {                                                       \
+        auto instanceName = mk::detail::toOpNameView(std::forward<NameArg>(name));       \
+        mk::detail::callGraphTensorOp<mk::op_defs::Name::outputCount>(                   \
+            mk::op_defs::Name::type, instanceName, attrs, outputs, inputs...);          \
     }                                                                                   \
     } /* namespace mk::ops */
 

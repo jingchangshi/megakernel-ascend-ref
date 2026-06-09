@@ -87,6 +87,8 @@ __aicore__ inline void KernelRopeNeoX<T>::Init(
 
     uint64_t tokenIdx = tId;
 
+    if (tId >= tiling.num_tokens) return;
+
     positionGm_.SetGlobalBuffer((__gm__ uint64_t*)position + tokenIdx);
     queryInGm_.SetGlobalBuffer((__gm__ T*)query_in + tokenIdx * qLeadingDim_);
     keyInGm_.SetGlobalBuffer((__gm__ T*)key_in + tokenIdx * kLeadingDim_);
@@ -254,6 +256,11 @@ __aicore__ inline void KernelRopeNeoX<T>::Process()
             pipe_barrier(PIPE_V);
             Add(outFp32[rotaryHalf_], outFp32[rotaryHalf_], temp, rotaryHalf_);
             pipe_barrier(PIPE_V);
+
+            if (headSize_ > rotaryDim_) {
+                DataCopy(outFp32[rotaryDim_], xFp32[rotaryDim_], headSize_ - rotaryDim_);
+                pipe_barrier(PIPE_V);
+            }
 
             LocalTensor<T> outLocal = outQueue_.AllocTensor<T>();
             Cast(outLocal, outFp32, RoundMode::CAST_RINT, headSize_);

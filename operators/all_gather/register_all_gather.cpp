@@ -35,12 +35,8 @@ std::vector<mk::TileSize> AllGatherTilingFunc(
     opArgs.tilingData.rankSize = rankSize;
     opArgs.tilingData.useShmem = useShmem;
 
-    std::vector<mk::TileSize> tiles;
-    uint32_t numTiles = useShmem ? rankSize : 1;
-    for (uint32_t i = 0; i < numTiles; i++) {
-        tiles.push_back(mk::TileSize{"y", std::vector<int64_t>{dim0, dim1}});
-    }
-    return tiles;
+    std::vector<int64_t> sizes = {dim0, dim1 / rankSize};
+    return {{"y", sizes}};
 }
 
 } // namespace mk::operators
