@@ -106,7 +106,7 @@ using ViewHandle = TensorHandle;
 
 class OutputTileBuilder {
 public:
-    OutputTileBuilder &tileDims(std::initializer_list<std::string_view> dims);
+    OutputTileBuilder &tileDims(std::vector<std::string_view> dims);
 
     template <class... Names>
     OutputTileBuilder &tileDims(Names... names) {
@@ -135,9 +135,9 @@ class SchemaBuilder {
 public:
     explicit SchemaBuilder(std::string opType);
 
-    SchemaBuilder &inputs(std::initializer_list<std::string_view> names);
-    SchemaBuilder &outputs(std::initializer_list<std::string_view> names);
-    SchemaBuilder &workspaces(std::initializer_list<std::string_view> names);
+    SchemaBuilder &inputs(std::vector<std::string_view> names);
+    SchemaBuilder &outputs(std::vector<std::string_view> names);
+    SchemaBuilder &workspaces(std::vector<std::string_view> names);
     SchemaBuilder &coarse();
 
     template <class... Names>

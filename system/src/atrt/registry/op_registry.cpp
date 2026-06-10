@@ -5,8 +5,8 @@ extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 namespace mk {
 
-std::vector<int64_t> defaultTilingSizes(
-    const OpTilingContext &ctx) {
+std::vector<int64_t> defaultTilingSizes(const OpTilingContext &ctx)
+{
     auto tileSizes = ctx.attrs.get<std::vector<int64_t>>("tileSizes", {});
     if (!tileSizes.empty()) {
         return tileSizes;
@@ -21,12 +21,14 @@ std::vector<int64_t> defaultTilingSizes(
     return defaultTileSizesForRank(rank);
 }
 
-void OpRegistry::registerEntry(std::string key, OpRegistryEntry entry) {
+void OpRegistry::registerEntry(std::string key, OpRegistryEntry entry)
+{
     mapKey_[std::move(key)] = std::move(entry);
     ++version_;
 }
 
-const OpRegistryEntry *OpRegistry::find(const std::string &key) const {
+const OpRegistryEntry *OpRegistry::find(const std::string &key) const
+{
     auto it = mapKey_.find(key);
     if (it == mapKey_.end())
         return nullptr;
@@ -34,32 +36,49 @@ const OpRegistryEntry *OpRegistry::find(const std::string &key) const {
 }
 
 void OpRegistry::registerTritonTileInfo(InternalOpTilingResult &tilingResult,
-                                        std::vector<std::vector<TileSpan>> &tileSpan) {
+                                        std::vector<std::vector<TileSpan>> &tileSpan)
+{
     tilingResult_ = std::move(tilingResult);
     tileSpan_ = std::move(tileSpan);
 }
 
-std::optional<InternalOpTilingResult> OpRegistry::getTilingRsult() {
+std::optional<InternalOpTilingResult> OpRegistry::getTilingRsult()
+{
     return tilingResult_;
 }
 
-std::vector<std::vector<TileSpan>> OpRegistry::getTileSpan() {
+std::vector<std::vector<TileSpan>> OpRegistry::getTileSpan()
+{
     return tileSpan_;
 }
 
-mk::GraphBuilder &OpRegistry::getGrappBuilder() {
+mk::GraphBuilder &OpRegistry::getGrappBuilder()
+{
     return graphBuilder_;
 }
 
-void OpRegistry::setTritonFlag(bool flag) {
+void OpRegistry::setTritonFlag(bool flag)
+{
     isTritonFlag_ = flag;
 }
 
-bool OpRegistry::isTritonFlag() {
+bool OpRegistry::isTritonFlag()
+{
     return isTritonFlag_;
 }
 
-OpRegistry &globalOpRegistry() {
+void OpRegistry::setOpType(std::string opType)
+{
+    opType_ = opType;
+}
+
+std::string OpRegistry::getOpType()
+{
+    return opType_;
+}
+
+OpRegistry &globalOpRegistry()
+{
     static OpRegistry reg;
     return reg;
 }

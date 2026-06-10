@@ -22,7 +22,7 @@ set(MK_INCLUDE_DIR ${MK_SOURCE_DIR}/system/include)
 set(MK_OUTPUT_DIR ${MK_SOURCE_DIR}/output)
 set(MK_SRC_DIR ${MK_SOURCE_DIR}/system/src)
 set(MK_OPERATOR_DIR ${MK_SOURCE_DIR}/operators)
-set(REGISTRY_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/system/src/atrt)
+set(LIBMEGA_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/system/src/core)
 file(MAKE_DIRECTORY ${MK_OUTPUT_DIR})
 
 set(3RDPARTY_SRC_DIR ${MK_SOURCE_DIR}/3rdparty)

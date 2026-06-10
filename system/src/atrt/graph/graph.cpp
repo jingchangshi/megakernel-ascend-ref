@@ -169,6 +169,19 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
     return OpResult{id, outputs};
 }
 
+const OpSchema* getSchema(std::string &opTypeStr)
+{
+    const auto *entry = globalOpRegistry().find(opTypeStr);
+    if (!entry) {
+        throw std::runtime_error("no type registration for op type: " + opTypeStr);
+    }
+    const auto *schema = defaultOpSchemaRegistry().find(entry->category);
+    if (!schema) {
+        throw std::runtime_error("no op schema for category: " + entry->category + " (type: " + opTypeStr + ")");
+    }
+    return schema;
+}
+
 OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::string &name,
     const std::vector<int> &inputs, const OpAttributes &attrs, MemoryPool outputMemoryPool)
 {
@@ -178,18 +191,12 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
         inputDescs.push_back(g_.tensors.at(static_cast<size_t>(tid)).desc);
     }
 
-    const auto *entry = globalOpRegistry().find(opType);
-    if (!entry) {
-        throw std::runtime_error("no type registration for op type: " + opType);
-    }
-    const auto *schema = defaultOpSchemaRegistry().find(entry->category);
-    if (!schema) {
-        throw std::runtime_error("no op schema for category: " + entry->category + " (type: " + opType + ")");
-    }
+    std::string opTypeStr = globalOpRegistry().getOpType().empty() ? opType : globalOpRegistry().getOpType();
+    const auto *schema = getSchema(opTypeStr);
 
     std::vector<TensorDesc> outs;
     if (!schema->inferOutputs) {
-        throw std::runtime_error("schema missing inferOutputs for op type: " + opType);
+        throw std::runtime_error("schema missing inferOutputs for op type: " + opTypeStr);
     }
     outs = schema->inferOutputs(inputDescs, attrs);
     for (auto &out : outs) {
@@ -222,7 +229,7 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
 
     OpNode op;
     op.id = id;
-    op.type = opType;
+    op.type = opTypeStr;
     op.name = name;
     op.inputs = inputs;
     op.outputs = outputIds;
