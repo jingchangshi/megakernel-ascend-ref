@@ -12,14 +12,26 @@ set(LIBREGISTRY_INCLUDE_DIR
 
 set(LIBREGISTRY_PATH ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so)
 
-add_custom_target(build_libregistry ALL
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libregistry.o -c ${MK_SRC_DIR}/atrt/registry/op_registry.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopBuilder.o -c ${MK_SRC_DIR}/atrt/registry/op_builder.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopSchema.o -c ${MK_SRC_DIR}/atrt/registry/op_schema.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libkernelOperator.o -c ${MK_SRC_DIR}/atrt/registry/kernel_operator.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
-        COMMAND g++ -std=c++17 -shared -fPIC -static-libgcc -o libregistry.so libregistry.o libopBuilder.o libopSchema.o liboperators.o libkernelOperator.o
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+add_library(registry SHARED
+        ${MK_SRC_DIR}/atrt/registry/op_registry.cpp
+        ${MK_SRC_DIR}/atrt/registry/op_builder.cpp
+        ${MK_SRC_DIR}/atrt/registry/op_schema.cpp
+        ${MK_SRC_DIR}/atrt/registry/kernel_operator.cpp
+        ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
+        )
+
+target_compile_options(registry PRIVATE
+        -std=c++17
+        -mno-outline-atomics
+        -fPIC
+        ${LIBMEGA_FLAGS}
+        ${LIBMEGA_EXTRA_FLAGS}
+        ${LIBREGISTRY_INCLUDE_DIR}
+        )
+
+set_target_properties(registry PROPERTIES
+        OUTPUT_NAME registry
+        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         )
 
 set(LIBBUILDGRAPH_INCLUDE_DIR
@@ -37,24 +49,34 @@ set(LIBBUILDGRAPH_INCLUDE_DIR
 
 set(LIBBUILDGRAPH_PATH ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so)
 
-add_custom_target(build_libbuildGraph ALL
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libgraph.o -c ${MK_SRC_DIR}/atrt/graph/graph.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o liblaunchPlanner.o -c ${MK_SRC_DIR}/atrt/launch_planner.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libmemoryPlanner.o -c ${MK_SRC_DIR}/atrt/memory_planner.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libopGraphOptimizer.o -c ${MK_SRC_DIR}/atrt/optimizer/op_graph_optimizer.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphOptimizer.o -c ${MK_SRC_DIR}/atrt/optimizer/tile_graph_optimizer.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphBuilder.o -c ${MK_SRC_DIR}/atrt/tiling/tile_graph_builder.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libpartition.o -c ${MK_SRC_DIR}/atrt/tiling/partition.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libcbCtx.o -c ${MK_SRC_DIR}/atrt/runtime/cb_ctx.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libgraphCache.o -c ${MK_SRC_DIR}/atrt/graph_cache.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphDebug.o -c ${MK_SRC_DIR}/atrt/tiling/tile_graph_debug.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libbufferManager.o -c ${MK_SRC_DIR}/atrt/buffer/buffer_manager.cpp
-        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libkernelFusion.o -c ${MK_SRC_DIR}/atrt/fusion/kernel_fusion.cpp
-        COMMAND g++ -std=c++17 -shared -fPIC -static-libgcc -o ${LIBBUILDGRAPH_PATH} libgraph.o liblaunchPlanner.o libmemoryPlanner.o libopGraphOptimizer.o libtileGraphOptimizer.o libtileGraphBuilder.o libpartition.o libcbCtx.o libgraphCache.o libtileGraphDebug.o libbufferManager.o libkernelFusion.o
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+add_library(buildGraph SHARED
+        ${MK_SRC_DIR}/atrt/graph/graph.cpp
+        ${MK_SRC_DIR}/atrt/launch_planner.cpp
+        ${MK_SRC_DIR}/atrt/memory_planner.cpp
+        ${MK_SRC_DIR}/atrt/optimizer/op_graph_optimizer.cpp
+        ${MK_SRC_DIR}/atrt/optimizer/tile_graph_optimizer.cpp
+        ${MK_SRC_DIR}/atrt/tiling/tile_graph_builder.cpp
+        ${MK_SRC_DIR}/atrt/tiling/partition.cpp
+        ${MK_SRC_DIR}/atrt/runtime/cb_ctx.cpp
+        ${MK_SRC_DIR}/atrt/graph_cache.cpp
+        ${MK_SRC_DIR}/atrt/tiling/tile_graph_debug.cpp
+        ${MK_SRC_DIR}/atrt/buffer/buffer_manager.cpp
+        ${MK_SRC_DIR}/atrt/fusion/kernel_fusion.cpp
         )
 
-add_dependencies(build_libregistry build_libbuildGraph)
+target_compile_options(buildGraph PRIVATE
+        -std=c++17
+        -mno-outline-atomics
+        -fPIC
+        ${LIBMEGA_FLAGS}
+        ${LIBMEGA_EXTRA_FLAGS}
+        ${LIBBUILDGRAPH_INCLUDE_DIR}
+        )
+
+set_target_properties(buildGraph PROPERTIES
+        OUTPUT_NAME buildGraph
+        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        )
 
 # ==========================================
 # Python Binding 编译 (新增部分)
@@ -124,7 +146,7 @@ target_include_directories(ascendmk_rt PRIVATE
 
 # 链接 libmega.so 和 ACL 库
 # 注意：ascendmk_rt 必须依赖 build_libmega，否则链接时找不到 libmega.so
-add_dependencies(ascendmk_rt build_libmega build_libregistry)
+add_dependencies(ascendmk_rt build_libmega registry buildGraph)
 
 target_link_libraries(ascendmk_rt PRIVATE
         ${LIBMEGA_BUILD_DIR}/libmega.so
@@ -135,11 +157,6 @@ target_link_libraries(ascendmk_rt PRIVATE
         ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
         ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so
         ${PYTHON_SITE_PACKAGES}/torch_npu/lib/libtorch_npu.so
-        )
-
-# 安装 Python 模块
-install(TARGETS ascendmk_rt
-        LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib/
         )
 
 # 绑定依赖语义接口
@@ -160,10 +177,7 @@ target_include_directories(ascendmk_dp PRIVATE
         ${TORCH_PYTHON_INCLUDE_DIR}
         ${TORCH_PYTHON_INCLUDE_DIR}/torch/csrc/api/include
         )
-
-# 链接 libmega.so 和 ACL 库
-# 注意：ascendmk_rt 必须依赖 build_libmega，否则链接时找不到 libmega.so
-add_dependencies(ascendmk_dp build_libmega build_libregistry)
+add_dependencies(ascendmk_dp build_libmega registry buildGraph)
 
 target_link_libraries(ascendmk_dp PRIVATE
         ${LIBMEGA_BUILD_DIR}/libmega.so
@@ -177,6 +191,7 @@ target_link_libraries(ascendmk_dp PRIVATE
         )
 
 # 安装 Python 模块
-install(TARGETS ascendmk_dp
-        LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib/
-        )
+install(TARGETS ascendmk_rt LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib)
+install(TARGETS ascendmk_dp LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib)
+install(TARGETS registry DESTINATION ${MK_OUTPUT_DIR}/lib)
+install(TARGETS buildGraph DESTINATION ${MK_OUTPUT_DIR}/lib)
