@@ -12,44 +12,24 @@
 #endif
 [[block_local]] int BlockIdx;
 
-inline [aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val){
+inline [aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val)
+{
 #ifdef __AIV__
     lctx->dfxSts = val | DFX_AIV_FLAG;
 #else
     lctx->dfxSts = val | DFX_AIC_FLAG;
 #endif
     dcci(&lctx->dfxSts, SINGLE_CACHE_LINE, CACHELINE_OUT);
-    __asm__ __volatile__("");//barrier
+    __asm__ __volatile__("");  // barrier
 }
-inline [aicore] uint32_t GetStatus(__gm__ AicLocal *lctx){
+
+inline [aicore] uint32_t GetStatus(__gm__ AicLocal *lctx)
+{
     dcci(&lctx->dfxSts, SINGLE_CACHE_LINE, CACHELINE_OUT);
     return lctx->dfxSts;
 }
-/*
-inline [aicore] void PipeSync() {
-#if defined(__AIV__)
-    //set_flag(PIPE_ALL, PIPE_ALL, EVENT_ID7);
-    //wait_flag(PIPE_ALL, PIPE_ALL, EVENT_ID7);
-    //pipe_barrier(PIPE_S);
-    //pipe_barrier(PIPE_V);
-    //pipe_barrier(PIPE_M);
-    //pipe_barrier(PIPE_MTE1);
-    //pipe_barrier(PIPE_MTE2);
-    //pipe_barrier(PIPE_MTE3);
-    pipe_barrier(PIPE_ALL);
-    //pipe_barrier(PIPE_MTE4);
-    //pipe_barrier(PIPE_MTE5);
-    //pipe_barrier(PIPE_V2);
-    //pipe_barrier(PIPE_FIX);
-    //set_flag(PIPE_S, PIPE_V, EVENT_ID7);
-    //wait_flag(PIPE_S, PIPE_V, EVENT_ID7);
-#else
-    set_flag(PIPE_FIX, PIPE_S, EVENT_ID7);
-    wait_flag(PIPE_FIX, PIPE_S, EVENT_ID7);
-#endif
-}*/
 
-inline [aicore]  void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, uint16_t tileId, int64_t t1)
+inline [aicore] void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, uint16_t tileId, int64_t t1)
 {
     if (m && m->taskCount < AICORE_MAX_EVENT_NUMS) {
         m->tasks[m->taskCount].opId = opId;
@@ -60,9 +40,9 @@ inline [aicore]  void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId
     }
 }
 
-inline [aicore]  void FlushMetricStatistic(__gm__ struct Metrics *metrics)
+inline [aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics)
 {
-    __gm__ volatile Metrics* m = (__gm__ volatile Metrics*)(metrics);
+    __gm__ volatile Metrics *m = (__gm__ volatile Metrics *)(metrics);
     if (m == nullptr) {
         return;
     }
@@ -126,13 +106,12 @@ inline [aicore] void SynchronizeDep(__gm__ uint8_t* dependInfoIn, uint16_t opId)
     }
 }
 
-typedef void (*TritonFunc)(uint64_t, GM_ADDR, GM_ADDR,  __gm__ int64_t*, int32_t, int32_t);
-// typedef void (*AscendCFunc)(__gm__ uint8_t*&, __gm__ uint8_t*, uint16_t, uint16_t);
-typedef void (*AscendCFunc)(__gm__ uint8_t*, __gm__ uint8_t*, uint16_t, uint16_t);
+using TritonFunc = void (*)(uint64_t, GM_ADDR, GM_ADDR, __gm__ int64_t *, int32_t, int32_t);
+using AscendCFunc = void (*)(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t);
 
-//#define ENABLE_PROFILE_AICORE
-extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
-    auto ctx = (__gm__ AicCtx *) ctxData;
+extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
+{
+    auto ctx = (__gm__ AicCtx *)ctxData;
 
 #if defined(__AIV__) and defined(__MIX__)
     BlockIdx = get_block_idx() * get_subblockdim() + get_subblockid() + get_block_num();
@@ -143,7 +122,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     auto metrics = &(ctx->profSts)[BlockIdx];
 #endif
-    //setup blockid and coreid
+    // setup blockid and coreid
     lctx->coreID = get_coreid();
     lctx->blockID = get_block_idx();
 #if defined(__AIV__)
@@ -152,14 +131,16 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     lctx->globalBlockID = BlockIdx;
     dcci(lctx, SINGLE_CACHE_LINE, CACHELINE_OUT);
 
-    //reset register
+    // reset register
     set_cond(0);
 
     SetStatus(lctx, STAGE_START);
 
-    for(;;) {
+    for (;;) {
         auto sts = GetStatus(lctx);
-        if(sts == STAGE_AICPU_HS)break;
+        if (sts == STAGE_AICPU_HS) {
+            break;
+        }
     }
 
     SetStatus(lctx, STAGE_READY);
@@ -174,13 +155,10 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     } while (dataMainBaseVal == 0);
 
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
-    while(true)
-    {
-        if(lastCond == lastDMB){
-            //lastDMB = get_data_main_base();
+    while (true) {
+        if (lastCond == lastDMB) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
             lastDMB = (uint32_t)dataMainBaseVal;
-            // preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
             continue;
         }
         idx = lastCond % TASK_RING_SIZE;
@@ -191,9 +169,9 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         ele.data = lctx->ring[idx].data;
         ele.scoreboradPtr = lctx->ring[idx].scoreboradPtr;
         ele.dependInfo = lctx->ring[idx].dependInfo;
-
-        if(ele.opId == QUIT_OPCODE)
+        if (ele.opId == QUIT_OPCODE) {
             break;
+        }
 
         uint32_t oldFlag = preloadFlag;
         while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
@@ -269,6 +247,8 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         }
     }
 #if __ENABLE_ASCENDC_PRINTF__
-    asm __volatile__("END\n":); // 仅在开启printf后用于强制退出,--cce-enable-print编译选项开启后如不强制退出会出现CCU PC地址异常等问题
+    asm __volatile__(
+        "END\n"
+        :);  // 仅在开启printf后用于强制退出,--cce-enable-print编译选项开启后如不强制退出会出现CCU PC地址异常等问题
 #endif
 }
