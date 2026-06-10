@@ -13,12 +13,12 @@ set(LIBREGISTRY_INCLUDE_DIR
 set(LIBREGISTRY_PATH ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so)
 
 add_custom_target(build_libregistry ALL
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libregistry.o -c ${MK_SRC_DIR}/atrt/registry/op_registry.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopBuilder.o -c ${MK_SRC_DIR}/atrt/registry/op_builder.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopSchema.o -c ${MK_SRC_DIR}/atrt/registry/op_schema.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libkernelOperator.o -c ${MK_SRC_DIR}/atrt/registry/kernel_operator.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
-        COMMAND g++ -shared -fPIC -static-libgcc -o libregistry.so libregistry.o libopBuilder.o libopSchema.o liboperators.o libkernelOperator.o
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libregistry.o -c ${MK_SRC_DIR}/atrt/registry/op_registry.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopBuilder.o -c ${MK_SRC_DIR}/atrt/registry/op_builder.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libopSchema.o -c ${MK_SRC_DIR}/atrt/registry/op_schema.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o libkernelOperator.o -c ${MK_SRC_DIR}/atrt/registry/kernel_operator.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBREGISTRY_INCLUDE_DIR} -o liboperators.o -c ${MK_OPERATOR_DIR}/matmul/register_matmul.cpp
+        COMMAND g++ -std=c++17 -shared -fPIC -static-libgcc -o libregistry.so libregistry.o libopBuilder.o libopSchema.o liboperators.o libkernelOperator.o
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         )
 
@@ -38,19 +38,19 @@ set(LIBBUILDGRAPH_INCLUDE_DIR
 set(LIBBUILDGRAPH_PATH ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so)
 
 add_custom_target(build_libbuildGraph ALL
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libgraph.o -c ${MK_SRC_DIR}/atrt/graph/graph.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o liblaunchPlanner.o -c ${MK_SRC_DIR}/atrt/launch_planner.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libmemoryPlanner.o -c ${MK_SRC_DIR}/atrt/memory_planner.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libopGraphOptimizer.o -c ${MK_SRC_DIR}/atrt/optimizer/op_graph_optimizer.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphOptimizer.o -c ${MK_SRC_DIR}/atrt/optimizer/tile_graph_optimizer.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphBuilder.o -c ${MK_SRC_DIR}/atrt/tiling/tile_graph_builder.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libpartition.o -c ${MK_SRC_DIR}/atrt/tiling/partition.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libcbCtx.o -c ${MK_SRC_DIR}/atrt/runtime/cb_ctx.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libgraphCache.o -c ${MK_SRC_DIR}/atrt/graph_cache.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphDebug.o -c ${MK_SRC_DIR}/atrt/tiling/tile_graph_debug.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libbufferManager.o -c ${MK_SRC_DIR}/atrt/buffer/buffer_manager.cpp
-        COMMAND g++ -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libkernelFusion.o -c ${MK_SRC_DIR}/atrt/fusion/kernel_fusion.cpp
-        COMMAND g++ -shared -fPIC -static-libgcc -o ${LIBBUILDGRAPH_PATH} libgraph.o liblaunchPlanner.o libmemoryPlanner.o libopGraphOptimizer.o libtileGraphOptimizer.o libtileGraphBuilder.o libpartition.o libcbCtx.o libgraphCache.o libtileGraphDebug.o libbufferManager.o libkernelFusion.o
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libgraph.o -c ${MK_SRC_DIR}/atrt/graph/graph.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o liblaunchPlanner.o -c ${MK_SRC_DIR}/atrt/launch_planner.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libmemoryPlanner.o -c ${MK_SRC_DIR}/atrt/memory_planner.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libopGraphOptimizer.o -c ${MK_SRC_DIR}/atrt/optimizer/op_graph_optimizer.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphOptimizer.o -c ${MK_SRC_DIR}/atrt/optimizer/tile_graph_optimizer.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphBuilder.o -c ${MK_SRC_DIR}/atrt/tiling/tile_graph_builder.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libpartition.o -c ${MK_SRC_DIR}/atrt/tiling/partition.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libcbCtx.o -c ${MK_SRC_DIR}/atrt/runtime/cb_ctx.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libgraphCache.o -c ${MK_SRC_DIR}/atrt/graph_cache.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libtileGraphDebug.o -c ${MK_SRC_DIR}/atrt/tiling/tile_graph_debug.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libbufferManager.o -c ${MK_SRC_DIR}/atrt/buffer/buffer_manager.cpp
+        COMMAND g++ -std=c++17 -mno-outline-atomics -fPIC ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBBUILDGRAPH_INCLUDE_DIR} -o libkernelFusion.o -c ${MK_SRC_DIR}/atrt/fusion/kernel_fusion.cpp
+        COMMAND g++ -std=c++17 -shared -fPIC -static-libgcc -o ${LIBBUILDGRAPH_PATH} libgraph.o liblaunchPlanner.o libmemoryPlanner.o libopGraphOptimizer.o libtileGraphOptimizer.o libtileGraphBuilder.o libpartition.o libcbCtx.o libgraphCache.o libtileGraphDebug.o libbufferManager.o libkernelFusion.o
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         )
 
