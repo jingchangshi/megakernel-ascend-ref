@@ -47,9 +47,9 @@ Megakernel 的核心执行流程如下：
 | `OpGraph` | 描述算子级拓扑结构及输入输出关系 | [`graph.h`](system/include/atrt/graph/graph.h) |
 | `TileGraph` | 描述 Tile 级依赖关系，是运行时调度的基础 | [`tile_graph.h`](system/include/atrt/tiling/tile_graph.h) |
 | `TileGraphBuilder` | 基于依赖语义和 Tiling 信息，构建 Tile 级精确依赖边；当语义缺失或边数超限时退化为保守依赖 | [`tile_graph_builder.cpp`](system/src/atrt/tiling/tile_graph_builder.cpp) |
-| `LaunchPlan` | 封装运行时所需的核心元信息，包括 Tile Graph、Scoreboard、OpHandle、Callback Context 以及 Memory Plan 等 | [`launch_plan.h`](system/include/atrt/runtime/launch_plan.h) |
+| `LaunchPlan` | 封装运行时所需的核心元信息，包括 Tile Graph、Scoreboard、OpHandle、Callback Context 以及 Memory Plan 等 | [`launch_plan.h`](system/include/atrt/launcher/launch_plan.h) |
 | `BufferManager` | 负责显存分配、数据拷贝、外部地址绑定以及 `OpHandle` 地址更新 | [`buffer_manager.h`](system/include/atrt/buffer/buffer_manager.h) |
-| `Callback` | 提供可扩展调度机制，用于在 Tile 就绪、Op 开始或 Op 完成等时机插入用户自定义逻辑 | [`cb_ctx.h`](system/include/atrt/runtime/cb_ctx.h) |
+| `Callback` | 提供可扩展调度机制，用于在 Tile 就绪、Op 开始或 Op 完成等时机插入用户自定义逻辑 | [`cb_ctx.h`](system/include/atrt/launcher/cb_ctx.h) |
 
 ## Requirements
 

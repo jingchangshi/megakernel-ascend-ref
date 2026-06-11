@@ -18,11 +18,8 @@ endif()
 message(STATUS "ASCEND_TOOLKIT_HOME = ${ASCEND_TOOLKIT_HOME}")
 
 set(MK_SOURCE_DIR ${CMAKE_SOURCE_DIR})
-set(MK_INCLUDE_DIR ${MK_SOURCE_DIR}/system/include)
 set(MK_OUTPUT_DIR ${MK_SOURCE_DIR}/output)
-set(MK_SRC_DIR ${MK_SOURCE_DIR}/system/src)
-set(MK_OPERATOR_DIR ${MK_SOURCE_DIR}/operators)
-set(LIBMEGA_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/system/src/core)
+
 file(MAKE_DIRECTORY ${MK_OUTPUT_DIR})
 
 set(3RDPARTY_SRC_DIR ${MK_SOURCE_DIR}/3rdparty)
@@ -45,8 +42,6 @@ if ($ENV{ENABLE_PLATFORM_A3} MATCHES "ON")
     set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DENABLE_PLATFORM_A3)
 endif()
 
-add_subdirectory(system)
-add_subdirectory(operators)
-add_subdirectory(callbacks)
+add_subdirectory(blade)
 add_subdirectory(examples)
 add_subdirectory(tools)

@@ -1,0 +1,475 @@
+#include "launch_planner.h"
+
+#include <algorithm>
+#include <sstream>
+#include <stdexcept>
+#include <type_traits>
+#include <unistd.h>
+#include <unordered_map>
+#include <vector>
+
+#include "optimizer/op_graph_optimizer.h"
+#include "optimizer/tile_graph_optimizer.h"
+#include "launch_plan/cb_ctx.h"
+#include "registry/op_registry_private.h"
+#include "registry/op_schema_private.h"
+#include "tiling/tile_graph_builder_private.h"
+
+namespace mk {
+
+namespace {
+
+/// Resolve operator .o file path based on megaHome and objectName.
+/// Convention: <megaHome>/operators/<objectName>/<objectName>.o
+std::string resolveObjectPath(const std::string &megaHome,
+                              const std::string &objectName) {
+    std::string path = megaHome + "/examples/operators/" + objectName + "/" + objectName + ".o";
+    if (access(path.c_str(), F_OK) != 0) {
+        throw std::runtime_error(
+            "kernel object not found: " + path +
+            " (megaHome=" + megaHome + ", objectName=" + objectName + ")");
+    }
+    return path;
+}
+
+struct BuiltCbCtxData {
+    std::vector<OpRange> opRangesBuf;
+    std::vector<Tile> tilesBuf;
+    std::vector<uint32_t> edgesBuf;
+    std::vector<uint32_t> readyTilesBuf;
+    std::vector<int32_t> scoreboardBuf;
+    std::vector<char> opTypesBuf;
+    uint32_t opTypeStride{0};
+};
+
+struct ResolvedOpInfo {
+    std::vector<TileSize> tileSizes;
+    OpTileMeta tileMeta;
+    OpHandle opHandle;
+    OpAttributes resolvedAttrs;
+};
+
+static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
+    CbCtxBase view;
+    view.opRanges = storage.opRangesBuf.empty() ? nullptr : storage.opRangesBuf.data();
+    view.tiles = storage.tilesBuf.empty() ? nullptr : storage.tilesBuf.data();
+    view.edges = storage.edgesBuf.empty() ? nullptr : storage.edgesBuf.data();
+    view.readyTiles = storage.readyTilesBuf.empty() ? nullptr : storage.readyTilesBuf.data();
+    view.scoreboard = storage.scoreboardBuf.empty() ? nullptr : storage.scoreboardBuf.data();
+    view.opTypesData = storage.opTypesBuf.empty() ? nullptr : storage.opTypesBuf.data();
+    view.opTypeStride = storage.opTypeStride;
+    view.opCount = static_cast<uint32_t>(storage.opRangesBuf.size());
+    view.edgeCount = static_cast<uint32_t>(storage.edgesBuf.size());
+    view.totalTileCount = static_cast<uint32_t>(storage.tilesBuf.size());
+    view.readyTileCount = static_cast<uint32_t>(storage.readyTilesBuf.size());
+    return view;
+}
+
+static BuiltCbCtxData buildCbCtxData(
+    const OpGraph &g,
+    const TileGraph &tg,
+    const std::vector<std::pair<uint32_t, uint32_t>> &opRanges,
+    const std::vector<OpTileMeta> &opTileMetaByOp) {
+    BuiltCbCtxData storage;
+    storage.opRangesBuf.resize(opRanges.size());
+    for (size_t i = 0; i < opRanges.size(); ++i) {
+        storage.opRangesBuf[i] = OpRange{opRanges[i].first, opRanges[i].second};
+    }
+    const uint32_t nodeCount = static_cast<uint32_t>(tg.nodes.size());
+    storage.tilesBuf.resize(nodeCount);
+    storage.edgesBuf.resize(tg.edges.size());
+    storage.scoreboardBuf.assign(nodeCount, 0);
+    // tileGlobal->postTiles
+    std::unordered_map<uint32_t, std::vector<uint32_t>> tileToPostTiles;
+    for (const auto &e : tg.edges) {
+        tileToPostTiles[e.src].push_back(e.dst);
+        storage.scoreboardBuf[e.dst] += 1;
+    }
+    uint32_t offset = 0;
+    for (const auto &n : tg.nodes) {
+        uint32_t postTilesCount = tileToPostTiles.count(n.id) ? static_cast<uint32_t>(tileToPostTiles[n.id].size()) : 0;
+        storage.tilesBuf[n.id] = Tile{n.opId, n.tileId, offset, postTilesCount};
+        if (postTilesCount == 0) {
+            storage.tilesBuf[n.id].offset = UINT32_MAX;
+            continue;
+        }
+        const auto &postTiles = tileToPostTiles[n.id];
+        storage.edgesBuf.insert(storage.edgesBuf.begin() + offset, postTiles.begin(), postTiles.end());
+        offset += postTilesCount;
+    }
+
+    for (uint32_t i = 0; i < nodeCount; ++i) {
+        if (storage.scoreboardBuf[i] == 0) {
+            storage.readyTilesBuf.push_back(i);
+        }
+    }
+
+    size_t maxOpTypeLen = 0;
+    for (const auto &op : g.ops) {
+        maxOpTypeLen = std::max(maxOpTypeLen, op.type.size());
+    }
+    storage.opTypeStride = static_cast<uint32_t>(maxOpTypeLen + 1);
+    if (storage.opTypeStride > 0 && !g.ops.empty()) {
+        storage.opTypesBuf.assign(
+            static_cast<size_t>(storage.opTypeStride) * g.ops.size(), '\0');
+        for (const auto &op : g.ops) {
+            if (op.id < 0 || static_cast<size_t>(op.id) >= g.ops.size()) {
+                continue;
+            }
+            char *dst = storage.opTypesBuf.data() +
+                        static_cast<size_t>(op.id) * storage.opTypeStride;
+            std::copy(op.type.begin(), op.type.end(), dst);
+            dst[op.type.size()] = '\0';
+        }
+    }
+
+    return storage;
+}
+
+static std::string encodeAttrValue(const AttrValue &value) {
+    return std::visit([](const auto &v) -> std::string {
+        using T = std::decay_t<decltype(v)>;
+        if constexpr (std::is_same_v<T, int64_t>) {
+            return "i:" + std::to_string(v);
+        } else if constexpr (std::is_same_v<T, double>) {
+            std::ostringstream oss;
+            oss << "d:" << v;
+            return oss.str();
+        } else if constexpr (std::is_same_v<T, std::string>) {
+            return "s:" + v;
+        } else {
+            std::ostringstream oss;
+            oss << "v:";
+            for (size_t i = 0; i < v.size(); ++i) {
+                if (i > 0) {
+                    oss << ",";
+                }
+                oss << v[i];
+            }
+            return oss.str();
+        }
+    }, value);
+}
+
+static void appendAttrs(std::ostringstream &oss, const OpAttributes &attrs) {
+    std::vector<std::pair<std::string, std::string>> entries;
+    entries.reserve(attrs.items.size());
+    for (const auto &[key, value] : attrs.items) {
+        entries.emplace_back(key, encodeAttrValue(value));
+    }
+    std::sort(entries.begin(), entries.end());
+    for (const auto &[key, value] : entries) {
+        oss << ";attr:" << key << "=" << value;
+    }
+}
+
+static void appendTensorDesc(std::ostringstream &oss, const TensorDesc &desc) {
+    oss << ":shape";
+    for (auto d : desc.shape) {
+        oss << "," << d;
+    }
+    oss << ":stride";
+    for (auto s : desc.stride) {
+        oss << "," << s;
+    }
+    oss << ":dtype=" << dtype_name(desc.dtype);
+    oss << ":layout=" << static_cast<int>(desc.layout);
+    oss << ":pool=" << static_cast<int>(desc.poolHint);
+}
+
+static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
+    std::ostringstream oss;
+    oss << "ops=" << g.ops.size() << "|tensors=" << g.tensors.size();
+    oss << "|enableOpOpt=" << static_cast<int>(opts.enableOpOpt);
+    oss << "|enableTileOpt=" << static_cast<int>(opts.enableTileOpt);
+    oss << "|opRegistryVersion=" << globalOpRegistry().version();
+    oss << "|schemaRegistryVersion=" << defaultOpSchemaRegistry().version();
+    for (const auto &t : g.tensors) {
+        oss << ";t" << t.id << ":" << t.name;
+        appendTensorDesc(oss, t.desc);
+    }
+    for (const auto &op : g.ops) {
+        oss << ";op" << op.id << ":" << op.type;
+        if (const auto *entry = globalOpRegistry().find(op.type)) {
+            oss << "|category:" << entry->category;
+            oss << "|kernel:" << entry->tileOpFunction;
+            oss << "|object:" << entry->tileOpObjectName;
+            oss << "|tileOpType:" << entry->tileOpType;
+        }
+        oss << "|inputs";
+        for (int inputId : op.inputs) {
+            oss << "," << inputId;
+        }
+        oss << "|outputs";
+        for (int outputId : op.outputs) {
+            oss << "," << outputId;
+        }
+        oss << "|workspaces";
+        for (int workspaceId : op.workspaces) {
+            oss << "," << workspaceId;
+        }
+        appendAttrs(oss, op.attrs);
+    }
+    return oss.str();
+}
+
+static std::unordered_map<std::string, int> buildTensorIdByName(const OpGraph &g) {
+    std::unordered_map<std::string, int> byName;
+    byName.reserve(g.tensors.size());
+    for (const auto &tensor : g.tensors) {
+        byName.emplace(tensor.name, tensor.id);
+    }
+    return byName;
+}
+
+static std::vector<TensorDesc> collectDescs(
+    const OpGraph &g, const std::vector<int> &tensorIds) {
+    std::vector<TensorDesc> descs;
+    descs.reserve(tensorIds.size());
+    for (int tid : tensorIds) {
+        descs.push_back(g.tensor(tid).desc);
+    }
+    return descs;
+}
+
+static void allocMetaSlots(const OpGraph &g, TilingResult &out) {
+    if (out.opTileMetaByOp.size() < g.ops.size()) {
+        out.opTileMetaByOp.resize(g.ops.size());
+    }
+    if (out.opTileRanges.size() < g.ops.size()) {
+        out.opTileRanges.resize(g.ops.size(), {0, 0});
+    }
+}
+
+static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingResult &out) {
+    // All outputs of an op are produced by a SINGLE tile set.
+    // Validate that every output with a partition agrees on tile count,
+    // then create ONE set of tile nodes shared by all outputs.
+    if (resolved.tileMeta.outputs.empty()) {
+        out.opTileRanges[static_cast<size_t>(op.id)] = {0, 0};
+        return;
+    }
+
+    // Determine the canonical tile count from the first output with a partition.
+    uint32_t canonicalTileCount = 0;
+    for (const auto &outMeta : resolved.tileMeta.outputs) {
+        if (!outMeta.partition.tiles.empty()) {
+            canonicalTileCount = static_cast<uint32_t>(outMeta.partition.tiles.size());
+            break;
+        }
+    }
+
+    // Validate all outputs with partitions have the same tile count.
+    for (const auto &outMeta : resolved.tileMeta.outputs) {
+        if (outMeta.partition.tiles.empty()) continue;
+        const uint32_t tc = static_cast<uint32_t>(outMeta.partition.tiles.size());
+        if (tc != canonicalTileCount) {
+            throw std::runtime_error(
+                "op '" + op.type + "': outputTile '" + outMeta.outputName +
+                "' has " + std::to_string(tc) + " tiles, but expected " +
+                std::to_string(canonicalTileCount) +
+                " (all outputs must produce the same number of tiles)");
+        }
+    }
+
+    // All outputs share the same tile range.
+    uint32_t start = static_cast<uint32_t>(out.tileGraph.nodes.size());
+    resolved.tileMeta.tileStart = start;
+
+    for (auto &outMeta : resolved.tileMeta.outputs) {
+        outMeta.tileStart = 0;  // shared — all start at 0 within the op's range
+        outMeta.tileCount = canonicalTileCount;
+    }
+
+    // Create ONE set of tile nodes (not per output).
+    for (uint32_t i = 0; i < canonicalTileCount; ++i) {
+        TileNode n;
+        n.id = static_cast<uint32_t>(out.tileGraph.nodes.size());
+        n.opId = static_cast<uint16_t>(op.id);
+        n.tileId = i;
+        n.outputIndex = 0;
+        out.tileGraph.nodes.push_back(n);
+    }
+
+    resolved.tileMeta.totalTileCount = canonicalTileCount;
+    out.opTileRanges[static_cast<size_t>(op.id)] = {start, canonicalTileCount};
+}
+
+static void resolveOutputTile(const OpGraph &g, const OpNode &op, ResolvedOpInfo& resolved,
+    const OpSchema * schema, OpTileSpec tileSpec)
+{
+    // Build a map from output name to TileSize
+    std::unordered_map<std::string, size_t> tileSizeByName;
+    for (size_t i = 0; i < resolved.tileSizes.size(); ++i) {
+        tileSizeByName[resolved.tileSizes[i].outputName] = i;
+    }
+    for (size_t outSpecIdx = 0; outSpecIdx < tileSpec.outputs.size(); ++outSpecIdx) {
+        const auto &outSpec = tileSpec.outputs[outSpecIdx];
+
+        OutputTileMeta outMeta;
+        outMeta.outputName = outSpec.outputName;
+        outMeta.tileDimNames = outSpec.tileDimNames;
+        if (!schema->coarse) {
+            outMeta.inputRegions = outSpec.inputRegions;
+        }
+
+        // The schema's output order mirrors op.outputs exactly — match by
+        // position rather than comparing schema-domain names against graph
+        // tensor names.
+        int outputTensorId = -1;
+        if (outSpecIdx < op.outputs.size()) {
+            outputTensorId = op.outputs[outSpecIdx];
+        }
+        outMeta.outputTensorId = outputTensorId;
+
+        // Get dimension extents from the output tensor shape
+        if (outputTensorId >= 0) {
+            outMeta.dimExtents = g.tensor(outputTensorId).desc.shape;
+        }
+
+        // Validate tileDimNames count matches output tensor rank
+        if (!outMeta.dimExtents.empty() && outSpec.tileDimNames.size() != outMeta.dimExtents.size()) {
+            throw std::runtime_error(
+                "tileDimNames count (" + std::to_string(outSpec.tileDimNames.size()) +
+                ") does not match output tensor rank (" +
+                std::to_string(outMeta.dimExtents.size()) + ") for output '" +
+                outSpec.outputName + "' in op: " + op.type);
+        }
+
+        auto tileSizeIt = tileSizeByName.find(outSpec.outputName);
+        if (outMeta.dimExtents.empty()) {
+            throw std::runtime_error(
+                "cannot build regular/irregular/repeated partition without dimExtents for output '" +
+                outSpec.outputName + "' in op: " + op.type);
+        }
+        if (tileSizeIt != tileSizeByName.end()) {
+            const auto &tileSize = resolved.tileSizes[tileSizeIt->second];
+            if (auto *regular = std::get_if<std::vector<int64_t>>(&tileSize.sizes)) {
+                outMeta.partition = makeRegularPartition(outMeta.dimExtents, *regular);
+            } else if (auto *irregular = std::get_if<std::vector<std::vector<int64_t>>>(&tileSize.sizes)) {
+                outMeta.partition = makeIrregularPartition(outMeta.dimExtents, *irregular);
+            } else if (auto *repeated = std::get_if<RepeatedTile>(&tileSize.sizes)) {
+                outMeta.partition = makeRepeatedPartition(outMeta.dimExtents, repeated->tileSizes, repeated->repeat);
+            }
+        } else if (schema->coarse) {
+            outMeta.partition = makeRegularPartition(outMeta.dimExtents, outMeta.dimExtents);
+        } else {
+            throw std::runtime_error("no TileSize for output '" + outSpec.outputName + "' in op: " + op.type);
+        }
+
+        resolved.tileMeta.outputs.push_back(std::move(outMeta));
+    }
+}
+
+static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const std::string &megaHome)
+{
+    const auto *entry = globalOpRegistry().find(op.type);
+    if (!entry) {
+        throw std::runtime_error("no type registration for op type: " + op.type);
+    }
+    const auto *schema = defaultOpSchemaRegistry().find(entry->category);
+    if (!schema) {
+        throw std::runtime_error("no op schema for category: " + entry->category +
+                                 " (type: " + op.type + ")");
+    }
+
+    std::vector<TensorDesc> inputs = collectDescs(g, op.inputs);
+    std::vector<TensorDesc> outputs = collectDescs(g, op.outputs);
+
+    ResolvedOpInfo resolved;
+    resolved.resolvedAttrs = op.attrs;
+
+    const OpTilingContext tilingCtx{op.type, inputs, outputs, op.attrs};
+    InternalOpTilingResult tilingResult = globalOpRegistry().getTilingRsult().value();
+    std::string kernelObjectPath = entry->tileOpSourcePath;
+    if (!globalOpRegistry().isTritonFlag()) {
+        printf("Execute tiling func to obtain tile information.\n");
+        tilingResult = entry->tilingFunc(tilingCtx);
+        kernelObjectPath = resolveObjectPath(megaHome, entry->tileOpObjectName);
+    }
+    resolved.tileSizes = std::move(tilingResult.tileSizes);
+    resolved.opHandle = std::move(tilingResult.opHandle);
+    resolved.opHandle.setKernelInfo(
+        entry->tileOpFunction, kernelObjectPath, entry->tileOpType);
+
+    resolved.tileMeta.coarse = schema->coarse;
+
+    // Every registered schema provides a tileSpec (coarse schemas also emit
+    // one — see registerOpSerialized).
+    if (!schema->tileSpec) {
+        throw std::runtime_error("op schema missing tileSpec for op: " + op.type);
+    }
+    OpTileSpec tileSpec = schema->tileSpec(inputs, outputs, op.attrs);
+
+    resolveOutputTile(g, op, resolved, schema, tileSpec);
+
+    return resolved;
+}
+
+} // namespace
+
+LaunchPlanner::LaunchPlanner(GraphCache *cache) : cache_(cache) {}
+
+LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions &opts) {
+    if (opts.enableOpOpt) {
+        optimizeOpGraph(g);
+    }
+
+    const std::string key = (opts.enableCache && cache_) ? hashGraph(g, opts) : std::string{};
+    if (opts.enableCache && cache_) {
+        if (auto hit = cache_->get(key)) {
+            return hit->payload;
+        }
+    }
+
+    TilingResult tiling;
+    allocMetaSlots(g, tiling);
+    std::vector<OpHandle> opHandles(g.ops.size());
+    std::vector<TileOpIoPlan> tileOpIoByOp(g.ops.size());
+    for (auto &op : g.ops) {
+        ResolvedOpInfo resolved = resolveOpInfo(g, op, opts.mega_kernel_home);
+        op.attrs = resolved.resolvedAttrs;
+        opHandles[static_cast<size_t>(op.id)] = resolved.opHandle;
+        if (op.inputs.size() + op.outputs.size() + op.workspaces.size() > OpHandle::kIoCapacity) {
+            throw std::runtime_error("op IO count exceeds OpHandle capacity for op: " + op.type);
+        }
+        tileOpIoByOp[static_cast<size_t>(op.id)] = TileOpIoPlan{op.inputs, op.outputs, op.workspaces};
+        emitNodesForOp(op, resolved, tiling);
+        tiling.opTileMetaByOp[static_cast<size_t>(op.id)] = std::move(resolved.tileMeta);
+    }
+
+    std::vector<std::pair<int, int>> coarseBinding;
+    buildTileGraphEdges(g, tiling, coarseBinding);
+
+    if (opts.enableTileOpt) {
+        optimizeTileGraph(tiling.tileGraph);
+    }
+
+    MemoryPlan mem = planMemory(g, coarseBinding);
+
+    LaunchPlan<> plan;
+    plan.tileGraph = std::move(tiling.tileGraph);
+    plan.opHandles = std::move(opHandles);
+    plan.tileOpIoByOp = std::move(tileOpIoByOp);
+    plan.memoryPlan = std::move(mem);
+    plan.tensorIdByName = buildTensorIdByName(g);
+    plan.tensorInitData = g.tensorInitData;
+    // Collect External tensor device addresses from OpGraph
+    plan.externalAddrs.resize(g.tensors.size(), nullptr);
+    for (const auto &t : g.tensors) {
+        if (t.desc.poolHint == MemoryPool::External) {
+            plan.externalAddrs[static_cast<size_t>(t.id)] = t.desc.externalAddr;
+        }
+    }
+    auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp);
+    plan.ctx = makeCbCtxView(cbCtxData);
+    plan.syncSerializedCbCtx();
+
+    if (opts.enableCache && cache_) {
+        cache_->put(key, plan);
+    }
+
+    return plan;
+}
+
+} // namespace mk

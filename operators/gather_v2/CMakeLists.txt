@@ -1,1 +1,0 @@
-mk_add_operator(gather_v2 vec)
