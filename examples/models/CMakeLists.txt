@@ -1,0 +1,1 @@
+add_subdirectory(qwen3-30B)

@@ -1,1 +1,0 @@
-mk_add_operator(rms_norm vec)
