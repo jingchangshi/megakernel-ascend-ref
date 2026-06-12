@@ -42,7 +42,7 @@ export MK_DEVICE_OS_PASS="${MK_DEVICE_OS_PASS:-Huawei2012#}"
 export LD_LIBRARY_PATH="${MEGA_KERNEL_HOME}:${MEGA_KERNEL_HOME}/lib:${LD_LIBRARY_PATH}"
 
 # ── Python path (compiled bindings) ──────────────────────────────────────
-export PYTHONPATH="${MEGA_KERNEL_HOME}/examples/qwen3-30B:${PYTHONPATH}"
+export PYTHONPATH="${MEGA_KERNEL_HOME}/examples/models/qwen3-30B:${PYTHONPATH}"
 
 # ── Summary ──────────────────────────────────────────────────────────────
 echo "============================================"
