@@ -16,7 +16,7 @@ export MEGA_KERNEL_HOME="${_SCRIPT_DIR}/output"
 export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
-CANN_DIR="${CANN_DIR:-/home/x00464572/Ascend/9.0.0/cann-9.0.0-beta.1}"
+CANN_DIR="${CANN_DIR:-/home/z00963898/cann9.0.0/cann}"
 export CANN_DIR
 
 if [ -f "${CANN_DIR}/set_env.sh" ]; then
