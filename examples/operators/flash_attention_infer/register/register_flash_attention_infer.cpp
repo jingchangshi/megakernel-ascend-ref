@@ -101,6 +101,6 @@ MK_DEFINE_OP(tiled_fai,
     mk::operators::defineFaiSchema,
     mk::operators::FaiTilingFunc,
     {
-        "tiled_fai_mk", "fai", "./operators/fai/fai.cpp", mk::TileOpTypeMix,
+        "tiled_fai_mk", "flash_attention_infer", "./operators/flash_attention_infer/flash_attention_infer.cpp", mk::TileOpTypeMix,
     }
 );
