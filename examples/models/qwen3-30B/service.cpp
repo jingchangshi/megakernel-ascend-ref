@@ -68,7 +68,7 @@ int GetAvailablePort(const char* ip)
     return port;
 }
 
-std::string GetAvailableIPPort(int rankId)
+std::string GetAvailableIPPort(int rankId, int tpSize)
 {
     std::string ip = "127.0.0.1";
     std::string ipPort = "tcp://" + ip + ":";
@@ -89,7 +89,10 @@ std::string GetAvailableIPPort(int rankId)
         close(shm_fd);
 
         sem_t* sem = sem_open("/mega_shmem_sem", O_CREAT, 0666, 0);
-        sem_post(sem);
+        // 通知所有非rank0进程：需要post (tpSize-1) 次，因为每个非rank0进程都会wait一次
+        for (int i = 0; i < tpSize - 1; i++) {
+            sem_post(sem);
+        }
         sem_close(sem);
     } else {
         // 非rank0: 等待semaphore，然后从共享内存读取port
@@ -134,10 +137,9 @@ void megaInit(uint64_t streamAddress, std::string libCbPath, std::string megaKer
     megaHome_ = megaKernelDir;
 
     if (tpSize > 1) {
-        std::string ipPort = GetAvailableIPPort(rankId);
         uint64_t localMemSize = 1024UL * 1024UL * 1024UL;
-        std::cout << "ShmemInit rankId " << rankId << " tpSize " << tpSize << " ipPort " << ipPort.c_str() << std::endl;
-        ShmemInit(rankId, tpSize, localMemSize, ipPort.c_str());
+        std::cout << "ShmemInit rankId " << rankId << " tpSize " << tpSize << std::endl;
+        ShmemInit(rankId, tpSize, localMemSize);
         std::cout << "ShmemInit completed" << std::endl;
     } else {
         std::cout << "ShmemInit SKIPPED (single card)" << std::endl;
