@@ -16,28 +16,56 @@ mk::SchemaBuilder defineMatmulSchema() {
     return op;
 }
 
+void DefaultTilingStrategy(int m, int n, int k, int l1m_block, int l1n_block, int l1k_block, uint64_t& tm, uint64_t& tn) {
+    tm = l1m_block;
+    if ((n / l1n_block) > 24) {
+        tn = (n / 24 + 128 - 1) / 128 * 128;
+    } else {
+        tn = l1n_block;
+    }
+    return;
+}
+
 std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[1];
     tilingData.K = ctx.inputs[1].shape[0];
-    tilingData.TM = 32;
-    tilingData.TN = 32;
+    DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
-
     return {{"C", sizes}};
 }
 
-
-std::vector<mk::TileSize> MatmulTilingFuncLmHead(
+std::vector<mk::TileSize> MatmulQKVTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[1];
     tilingData.K = ctx.inputs[1].shape[0];
-    tilingData.TM = 32;
-    tilingData.TN = 3200;
+    DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 32, 128, 512, tilingData.TM,tilingData.TN);
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
+    return {{"C", sizes}};
+}
+
+std::vector<mk::TileSize> MatmulGateTilingFunc(
+    const OpTilingContext &ctx,
+    MatmulOpArgs &tilingData) {
+    tilingData.M = ctx.inputs[0].shape[0];
+    tilingData.N = ctx.inputs[1].shape[1];
+    tilingData.K = ctx.inputs[1].shape[0];
+    DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 16, 16, 1024, tilingData.TM,tilingData.TN);
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
+    return {{"C", sizes}};
+}
+
+std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
+    const OpTilingContext &ctx,
+    MatmulOpArgs &tilingData) {
+    tilingData.M = ctx.inputs[0].shape[0];
+    tilingData.N = ctx.inputs[1].shape[1];
+    tilingData.K = ctx.inputs[1].shape[0];
+    DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
     return {{"C", sizes}};
@@ -95,7 +123,7 @@ MK_DEFINE_OP(Matmul,
 MK_DEFINE_OP(matmul_qkv,
     mk::operators::MatmulOpArgs,
     mk::operators::defineMatmulQkvSchema,
-    mk::operators::MatmulTilingFunc,
+    mk::operators::MatmulQKVTilingFunc,
     {
         "tiled_matmul_qkv_mk",
         "matmul",
@@ -109,7 +137,7 @@ MK_DEFINE_OP(matmul_qkv,
 MK_DEFINE_OP(matmul_gate,
     mk::operators::MatmulOpArgs,
     mk::operators::defineMatmulGateSchema,
-    mk::operators::MatmulTilingFunc,
+    mk::operators::MatmulGateTilingFunc,
     {
         "tiled_matmul_gate_mk",
         "matmul",
@@ -121,9 +149,9 @@ MK_DEFINE_OP(matmul_gate,
 MK_DEFINE_OP(matmul_lmhead,
     mk::operators::MatmulOpArgs,
     mk::operators::defineMatmulLmHeadSchema,
-    mk::operators::MatmulTilingFuncLmHead,
+    mk::operators::MatmulLmHeadTilingFunc,
     {
-        "tiled_matmul",
+        "tiled_matmul_columnmajor",
         "matmul",
         "./operators/matmul/kernel/matmul.cpp",
         mk::TileOpTypeCube,

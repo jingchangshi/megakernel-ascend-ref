@@ -5,6 +5,8 @@
 #include <memory>
 #include <vector>
 #include <cstdint>
+#include <functional>
+
 #include <acl/acl.h>
 
 #include "blade.h"
@@ -18,6 +20,58 @@ struct SkipInactiveCtx;
 }
 
 namespace Mega {
+
+// Tiling cache key: captures all model config parameters that determine the
+// LaunchPlan (tile graph, tiling data, memory plan).  When the key matches a
+// previously built plan, we can skip the expensive buildGraph + compilePlan +
+// allocateBuffers pipeline and only update the per-decode-step external tensor
+// addresses.
+struct TilingCacheKey {
+    int32_t batchSize{0};
+    int32_t seqLen{0};
+    int32_t numBlocks{0};
+    int32_t maskType{0};
+    int32_t numTokens{0};   // batchSize * seqLen
+    int32_t numLayers{0};
+    int32_t numHeads{0};
+    int32_t numKvHeads{0};
+    int32_t headDim{0};
+    int32_t hiddenSize{0};
+    int32_t numExperts{0};
+    int32_t topK{0};
+    int32_t intermediateSize{0};
+    int32_t expertWeightDim{0};
+    int32_t vocabSize{0};
+    int32_t maxPositionEmbeddings{0};
+    int32_t tpSize{0};
+
+    bool operator==(const TilingCacheKey& o) const {
+        return batchSize == o.batchSize && seqLen == o.seqLen &&
+               numBlocks == o.numBlocks && maskType == o.maskType &&
+               numTokens == o.numTokens && numLayers == o.numLayers &&
+               numHeads == o.numHeads && numKvHeads == o.numKvHeads &&
+               headDim == o.headDim && hiddenSize == o.hiddenSize &&
+               numExperts == o.numExperts && topK == o.topK &&
+               intermediateSize == o.intermediateSize &&
+               expertWeightDim == o.expertWeightDim &&
+               vocabSize == o.vocabSize &&
+               maxPositionEmbeddings == o.maxPositionEmbeddings &&
+               tpSize == o.tpSize;
+    }
+    bool operator!=(const TilingCacheKey& o) const { return !(*this == o); }
+
+    // Simple hash for unordered_map usage
+    size_t hash() const {
+        size_t h = 0;
+        auto mix = [&](int32_t v) { h ^= std::hash<int32_t>{}(v) + 0x9e3779b9 + (h << 6) + (h >> 2); };
+        mix(batchSize); mix(seqLen); mix(numBlocks); mix(maskType);
+        mix(numTokens); mix(numLayers); mix(numHeads); mix(numKvHeads);
+        mix(headDim); mix(hiddenSize); mix(numExperts); mix(topK);
+        mix(intermediateSize); mix(expertWeightDim); mix(vocabSize);
+        mix(maxPositionEmbeddings); mix(tpSize);
+        return h;
+    }
+};
 
 class Qwen3Model {
 public:
@@ -44,12 +98,45 @@ public:
         uint64_t expandedExpertIdxPtr = 0;
         uint64_t expandedRowIdxPtr = 0;
         uint64_t groupListPtr = 0;
+        // Per-layer tensor pointers (arrays of size numHiddenLayers_)
+        std::vector<uint64_t> qkvOutputPtrs;
+        std::vector<uint64_t> oProjOutputPtrs;
+        std::vector<uint64_t> mlpInputPtrs;
+        std::vector<uint64_t> gmmUpGateOutputPtrs;
+        std::vector<uint64_t> swigluOutputPtrs;
+        std::vector<uint64_t> gmmDownOutputPtrs;
+        std::vector<uint64_t> initRoutingOutputPtrs;
+        std::vector<uint64_t> initRoutingRowIdxPtrs;
+        std::vector<uint64_t> initRoutingExpertIdxPtrs;
+        std::vector<uint64_t> topkIndicesPtrs;
+        std::vector<uint64_t> computeExpertTokensOutputPtrs;
+        // Model-level tensor pointers
+        uint64_t finalNormOutputPtr = 0;
+        uint64_t lmHeadOutputPtr = 0;
+        // --- Newly added dump pointers for missing operators ---
+        // Model-level (single instance)
+        uint64_t embedOutputPtr = 0;                // gather_v2 embedding output [numTokens, hiddenSize] bf16
+        // Per-layer tensor pointers (arrays of size numHiddenLayers_)
+        std::vector<uint64_t> inputLayernormOutputPtrs;    // rms_norm (layer 0) / add_rms_norm y output (layer 1+)
+        std::vector<uint64_t> qNormOutputPtrs;             // q_norm rms_norm output [numTokens, qSize] bf16
+        std::vector<uint64_t> kNormOutputPtrs;             // k_norm rms_norm output [numTokens, kvSize] bf16
+        std::vector<uint64_t> qRopeOutputPtrs;             // rope query output [numTokens, qSize] bf16
+        std::vector<uint64_t> kRopeOutputPtrs;             // rope key output [numTokens, kvSize] bf16
+        std::vector<uint64_t> attnAllReduceOutputPtrs;     // all_reduce after o_proj [numTokens, hiddenSize] bf16
+        std::vector<uint64_t> postAttnAddRmsNormOutputPtrs; // post-attention add_rms_norm y output [numTokens, hiddenSize] bf16
+        std::vector<uint64_t> finalizeRoutingOutputPtrs;   // moe_finalize_routing_v2 output [numTokens, hiddenSize] bf16
+        std::vector<uint64_t> moeAllReduceOutputPtrs;      // all_reduce after finalize_routing [numTokens, hiddenSize] bf16
+        std::vector<uint64_t> kCacheOutPtrs;               // reshape_and_cache_nd key cache output [numSlots*headDim, numKvHeads] bf16
+        std::vector<uint64_t> vCacheOutPtrs;               // reshape_and_cache_nd value cache output [numSlots*headDim, numKvHeads] bf16
+        // Model-level single instance
+        uint64_t allGatherOutputPtr = 0;             // all_gather after lm_head matmul [numTokens, vocabSize] bf16
     };
 
     struct ForwardArgs {
         uint64_t hiddenStatesPtr;  // output buffer (D2D copy target)
         DumpInfo dumpInfo;
         bool checkAccuracy;
+        std::string dumpDir;  // base directory for dumping tensors to files
     };
 
     Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t aicpuDim, int32_t qSeqLens, int32_t deviceId,
@@ -58,6 +145,24 @@ public:
 
     mk::MErrorCode build(const std::map<std::string, int64_t>& weights, const ExternalAddrs& extAddrs);
     mk::MErrorCode forward(const ForwardArgs& args);
+
+    /// Update only the per-decode-step external tensor addresses (inputIds,
+    /// position, slotMapping, blockTables, qSeqLen, kvSeqLen, mask, kCache,
+    /// vCache) in the BufferManager and re-bind OpHandles.  This avoids
+    /// the expensive rebuild of GraphBuilder + LaunchPlanner + BufferManager
+    /// when the model topology and tiling are unchanged.
+    mk::MErrorCode updateExternalAddrs(const ExternalAddrs& extAddrs);
+
+    /// Check whether the model has been built (at least once).
+    bool isBuilt() const { return isBuilt_; }
+
+    /// Compute the tiling cache key for the current model config.
+    /// The key captures all parameters that determine the LaunchPlan output.
+    TilingCacheKey computeTilingCacheKey() const;
+
+    /// Check if the model needs a full rebuild for the given config,
+    /// or if updateExternalAddrs is sufficient.
+    bool needsRebuild(const TilingCacheKey& newKey) const;
 
     // Output device pointers from last forward() call — for D2H when D2D copy is skipped
     struct OutputPtrs {
@@ -133,6 +238,44 @@ private:
     mk::GraphTensor gateOutput_;
     mk::GraphTensor topkOutput_;
 
+    // Newly added GraphTensors for missing operator dumps
+    mk::GraphTensor embedOutput_;                    // gather_v2 embedding output
+    mk::GraphTensor allGatherOutput_;                // all_gather after lm_head matmul
+
+    // Per-layer GraphTensors for intermediate tensor storage
+    std::vector<mk::GraphTensor> qkvOutputs_;
+    std::vector<mk::GraphTensor> oProjOutputs_;
+    std::vector<mk::GraphTensor> mlpInputs_;
+    std::vector<mk::GraphTensor> gmmUpGateOutputs_;
+    std::vector<mk::GraphTensor> swigluOutputs_;
+    std::vector<mk::GraphTensor> gmmDownOutputs_;
+    std::vector<mk::GraphTensor> gateOutputs_;
+    std::vector<mk::GraphTensor> topkOutputs_;
+    std::vector<mk::GraphTensor> initRoutingOutputs_;
+    std::vector<mk::GraphTensor> initRoutingRowIdxOutputs_;
+    std::vector<mk::GraphTensor> initRoutingExpertIdxOutputs_;
+    std::vector<mk::GraphTensor> topkIndicesOutputs_;
+    std::vector<mk::GraphTensor> computeExpertTokensOutputs_;
+    std::vector<mk::GraphTensor> moeOutputs_;
+    std::vector<mk::GraphTensor> finalizeOutputs_;
+
+    // Newly added per-layer GraphTensors for missing operator dumps
+    std::vector<mk::GraphTensor> inputLayernormOutputs_;     // rms_norm (layer 0) / add_rms_norm y (layer 1+)
+    std::vector<mk::GraphTensor> qNormOutputs_;              // q_norm rms_norm output
+    std::vector<mk::GraphTensor> kNormOutputs_;              // k_norm rms_norm output
+    std::vector<mk::GraphTensor> qRopeOutputs_;              // rope query output
+    std::vector<mk::GraphTensor> kRopeOutputs_;              // rope key output
+    std::vector<mk::GraphTensor> attnAllReduceOutputs_;      // all_reduce after o_proj
+    std::vector<mk::GraphTensor> postAttnAddRmsNormOutputs_; // post-attention add_rms_norm y output
+
+    // Model-level GraphTensors
+    mk::GraphTensor finalNormOutput_;
+    mk::GraphTensor lmHeadMatmulOutput_;
+
+public:
+    // Dump tensors to files method
+    void dumpTensorsToFiles(const std::string& dumpDir);
+
     // GraphTensors for reshape_and_cache outputs (to get names for updateTensorAddress)
     std::vector<mk::GraphTensor> kCacheOutTensors_;
     std::vector<mk::GraphTensor> vCacheOutTensors_;
@@ -159,6 +302,27 @@ private:
 
     // Weight cache (device pointers from Python side)
     std::map<std::string, bfloat16*> weightCache_;
+
+    // ── Tiling cache state ──
+    bool isBuilt_{false};
+    TilingCacheKey lastTilingKey_;  // key of the last successful build()
+
+    // Name lists for per-decode-step external tensors that need address updates.
+    // Populated during buildGraph() so updateExternalAddrs() can iterate quickly.
+    // ── Per-layer dynamic tensor names (one entry per layer) ──
+    std::vector<std::string> positionNames_;       // e.g. "layers.0.self_attn.position"
+    std::vector<std::string> sinCosNames_;         // e.g. "layers.0.self_attn.cos_sin_cache"
+    std::vector<std::string> slotMappingNames_;     // e.g. "layers.0.self_attn.slot_mapping"
+    std::vector<std::string> blockTablesNames_;     // e.g. "layers.0.self_attn.fai_block_tables"
+    std::vector<std::string> qSeqLenNames_;         // e.g. "layers.0.self_attn.fai_q_seq"
+    std::vector<std::string> kvSeqLenNames_;        // e.g. "layers.0.self_attn.fai_kv_seq"
+    std::vector<std::string> maskNames_;            // e.g. "layers.0.self_attn.fai_mask"
+    std::vector<std::string> kCacheNames_;          // e.g. "layers.0.self_attn.k_cache"
+    std::vector<std::string> vCacheNames_;          // e.g. "layers.0.self_attn.v_cache"
+    std::vector<std::string> kCacheOutNames_;       // e.g. "layers.0.self_attn.k_cache_out"
+    std::vector<std::string> vCacheOutNames_;       // e.g. "layers.0.self_attn.v_cache_out"
+    // ── Model-level dynamic tensor names (single instance) ──
+    std::string inputIdsName_;   // "input_ids"
 
     // Output device pointers from last forward() call
     OutputPtrs lastOutputPtrs_;

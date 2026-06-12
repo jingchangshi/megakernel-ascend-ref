@@ -42,6 +42,11 @@ if ($ENV{ENABLE_PLATFORM_A3} MATCHES "ON")
     set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DENABLE_PLATFORM_A3)
 endif()
 
+if (${CMAKE_BUILD_TYPE} MATCHES "Debug")
+    message(STATUS "DEBUG_ENABLE is ON")
+    set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DDEBUG_ENABLE)
+endif() 
+
 add_subdirectory(blade)
 add_subdirectory(examples)
 add_subdirectory(tools)

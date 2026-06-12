@@ -68,7 +68,6 @@ extern "C" __attribute__((noinline)) __aicore__ \
 void tiled_grouped_matmul_##NAME##_mk_impl(__gm__ uint8_t* ios, \
     __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt) { \
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; \
-    return; \
     unsigned int N = (unsigned int)(args_ptr[1]); \
     unsigned int TN = (unsigned int)(args_ptr[3]); \
     unsigned int numGroups = (unsigned int)(args_ptr[4]); \
