@@ -82,6 +82,9 @@ static BuiltCbCtxData buildCbCtxData(
     // tileGlobal->postTiles
     std::unordered_map<uint32_t, std::vector<uint32_t>> tileToPostTiles;
     for (const auto &e : tg.edges) {
+        if(e.origin == EdgeOrigin::Hidden) {  // filter hidden edge
+            continue;
+        }
         tileToPostTiles[e.src].push_back(e.dst);
         storage.scoreboardBuf[e.dst] += 1;
     }
@@ -442,7 +445,7 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
     buildTileGraphEdges(g, tiling, coarseBinding);
 
     if (opts.enableTileOpt) {
-        optimizeTileGraph(tiling.tileGraph);
+        optimizeTileGraph(g, tiling.tileGraph, coarseBinding);
     }
 
     MemoryPlan mem = planMemory(g, coarseBinding);

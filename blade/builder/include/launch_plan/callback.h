@@ -101,7 +101,7 @@ inline void collectInitialReady(std::vector<Tile> &readyTiles) {
 }
 
 template <class Ctx>
-inline void satisfyOutgoing(int tileGlobal, std::vector<Tile> &readyTiles) {
+inline void satisfyOutgoing(int tileGlobal, std::vector<Tile> &readyTiles, bool bringTile) {
     const auto &tile = g_ctx<Ctx>.tiles[tileGlobal];
     auto tos = g_ctx<Ctx>.edges + tile.offset;
     for (uint32_t i = 0; i < tile.count; ++i) {
@@ -109,9 +109,17 @@ inline void satisfyOutgoing(int tileGlobal, std::vector<Tile> &readyTiles) {
         if (to >= g_ctx<Ctx>.totalTileCount) {
             continue;
         }
+        if (bringTile) {
+            readyTiles.push_back(g_ctx<Ctx>.tiles[to]);
+            continue;
+        }
         auto v = atomic_sub(g_scoreboard<Ctx> + to, 1);
         if (v == 0) {
-            readyTiles.push_back(g_ctx<Ctx>.tiles[to]);
+            if (g_ctx<Ctx>.tiles[to].opId != UINT16_MAX) {
+                readyTiles.push_back(g_ctx<Ctx>.tiles[to]);
+            } else {
+                satisfyOutgoing<Ctx>(to, readyTiles, g_ctx<Ctx>.tiles[to].tileId == 1);
+            }
         }
     }
 }
@@ -127,7 +135,7 @@ inline void collectPostReady(int opId, const std::vector<int> &tileIds,
         if (tileId < 0) {
             continue;
         }
-        satisfyOutgoing<Ctx>(baseIndex + tileId, readyTiles);
+        satisfyOutgoing<Ctx>(baseIndex + tileId, readyTiles, false);
     }
 }
 
@@ -192,7 +200,7 @@ inline void finalizeCompletedTiles(Runtime &runtime) {
     runtime.readyTiles.clear();
     for (const auto &tile : runtime.completeTiles) {
         auto baseIndex = g_ctx<Ctx>.opRanges[tile.opId].baseIndex;
-        satisfyOutgoing<Ctx>(baseIndex + tile.tileId, runtime.readyTiles);
+        satisfyOutgoing<Ctx>(baseIndex + tile.tileId, runtime.readyTiles, false);
     }
 }
 
