@@ -382,7 +382,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     ctx->profSts = (Metrics *)env.aicProfSts;
 #endif
-    ctx->cbHash = std::hash<std::string>()(cb);
+    const std::string cbSoName = cb + std::to_string(env.devId);
+    ctx->cbHash = std::hash<std::string>()(cbSoName);
     ctx->blockDim = blockDim;
     ctx->aicCnt = env.aicDim;
     ctx->aivCnt = env.aivDim;
@@ -457,7 +458,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
         strcpy(args->kernelName, "loadCb");
         strcpy(args->soName, "libaicpu_manager.so");
-        args->hash = std::hash<std::string>()(cb);
+        args->hash = std::hash<std::string>()(cbSoName);
+        // std::cout << "pid = " << getpid() << ", deviceId = " << env.devId << ", cbHash = " << ctx->cbHash << std::endl;
         rtAicpuArgsEx_t rtArgs;
         memset(&rtArgs, 0, sizeof(rtArgs));
         rtArgs.args = args;

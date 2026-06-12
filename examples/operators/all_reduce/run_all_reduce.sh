@@ -23,6 +23,108 @@ PID0=$!
 $EXE $DEVICE1 1 $RANK_SIZE &
 PID1=$!
 
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
+wait $PID0
+RET0=$?
+wait $PID1
+RET1=$?
+
+$EXE $DEVICE0 0 $RANK_SIZE &
+PID0=$!
+$EXE $DEVICE1 1 $RANK_SIZE &
+PID1=$!
+echo "pid0 + $PID0"
+echo "pid1 + $PID1"
 wait $PID0
 RET0=$?
 wait $PID1
