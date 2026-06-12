@@ -18,7 +18,6 @@
 
 #include "helper_funcs.hpp"
 #include "logger.h"
-
 #include "common.h"
 #include "communication.h"
 #include "qwen3_model.h"
@@ -157,24 +156,70 @@ std::map<std::string, uint64_t> megaForward(const std::map<std::string, int>& mo
                   int32_t numBlocks, int32_t maskType, int32_t tpSize, int rankId, bool checkAccuracy, std::map<std::string, int64_t> dumpOutput)
 try {
     std::map<std::string, uint64_t> result;
-    // if (!g_model) {
-    // todo: Add tiling cache support,reduce model build cost
-    if (true) {
+
+    // ── Build ExternalAddrs from the per-decode-step parameters ──
+    Qwen3Model::ExternalAddrs extAddrs;
+    extAddrs.inputIdsPtr = inputIdsPtr;
+    extAddrs.positionPtr = positionPtr;
+    extAddrs.sinCosPtr = sinCosPtr;
+    extAddrs.slotMapping = slotMapping;
+    extAddrs.blockTables = blockTables;
+    extAddrs.qSeqLen = qSeqLen;
+    extAddrs.kvSeqLen = kvSeqLen;
+#if DEBUG_ENABLE
+    std::cout<<"[megaForward]kvSeqLen:"<<extAddrs.kvSeqLen<<std::endl;
+#endif
+    extAddrs.mask = mask;
+    extAddrs.kCache = kCache;
+    extAddrs.vCache = vCache;
+
+    // ── Tiling cache: decide whether to rebuild or reuse ──
+    bool needFullBuild = false;
+    if (!g_model) {
+        // First call ever — must build
+        needFullBuild = true;
+#if DEBUG_ENABLE
+        std::cout << "[megaForward] No existing model, performing full build" << std::endl;
+#endif
+    } else {
+        // Model exists — check if the tiling config has changed
+        TilingCacheKey newKey;
+        // Construct the new key from current parameters.
+        // We need a temporary model args to compute the key, but the key only
+        // depends on the static config that was set at construction time.
+        // The key is computed from the *existing* model's config (which may
+        // differ from the original if numBlocks/maskType/qSeqLens changed).
+        // So we compute the new key from the model's current opsArgs_ and
+        // the new runtime parameters (numBlocks, maskType, qSeqLens).
+        //
+        // For simplicity and correctness, we create a lightweight check:
+        // if numBlocks, maskType, or qSeqLens changed, rebuild is needed.
+        newKey = g_model->computeTilingCacheKey();
+        // Update the runtime-varying fields:
+        newKey.numBlocks = numBlocks;
+        newKey.maskType = maskType;
+        newKey.seqLen = qSeqLens;
+        newKey.numTokens = newKey.batchSize * qSeqLens;
+
+        if (g_model->needsRebuild(newKey)) {
+            needFullBuild = true;
+#if DEBUG_ENABLE
+            std::cout << "[megaForward] Tiling cache key mismatch, performing full rebuild" << std::endl;
+            std::cout << "  old key hash=" << g_model->computeTilingCacheKey().hash()
+                      << " new key hash=" << newKey.hash() << std::endl;
+#endif
+        } else {
+#if DEBUG_ENABLE
+            std::cout << "[megaForward] Tiling cache HIT, reusing built model (key hash="
+                      << newKey.hash() << ")" << std::endl;
+#endif
+        }
+    }
+
+    if (needFullBuild) {
+        // Full build: create model, build graph, compile plan, allocate buffers
         g_model = std::make_unique<Qwen3Model>(modelArgs, aicpuDim, qSeqLens, deviceId_, stm_, libcbPath_, megaHome_,
                                                tpSize, rankId, numBlocks, maskType, &g_planCache);
-        // Build-time External addresses
-        Qwen3Model::ExternalAddrs extAddrs;
-        extAddrs.inputIdsPtr = inputIdsPtr;
-        extAddrs.positionPtr = positionPtr;
-        extAddrs.sinCosPtr = sinCosPtr;
-        extAddrs.slotMapping = slotMapping;
-        extAddrs.blockTables = blockTables;
-        extAddrs.qSeqLen = qSeqLen;
-        extAddrs.kvSeqLen = kvSeqLen;
-        extAddrs.mask = mask;
-        extAddrs.kCache = kCache;
-        extAddrs.vCache = vCache;
-
         mk::MErrorCode buildErr = g_model->build(weights, extAddrs);
         if (buildErr != mk::MErrorCode::SUCCESS) {
             std::cerr << "Qwen3Model::build() failed with error: " << static_cast<int32_t>(buildErr) << std::endl;
@@ -182,11 +227,22 @@ try {
             return result;
         }
         g_model->DumpOpHandles(rankId);
+    } else {
+        // Reuse: only update the per-decode-step external tensor addresses
+        mk::MErrorCode updateErr = g_model->updateExternalAddrs(extAddrs);
+        if (updateErr != mk::MErrorCode::SUCCESS) {
+            std::cerr << "Qwen3Model::updateExternalAddrs() failed with error: " << static_cast<int32_t>(updateErr) << std::endl;
+            // Fall back to full rebuild
+            g_model.reset();
+            return result;
+        }
     }
 
     Qwen3Model::ForwardArgs args;
     args.hiddenStatesPtr = hiddenStatesPtr;
     args.checkAccuracy = checkAccuracy;
+
+    GetCheckResultPath(args.dumpDir, true, tpSize, rankId, 0);
 
     auto &dumpInfo = args.dumpInfo;
     dumpInfo.faiOutput = static_cast<uint64_t>(dumpOutput["faiOutput"]);
@@ -198,9 +254,100 @@ try {
     dumpInfo.expandedRowIdxPtr = static_cast<uint64_t>(dumpOutput["expandedRowIdxPtr"]);
     dumpInfo.groupListPtr = static_cast<uint64_t>(dumpOutput["groupListPtr"]);
 
+    // Per-layer tensor pointers (single int from Python, wrap in vector)
+    if (dumpOutput.count("qkvOutputPtrs") > 0) {
+        dumpInfo.qkvOutputPtrs = {static_cast<uint64_t>(dumpOutput["qkvOutputPtrs"])};
+    }
+    if (dumpOutput.count("oProjOutputPtrs") > 0) {
+        dumpInfo.oProjOutputPtrs = {static_cast<uint64_t>(dumpOutput["oProjOutputPtrs"])};
+    }
+    if (dumpOutput.count("mlpInputPtrs") > 0) {
+        dumpInfo.mlpInputPtrs = {static_cast<uint64_t>(dumpOutput["mlpInputPtrs"])};
+    }
+    if (dumpOutput.count("gmmUpGateOutputPtrs") > 0) {
+        dumpInfo.gmmUpGateOutputPtrs = {static_cast<uint64_t>(dumpOutput["gmmUpGateOutputPtrs"])};
+    }
+    if (dumpOutput.count("swigluOutputPtrs") > 0) {
+        dumpInfo.swigluOutputPtrs = {static_cast<uint64_t>(dumpOutput["swigluOutputPtrs"])};
+    }
+    if (dumpOutput.count("gmmDownOutputPtrs") > 0) {
+        dumpInfo.gmmDownOutputPtrs = {static_cast<uint64_t>(dumpOutput["gmmDownOutputPtrs"])};
+    }
+    if (dumpOutput.count("initRoutingOutputPtrs") > 0) {
+        dumpInfo.initRoutingOutputPtrs = {static_cast<uint64_t>(dumpOutput["initRoutingOutputPtrs"])};
+    }
+    if (dumpOutput.count("initRoutingRowIdxPtrs") > 0) {
+        dumpInfo.initRoutingRowIdxPtrs = {static_cast<uint64_t>(dumpOutput["initRoutingRowIdxPtrs"])};
+    }
+    if (dumpOutput.count("initRoutingExpertIdxPtrs") > 0) {
+        dumpInfo.initRoutingExpertIdxPtrs = {static_cast<uint64_t>(dumpOutput["initRoutingExpertIdxPtrs"])};
+    }
+    if (dumpOutput.count("topkIndicesPtrs") > 0) {
+        dumpInfo.topkIndicesPtrs = {static_cast<uint64_t>(dumpOutput["topkIndicesPtrs"])};
+    }
+    if (dumpOutput.count("computeExpertTokensOutputPtrs") > 0) {
+        dumpInfo.computeExpertTokensOutputPtrs = {static_cast<uint64_t>(dumpOutput["computeExpertTokensOutputPtrs"])};
+    }
+    // Model-level tensor pointers
+    if (dumpOutput.count("finalNormOutputPtr") > 0) {
+        dumpInfo.finalNormOutputPtr = static_cast<uint64_t>(dumpOutput["finalNormOutputPtr"]);
+    }
+    if (dumpOutput.count("lmHeadOutputPtr") > 0) {
+        dumpInfo.lmHeadOutputPtr = static_cast<uint64_t>(dumpOutput["lmHeadOutputPtr"]);
+    }
+    // --- Newly added dump output mappings for missing operators ---
+    // Model-level single instance
+    if (dumpOutput.count("embedOutputPtr") > 0) {
+        dumpInfo.embedOutputPtr = static_cast<uint64_t>(dumpOutput["embedOutputPtr"]);
+    }
+    if (dumpOutput.count("allGatherOutputPtr") > 0) {
+        dumpInfo.allGatherOutputPtr = static_cast<uint64_t>(dumpOutput["allGatherOutputPtr"]);
+    }
+    // Per-layer tensor pointers (single int from Python, wrap in vector)
+    if (dumpOutput.count("inputLayernormOutputPtrs") > 0) {
+        dumpInfo.inputLayernormOutputPtrs = {static_cast<uint64_t>(dumpOutput["inputLayernormOutputPtrs"])};
+    }
+    if (dumpOutput.count("qNormOutputPtrs") > 0) {
+        dumpInfo.qNormOutputPtrs = {static_cast<uint64_t>(dumpOutput["qNormOutputPtrs"])};
+    }
+    if (dumpOutput.count("kNormOutputPtrs") > 0) {
+        dumpInfo.kNormOutputPtrs = {static_cast<uint64_t>(dumpOutput["kNormOutputPtrs"])};
+    }
+    if (dumpOutput.count("qRopeOutputPtrs") > 0) {
+        dumpInfo.qRopeOutputPtrs = {static_cast<uint64_t>(dumpOutput["qRopeOutputPtrs"])};
+    }
+    if (dumpOutput.count("kRopeOutputPtrs") > 0) {
+        dumpInfo.kRopeOutputPtrs = {static_cast<uint64_t>(dumpOutput["kRopeOutputPtrs"])};
+    }
+    if (dumpOutput.count("attnAllReduceOutputPtrs") > 0) {
+        dumpInfo.attnAllReduceOutputPtrs = {static_cast<uint64_t>(dumpOutput["attnAllReduceOutputPtrs"])};
+    }
+    if (dumpOutput.count("postAttnAddRmsNormOutputPtrs") > 0) {
+        dumpInfo.postAttnAddRmsNormOutputPtrs = {static_cast<uint64_t>(dumpOutput["postAttnAddRmsNormOutputPtrs"])};
+    }
+    if (dumpOutput.count("finalizeRoutingOutputPtrs") > 0) {
+        dumpInfo.finalizeRoutingOutputPtrs = {static_cast<uint64_t>(dumpOutput["finalizeRoutingOutputPtrs"])};
+    }
+    if (dumpOutput.count("moeAllReduceOutputPtrs") > 0) {
+        dumpInfo.moeAllReduceOutputPtrs = {static_cast<uint64_t>(dumpOutput["moeAllReduceOutputPtrs"])};
+    }
+    if (dumpOutput.count("kCacheOutPtrs") > 0) {
+        dumpInfo.kCacheOutPtrs = {static_cast<uint64_t>(dumpOutput["kCacheOutPtrs"])};
+    }
+    if (dumpOutput.count("vCacheOutPtrs") > 0) {
+        dumpInfo.vCacheOutPtrs = {static_cast<uint64_t>(dumpOutput["vCacheOutPtrs"])};
+    }
+
     mk::MErrorCode fwdErr = g_model->forward(args);
     if (fwdErr != mk::MErrorCode::SUCCESS) {
         std::cerr << "Qwen3Model::forward() failed with error: " << static_cast<int32_t>(fwdErr) << std::endl;
+    }
+#if DEBUG_ENABLE
+    // Dump tensors to files if dumpDir is provided
+    std::cout<<"checkAccuracy:"<<checkAccuracy<<std::endl;
+#endif
+    if (checkAccuracy) {
+        g_model->dumpTensorsToFiles(args.dumpDir);
     }
 
     // Return output device pointers so Python can D2H from the correct buffers

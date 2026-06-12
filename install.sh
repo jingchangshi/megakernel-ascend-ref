@@ -23,6 +23,8 @@ MK_INSTALL_MODE="${MK_INSTALL_MODE:-cann}"
 MK_DEVICE_OS_USER="${MK_DEVICE_OS_USER:-HwHiAiUser}"
 MK_DEVICE_OS_ROOT_PASS="${MK_DEVICE_OS_ROOT_PASS:-Huawei12#$}"
 
+export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
+
 # ── Pre-checks ───────────────────────────────────────────────────────────
 
 check_required() {

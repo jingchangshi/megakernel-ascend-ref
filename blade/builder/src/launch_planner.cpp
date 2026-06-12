@@ -20,7 +20,7 @@ namespace mk {
 namespace {
 
 /// Resolve operator .o file path based on megaHome and objectName.
-/// Convention: <megaHome>/operators/<objectName>/<objectName>.o
+/// Convention: <megaHome>/examples/operators/<objectName>/<objectName>.o
 std::string resolveObjectPath(const std::string &megaHome,
                               const std::string &objectName) {
     std::string path = megaHome + "/examples/operators/" + objectName + "/" + objectName + ".o";

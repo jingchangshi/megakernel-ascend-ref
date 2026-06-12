@@ -35,7 +35,7 @@ std::vector<mk::TileSize> AllGatherTilingFunc(
     opArgs.tilingData.rankSize = rankSize;
     opArgs.tilingData.useShmem = useShmem;
 
-    std::vector<int64_t> sizes = {dim0, dim1 / rankSize};
+    std::vector<int64_t> sizes = {dim0, dim1};
     return {{"y", sizes}};
 }
 

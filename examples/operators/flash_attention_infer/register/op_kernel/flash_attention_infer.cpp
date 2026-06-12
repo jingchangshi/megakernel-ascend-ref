@@ -82,7 +82,6 @@ using FAInfer = FAInferKernel<BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMm
 extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_mk_impl(
         __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileId, uint16_t tileCnt)
 {
-    return;
     // ios region: io[0..15] — order matches schema inputs then outputs
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint8_t *q              = (__gm__ uint8_t*)(ios_ptr[0]);  // input 0

@@ -126,7 +126,9 @@ uint64_t get_register_base_addr(int32_t deviceId) {
     }
 
     if (regBaseAddrArray[deviceId].flag == true) {
+#if DEBUG_ENABLE
         printf("register base addr 0x%" PRIx64 ".\n", regBaseAddrArray[deviceId].regBaseAddr);
+#endif
         return regBaseAddrArray[deviceId].regBaseAddr;
     }
 
@@ -354,17 +356,21 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
                   size_t cbDataSize, aclrtStream aicpuStream)
 {
     int ret;
+    FILE *fp;
+#if DEBUG_ENABLE
     printf("[mega_init_ctx] devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
            env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim);
     fflush(stdout);
-    {
-        FILE *f = fopen("/tmp/mk_core_info.txt", "w");
-        if (f) { fprintf(f, "devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n", env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim); fclose(f); }
+    if (fp = fopen("/tmp/mk_core_info.txt", "w")) {
+        fprintf(fp, "devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
+            env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim);
+        fclose(fp);
     }
+#endif
     // cbData copy
     if (cbData != nullptr) {
         MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
-        ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
+            ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     }
     if (!g_aicCopyBuf) {
         aclrtMallocHost(&g_aicCopyBuf, MEGA_MAX_AIC_CTX_SIZE);
@@ -394,11 +400,10 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         const OpHandle &x = oh[i];
         OpCtx &y = ctx->opCtx[i];
         auto it = env.opMap.find(x.kernelName);
-        if(it != env.opMap.end()){
+        if (it != env.opMap.end()) {
             y.addr = env.opMap[x.kernelName].addr;
             y.mix_aiv_offset = env.opMap[x.kernelName].mix_aiv_offset;
-        }
-        else {
+        } else {
             ret = get_op_addr(x, y.addr, y.mix_aiv_offset);
             if (ret != 0) {
                 std::cerr << "MEGA Error: get_op_addr failed for op[" << i << "] kernel=" << x.kernelName << std::endl;
@@ -409,9 +414,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         y.args_offset = args_start - (char *)g_aicCopyBuf;
         y.type = OP_TYPE_CUBE + x.type;
         if (y.args_offset + x.tilingDataSize > MEGA_MAX_AIC_CTX_SIZE) {
-            std::cerr << "MEGA Error: args_offset+tilingSize=" << (y.args_offset + x.tilingDataSize)
-                      << " exceeds MEGA_MAX_AIC_CTX_SIZE=" << MEGA_MAX_AIC_CTX_SIZE
-                      << " for op[" << i << "] kernel=" << x.kernelName << std::endl;
+            std::cerr << "MEGA Error: args_offset+tilingSize:" << (y.args_offset + x.tilingDataSize)
+                << " exceed MAX:" << MEGA_MAX_AIC_CTX_SIZE << " op[" << i << "] kernel=" << x.kernelName << std::endl;
             return -1;
         }
         // copy the ios
@@ -431,17 +435,15 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     MK_ASSERT(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
                                    ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, env.aicStream));
-    if(env.cbMap.find(cb) == env.cbMap.end()){
+    if(env.cbMap.find(cb) == env.cbMap.end()) {
         // 第一次调用
-        FILE *fp = fopen(cb.c_str(), "r");
+        fp = fopen(cb.c_str(), "r");
         if (!fp) {
-            std::cerr << "MEGA Error: cannot open callback library: " << cb
-                      << " (errno=" << errno << ")" << std::endl;
+            std::cerr << "MEGA Error: cannot open callback library: " << cb << " (errno=" << errno << ")" << std::endl;
             return -1;
         }
         fseek(fp, 0, SEEK_END);
-        size_t size;
-        size = ftell(fp);
+        size_t size = ftell(fp);
         CbLoadArgs *args = (CbLoadArgs *)malloc(sizeof(CbLoadArgs) + size);
         args->bufSize = size;
         fseek(fp, 0, SEEK_SET);
@@ -513,8 +515,10 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
+#if DEBUG_ENABLE
     printf("aclrtLaunchMega OK\n");
     fflush(stdout);
+#endif
     return ret;
 }
 

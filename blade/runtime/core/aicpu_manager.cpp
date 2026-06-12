@@ -556,9 +556,9 @@ int doLaunch(int cid, const TaskEle& ele)
     // if(ele.opId != QUIT_OPCODE){
     //     mk_debug("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
     // }
-//#if DEBUG_ENABLE
+#if DEBUG_ENABLE
     mk_debug("doLaunch: cid=%d opId=%d tileId=%d tileCnt=%d", cid, ele.opId, ele.tileId, ele.tileCnt);
-//#endif
+#endif
     PROFILE_BEGIN_L(writeTask, LOG_LEVEL_3)
     auto& ci = g_lctx.coreInfo[cid];
     ci.runningTaskCnt++;

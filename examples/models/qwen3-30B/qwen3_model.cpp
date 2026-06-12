@@ -98,7 +98,34 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
     kCacheOutTensors_.resize(numHiddenLayers_);
     vCacheOutTensors_.resize(numHiddenLayers_);
 
+    // Initialize per-layer GraphTensor vectors
+    qkvOutputs_.resize(numHiddenLayers_);
+    oProjOutputs_.resize(numHiddenLayers_);
+    mlpInputs_.resize(numHiddenLayers_);
+    gmmUpGateOutputs_.resize(numHiddenLayers_);
+    swigluOutputs_.resize(numHiddenLayers_);
+    gmmDownOutputs_.resize(numHiddenLayers_);
+    gateOutputs_.resize(numHiddenLayers_);
+    topkOutputs_.resize(numHiddenLayers_);
+    initRoutingOutputs_.resize(numHiddenLayers_);
+    initRoutingRowIdxOutputs_.resize(numHiddenLayers_);
+    initRoutingExpertIdxOutputs_.resize(numHiddenLayers_);
+    topkIndicesOutputs_.resize(numHiddenLayers_);
+    computeExpertTokensOutputs_.resize(numHiddenLayers_);
+    moeOutputs_.resize(numHiddenLayers_);
+    finalizeOutputs_.resize(numHiddenLayers_);
+
+    // Initialize newly added per-layer GraphTensor vectors for missing operator dumps
+    inputLayernormOutputs_.resize(numHiddenLayers_);
+    qNormOutputs_.resize(numHiddenLayers_);
+    kNormOutputs_.resize(numHiddenLayers_);
+    qRopeOutputs_.resize(numHiddenLayers_);
+    kRopeOutputs_.resize(numHiddenLayers_);
+    attnAllReduceOutputs_.resize(numHiddenLayers_);
+    postAttnAddRmsNormOutputs_.resize(numHiddenLayers_);
+#if DEBUG_ENABLE
     std::cout<<"opsArgs_.rankId:"<<opsArgs_.rankId<<std::endl;
+#endif
 }
 
 // ============================================================================
@@ -110,12 +137,16 @@ GraphTensor Qwen3Model::buildEmbedding()
     GraphTensor inputIds = gb_->tensor("input_ids", {numTokens_}, DType::I32)
         .pool(MemoryPool::External).addr((void*)extAddrs_.inputIdsPtr);
 
+    // Record the dynamic tensor name for updateExternalAddrs
+    inputIdsName_ = "input_ids";
+
     GraphTensor embedWeight = gb_->tensor("embed_tokens.weight", {vocabSize_, hiddenSize_}, DType::BF16)
         .pool(MemoryPool::External).addr((void*)weightCache_["model.embed_tokens.weight"]);
 
     // gather_v2(embedWeight, inputIds) → [numTokens, hiddenSize]
     // Schema: inputs("x", "index") → x=embedWeight, index=inputIds
     GraphTensor embedOutput = ops::gather_v2(embedWeight, inputIds);
+    embedOutput_ = embedOutput;
     return embedOutput;
 }
 
@@ -150,6 +181,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         normOutput = addRmsResult.outputs[0];  // y
         layerResidual_ = addRmsResult.outputs[1];  // x (residual)
     }
+    inputLayernormOutputs_[layerId] = normOutput;
 
     // --- QKV projection ---
     GraphTensor qkvWeight = gb_->tensor(prefixAttn + ".qkv_proj.weight", {hiddenSize_, qkvSize_}, DType::BF16)
@@ -158,6 +190,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
 
     // matmul_qkv: inputs("A", "B")
     GraphTensor qkvOutput = ops::matmul_qkv(normOutput, qkvWeight);
+    qkvOutputs_[layerId] = qkvOutput;
 
     // --- Q norm (per-head rms_norm) ---
     GraphTensor qNormWeight = gb_->tensor(
@@ -171,6 +204,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
 
     // rms_norm with attrs: inputs("x", "gamma")
     GraphTensor qNormOutput = ops::rms_norm(qNormAttrs, qkvOutput, qNormWeight);
+    qNormOutputs_[layerId] = qNormOutput;
 
     // --- K norm (per-head rms_norm on KV portion) ---
     GraphTensor kNormWeight = gb_->tensor(
@@ -184,6 +218,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     kNormAttrs.items["num_heads"] = static_cast<int64_t>(numKvHeads_);
 
     GraphTensor kNormOutput = ops::rms_norm(kNormAttrs, qkvOutput, kNormWeight);
+    kNormOutputs_[layerId] = kNormOutput;
 
     // --- RoPE (rotary position embedding) ---
     GraphTensor position = gb_->tensor(
@@ -196,6 +231,12 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.sinCosPtr);
 
+    // Record dynamic tensor names for updateExternalAddrs
+    positionNames_.push_back(prefixAttn + ".position");
+    // sinCos is typically static but include for completeness
+    // (per-layer name recorded; all point to the same sinCosPtr)
+    sinCosNames_.push_back(prefixAttn + ".cos_sin_cache");
+
     // rope_flat: inputs("position", "query", "key", "cosSinCache") → StaticOpResult<2> (queryOut, keyOut)
     OpAttributes ropeAttrs;
     ropeAttrs.items["num_q_heads"] = static_cast<int64_t>(numHeads_);
@@ -203,6 +244,8 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     auto ropeResult = ops::rope(ropeAttrs, position, qNormOutput, kNormOutput, cosSin);
     GraphTensor qRopeOutput = ropeResult.outputs[0];  // queryOut
     GraphTensor kRopeOutput = ropeResult.outputs[1];  // keyOut
+    qRopeOutputs_[layerId] = qRopeOutput;
+    kRopeOutputs_[layerId] = kRopeOutput;
 
     // --- Reshape and Cache: write K/V to KV cache ---
     // KV cache layout: [numBlocks*blockSize*headDim, kvHeads] — matches POC op_reshape_cache.cpp
@@ -221,10 +264,17 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.vCache[layerId]);
 
+    // Record dynamic tensor names for updateExternalAddrs
+    kCacheNames_.push_back(prefixAttn + ".k_cache");
+    vCacheNames_.push_back(prefixAttn + ".v_cache");
+
     GraphTensor slotMapping = gb_->tensor(
         prefixAttn + ".slot_mapping", {numTokens_}, DType::I32)
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.slotMapping);
+
+    // Record dynamic tensor names for updateExternalAddrs
+    slotMappingNames_.push_back(prefixAttn + ".slot_mapping");
 
     OpAttributes reshapeAttrs;
     reshapeAttrs.items["kv_heads"] = static_cast<int64_t>(numKvHeads_);
@@ -240,7 +290,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     //   valueIn = qkvOutput [numTokens, qkvSize] → strideV = qkvSize_ = (numHeads+kvHeads*2)*headDim
     reshapeAttrs.items["strideK"] = static_cast<int64_t>(kvSize_);
     reshapeAttrs.items["strideV"] = static_cast<int64_t>(qkvSize_);
-
+#if 0
     // reshape_and_cache_nd: inputs("keyIn", "valueIn", "keyCacheIn", "valueCacheIn", "slotMapping")
     // keyIn = kRopeOutput, valueIn = qkvOutput (the full qkv tensor, offsetV extracts V portion)
     GraphTensor kCacheOut = gb_->tensor(
@@ -252,6 +302,20 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         prefixAttn + ".v_cache_out", {numSlots, static_cast<int32_t>(headDim_)}, DType::BF16)
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.vCache[layerId]);
+#else
+    // reshape_and_cache_nd: inputs("keyIn", "valueIn", "keyCacheIn", "valueCacheIn", "slotMapping")
+    // keyIn = kRopeOutput, valueIn = qkvOutput (the full qkv tensor, offsetV extracts V portion)
+    // Output shape must match keyCacheIn/valueCacheIn: [numSlots*headDim, numKvHeads]
+    GraphTensor kCacheOut = gb_->tensor(
+        prefixAttn + ".k_cache_out", {numSlots * static_cast<int32_t>(headDim_), static_cast<int32_t>(numKvHeads_)}, DType::BF16)
+        .pool(MemoryPool::External)
+        .addr((void*)extAddrs_.kCache[layerId]);
+
+    GraphTensor vCacheOut = gb_->tensor(
+        prefixAttn + ".v_cache_out", {numSlots * static_cast<int32_t>(headDim_), static_cast<int32_t>(numKvHeads_)}, DType::BF16)
+        .pool(MemoryPool::External)
+        .addr((void*)extAddrs_.vCache[layerId]);
+#endif
     // gb_->addOp("reshape_and_cache_nd", "reshape_and_cache_nd", {kRopeOutput.id(), qkvOutput.id(), kCache.id(), vCache.id(), slotMapping.id()},
     //     {kCacheOut.id(), vCacheOut.id()}, reshapeAttrs);
     ops::reshape_and_cache_nd(reshapeAttrs,{kCacheOut, vCacheOut},
@@ -260,6 +324,10 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     // Store output GraphTensors for updateTensorAddress in allocateBuffers
     kCacheOutTensors_[layerId] = kCacheOut;  // keyCacheOut
     vCacheOutTensors_[layerId] = vCacheOut;  // valueCacheOut
+
+    // Record dynamic tensor names for updateExternalAddrs
+    kCacheOutNames_.push_back(prefixAttn + ".k_cache_out");
+    vCacheOutNames_.push_back(prefixAttn + ".v_cache_out");
 
     // --- Flash Attention ---
     // K/V cache: read from reshape_and_cache_nd outputs.
@@ -294,25 +362,51 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.kvSeqLen);
 
-    int32_t mm1OutSize = static_cast<int32_t>(aicCoreNum_ * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3);
-    int32_t smOnlineOutSize = static_cast<int32_t>(aicCoreNum_ * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * NUM3);
-    int32_t mm2OutSize = static_cast<int32_t>(aicCoreNum_ * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3);
-    int32_t UpdateSize = static_cast<int32_t>(aicCoreNum_ * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * NUM3);
+    // Record dynamic tensor names for updateExternalAddrs
+    maskNames_.push_back(prefixAttn + ".fai_mask");
+    blockTablesNames_.push_back(prefixAttn + ".fai_block_tables");
+    qSeqLenNames_.push_back(prefixAttn + ".fai_q_seq");
+    kvSeqLenNames_.push_back(prefixAttn + ".fai_kv_seq");
+
+        // Fix: tensor shape must be in ELEMENTS, not bytes.
+    // Previously the byte count was passed as element count, causing 4x over-allocation for I32
+    // and 2x for BF16 tensors. Convert byte sizes to element counts.
+    //
+    // Workspace layout matches FAInferTiling::FillWorkSpaceTilingData:
+    //   mm1OutSize     = blockDim * WORKSPACE_BLOCK_SIZE_DB * NUM4 * NUM3  (float workspace for QK, in bytes)
+    //   smOnlineOutSize = blockDim * WORKSPACE_BLOCK_SIZE_DB * NUM2 * NUM3  (bf16 workspace for softmax, in bytes)
+    //   mm2OutSize     = blockDim * WORKSPACE_BLOCK_SIZE_DB * NUM4 * NUM3  (float workspace for PV, in bytes)
+    //   UpdateSize     = blockDim * WORKSPACE_BLOCK_SIZE_DB * NUM4 * NUM3  (float workspace for rescale, in bytes)
+    //
+    // IMPORTANT: register_fai.cpp hardcodes blockDim=24, so workspace must accommodate 24 cores
+    // to match the tiling data values. The kernel wrapper (fai.cpp) uses get_block_idx() for
+    // per-core offset: blockIdx * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * 3
+    constexpr int64_t kFaiBlockDim = 24;
+    int64_t mm1OutBytes = kFaiBlockDim * WORKSPACE_BLOCK_SIZE_DB * NUM4 * NUM3;
+    int64_t smOnlineOutBytes = kFaiBlockDim * WORKSPACE_BLOCK_SIZE_DB * NUM2 * NUM3;
+    int64_t mm2OutBytes = kFaiBlockDim * WORKSPACE_BLOCK_SIZE_DB * NUM4 * NUM3;
+    int64_t oUpdateBytes = kFaiBlockDim * WORKSPACE_BLOCK_SIZE_DB * NUM4 * NUM3;
+
+    // Convert byte counts to element counts for tensor shape declaration
+    int64_t mm1OutElems = mm1OutBytes / sizeof(int32_t);        // DType::I32 = 4 bytes/elem
+    int64_t smOnlineOutElems = smOnlineOutBytes / sizeof(uint16_t);  // DType::BF16 = 2 bytes/elem
+    int64_t mm2OutElems = mm2OutBytes / sizeof(int32_t);        // DType::I32 = 4 bytes/elem
+    int64_t oUpdateElems = oUpdateBytes / sizeof(int32_t);      // DType::I32 = 4 bytes/elem
 
     GraphTensor faiWorkspace_s = gb_->tensor(
-        prefixAttn + ".faiWorkspace_s", {mm1OutSize}, DType::I32)
+        prefixAttn + ".faiWorkspace_s", {mm1OutElems}, DType::I32)
         .pool(MemoryPool::Recyclable);
 
     GraphTensor faiWorkspace_p = gb_->tensor(
-        prefixAttn + ".faiWorkspace_p", {smOnlineOutSize}, DType::BF16)
+        prefixAttn + ".faiWorkspace_p", {smOnlineOutElems}, DType::BF16)
         .pool(MemoryPool::Recyclable);
 
     GraphTensor faiWorkspace_o = gb_->tensor(
-        prefixAttn + ".faiWorkspace_o", {mm2OutSize}, DType::I32)
+        prefixAttn + ".faiWorkspace_o", {mm2OutElems}, DType::I32)
         .pool(MemoryPool::Recyclable);
 
     GraphTensor faiWorkspace_oUpdate = gb_->tensor(
-        prefixAttn + ".faiWorkspace_oUpdate", {UpdateSize}, DType::I32)
+        prefixAttn + ".faiWorkspace_oUpdate", {oUpdateElems}, DType::I32)
         .pool(MemoryPool::Recyclable);
 
     GraphTensor faiWorkspace_tilingDevice = gb_->tensor(
@@ -328,8 +422,42 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     faiAttrs.items["batch"] = static_cast<int64_t>(opsArgs_.batch_size);
     faiAttrs.items["maskType"] = static_cast<int64_t>(maskType_);
     faiAttrs.items["numHeadsInTile"] = static_cast<int64_t>(8);
-    faiAttrs.items["maxKvSeqLen"] = static_cast<int64_t>(opsArgs_.seq_len);
-
+    // Fix: maxKvSeqLen should be the maximum possible KV sequence length (max_position_embeddings),
+    // NOT opsArgs_.seq_len (which equals q_seq_len = 1 for decode). The kernel uses this value
+    // for block table offset calculations and workspace sizing during tiling.
+    faiAttrs.items["maxKvSeqLen"] = static_cast<int64_t>(opsArgs_.max_position_embeddings);
+#if DEBUG_ENABLE
+    // --- Debug print for tiled_fai operator inputs ---
+    std::cout << "[tiled_fai debug] layerId=" << layerId << std::endl;
+    std::cout << "[tiled_fai debug] faiAttrs:" << std::endl;
+    std::cout << "  numHeads=" << std::get<int64_t>(faiAttrs.items.at("numHeads"))
+              << ", numKvHeads=" << std::get<int64_t>(faiAttrs.items.at("numKvHeads"))
+              << ", headDim=" << std::get<int64_t>(faiAttrs.items.at("headDim"))
+              << ", numBlocks=" << std::get<int64_t>(faiAttrs.items.at("numBlocks"))
+              << ", blockSize=" << std::get<int64_t>(faiAttrs.items.at("blockSize"))
+              << ", batch=" << std::get<int64_t>(faiAttrs.items.at("batch"))
+              << ", maskType=" << std::get<int64_t>(faiAttrs.items.at("maskType"))
+              << ", numHeadsInTile=" << std::get<int64_t>(faiAttrs.items.at("numHeadsInTile"))
+              << ", maxKvSeqLen=" << std::get<int64_t>(faiAttrs.items.at("maxKvSeqLen")) << std::endl;
+    std::cout << "[tiled_fai debug] workspace sizes:" << std::endl;
+    std::cout << " tilingDeviceSize=" << sizeof(FATilingData) << std::endl;
+    std::cout << "[tiled_fai debug] input tensor external addrs:" << std::endl;
+    std::cout << "  qRopeOutput(name=" << qRopeOutput.name() << ", id=" << qRopeOutput.id() << ")" << std::endl;
+    std::cout << "  faiK(name=" << faiK.name() << ", id=" << faiK.id() << ")" << std::endl;
+    std::cout << "  faiV(name=" << faiV.name() << ", id=" << faiV.id() << ")" << std::endl;
+    std::cout << "  faiMask(name=" << faiMask.name() << ", id=" << faiMask.id() << ", addr=" << (void*)extAddrs_.mask << ")" << std::endl;
+    std::cout << "  faiBlockTables(name=" << faiBlockTables.name() << ", id=" << faiBlockTables.id() << ", addr=" << (void*)extAddrs_.blockTables << ")" << std::endl;
+    std::cout << "  faiQSeq(name=" << faiQSeq.name() << ", id=" << faiQSeq.id() << ", addr=" << (void*)extAddrs_.qSeqLen << ")" << std::endl;
+    std::cout << "  faiKvSeq(name=" << faiKvSeq.name() << ", id=" << faiKvSeq.id() << ", addr=" << (void*)extAddrs_.kvSeqLen << ")" << std::endl;
+    std::cout << "[tiled_fai debug] derived dimensions:" << std::endl;
+    std::cout << "  numTokens=" << numTokens_
+              << ", numHeads=" << numHeads_
+              << ", numKvHeads=" << numKvHeads_
+              << ", headDim=" << headDim_
+              << ", numBlocks=" << numBlocks_
+              << ", batchSize=" << opsArgs_.batch_size
+              << ", seq_len=" << opsArgs_.seq_len << std::endl;
+#endif
     // tiled_fai: inputs("q", "k", "v", "mask", "blockTables", "qSeq", "kvSeq",
     //                    "faiWorkspace_s", "faiWorkspace_p", "faiWorkspace_o",
     //                    "faiWorkspace_oUpdate", "faiWorkspace_tilingDevice")
@@ -347,6 +475,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
 
     // Use matmul_qkv kernel (L1Shape 32x128x512) because M=num_tokens is small.
     GraphTensor oProjOutput = ops::matmul_qkv(faiOutput_, oProjWeight);
+    oProjOutputs_[layerId] = oProjOutput;
 
     GraphTensor attnOutput;
     if (opsArgs_.ranks > 1) {
@@ -358,13 +487,13 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         allReduceAttrs.items["rank_size"] = static_cast<int64_t>(opsArgs_.ranks);
         allReduceAttrs.items["use_shmem"] = static_cast<int64_t>(1);
         attnOutput = ops::all_reduce(allReduceAttrs, oProjOutput).pool(MemoryPool::External).addr(g_allReduceBuffer);
-        //attnOutput.addr(g_allReduceBuffer);
+        attnAllReduceOutputs_[layerId] = attnOutput;
+#if DEBUG_ENABLE
         std::cout<<"g_allReduceBuffer:"<<g_allReduceBuffer<<std::endl;
-        //attnOutput = allReduceOutput;
-        // attnOutput = gb_->tensor("attn_output",{numTokens_, opsArgs_.hidden_size}, DType::BF16).pool(MemoryPool::External);
-        // attnOutput.addr(g_allReduceBuffer);
+#endif
     } else {
         attnOutput = oProjOutput;
+        attnAllReduceOutputs_[layerId] = attnOutput;
     }
 
     return attnOutput;
@@ -398,6 +527,8 @@ GraphTensor Qwen3Model::buildDecoderLayer(int32_t layerId, const GraphTensor& hi
     attnOps_.addRmsNormId = addRmsNormResult.opId;
     GraphTensor mlpInput = addRmsNormResult.outputs[0];  // y
     layerResidual_ = addRmsNormResult.outputs[1];  // x (residual)
+    mlpInputs_[layerId] = mlpInput;
+    postAttnAddRmsNormOutputs_[layerId] = mlpInput;
 
     // 3. MLP (SparseMoeBlock)
     GraphTensor mlpOutput = buildMoeMLP(layerId, mlpInput, layerResidual_);
@@ -425,6 +556,7 @@ GraphTensor Qwen3Model::buildMoeMLP(int32_t layerId, const GraphTensor& mlpInput
     // matmul_gate: inputs("A", "B")
     gateOutput_ = ops::matmul_gate(mlpInput, gateWeight);
     moeOps_.gateId = gateOutput_.producerOpId();
+    gateOutputs_[layerId] = gateOutput_;
 
     // --- MoE Gating TopK Softmax → Init Routing → ... → Finalize Routing ---
     GraphTensor moeOutput = buildMoeSparseMoeBlock(layerId, gateOutput_, mlpInput, residual);
@@ -450,7 +582,9 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     auto topkResult = ops::moe_gating_topk_softmax(topkAttrs, gateOutput);
     moeOps_.topkId = topkResult.opId;
     topkOutput_ = topkResult.outputs[0];       // topk weights [num_tokens*topK] bf16
+    topkOutputs_[layerId] = topkOutput_;
     GraphTensor topkIndices = topkResult.outputs[1];    // expert indices
+    topkIndicesOutputs_[layerId] = topkIndices;
     GraphTensor topkSourceRows = topkResult.outputs[2]; // source row indices
 
     // --- MoE Init Routing ---
@@ -469,8 +603,11 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     auto initRoutingResult = ops::moe_init_routing(mlpInput, topkSourceRows, topkIndices, initRoutingWorkspace);
     moeOps_.initRoutingId = initRoutingResult.opId;
     GraphTensor initRoutingOutput = initRoutingResult.outputs[0];      // expandedX
+    initRoutingOutputs_[layerId] = initRoutingOutput;
     GraphTensor initRoutingRowIdx = initRoutingResult.outputs[1];      // expandedRowIdx
+    initRoutingRowIdxOutputs_[layerId] = initRoutingRowIdx;
     GraphTensor initRoutingExpertIdx = initRoutingResult.outputs[2];   // expandedExpertIdx
+    initRoutingExpertIdxOutputs_[layerId] = initRoutingExpertIdx;
 
     // --- MoE Compute Expert Tokens ---
     GraphTensor numExpert = gb_->tensor(prefix + ".computeExpert_tokens_numExpert",
@@ -481,9 +618,9 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         aclrtMalloc(reinterpret_cast<void **>(&groupList_g_), numExperts_ * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST);
     }
 
-    GraphTensor groupList = gb_->tensor(prefix + ".computeExpert_tokens_output_group_list",
-        {numExperts_}, DType::I32)
-        .pool(MemoryPool::External).addr(groupList_g_);
+    // GraphTensor groupList = gb_->tensor(prefix + ".computeExpert_tokens_output_group_list",
+    //     {numExperts_}, DType::I32)
+    //     .pool(MemoryPool::External).addr(groupList_g_);
 
     GraphTensor computeExpertWS = gb_->tensor(prefix + ".computeExpert_tokens_output_ws",
         {1024}, DType::I32)
@@ -492,10 +629,12 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     // moe_compute_expert_tokens: inputs("sortedExperts", "numExpert", "workspace")
     GraphTensor computeExpertTokensOutput = ops::moe_compute_expert_tokens(
         initRoutingExpertIdx, numExpert, computeExpertWS);
+    computeExpertTokensOutput.pool(MemoryPool::External).addr(groupList_g_);
     moeOps_.computeExpertTokensId = computeExpertTokensOutput.producerOpId();
+    computeExpertTokensOutputs_[layerId] = computeExpertTokensOutput;
 
     // --- Grouped Matmul Up+Gate (w13) ---
-    int64_t expertWeightDim = opsArgs_.expert_weight_dim;
+    int64_t expertWeightDim = opsArgs_.expert_weight_dim / opsArgs_.ranks;
     int64_t w13N = expertWeightDim * 2;
     int64_t w13K = hiddenSize_;
 
@@ -508,11 +647,13 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     GraphTensor gmmUpGateOutput = ops::tiled_grouped_matmul_up_gate(
         initRoutingOutput, w13Weight, computeExpertTokensOutput);
     moeOps_.gmmUpGateId = gmmUpGateOutput.producerOpId();
+    gmmUpGateOutputs_[layerId] = gmmUpGateOutput;
 
     // --- SwiGLU ---
     // swiglu_forward: inputs("input", "groupList")
     GraphTensor swigluOutput = ops::swiglu_forward(gmmUpGateOutput, computeExpertTokensOutput);
     moeOps_.swigluId = swigluOutput.producerOpId();
+    swigluOutputs_[layerId] = swigluOutput;
 
     // --- Grouped Matmul Down (w2) ---
     GraphTensor w2Weight = gb_->tensor(prefix + ".w2_weight",
@@ -524,6 +665,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     GraphTensor gmmDownOutput = ops::tiled_grouped_matmul_down(
         swigluOutput, w2Weight, computeExpertTokensOutput);
     moeOps_.gmmDownId = gmmDownOutput.producerOpId();
+    gmmDownOutputs_[layerId] = gmmDownOutput;
 
     // --- MoE Finalize Routing V2 ---
     // Fix #4: Use a zero buffer as skip1 instead of residual.
@@ -558,6 +700,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         gmmDownOutput, initRoutingRowIdx, finalizeSkip1, finalizeSkip2,
         finalizeBias, topkOutput_, topkIndices, finalizeUserWS);
     moeOps_.finalizeRoutingId = finalizeOutput.producerOpId();
+    finalizeOutputs_[layerId] = finalizeOutput;
 
     GraphTensor moeOutput;
     if (opsArgs_.ranks > 1) {
@@ -573,6 +716,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     } else {
         moeOutput = finalizeOutput;
     }
+    moeOutputs_[layerId] = moeOutput;
 
     return moeOutput;
 }
@@ -589,6 +733,7 @@ GraphTensor Qwen3Model::buildLMHead(const GraphTensor& mlpOutput, const GraphTen
     // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3>
     auto normResult = ops::add_rms_norm(mlpOutput, residual, layernormWeight);
     GraphTensor normOutput = normResult.outputs[0];
+    finalNormOutput_ = normOutput;
 
     // --- LM Head ---
     GraphTensor lmHeadWeight = gb_->tensor("lm_head.weight", {hiddenSize_, vocabSize_ / opsArgs_.ranks}, DType::BF16)
@@ -599,7 +744,6 @@ GraphTensor Qwen3Model::buildLMHead(const GraphTensor& mlpOutput, const GraphTen
     GraphTensor lmHeadMatmulOutput = ops::matmul_lmhead(normOutput, lmHeadWeight);
 
     // --- AllGather ---
-    GraphTensor lmHeadOutput;
     if (opsArgs_.ranks > 1) {
         GraphTensor lmHead_allgather_ranks = gb_->tensor("lmHead_allgather_ranks",
             {opsArgs_.ranks}, DType::BF16).pool(MemoryPool::Recyclable);
@@ -609,12 +753,13 @@ GraphTensor Qwen3Model::buildLMHead(const GraphTensor& mlpOutput, const GraphTen
         allGatherAttrs.items["rank"] = static_cast<int64_t>(opsArgs_.rankId);
         allGatherAttrs.items["rank_size"] = static_cast<int64_t>(opsArgs_.ranks);
         allGatherAttrs.items["use_shmem"] = static_cast<int64_t>(1);
-        lmHeadOutput = ops::all_gather(allGatherAttrs, lmHeadMatmulOutput, lmHead_allgather_ranks);
+        lmHeadMatmulOutput_ = lmHeadMatmulOutput;
+        allGatherOutput_ = ops::all_gather(allGatherAttrs, lmHeadMatmulOutput, lmHead_allgather_ranks);
+        return allGatherOutput_;
     } else {
-        lmHeadOutput = lmHeadMatmulOutput;
+        lmHeadMatmulOutput_ = lmHeadMatmulOutput;
+        return lmHeadMatmulOutput;
     }
-
-    return lmHeadOutput;
 }
 
 // ============================================================================
@@ -624,18 +769,38 @@ GraphTensor Qwen3Model::buildLMHead(const GraphTensor& mlpOutput, const GraphTen
 mk::MErrorCode Qwen3Model::buildGraph()
 {
     gb_ = std::make_shared<mk::GraphBuilder>();
+
+    // Clear dynamic tensor name lists (will be repopulated during build)
+    inputIdsName_.clear();
+    positionNames_.clear();
+    sinCosNames_.clear();
+    slotMappingNames_.clear();
+    blockTablesNames_.clear();
+    qSeqLenNames_.clear();
+    kvSeqLenNames_.clear();
+    maskNames_.clear();
+    kCacheNames_.clear();
+    vCacheNames_.clear();
+    kCacheOutNames_.clear();
+    vCacheOutNames_.clear();
+#if DEBUG_ENABLE
     std::cout<<"AllocSize:"<<numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t)<<std::endl;
     std::cout<<"buildGraph alloc g_allReduceBuffer begin"<<std::endl;
+#endif
     if (this->g_allReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
+#if DEBUG_ENABLE
         std::cout<<"buildGraph alloc attn allReduceBuffer ok:"<<tmpPtr<<std::endl;
+#endif
         this->g_allReduceBuffer = tmpPtr;
     }
     if (opsArgs_.ranks > 1 && this->g_moeAllReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
+#if DEBUG_ENABLE
         std::cout<<"buildGraph alloc moe allReduceBuffer ok:"<<tmpPtr<<std::endl;
+#endif
         this->g_moeAllReduceBuffer = tmpPtr;
     }
     // Allocate a zero-filled device buffer for finalize_routing skip1 (no residual add inside MoE)
@@ -645,11 +810,14 @@ mk::MErrorCode Qwen3Model::buildGraph()
         aclrtMalloc(&tmpPtr, zerosBytes, ACL_MEM_MALLOC_HUGE_FIRST);
         // Zero-fill the buffer so finalize_routing skip1 adds nothing
         aclrtMemset(tmpPtr, zerosBytes, 0, zerosBytes);
+#if DEBUG_ENABLE
         std::cout<<"buildGraph alloc zerosBuffer ok:"<<tmpPtr<<std::endl;
+#endif
         this->g_zerosBuffer = tmpPtr;
     }
+#if DEBUG_ENABLE
     std::cout<<"buildGraph alloc g_allReduceBuffer ok:"<<g_allReduceBuffer<<std::endl;
-
+#endif
     // 1. Embedding
     GraphTensor hiddenStates = buildEmbedding();
 
@@ -702,7 +870,9 @@ void Qwen3Model::DumpOpHandles(int rankId) {
 
 mk::MErrorCode Qwen3Model::allocateBuffers()
 {
+#if DEBUG_ENABLE
     std::cout<<"[allocateBuffers]enter!!"<<std::endl;
+#endif
     try {
         bufferMgr_ = std::make_shared<mk::BufferManager<mk::callbacks::SkipInactiveCtx>>(*plan_);
         std::cout<<"tpSize_:"<<tpSize_<<std::endl;
@@ -737,22 +907,32 @@ mk::MErrorCode Qwen3Model::allocateBuffers()
 
 mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, const ExternalAddrs& extAddrs)
 {
+#if DEBUG_ENABLE
     std::cout<<"Qwen3Model::build enter"<<std::endl;
+#endif
     for (const auto& it : weights) {
         weightCache_[it.first] = (bfloat16*)it.second;
     }
     extAddrs_ = extAddrs;
 
     try {
+#if DEBUG_ENABLE
         std::cout<<"Qwen3Model::try ok"<<std::endl;
+#endif
         auto bgErr = buildGraph();
+#if DEBUG_ENABLE
         std::cout<<"Qwen3Model::buildGraph ok"<<std::endl;
+#endif
         MK_ERR_RETURN(bgErr == mk::MErrorCode::SUCCESS, bgErr, "buildGraph");
         auto cpErr = compilePlan();
+#if DEBUG_ENABLE
         std::cout<<"Qwen3Model::compilePlan ok"<<std::endl;
+#endif
         MK_ERR_RETURN(cpErr == mk::MErrorCode::SUCCESS, cpErr, "compilePlan");
         auto abErr = allocateBuffers();
+#if DEBUG_ENABLE
         std::cout<<"Qwen3Model::allocateBuffers ok"<<std::endl;
+#endif
         MK_ERR_RETURN(abErr == mk::MErrorCode::SUCCESS, abErr, "allocateBuffers");
     } catch (const std::exception& e) {
         mk_err("build exception: %s", e.what());
@@ -765,7 +945,13 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
         mk_err("bindOpHandles failed: %s", e.what());
         return mk::MErrorCode::ERR_GRAPH_BUILD_FAILED;
     }
-    std::cout<<"Qwen3Model::build ok"<<std::endl;
+
+    // Mark as built and cache the tiling key for reuse detection
+    isBuilt_ = true;
+    lastTilingKey_ = computeTilingCacheKey();
+#if DEBUG_ENABLE
+    std::cout<<"Qwen3Model::build ok (tiling cache key hash="<<lastTilingKey_.hash()<<")"<<std::endl;
+#endif
     return mk::MErrorCode::SUCCESS;
 }
 
@@ -866,6 +1052,376 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
         }
     }
 
+    // D2D copy for per-layer intermediate tensors
+    for (int32_t i = 0; i < numHiddenLayers_; i++) {
+        // qkvOutput: [numTokens, qkvSize] bf16
+        if (i < static_cast<int32_t>(dump.qkvOutputPtrs.size()) && dump.qkvOutputPtrs[i] != 0) {
+            int tensorId = qkvOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.qkvOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // oProjOutput: [numTokens, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.oProjOutputPtrs.size()) && dump.oProjOutputPtrs[i] != 0) {
+            int tensorId = oProjOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.oProjOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // mlpInput: [numTokens, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.mlpInputPtrs.size()) && dump.mlpInputPtrs[i] != 0) {
+            int tensorId = mlpInputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.mlpInputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // gmmUpGateOutput: expanded [numTokens*topK, expertWeightDim*2] bf16
+        if (i < static_cast<int32_t>(dump.gmmUpGateOutputPtrs.size()) && dump.gmmUpGateOutputPtrs[i] != 0) {
+            int tensorId = gmmUpGateOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.gmmUpGateOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // swigluOutput: [numTokens*topK, expertWeightDim] bf16
+        if (i < static_cast<int32_t>(dump.swigluOutputPtrs.size()) && dump.swigluOutputPtrs[i] != 0) {
+            int tensorId = swigluOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.swigluOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // gmmDownOutput: [numTokens*topK, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.gmmDownOutputPtrs.size()) && dump.gmmDownOutputPtrs[i] != 0) {
+            int tensorId = gmmDownOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.gmmDownOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // initRoutingOutput (expandedX): [numTokens*topK, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.initRoutingOutputPtrs.size()) && dump.initRoutingOutputPtrs[i] != 0) {
+            int tensorId = initRoutingOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.initRoutingOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // initRoutingRowIdx: [numTokens*topK] i32
+        if (i < static_cast<int32_t>(dump.initRoutingRowIdxPtrs.size()) && dump.initRoutingRowIdxPtrs[i] != 0) {
+            int tensorId = initRoutingRowIdxOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.initRoutingRowIdxPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // initRoutingExpertIdx: [numTokens*topK] i32
+        if (i < static_cast<int32_t>(dump.initRoutingExpertIdxPtrs.size()) && dump.initRoutingExpertIdxPtrs[i] != 0) {
+            int tensorId = initRoutingExpertIdxOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.initRoutingExpertIdxPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // topkIndices: [numTokens, topK] i32
+        if (i < static_cast<int32_t>(dump.topkIndicesPtrs.size()) && dump.topkIndicesPtrs[i] != 0) {
+            int tensorId = topkIndicesOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.topkIndicesPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // computeExpertTokensOutput
+        if (i < static_cast<int32_t>(dump.computeExpertTokensOutputPtrs.size()) && dump.computeExpertTokensOutputPtrs[i] != 0) {
+            int tensorId = computeExpertTokensOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.computeExpertTokensOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // inputLayernormOutput: rms_norm (layer 0) / add_rms_norm y output (layer 1+) [numTokens, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.inputLayernormOutputPtrs.size()) && dump.inputLayernormOutputPtrs[i] != 0) {
+            int tensorId = inputLayernormOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.inputLayernormOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // qNormOutput: q_norm rms_norm output [numTokens, qSize] bf16
+        if (i < static_cast<int32_t>(dump.qNormOutputPtrs.size()) && dump.qNormOutputPtrs[i] != 0) {
+            int tensorId = qNormOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.qNormOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // kNormOutput: k_norm rms_norm output [numTokens, kvSize] bf16
+        if (i < static_cast<int32_t>(dump.kNormOutputPtrs.size()) && dump.kNormOutputPtrs[i] != 0) {
+            int tensorId = kNormOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.kNormOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // qRopeOutput: rope query output [numTokens, qSize] bf16
+        if (i < static_cast<int32_t>(dump.qRopeOutputPtrs.size()) && dump.qRopeOutputPtrs[i] != 0) {
+            int tensorId = qRopeOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.qRopeOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // kRopeOutput: rope key output [numTokens, kvSize] bf16
+        if (i < static_cast<int32_t>(dump.kRopeOutputPtrs.size()) && dump.kRopeOutputPtrs[i] != 0) {
+            int tensorId = kRopeOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.kRopeOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // attnAllReduceOutput: all_reduce after o_proj [numTokens, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.attnAllReduceOutputPtrs.size()) && dump.attnAllReduceOutputPtrs[i] != 0) {
+            int tensorId = attnAllReduceOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.attnAllReduceOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // postAttnAddRmsNormOutput: post-attention add_rms_norm y output [numTokens, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.postAttnAddRmsNormOutputPtrs.size()) && dump.postAttnAddRmsNormOutputPtrs[i] != 0) {
+            int tensorId = postAttnAddRmsNormOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.postAttnAddRmsNormOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // finalizeRoutingOutput: moe_finalize_routing_v2 output [numTokens, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.finalizeRoutingOutputPtrs.size()) && dump.finalizeRoutingOutputPtrs[i] != 0) {
+            int tensorId = finalizeOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.finalizeRoutingOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // moeAllReduceOutput: all_reduce after finalize_routing [numTokens, hiddenSize] bf16
+        if (i < static_cast<int32_t>(dump.moeAllReduceOutputPtrs.size()) && dump.moeAllReduceOutputPtrs[i] != 0) {
+            int tensorId = moeOutputs_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.moeAllReduceOutputPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // kCacheOut: reshape_and_cache_nd key cache output [numSlots*headDim, numKvHeads] bf16
+        if (i < static_cast<int32_t>(dump.kCacheOutPtrs.size()) && dump.kCacheOutPtrs[i] != 0) {
+            int tensorId = kCacheOutTensors_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.kCacheOutPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+        // vCacheOut: reshape_and_cache_nd value cache output [numSlots*headDim, numKvHeads] bf16
+        if (i < static_cast<int32_t>(dump.vCacheOutPtrs.size()) && dump.vCacheOutPtrs[i] != 0) {
+            int tensorId = vCacheOutTensors_[i].id();
+            void* devPtr = nullptr;
+            try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { continue; }
+            if (devPtr) {
+                size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+                if (bytes > 0) {
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.vCacheOutPtrs[i], bytes, devPtr, bytes,
+                                               ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+                }
+            }
+        }
+    }
+
+    // D2D copy for model-level intermediate tensors
+    // finalNormOutput: [numTokens, hiddenSize] bf16
+    if (dump.finalNormOutputPtr != 0) {
+        int tensorId = finalNormOutput_.id();
+        void* devPtr = nullptr;
+        try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { }
+        if (devPtr) {
+            size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+            if (bytes > 0) {
+                MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.finalNormOutputPtr, bytes, devPtr, bytes,
+                                           ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+            }
+        }
+    }
+    // lmHeadOutput: [numTokens, vocabSize/tpSize] bf16 (before allgather)
+    if (dump.lmHeadOutputPtr != 0) {
+        int tensorId = lmHeadMatmulOutput_.id();
+        void* devPtr = nullptr;
+        try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { }
+        if (devPtr) {
+            size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+            if (bytes > 0) {
+                MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.lmHeadOutputPtr, bytes, devPtr, bytes,
+                                           ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+            }
+        }
+    }
+    // embedOutput: gather_v2 embedding output [numTokens, hiddenSize] bf16
+    if (dump.embedOutputPtr != 0) {
+        int tensorId = embedOutput_.id();
+        void* devPtr = nullptr;
+        try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { }
+        if (devPtr) {
+            size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+            if (bytes > 0) {
+                MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.embedOutputPtr, bytes, devPtr, bytes,
+                                           ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+            }
+        }
+    }
+    // allGatherOutput: all_gather after lm_head matmul [numTokens, vocabSize] bf16
+    if (dump.allGatherOutputPtr != 0) {
+        int tensorId = allGatherOutput_.id();
+        void* devPtr = nullptr;
+        try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { }
+        if (devPtr) {
+            size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+            if (bytes > 0) {
+                MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.allGatherOutputPtr, bytes, devPtr, bytes,
+                                           ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+            }
+        }
+    }
+
     lastOutputPtrs_.outputDevPtr = args.hiddenStatesPtr;
     // Fix: lm_head output is [numTokens, vocabSize], not [numTokens, hiddenSize]
     lastOutputPtrs_.outputBytes = numTokens_ * vocabSize_ * sizeof(uint16_t);
@@ -876,6 +1432,199 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
     lastOutputPtrs_.topkDevPtr = dump.topkOutputPtr;
     lastOutputPtrs_.topkBytes = numTokens_ * topK_ * sizeof(uint16_t);
 
+    return mk::MErrorCode::SUCCESS;
+}
+
+// ============================================================================
+// Dump tensors to files
+// ============================================================================
+
+void Qwen3Model::dumpTensorsToFiles(const std::string& dumpDir)
+{
+    if (dumpDir.empty()) return;
+
+    auto dumpSingleTensor = [&](const std::string& opName, const std::string& tensorName, int tensorId) {
+        if (tensorId < 0) return;
+        void* devPtr = nullptr;
+        try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { return; }
+        if (!devPtr) return;
+        size_t bytes = 0;
+        if (static_cast<size_t>(tensorId) < plan_->memoryPlan.addrByTensor.size()) {
+            bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+        }
+        if (bytes == 0) return;
+        std::vector<char> hostBuf(bytes);
+        aclError ret = aclrtMemcpy(hostBuf.data(), bytes, devPtr, bytes, ACL_MEMCPY_DEVICE_TO_HOST);
+        if (ret != ACL_SUCCESS) {
+            mk_err("D2H failed for %s/%s", opName.c_str(), tensorName.c_str());
+            return;
+        }
+        WriteFile(dumpDir, tensorName, opName, hostBuf.data(), bytes);
+    };
+    // Dump per-layer intermediate tensors
+    for (int i = 0; i < numHiddenLayers_; i++) {
+        std::string layerPrefix = "layer" + std::to_string(i);
+
+        // input layernorm output (rms_norm for layer 0, add_rms_norm y for layer 1+)
+        dumpSingleTensor(layerPrefix + "_input_layernorm", "output", inputLayernormOutputs_[i].id());
+        // qkv projection output
+        dumpSingleTensor(layerPrefix + "_qkv_proj", "output", qkvOutputs_[i].id());
+        // q norm output
+        dumpSingleTensor(layerPrefix + "_q_norm", "output", qNormOutputs_[i].id());
+        // k norm output
+        dumpSingleTensor(layerPrefix + "_k_norm", "output", kNormOutputs_[i].id());
+        // rope query output
+        dumpSingleTensor(layerPrefix + "_q_rope", "output", qRopeOutputs_[i].id());
+        // rope key output
+        dumpSingleTensor(layerPrefix + "_k_rope", "output", kRopeOutputs_[i].id());
+        // o projection output
+        dumpSingleTensor(layerPrefix + "_o_proj", "output", oProjOutputs_[i].id());
+        // attention all_reduce output
+        dumpSingleTensor(layerPrefix + "_attn_all_reduce", "output", attnAllReduceOutputs_[i].id());
+        // post-attention add_rms_norm output (y)
+        dumpSingleTensor(layerPrefix + "_post_attn_add_rms_norm", "output", postAttnAddRmsNormOutputs_[i].id());
+        // mlp input (post-attention add_rms_norm output)
+        dumpSingleTensor(layerPrefix + "_mlp_input", "output", mlpInputs_[i].id());
+        // gate output
+        dumpSingleTensor(layerPrefix + "_gate", "output", gateOutputs_[i].id());
+        // topk output
+        dumpSingleTensor(layerPrefix + "_topk", "output", topkOutputs_[i].id());
+        // topk indices
+        dumpSingleTensor(layerPrefix + "_topk_indices", "output", topkIndicesOutputs_[i].id());
+        // init routing output (expandedX)
+        dumpSingleTensor(layerPrefix + "_init_routing", "output", initRoutingOutputs_[i].id());
+        // init routing row idx
+        dumpSingleTensor(layerPrefix + "_init_routing_row_idx", "output", initRoutingRowIdxOutputs_[i].id());
+        // init routing expert idx
+        dumpSingleTensor(layerPrefix + "_init_routing_expert_idx", "output", initRoutingExpertIdxOutputs_[i].id());
+        // compute expert tokens output
+        dumpSingleTensor(layerPrefix + "_compute_expert_tokens", "output", computeExpertTokensOutputs_[i].id());
+        // gmm up gate output
+        dumpSingleTensor(layerPrefix + "_gmm_up_gate", "output", gmmUpGateOutputs_[i].id());
+        // swiglu output
+        dumpSingleTensor(layerPrefix + "_swiglu", "output", swigluOutputs_[i].id());
+        // gmm down output
+        dumpSingleTensor(layerPrefix + "_gmm_down", "output", gmmDownOutputs_[i].id());
+        // finalize routing output (before all_reduce)
+        dumpSingleTensor(layerPrefix + "_finalize", "output", finalizeOutputs_[i].id());
+        // moe output (after all_reduce)
+        dumpSingleTensor(layerPrefix + "_moe", "output", moeOutputs_[i].id());
+        // reshape_and_cache_nd key cache output
+        dumpSingleTensor(layerPrefix + "_k_cache_out", "output", kCacheOutTensors_[i].id());
+        // reshape_and_cache_nd value cache output
+        dumpSingleTensor(layerPrefix + "_v_cache_out", "output", vCacheOutTensors_[i].id());
+    }
+
+    // Dump model-level intermediate tensors
+    dumpSingleTensor("embedding", "output", embedOutput_.id());
+    dumpSingleTensor("fai", "output", faiOutput_.id());
+    dumpSingleTensor("final_norm", "output", finalNormOutput_.id());
+    dumpSingleTensor("lm_head_matmul", "output", lmHeadMatmulOutput_.id());
+    dumpSingleTensor("all_gather", "output", allGatherOutput_.id());
+}
+
+// ============================================================================
+// Tiling cache key computation
+// ============================================================================
+
+TilingCacheKey Qwen3Model::computeTilingCacheKey() const
+{
+    TilingCacheKey key;
+    key.batchSize = static_cast<int32_t>(opsArgs_.batch_size);
+    key.seqLen = static_cast<int32_t>(opsArgs_.seq_len);
+    key.numBlocks = numBlocks_;
+    key.maskType = maskType_;
+    key.numTokens = static_cast<int32_t>(numTokens_);
+    key.numLayers = static_cast<int32_t>(numHiddenLayers_);
+    key.numHeads = static_cast<int32_t>(numHeads_);
+    key.numKvHeads = static_cast<int32_t>(numKvHeads_);
+    key.headDim = static_cast<int32_t>(headDim_);
+    key.hiddenSize = static_cast<int32_t>(hiddenSize_);
+    key.numExperts = static_cast<int32_t>(numExperts_);
+    key.topK = static_cast<int32_t>(topK_);
+    key.intermediateSize = static_cast<int32_t>(intermediateSize_);
+    key.expertWeightDim = static_cast<int32_t>(opsArgs_.expert_weight_dim);
+    key.vocabSize = static_cast<int32_t>(vocabSize_);
+    key.maxPositionEmbeddings = static_cast<int32_t>(opsArgs_.max_position_embeddings);
+    key.tpSize = tpSize_;
+    return key;
+}
+
+bool Qwen3Model::needsRebuild(const TilingCacheKey& newKey) const
+{
+    if (!isBuilt_) return true;
+    return lastTilingKey_ != newKey;
+}
+
+// ============================================================================
+// updateExternalAddrs: lightweight address update for decode reuse
+// ============================================================================
+
+mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
+{
+    if (!isBuilt_ || !bufferMgr_) {
+        mk_err("updateExternalAddrs called before build()");
+        return mk::MErrorCode::ERR_INVALID_HANDLE;
+    }
+
+    // Store the updated external addresses
+    extAddrs_ = extAddrs;
+
+    try {
+        // ── Model-level dynamic tensors ──
+        if (!inputIdsName_.empty()) {
+            bufferMgr_->updateTensorAddress(inputIdsName_, (void*)extAddrs_.inputIdsPtr);
+        }
+
+        // ── Per-layer dynamic tensors ──
+        for (int32_t i = 0; i < numHiddenLayers_; i++) {
+            if (i < static_cast<int32_t>(positionNames_.size())) {
+                bufferMgr_->updateTensorAddress(positionNames_[i], (void*)extAddrs_.positionPtr);
+            }
+            // if (i < static_cast<int32_t>(sinCosNames_.size())) {
+            //     bufferMgr_->updateTensorAddress(sinCosNames_[i], (void*)extAddrs_.sinCosPtr);
+            // }
+            if (i < static_cast<int32_t>(slotMappingNames_.size())) {
+                bufferMgr_->updateTensorAddress(slotMappingNames_[i], (void*)extAddrs_.slotMapping);
+            }
+            if (i < static_cast<int32_t>(blockTablesNames_.size())) {
+                bufferMgr_->updateTensorAddress(blockTablesNames_[i], (void*)extAddrs_.blockTables);
+            }
+            if (i < static_cast<int32_t>(qSeqLenNames_.size())) {
+                bufferMgr_->updateTensorAddress(qSeqLenNames_[i], (void*)extAddrs_.qSeqLen);
+            }
+            if (i < static_cast<int32_t>(kvSeqLenNames_.size())) {
+                bufferMgr_->updateTensorAddress(kvSeqLenNames_[i], (void*)extAddrs_.kvSeqLen);
+            }
+            if (i < static_cast<int32_t>(maskNames_.size())) {
+                bufferMgr_->updateTensorAddress(maskNames_[i], (void*)extAddrs_.mask);
+            }
+            if (i < static_cast<int32_t>(kCacheNames_.size())) {
+                bufferMgr_->updateTensorAddress(kCacheNames_[i], (void*)extAddrs_.kCache[i]);
+            }
+            if (i < static_cast<int32_t>(vCacheNames_.size())) {
+                bufferMgr_->updateTensorAddress(vCacheNames_[i], (void*)extAddrs_.vCache[i]);
+            }
+            // kCacheOut and vCacheOut point to the same buffer as kCache/vCache (in-place write)
+            if (i < static_cast<int32_t>(kCacheOutNames_.size())) {
+                bufferMgr_->updateTensorAddress(kCacheOutNames_[i], (void*)extAddrs_.kCache[i]);
+            }
+            if (i < static_cast<int32_t>(vCacheOutNames_.size())) {
+                bufferMgr_->updateTensorAddress(vCacheOutNames_[i], (void*)extAddrs_.vCache[i]);
+            }
+        }
+
+        // Re-bind all OpHandle IO pointers with the updated addresses
+        bufferMgr_->bindOpHandles();
+
+    } catch (const std::exception& e) {
+        mk_err("updateExternalAddrs exception: %s", e.what());
+        return mk::MErrorCode::ERR_MEM_INVALID_PTR;
+    }
+#if DEBUG_ENABLE
+    std::cout << "[updateExternalAddrs] Updated dynamic tensor addresses for "
+              << numHiddenLayers_ << " layers + input_ids, re-bound OpHandles" << std::endl;
+#endif
     return mk::MErrorCode::SUCCESS;
 }
 
