@@ -877,6 +877,17 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
     return 0;
 }
 
+extern "C" int cacheTileLaunch() {
+    const int* innerId = &curTid;
+    if (!g_lazyTileInfo[*innerId].indexAiv.empty()) {
+        lazyTileEnque(*innerId, true);
+    }
+    if (!g_lazyTileInfo[*innerId].indexAic.empty()) {
+        lazyTileEnque(*innerId, false);
+    }
+    return 0;
+}
+
 extern "C" int preTileLaunch(int opCode, int tileId, int tileCnt, int baseIndex, void* scoreboardPtr)
 {
     /*

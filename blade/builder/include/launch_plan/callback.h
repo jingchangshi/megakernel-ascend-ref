@@ -13,6 +13,10 @@ extern "C" {
 __attribute__((weak)) int lazyTileLaunch(int opId, int tileId, int tileCnt, void *data) {
     return 0;
 }
+
+__attribute__((weak)) int cacheTileLaunch() {
+    return 0;
+}
 }
 
 namespace mk {
@@ -192,6 +196,9 @@ inline void runTileReadyPolicy(Runtime &runtime) {
     for (auto &tile : runtime.launchTiles) {
         // p_debug("begin to launch %d-%d", tile.opId, tile.tileId);
         lazyTileLaunch(tile.opId, tile.tileId, g_ctx<Ctx>.opRanges[tile.opId].totalTiles, nullptr);
+    }
+    if (!runtime.completeTiles.empty()) {
+        cacheTileLaunch();
     }
 }
 
