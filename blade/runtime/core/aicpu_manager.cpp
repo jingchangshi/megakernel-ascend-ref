@@ -1389,9 +1389,9 @@ extern "C" int testFunc(void* _args)
         while ((__atomic_load_n(&x.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) != STAGE_QUIT) {
             cpu_relax();
             mk_debug("STAGE_QUIT:%d wait\n", i);
-            struct timespec sleeptime = {.tv_nsec = (long)NS_PER_SEC / 100}; /* 1/100 second */
+            struct timespec sleeptime = {.tv_nsec = (long)NS_PER_SEC / 1000000}; /* 1us */
             nanosleep(&sleeptime, nullptr);
-            if (retry++ > 10) {
+            if (retry++ > 100000) { // wait 100ms max
                 mk_debug("STAGE_QUIT:%d wait timeout\n", i);
                 return false;
             }
