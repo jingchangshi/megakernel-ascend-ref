@@ -1,11 +1,11 @@
+file(GLOB GRAPH_OPT_SRC optimizer/*.cpp)
 add_library(mk_system_builder
     buffer/buffer_manager.cpp
     launch_planner.cpp
     graph/graph.cpp
     graph_cache.cpp
     memory_planner.cpp
-    optimizer/op_graph_optimizer.cpp
-    optimizer/tile_graph_optimizer.cpp
+    ${GRAPH_OPT_SRC}
     registry/op_builder.cpp
     registry/op_registry.cpp
     registry/op_schema.cpp
