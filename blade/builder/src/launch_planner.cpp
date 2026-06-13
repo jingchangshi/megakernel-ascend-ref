@@ -33,7 +33,7 @@ std::string resolveObjectPath(const std::string &megaHome,
 }
 
 struct BuiltCbCtxData {
-    std::vector<OpRange> opRangesBuf;
+    std::vector<Op> opsBuf;
     std::vector<Tile> tilesBuf;
     std::vector<uint32_t> edgesBuf;
     std::vector<uint32_t> readyTilesBuf;
@@ -51,14 +51,14 @@ struct ResolvedOpInfo {
 
 static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
     CbCtxBase view;
-    view.opRanges = storage.opRangesBuf.empty() ? nullptr : storage.opRangesBuf.data();
+    view.ops = storage.opsBuf.empty() ? nullptr : storage.opsBuf.data();
     view.tiles = storage.tilesBuf.empty() ? nullptr : storage.tilesBuf.data();
     view.edges = storage.edgesBuf.empty() ? nullptr : storage.edgesBuf.data();
     view.readyTiles = storage.readyTilesBuf.empty() ? nullptr : storage.readyTilesBuf.data();
     view.scoreboard = storage.scoreboardBuf.empty() ? nullptr : storage.scoreboardBuf.data();
     view.opTypesData = storage.opTypesBuf.empty() ? nullptr : storage.opTypesBuf.data();
     view.opTypeStride = storage.opTypeStride;
-    view.opCount = static_cast<uint32_t>(storage.opRangesBuf.size());
+    view.opCount = static_cast<uint32_t>(storage.opsBuf.size());
     view.edgeCount = static_cast<uint32_t>(storage.edgesBuf.size());
     view.totalTileCount = static_cast<uint32_t>(storage.tilesBuf.size());
     view.readyTileCount = static_cast<uint32_t>(storage.readyTilesBuf.size());
@@ -68,12 +68,12 @@ static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
 static BuiltCbCtxData buildCbCtxData(
     const OpGraph &g,
     const TileGraph &tg,
-    const std::vector<std::pair<uint32_t, uint32_t>> &opRanges,
+    const std::vector<std::pair<uint32_t, uint32_t>> &ops,
     const std::vector<OpTileMeta> &opTileMetaByOp) {
     BuiltCbCtxData storage;
-    storage.opRangesBuf.resize(opRanges.size());
-    for (size_t i = 0; i < opRanges.size(); ++i) {
-        storage.opRangesBuf[i] = OpRange{opRanges[i].first, opRanges[i].second};
+    storage.opsBuf.resize(ops.size());
+    for (size_t i = 0; i < ops.size(); ++i) {
+        storage.opsBuf[i] = Op{ops[i].first, ops[i].second};
     }
     const uint32_t nodeCount = static_cast<uint32_t>(tg.nodes.size());
     storage.tilesBuf.resize(nodeCount);

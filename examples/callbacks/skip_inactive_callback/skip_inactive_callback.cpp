@@ -3,15 +3,6 @@
 #include <vector>
 
 namespace {
-
-// MoE ops that tile by expert and use groupList to determine activity.
-// GMM up_gate/down and SwiGLU all share tileId == expertIndex mapping.
-bool isMoeExpertOp(uint32_t opId, const mk::callbacks::SkipInactiveCtx &ctx) {
-    return ctx.opTypeIs(opId, "tiled_grouped_matmul_up_gate") ||
-           ctx.opTypeIs(opId, "tiled_grouped_matmul_down") ||
-           ctx.opTypeIs(opId, "swiglu_forward");
-}
-
 // Read expert token count from groupList (cumsum offset format) on device memory.
 // groupList[i] = cumulative offset for experts 0..i.
 // Expert i's token count = (i==0) ? groupList[0] : groupList[i] - groupList[i-1].
@@ -27,9 +18,59 @@ uint32_t expertTokenCount(const mk::callbacks::SkipInactiveCtx &ctx, uint32_t ex
     return gl[expertIndex] - gl[expertIndex - 1];
 }
 
+typedef void(*opPrepareImpl)(mk::callbacks::SkipInactiveCtx &ctx, uint32_t opId);
+typedef void(*tileReadyImpl)(const uint8_t *inactiveTiles, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, std::vector<uint32_t> &completeGlobalIndex);
+
+void opPrepareOfMoE(mk::callbacks::SkipInactiveCtx &ctx, uint32_t opId) {
+    const auto &op = ctx.ops[opId];
+    // For MoE expert ops (GMM + SwiGLU), tileId == expertIndex.
+    // Read groupList from device memory to determine which experts have 0 tokens.
+    auto *inactive = const_cast<uint8_t *>(ctx.inactiveTiles);
+    uint8_t allInactive = op.totalTiles > 0 ? 1 : 0;
+    for (uint32_t tileId = 0; tileId < op.totalTiles; ++tileId) {
+        const uint32_t tileGlobal = op.baseIndex + tileId;
+        if (expertTokenCount(ctx, tileId) == 0) {
+            inactive[tileGlobal] = 1;
+        } else {
+            inactive[tileGlobal] = 0;
+            allInactive = 0;
+        }
+    }
+    ctx.skipEntireOp[opId] = allInactive;
+}
+
+void opPrepareOfCustom(mk::callbacks::SkipInactiveCtx &ctx, uint32_t opId) {
+    const auto &op = ctx.ops[opId];
+    // Original logic for generic custom ops
+    uint8_t allInactive = op.totalTiles > 0 ? 1 : 0;
+    for (uint32_t tileId = 0; tileId < op.totalTiles; ++tileId) {
+        const uint32_t tileGlobal = op.baseIndex + tileId;
+        if (!ctx.inactiveTiles[tileGlobal]) {
+            allInactive = 0;
+            break;
+        }
+    }
+    ctx.skipEntireOp[opId] = allInactive;
+}
+
+void tileReadyOfMoE(const uint8_t *inactiveTiles, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, std::vector<uint32_t> &completeGlobalIndex) {
+    if (inactiveTiles && inactiveTiles[index]) {
+        completeGlobalIndex.push_back(index);
+    } else {
+        launchGlobalIndex.push_back(index);
+    }
+}
+
+std::vector<opPrepareImpl> opPrepareImpls{opPrepareOfMoE, opPrepareOfCustom};
+std::vector<tileReadyImpl> tileReadyImpls{tileReadyOfMoE};
+
 struct SkipInactivePolicy {
     static void opPrepare(uint32_t opId, mk::callbacks::SkipInactiveCtx &ctx) {
         if (opId >= ctx.opCount) {
+            return;
+        }
+
+        if (ctx.ops[opId].opPrepareImplIndex == -1) {
             return;
         }
 
@@ -40,59 +81,26 @@ struct SkipInactivePolicy {
         if (!ctx.skipEntireOp || !ctx.inactiveTiles) {
             return;
         }
-
-        const auto &range = ctx.opRanges[opId];
-
-        if (isMoeExpertOp(opId, ctx)) {
-            // For MoE expert ops (GMM + SwiGLU), tileId == expertIndex.
-            // Read groupList from device memory to determine which experts have 0 tokens.
-            auto *inactive = const_cast<uint8_t *>(ctx.inactiveTiles);
-            uint8_t allInactive = range.totalTiles > 0 ? 1 : 0;
-            for (uint32_t tileId = 0; tileId < range.totalTiles; ++tileId) {
-                const uint32_t tileGlobal = range.baseIndex + tileId;
-                if (expertTokenCount(ctx, tileId) == 0) {
-                    inactive[tileGlobal] = 1;
-                } else {
-                    inactive[tileGlobal] = 0;
-                    allInactive = 0;
-                }
-            }
-            ctx.skipEntireOp[opId] = allInactive;
-        } else if (ctx.opTypeIs(opId, "custom.op")) {
-            // Original logic for generic custom ops
-            uint8_t allInactive = range.totalTiles > 0 ? 1 : 0;
-            for (uint32_t tileId = 0; tileId < range.totalTiles; ++tileId) {
-                const uint32_t tileGlobal = range.baseIndex + tileId;
-                if (!ctx.inactiveTiles[tileGlobal]) {
-                    allInactive = 0;
-                    break;
-                }
-            }
-            ctx.skipEntireOp[opId] = allInactive;
-        }
+        opPrepareImpls[ctx.ops[opId].opPrepareImplIndex](ctx, opId);
     }
 
     static void tileReady(mk::callbacks::SkipInactiveCtx &ctx,
-        const std::vector<mk::Tile> &readyTiles,
-        std::vector<mk::Tile> &launchTiles, std::vector<mk::Tile> &completeTiles) {
-        for (const auto &tile : readyTiles) {
+        const std::vector<uint32_t> &readyTiles,
+        std::vector<uint32_t> &launchTiles, std::vector<uint32_t> &completeTiles) {
+        for (auto index  : readyTiles) {
+            const auto &tile = ctx.tiles[index];
+            if (tile.tileReadyImplIndex == -1) {
+                launchTiles.push_back(index);
+                continue;
+            }
             if (tile.opId >= ctx.opCount) {
                 continue;
             }
             if (ctx.skipEntireOp && ctx.skipEntireOp[tile.opId]) {
-                completeTiles.push_back(tile);
+                completeTiles.push_back(index);
                 continue;
             }
-            const uint32_t tileGlobal = ctx.opRanges[tile.opId].baseIndex + tile.tileId;
-            if (ctx.inactiveTiles && isMoeExpertOp(tile.opId, ctx) &&
-                ctx.inactiveTiles[tileGlobal]) {
-                completeTiles.push_back(tile);
-            } else if (ctx.inactiveTiles && ctx.opTypeIs(tile.opId, "custom.op") &&
-                       ctx.inactiveTiles[tileGlobal]) {
-                completeTiles.push_back(tile);
-            } else {
-                launchTiles.push_back(tile);
-            }
+            tileReadyImpls[tile.tileReadyImplIndex](ctx.inactiveTiles, index, launchTiles, completeTiles);
         }
     }
 };

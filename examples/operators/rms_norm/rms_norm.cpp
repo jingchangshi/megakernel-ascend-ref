@@ -90,10 +90,10 @@ int y_id = result.id();
     std::cout << "CbCtx: opCount=" << plan.ctx.opCount
               << " totalTileCount=" << plan.ctx.totalTileCount
               << " readyTileCount=" << plan.ctx.readyTileCount << std::endl;
-    if (plan.ctx.opRanges) {
+    if (plan.ctx.ops) {
         for (uint32_t i = 0; i < plan.ctx.opCount; i++) {
-            std::cout << "  opRange[" << i << "] baseIndex=" << plan.ctx.opRanges[i].baseIndex
-                      << " totalTiles=" << plan.ctx.opRanges[i].totalTiles << std::endl;
+            std::cout << "  op[" << i << "] baseIndex=" << plan.ctx.ops[i].baseIndex
+                      << " totalTiles=" << plan.ctx.ops[i].totalTiles << std::endl;
         }
     }
     if (plan.ctx.readyTiles && plan.ctx.readyTileCount > 0) {

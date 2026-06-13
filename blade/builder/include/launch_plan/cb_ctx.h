@@ -8,9 +8,10 @@
 
 namespace mk {
 
-struct OpRange {
+struct Op {
     uint32_t baseIndex{0};
     uint32_t totalTiles{0};
+    int32_t opPrepareImplIndex{-1};    // -1 represents opPrepareFunc is nullptr
 };
 
 struct Tile {
@@ -18,12 +19,13 @@ struct Tile {
     uint32_t tileId{0};    // local
     uint32_t offset{0};
     uint32_t count{0};
+    int32_t tileReadyImplIndex{-1};    // -1 represents tileReadyFunc is nullptr
 };
 
 // Stable callback ABI. This struct is intentionally POD-like so it can be copied
 // across host/device boundaries after its pointer fields are rebound.
 struct CbCtxBase {
-    const OpRange *opRanges{nullptr};                 // size: opCount
+    const Op *ops{nullptr};                           // size: opCount
     const Tile *tiles{nullptr};                       // size: totalTileCount
     const uint32_t *edges{nullptr};                   // size: edgeCount
     const uint32_t *readyTiles{nullptr};
@@ -36,7 +38,7 @@ struct CbCtxBase {
     uint32_t readyTileCount{0};
 
     inline uint32_t tileGlobal(uint32_t opId, uint32_t tileId) {
-        return opRanges[opId].baseIndex + tileId;
+        return ops[opId].baseIndex + tileId;
     }
 
     inline const char *opTypeAt(uint32_t opId) const {
@@ -66,8 +68,10 @@ struct SerializedCbCtx {
     size_t size() const { return blob.size(); }
 };
 
-static_assert(std::is_standard_layout_v<OpRange>, "OpRange must be standard layout");
-static_assert(std::is_trivially_copyable_v<OpRange>, "OpRange must be trivially copyable");
+static_assert(std::is_standard_layout_v<Op>, "OpRange must be standard layout");
+static_assert(std::is_trivially_copyable_v<Op>, "OpRange must be trivially copyable");
+static_assert(std::is_standard_layout_v<Tile>, "OpRange must be standard layout");
+static_assert(std::is_trivially_copyable_v<Tile>, "OpRange must be trivially copyable");
 static_assert(std::is_standard_layout_v<CbCtxBase>, "CbCtxBase must be standard layout");
 static_assert(std::is_trivially_copyable_v<CbCtxBase>, "CbCtxBase must be trivially copyable");
 

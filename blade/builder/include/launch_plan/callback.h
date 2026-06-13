@@ -42,8 +42,8 @@ struct hasTileReady : std::false_type {};
 template <class Policy, class Ctx>
 struct hasTileReady<Policy, Ctx,
     std::void_t<decltype(Policy::tileReady(std::declval<Ctx &>(),
-        std::declval<const std::vector<Tile> &>(), std::declval<std::vector<Tile> &>(),
-        std::declval<std::vector<Tile> &>()))>> : std::true_type {};
+        std::declval<const std::vector<uint32_t> &>(), std::declval<std::vector<uint32_t> &>(),
+        std::declval<std::vector<uint32_t> &>()))>> : std::true_type {};
 
 template <class Ctx>
 Ctx g_ctx;
@@ -60,9 +60,9 @@ enum class OpPrepareStatus : uint8_t {
 
 struct Runtime {
     std::vector<uint32_t> readyGlobals;
-    std::vector<Tile> readyTiles;
-    std::vector<Tile> launchTiles;
-    std::vector<Tile> completeTiles;
+    std::vector<uint32_t> readyTiles;
+    std::vector<uint32_t> launchTiles;
+    std::vector<uint32_t> completeTiles;
 };
 
 template <class Ctx>
@@ -86,13 +86,11 @@ inline bool initGlobalParams(const void *rawCtx, int opId) {
 }
 
 template <class Ctx>
-inline void collectInitialReady(std::vector<Tile> &readyTiles) {
+inline void collectInitialReady(std::vector<uint32_t> &readyTiles) {
     readyTiles.clear();
     if (g_ctx<Ctx>.readyTiles && g_ctx<Ctx>.readyTileCount > 0) {
-        for (uint32_t i = 0; i < g_ctx<Ctx>.readyTileCount; ++i) {
-            auto tileGlobal = g_ctx<Ctx>.readyTiles[i];
-            readyTiles.push_back(g_ctx<Ctx>.tiles[tileGlobal]);
-        }
+        readyTiles.reserve(g_ctx<Ctx>.readyTileCount);
+        readyTiles.insert(readyTiles.end(), g_ctx<Ctx>.readyTiles, g_ctx<Ctx>.readyTiles + g_ctx<Ctx>.readyTileCount);
         return;
     }
     if (!g_ctx<Ctx>.scoreboard) {
@@ -100,17 +98,18 @@ inline void collectInitialReady(std::vector<Tile> &readyTiles) {
     }
     for (uint32_t i = 0; i < g_ctx<Ctx>.totalTileCount; ++i) {
         if (g_ctx<Ctx>.scoreboard[i] == 0) {
-            readyTiles.push_back(g_ctx<Ctx>.tiles[i]);
+            readyTiles.push_back(i);
         }
     }
 }
 
 template <class Ctx>
-inline void satisfyOutgoing(int tileGlobal, std::vector<Tile> &readyTiles, bool bringTile) {
+inline void satisfyOutgoing(int tileGlobal, std::vector<uint32_t> &readyTiles, bool bringTile) {
     const auto &tile = g_ctx<Ctx>.tiles[tileGlobal];
     auto tos = g_ctx<Ctx>.edges + tile.offset;
     if (bringTile) {
-        std::transform(tos, tos + tile.count, std::back_inserter(readyTiles), [](uint32_t i) { return g_ctx<Ctx>.tiles[i]; });
+        readyTiles.reserve(readyTiles.size() + tile.count);
+        readyTiles.insert(readyTiles.end(), tos, tos + tile.count);
         return;
     }
     for (uint32_t i = 0; i < tile.count; ++i) {
@@ -121,7 +120,7 @@ inline void satisfyOutgoing(int tileGlobal, std::vector<Tile> &readyTiles, bool 
         auto v = atomic_sub(g_scoreboard<Ctx> + to, 1);
         if (v == 0) {
             if (g_ctx<Ctx>.tiles[to].opId != UINT16_MAX) {
-                readyTiles.push_back(g_ctx<Ctx>.tiles[to]);
+                readyTiles.push_back(to);
             } else {
                 satisfyOutgoing<Ctx>(to, readyTiles, g_ctx<Ctx>.tiles[to].tileId == 1);
             }
@@ -131,11 +130,11 @@ inline void satisfyOutgoing(int tileGlobal, std::vector<Tile> &readyTiles, bool 
 
 template <class Ctx>
 inline void collectPostReady(int opId, const std::vector<int> &tileIds,
-    std::vector<Tile> &readyTiles) {
+    std::vector<uint32_t> &readyTiles) {
     if (opId < 0 || static_cast<uint32_t>(opId) >= g_ctx<Ctx>.opCount) {
         return;
     }
-    const int baseIndex = static_cast<int>(g_ctx<Ctx>.opRanges[opId].baseIndex);
+    const int baseIndex = static_cast<int>(g_ctx<Ctx>.ops[opId].baseIndex);
     for (int tileId : tileIds) {
         if (tileId < 0) {
             continue;
@@ -145,8 +144,8 @@ inline void collectPostReady(int opId, const std::vector<int> &tileIds,
 }
 
 template <class Policy, class Ctx>
-inline void maybeTileReady(const std::vector<Tile> &readyTiles,
-    std::vector<Tile> &launchTiles, std::vector<Tile> &completeTiles) {
+inline void maybeTileReady(const std::vector<uint32_t> &readyTiles,
+    std::vector<uint32_t> &launchTiles, std::vector<uint32_t> &completeTiles) {
     if constexpr (hasTileReady<Policy, Ctx>::value) {
         Policy::tileReady(g_ctx<Ctx>, readyTiles, launchTiles, completeTiles);
     } else {
@@ -166,10 +165,14 @@ inline void seedReadyGlobals(Runtime &runtime, int opId, const std::vector<int> 
 }
 
 template <class Policy, class Ctx>
-inline void prepareOpsForBatch(std::vector<Tile> &readyTiles) {
+inline void prepareOpsForBatch(std::vector<uint32_t> &readyTiles) {
     if constexpr (hasOpPrepare<Policy, Ctx>::value) {
-        for (const auto &tile : readyTiles) {
+        for (const auto &index : readyTiles) {
+            const auto &tile = g_ctx<Ctx>.tiles[index];
             if (tile.opId >= g_opPrepared<Ctx>.size()) {
+                continue;
+            }
+            if (g_ctx<Ctx>.ops[tile.opId].opPrepareImplIndex == -1) {
                 continue;
             }
             if (g_opPrepared<Ctx>[tile.opId] == static_cast<uint8_t>(OpPrepareStatus::Finished)) {
@@ -194,9 +197,10 @@ inline void runTileReadyPolicy(Runtime &runtime) {
     runtime.completeTiles.clear();
     maybeTileReady<Policy, Ctx>(runtime.readyTiles, runtime.launchTiles, runtime.completeTiles);
     // dispatchLaunchTiles(runtime.launchTiles);
-    for (auto &tile : runtime.launchTiles) {
+    for (auto &index : runtime.launchTiles) {
         // p_debug("begin to launch %d-%d", tile.opId, tile.tileId);
-        lazyTileLaunch(tile.opId, tile.tileId, g_ctx<Ctx>.opRanges[tile.opId].totalTiles, nullptr);
+        const auto &tile = g_ctx<Ctx>.tiles[index];
+        lazyTileLaunch(tile.opId, tile.tileId, g_ctx<Ctx>.ops[tile.opId].totalTiles, nullptr);
     }
     if (!runtime.completeTiles.empty()) {
         cacheTileLaunch();
@@ -206,8 +210,9 @@ inline void runTileReadyPolicy(Runtime &runtime) {
 template <class Policy, class Ctx>
 inline void finalizeCompletedTiles(Runtime &runtime) {
     runtime.readyTiles.clear();
-    for (const auto &tile : runtime.completeTiles) {
-        auto baseIndex = g_ctx<Ctx>.opRanges[tile.opId].baseIndex;
+    for (const auto &index : runtime.completeTiles) {
+        const auto &tile = g_ctx<Ctx>.tiles[index];
+        auto baseIndex = g_ctx<Ctx>.ops[tile.opId].baseIndex;
         satisfyOutgoing<Ctx>(baseIndex + tile.tileId, runtime.readyTiles, false);
     }
 }
