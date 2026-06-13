@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -108,13 +109,13 @@ template <class Ctx>
 inline void satisfyOutgoing(int tileGlobal, std::vector<Tile> &readyTiles, bool bringTile) {
     const auto &tile = g_ctx<Ctx>.tiles[tileGlobal];
     auto tos = g_ctx<Ctx>.edges + tile.offset;
+    if (bringTile) {
+        std::transform(tos, tos + tile.count, std::back_inserter(readyTiles), [](uint32_t i) { return g_ctx<Ctx>.tiles[i]; });
+        return;
+    }
     for (uint32_t i = 0; i < tile.count; ++i) {
         auto to = tos[i];
         if (to >= g_ctx<Ctx>.totalTileCount) {
-            continue;
-        }
-        if (bringTile) {
-            readyTiles.push_back(g_ctx<Ctx>.tiles[to]);
             continue;
         }
         auto v = atomic_sub(g_scoreboard<Ctx> + to, 1);
