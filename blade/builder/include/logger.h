@@ -81,6 +81,8 @@ static inline void mk_logger_close()
 #define unlikely(x) (__builtin_expect(!!(x), 0))
 #endif
 
+#if DEBUG_ENABLE
+
 #define mk_info(fmt, ...)                                                    \
     do {                                                                     \
         if (g_logfp) {                                                       \
@@ -108,6 +110,13 @@ static inline void mk_logger_close()
                 __FILE__, __LINE__, ##__VA_ARGS__);                          \
         }                                                                    \
     } while (0)
+
+#else
+
+#define mk_info(fmt, ...)
+#define mk_debug(fmt, ...)
+
+#endif
 
 #define mk_err(fmt, ...)                                                     \
     do {                                                                     \
