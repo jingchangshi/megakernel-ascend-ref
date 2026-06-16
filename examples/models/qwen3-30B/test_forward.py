@@ -39,7 +39,7 @@ MODEL_PATH = os.environ.get("MODEL_PATH", "/home/l30075062/Qwen3-30B-A3B")
 DEVICE_ID = int(os.environ.get("DEVICE_ID", "14"))
 TP_SIZE = int(os.environ.get("TP_SIZE", "1"))
 RANK_ID = int(os.environ.get("RANK_ID", "0"))
-BATCH_SIZE = 16
+BATCH_SIZE = 1
 SEQ_LEN = 1
 KV_BLOCK_SIZE = 128
 NUM_BLOCKS = 2  # minimal blocks for single-token test (1 needed, 1 spare)
@@ -566,7 +566,7 @@ def main():
     torch.npu.synchronize()
     fwd_result = mega_pybind.forward(
         modelArgs=modelArgs,
-        aicpuDim=1,
+        aicpuDim=4,
         q_seq_lens=SEQ_LEN,
         layers_to_capture=[],
         aux_hidden_states=[],
