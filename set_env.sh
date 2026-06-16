@@ -4,7 +4,8 @@
 #
 # Configures shared environment variables for building, testing, and profiling.
 # Build-only vars (ENABLE_*) are in build.sh; install-only vars are in install.sh.
-# Override any variable before sourcing this script to use custom values.
+# All variables are set directly — modifying the script defaults takes effect on re-source.
+# To override, set variables AFTER sourcing this script.
 
 # ── Script directory ──────────────────────────────────────────────────────
 _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,8 +17,7 @@ export MEGA_KERNEL_HOME="${_SCRIPT_DIR}/output"
 export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
-CANN_DIR="${CANN_DIR:-/home/z00963898/cann9.0.0/cann}"
-export CANN_DIR
+export CANN_DIR="/home/x00464572/Ascend/9.0.0/cann-9.0.0-beta.1"
 
 if [ -f "${CANN_DIR}/set_env.sh" ]; then
     source "${CANN_DIR}/set_env.sh"
@@ -25,24 +25,30 @@ fi
 export ASCEND_TOOLKIT_HOME="${CANN_DIR}"
 
 # ── Shmem ────────────────────────────────────────────────────────────────
-SHMEM_HOME_PATH="${SHMEM_HOME_PATH:-/home/l00586294/shmem/install}"
+export SHMEM_HOME_PATH="/home/l00586294/shmem/install"
 if [ -f "${SHMEM_HOME_PATH}/set_env.sh" ]; then
     source "${SHMEM_HOME_PATH}/set_env.sh"
 fi
 
 # ── NPU / Device (runtime: C++ tests read DEVICE_ID, profile uses DEVICE_IP) ──
-export NPU_ID="${NPU_ID:-5}"
-export DEVICE_ID="${DEVICE_ID:-10}"
+export NPU_ID="5"
+export DEVICE_ID="10"
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 
 # ── Device OS SSH password (shared by install.sh + mega_profile.sh) ──────
-export MK_DEVICE_OS_PASS="${MK_DEVICE_OS_PASS:-Huawei2012#}"
+export MK_DEVICE_OS_PASS="Huawei2012#"
 
 # ── Library path ─────────────────────────────────────────────────────────
-export LD_LIBRARY_PATH="${MEGA_KERNEL_HOME}:${MEGA_KERNEL_HOME}/lib:${LD_LIBRARY_PATH}"
+_mk_ld="${MEGA_KERNEL_HOME}:${MEGA_KERNEL_HOME}/lib"
+LD_LIBRARY_PATH="${LD_LIBRARY_PATH//:${_mk_ld}/}"
+LD_LIBRARY_PATH="${LD_LIBRARY_PATH//${_mk_ld}/}"
+export LD_LIBRARY_PATH="${_mk_ld}:${LD_LIBRARY_PATH}"
 
 # ── Python path (compiled bindings) ──────────────────────────────────────
-export PYTHONPATH="${MEGA_KERNEL_HOME}/examples/models/qwen3-30B:${PYTHONPATH}"
+_mk_pp="${MEGA_KERNEL_HOME}/examples/models/qwen3-30B"
+PYTHONPATH="${PYTHONPATH//:${_mk_pp}/}"
+PYTHONPATH="${PYTHONPATH//${_mk_pp}/}"
+export PYTHONPATH="${_mk_pp}:${PYTHONPATH}"
 
 # ── Summary ──────────────────────────────────────────────────────────────
 echo "============================================"

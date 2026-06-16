@@ -37,8 +37,8 @@ import torch_npu
 # ── Config ──────────────────────────────────────────────────────────────────
 MODEL_PATH = os.environ.get("MODEL_PATH", "/home/l30075062/Qwen3-30B-A3B")
 DEVICE_ID = int(os.environ.get("DEVICE_ID", "14"))
-TP_SIZE = 1
-RANK_ID = 0
+TP_SIZE = int(os.environ.get("TP_SIZE", "1"))
+RANK_ID = int(os.environ.get("RANK_ID", "0"))
 BATCH_SIZE = 16
 SEQ_LEN = 1
 KV_BLOCK_SIZE = 128
@@ -83,7 +83,7 @@ def _compute_cos_sin_cache(base, max_position_embeddings, rotary_dim):
 def main():
     print("=" * 60)
     print("MegaKernel Qwen3-30B-A3B forward test")
-    print(f"DEVICE_ID={DEVICE_ID}  MODEL_PATH={MODEL_PATH}")
+    print(f"DEVICE_ID={DEVICE_ID}  MODEL_PATH={MODEL_PATH}  TP_SIZE={TP_SIZE}  RANK_ID={RANK_ID}")
     print("=" * 60)
 
     # ── 1. Load model config ───────────────────────────────────────────────
@@ -127,6 +127,8 @@ def main():
     print("[3] megaInit OK")
 
     # ── 3. Load weights ────────────────────────────────────────────────────
+    import time
+    t0 = time.time()
     from safetensors.torch import load_file
     from glob import glob
 
@@ -135,15 +137,17 @@ def main():
     print(f"[4] Loading {len(shard_files)} weight shards ...")
     for path in shard_files:
         weights.update(load_file(path))
-    print(f"    Loaded {len(weights)} tensors")
+    print(f"    Loaded {len(weights)} tensors ({time.time()-t0:.1f}s)")
 
     device_weights = {}
     keep_alive = {}  # Keep only needed NPU tensors alive to prevent GC freeing device memory
     total_bytes = 0
 
+    # ── 4. Upload non-expert weights to NPU & collect expert weights per layer ─
+    t1 = time.time()
+
+    # Per-layer expert weight stacks: {layer_idx: {"gate_proj": {eid: bf16}, ...}}
     layer_expert_weights = {}
-    for layer_idx in range(cfg["num_hidden_layers"]):
-        layer_expert_weights[layer_idx] = {"gate_proj": {}, "up_proj": {}, "down_proj": {}}
 
     keep_alive_prefixes = {
         "model.embed_tokens.weight",
@@ -163,24 +167,35 @@ def main():
         })
 
     for name, tensor in weights.items():
-        tensor_npu = tensor.to(torch.bfloat16).npu()
-        device_weights[name] = tensor_npu.data_ptr()
-        total_bytes += tensor_npu.numel() * tensor_npu.element_size()
-        if name in keep_alive_prefixes:
-            keep_alive[name] = tensor_npu
-        if name.startswith("model.layers.") and ".mlp.experts." in name:
+        is_expert_weight = name.startswith("model.layers.") and ".mlp.experts." in name
+        if not is_expert_weight:
+            # Upload non-expert weights to NPU
+            tensor_npu = tensor.to(torch.bfloat16).npu()
+            device_weights[name] = tensor_npu.data_ptr()
+            total_bytes += tensor_npu.numel() * tensor_npu.element_size()
+            if name in keep_alive_prefixes:
+                keep_alive[name] = tensor_npu
+        else:
+            # Collect expert weights for batched nZ conversion (keep on CPU)
             parts = name.split(".")
             # parts: ['model', 'layers', '{layer}', 'mlp', 'experts', '{eid}', '{proj}', 'weight']
             if len(parts) >= 7:
                 layer_idx = int(parts[2])
-                if layer_idx in layer_expert_weights:
-                    expert_id = int(parts[5])
-                    proj_name = parts[6]
-                    if proj_name in layer_expert_weights[layer_idx]:
-                        layer_expert_weights[layer_idx][proj_name][expert_id] = tensor.to(torch.bfloat16)
+                expert_id = int(parts[5])
+                proj_name = parts[6]
+                if layer_idx not in layer_expert_weights:
+                    layer_expert_weights[layer_idx] = {"gate_proj": {}, "up_proj": {}, "down_proj": {}}
+                if proj_name in layer_expert_weights[layer_idx]:
+                    layer_expert_weights[layer_idx][proj_name][expert_id] = tensor.to(torch.bfloat16)
+    print(f"    Non-expert NPU upload: {time.time()-t1:.1f}s ({len(device_weights)} tensors, {total_bytes/1024/1024:.1f} MB)")
 
     # Fuse q/k/v_proj weights into qkv_proj for each layer
     # Qwen3 has separate q_proj, k_proj, v_proj but the graph uses fused qkv_proj
+    # With TP: split q/k/v along dim0 (row) per rank
+    t2 = time.time()
+    q_heads_per_rank = cfg["num_attention_heads"] // TP_SIZE
+    kv_heads_per_rank = cfg["num_key_value_heads"] // TP_SIZE
+    head_dim = cfg["head_dim"]
     for i in range(cfg["num_hidden_layers"]):
         q_name = f"model.layers.{i}.self_attn.q_proj.weight"
         k_name = f"model.layers.{i}.self_attn.k_proj.weight"
@@ -190,14 +205,37 @@ def main():
             q = weights[q_name].to(torch.bfloat16)
             k = weights[k_name].to(torch.bfloat16)
             v = weights[v_name].to(torch.bfloat16)
-            qkv = torch.cat([q, k, v], dim=0).npu()  # [qkv_dim, hidden_size]
+            # TP row split
+            q_rank = q[RANK_ID * q_heads_per_rank * head_dim : (RANK_ID + 1) * q_heads_per_rank * head_dim, :]
+            k_rank = k[RANK_ID * kv_heads_per_rank * head_dim : (RANK_ID + 1) * kv_heads_per_rank * head_dim, :]
+            v_rank = v[RANK_ID * kv_heads_per_rank * head_dim : (RANK_ID + 1) * kv_heads_per_rank * head_dim, :]
+            qkv = torch.cat([q_rank, k_rank, v_rank], dim=0).npu()  # [qkv_dim_per_rank, hidden_size]
             device_weights[qkv_name] = qkv.data_ptr()
             keep_alive[qkv_name] = qkv
             total_bytes += qkv.numel() * qkv.element_size()
 
+    # Also split o_proj per rank (column split on dim1)
+    q_dim_per_rank = q_heads_per_rank * head_dim
+    for i in range(cfg["num_hidden_layers"]):
+        o_name = f"model.layers.{i}.self_attn.o_proj.weight"
+        if o_name in weights:
+            o_proj = weights[o_name].to(torch.bfloat16)
+            o_proj_rank = o_proj[:, RANK_ID * q_dim_per_rank : (RANK_ID + 1) * q_dim_per_rank].npu()
+            device_weights[o_name] = o_proj_rank.data_ptr()
+            keep_alive[o_name] = o_proj_rank
+            total_bytes += o_proj_rank.numel() * o_proj_rank.element_size()
+
+    # Split lm_head per rank (row split on dim0)
+    vs_per_rank = cfg["vocab_size"] // TP_SIZE
+    if "lm_head.weight" in weights:
+        lm_head = weights["lm_head.weight"].to(torch.bfloat16)
+        lm_head_rank = lm_head[RANK_ID * vs_per_rank : (RANK_ID + 1) * vs_per_rank, :].npu()
+        device_weights["lm_head.weight"] = lm_head_rank.data_ptr()
+        keep_alive["lm_head.weight"] = lm_head_rank
+    print(f"    QKV/o_proj/lm_head fusion+split: {time.time()-t2:.1f}s")
+
     # Fuse per-expert gate_proj + up_proj → w13_weight, down_proj → w2_weight
     # The kernel uses LayoutB = layout::nZ, so B data must be physically in nZ block layout.
-    # npu_format_cast is LAZY — it only sets a format flag, doesn't rearrange data.
     # We must manually convert each expert's weight to nZ format on the host,
     # then concatenate all experts' nZ buffers sequentially.
     #
@@ -210,29 +248,34 @@ def main():
     # The kernel's gmGroupOffsetB = groupIdx * N * K (when TN=N, tileNId=0),
     # which equals groupIdx * nzCapacity(K, N) when K,N are multiples of 16.
     # This correctly points to each expert's nZ buffer in the sequential layout.
-    def rowmajor_to_nz_2d(tensor_2d):
-        """Convert a RowMajor [K, N] tensor to nZ (FRACTAL_NZ) block layout.
+    t3 = time.time()
 
-        Returns a 1D bfloat16 tensor in nZ block format.
+    def rowmajor_to_nz_batched(tensor_3d):
+        """Convert a batch of RowMajor [E, K, N] tensors to nZ (FRACTAL_NZ) block layout.
+        Returns a 1D bfloat16 tensor with all experts' nZ data concatenated sequentially.
         """
-        K, N = tensor_2d.shape
+        E, K, N = tensor_3d.shape
         K_padded = ((K + 15) // 16) * 16
         N_padded = ((N + 15) // 16) * 16
-        padded = torch.zeros(K_padded, N_padded, dtype=torch.float32)
-        padded[:K, :N] = tensor_2d.float()
+        padded = torch.zeros(E, K_padded, N_padded, dtype=torch.float32)
+        padded[:, :K, :N] = tensor_3d.float()
         num_k_blocks = K_padded // 16
         num_n_blocks = N_padded // 16
-        blocks = padded.reshape(num_k_blocks, 16, num_n_blocks, 16)
-        blocks = blocks.permute(0, 2, 3, 1)  # [ki, ni, ci, ri] = nZ block order
+        # [E, ki, 16, ni, 16] → [E, ki, ni, 16, 16] = [E, ki, ni, ci, ri]
+        blocks = padded.reshape(E, num_k_blocks, 16, num_n_blocks, 16)
+        blocks = blocks.permute(0, 1, 3, 4, 2)  # [E, ki, ni, ci, ri]
         nz_data = blocks.reshape(-1).to(torch.bfloat16)
         return nz_data
 
     expert_weight_dim = cfg["moe_intermediate_size"]
+    ewd_per_rank = expert_weight_dim // TP_SIZE
     hidden_size = cfg["hidden_size"]
     num_experts = cfg["num_experts"]
     any_moe_fused = False
 
     for layer_idx in range(cfg["num_hidden_layers"]):
+        if layer_idx not in layer_expert_weights:
+            continue
         ew = layer_expert_weights[layer_idx]
         expert_gate_proj = ew["gate_proj"]
         expert_up_proj = ew["up_proj"]
@@ -241,53 +284,49 @@ def main():
             print(f"    WARNING: No per-expert weights found for layer {layer_idx} MoE fusion!")
             continue
 
-        # w13: ColumnMajor [K=hidden, N=ewd*2] per expert
-        # gate_proj.weight [ewd, hidden] = RowMajor [N_part, K]
-        # up_proj.weight [ewd, hidden] = RowMajor [N_part, K]
-        # Combined: cat([gate, up], dim=0) = RowMajor [N=ewd*2, K=hidden]
-        # Transpose to RowMajor [K, N] for nZ conversion
-        w13_nz_parts = []
-        for eid in range(num_experts):
-            if eid in expert_gate_proj and eid in expert_up_proj:
-                gate = expert_gate_proj[eid]  # [ewd, hidden] bf16
-                up = expert_up_proj[eid]      # [ewd, hidden] bf16
-                w13_kn = torch.cat([gate, up], dim=0).t()  # [hidden, ewd*2] = RowMajor [K, N]
-                w13_nz_parts.append(rowmajor_to_nz_2d(w13_kn))
-        if w13_nz_parts:
-            w13_nz = torch.cat(w13_nz_parts, dim=0).npu()
+        # w13: batched nZ conversion for all experts
+        # TP: row split gate/up along dim0 (moe_intermediate_size / tp)
+        if len(expert_gate_proj) == num_experts and len(expert_up_proj) == num_experts:
+            # Stack all 128 experts into [E, ewd/tp, H] tensors
+            gate_stack = torch.stack([expert_gate_proj[eid][RANK_ID * ewd_per_rank : (RANK_ID + 1) * ewd_per_rank, :] for eid in range(num_experts)])
+            up_stack = torch.stack([expert_up_proj[eid][RANK_ID * ewd_per_rank : (RANK_ID + 1) * ewd_per_rank, :] for eid in range(num_experts)])
+            # Fuse gate+up → w13_kn: cat along K dim then transpose → [E, H, ewd/tp*2]
+            w13_batch = torch.cat([gate_stack, up_stack], dim=1).transpose(-1, -2)
+            w13_nz = rowmajor_to_nz_batched(w13_batch).npu()
             w13_name = f"model.layers.{layer_idx}.mlp.experts.w13_weight"
             device_weights[w13_name] = w13_nz.data_ptr()
             keep_alive[w13_name] = w13_nz
             total_bytes += w13_nz.numel() * w13_nz.element_size()
-            nz_per_expert = w13_nz_parts[0].shape[0] if w13_nz_parts else 0
-            print(f"    Layer {layer_idx}: Fused w13_weight (nZ): {num_experts} experts x {nz_per_expert} elements each, addr=0x{w13_nz.data_ptr():x}")
+            print(f"    Layer {layer_idx}: Fused w13_weight (nZ batched): {num_experts} experts, addr=0x{w13_nz.data_ptr():x}")
             any_moe_fused = True
+            del gate_stack, up_stack, w13_batch  # free CPU memory
 
-        # w2: ColumnMajor [K=ewd, N=hidden] per expert
-        # down_proj.weight [hidden, ewd] = RowMajor [N, K]
-        # Transpose to RowMajor [K, N] for nZ conversion
-        w2_nz_parts = []
-        for eid in range(num_experts):
-            if eid in expert_down_proj:
-                down = expert_down_proj[eid]  # [hidden, ewd] bf16
-                w2_kn = down.t()  # [ewd, hidden] = RowMajor [K, N]
-                w2_nz_parts.append(rowmajor_to_nz_2d(w2_kn))
-        if w2_nz_parts:
-            w2_nz = torch.cat(w2_nz_parts, dim=0).npu()
+        # w2: batched nZ conversion for all experts
+        # TP: col split down along dim1 (moe_intermediate_size / tp)
+        if len(expert_down_proj) == num_experts:
+            # Stack all 128 experts into [E, H, ewd/tp] then transpose → [E, ewd/tp, H]
+            down_stack = torch.stack([expert_down_proj[eid][:, RANK_ID * ewd_per_rank : (RANK_ID + 1) * ewd_per_rank] for eid in range(num_experts)])
+            w2_batch = down_stack.transpose(-1, -2)  # [E, ewd/tp, H]
+            w2_nz = rowmajor_to_nz_batched(w2_batch).npu()
             w2_name = f"model.layers.{layer_idx}.mlp.experts.w2_weight"
             device_weights[w2_name] = w2_nz.data_ptr()
             keep_alive[w2_name] = w2_nz
             total_bytes += w2_nz.numel() * w2_nz.element_size()
-            nz_per_expert = w2_nz_parts[0].shape[0] if w2_nz_parts else 0
-            print(f"    Layer {layer_idx}: Fused w2_weight (nZ): {num_experts} experts x {nz_per_expert} elements each")
+            print(f"    Layer {layer_idx}: Fused w2_weight (nZ batched): {num_experts} experts")
             any_moe_fused = True
+            del down_stack, w2_batch  # free CPU memory
+
+        # Free per-layer expert weights after processing
+        del layer_expert_weights[layer_idx]
 
     if not any_moe_fused:
         print("    WARNING: No per-expert weights found for any layer's MoE fusion!")
-    
-    #print(device_weights)
 
-    print(f"    Uploaded to NPU: {len(device_weights)} tensors, {total_bytes / 1024 / 1024:.1f} MB")
+    print(f"    Expert nZ conversion+upload: {time.time()-t3:.1f}s")
+    print(f"    Total weight processing: {time.time()-t0:.1f}s ({len(device_weights)} tensors, {total_bytes/1024/1024:.1f} MB)")
+
+    # Free CPU-side weights dict to reclaim memory (keep only reference weights for layer 0)
+    # Note: weights dict is still needed for reference computation below (layer 0 only)
 
     # ── 5. Prepare KV cache ────────────────────────────────────────────────
     # Only allocate KV caches for the layers we actually use (1 layer in current test)
@@ -332,7 +371,7 @@ def main():
     mask = torch.zeros(1024, 1024, dtype=torch.bfloat16).npu()
 
     # Output buffers
-    q_dim = cfg["num_attention_heads"] * cfg["head_dim"]
+    q_dim = (cfg["num_attention_heads"] // TP_SIZE) * cfg["head_dim"]
     # hidden_states receives the final pipeline output (lm_head: [num_tokens, vocab_size])
     hidden_states = torch.empty(num_tokens, cfg["vocab_size"], dtype=torch.bfloat16).npu()
     # FAI output buffer: still needed for io[7] in FAI kernel
@@ -408,9 +447,10 @@ def main():
                 weights_attn = torch.softmax(scores, dim=-1)
                 attn_out_ref[t, g * group_size:(g + 1) * group_size] = weights_attn @ v_head
 
-        # o_proj reference
+        # o_proj reference (use full q_dim since reference uses full weights)
         o_proj_w = weights["model.layers.0.self_attn.o_proj.weight"].to(torch.float)
-        attn_flat = attn_out_ref.view(num_tokens, q_dim)
+        full_q_dim = cfg["num_attention_heads"] * cfg["head_dim"]
+        attn_flat = attn_out_ref.view(num_tokens, full_q_dim)
         oproj_ref = attn_flat @ o_proj_w.t()
 
         # add_rms_norm reference (post-attention)
@@ -596,8 +636,9 @@ def main():
     k_cache_0_bytes = npu_d2h_raw(k_slice, k_slice.nbytes)
     v_cache_0_bytes = npu_d2h_raw(v_slice, v_slice.nbytes)
     if k_cache_0_bytes and v_cache_0_bytes:
-        k_cache_0 = torch.frombuffer(k_cache_0_bytes, dtype=torch.bfloat16).to(torch.float).reshape(cfg["num_key_value_heads"], cfg["head_dim"])
-        v_cache_0 = torch.frombuffer(v_cache_0_bytes, dtype=torch.bfloat16).to(torch.float).reshape(cfg["num_key_value_heads"], cfg["head_dim"])
+        kv_heads_per_rank = cfg["num_key_value_heads"] // TP_SIZE
+        k_cache_0 = torch.frombuffer(k_cache_0_bytes, dtype=torch.bfloat16).to(torch.float).reshape(kv_heads_per_rank, cfg["head_dim"])
+        v_cache_0 = torch.frombuffer(v_cache_0_bytes, dtype=torch.bfloat16).to(torch.float).reshape(kv_heads_per_rank, cfg["head_dim"])
         print(f"[8b] K cache slot 0 head 0 [:5] = {k_cache_0[0, :5].tolist()}")
         print(f"     V cache slot 0 head 0 [:5] = {v_cache_0[0, :5].tolist()}")
         k_nonzero = (k_cache_0.abs() > 0).any().item()
@@ -619,7 +660,7 @@ def main():
     else:
         fai_bytes = npu_d2h_raw(fai_output, fai_output.nbytes)
     if fai_bytes:
-        fai_out = torch.frombuffer(fai_bytes, dtype=torch.bfloat16).to(torch.float).reshape(num_tokens, cfg["num_attention_heads"], cfg["head_dim"])
+        fai_out = torch.frombuffer(fai_bytes, dtype=torch.bfloat16).to(torch.float).reshape(num_tokens, cfg["num_attention_heads"] // TP_SIZE, cfg["head_dim"])
         print(f"[9] FAI output shape: {fai_out.shape}")
         print(f"    Output[0, 0, :5] = {fai_out[0, 0, :5].tolist()}")
         fai_has_nonzero = (fai_out.abs() > 1e-6).any().item()
@@ -714,9 +755,10 @@ def main():
                 weights_attn = torch.softmax(scores, dim=-1)
                 attn_out_ref[t, g * group_size:(g + 1) * group_size] = weights_attn @ v_head
 
-        # o_proj reference: attn_out @ o_proj.weight^T
+        # o_proj reference: attn_out @ o_proj.weight^T (use full q_dim since reference uses full weights)
         o_proj_w = weights["model.layers.0.self_attn.o_proj.weight"].to(torch.float)
-        attn_flat = attn_out_ref.view(num_tokens, q_dim)  # [1, 4096]
+        full_q_dim = cfg["num_attention_heads"] * cfg["head_dim"]
+        attn_flat = attn_out_ref.view(num_tokens, full_q_dim)  # [1, 4096]
         oproj_ref = attn_flat @ o_proj_w.t()  # [1, hidden_size]
 
         # add_rms_norm reference: y = (o_proj_out + residual) * gamma / rms
@@ -727,10 +769,12 @@ def main():
         add_norm_ref = add_out / add_rms * post_ln_w
 
         if fai_has_nonzero and not fai_has_nan:
-            diff = (fai_out - attn_out_ref).abs().max().item()
-            print(f"    Max diff vs PyTorch attn ref: {diff}")
-            for h in [0, 1, 16, 31]:
-                print(f"    head {h}: MK[:5]={fai_out[0, h, :5].tolist()} ref[:5]={attn_out_ref[0, h, :5].tolist()}")
+            # Compare per-rank shard of the full attention reference
+            attn_ref_rank = attn_out_ref[:, RANK_ID * q_heads_per_rank : (RANK_ID + 1) * q_heads_per_rank, :]
+            diff = (fai_out - attn_ref_rank).abs().max().item()
+            print(f"    Max diff vs PyTorch attn ref (rank {RANK_ID} shard): {diff}")
+            for h in [0, min(1, q_heads_per_rank - 1)]:
+                print(f"    head {h}: MK[:5]={fai_out[0, h, :5].tolist()} ref[:5]={attn_ref_rank[0, h, :5].tolist()}")
             if diff < 0.5:
                 print("    FAI accuracy check PASSED")
             else:
