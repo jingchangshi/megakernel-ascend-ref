@@ -18,6 +18,12 @@ struct PrintCtx: CbCtxBase {
     }
 
     std::vector<uint8_t> serialize() const {
+        for (uint32_t opId = 0; opId < opCount; ++opId) {
+            const_cast<Op &>(ops[opId]).opPrepareImplIndex = 0;
+        }
+        for (uint32_t tileId = 0; tileId < totalTileCount; ++tileId) {
+            const_cast<Tile &>(tiles[tileId]).tileReadyImplIndex = 0;
+        }
         std::vector<uint8_t> blob = CbCtxBase::serialize();
         size_t cursor = CbCtxBase::serializedSize();
         blob.resize(serializedSize(), 0);

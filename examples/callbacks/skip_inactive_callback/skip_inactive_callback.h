@@ -19,6 +19,14 @@ struct SkipInactiveCtx : CbCtxBase {
         return (v + a - 1) & ~(a - 1);
     }
 
+    // MoE ops that tile by expert and use groupList to determine activity.
+    // GMM up_gate/down and SwiGLU all share tileId == expertIndex mapping.
+    bool isMoeExpertOp(uint32_t opId) const {
+        return opTypeIs(opId, "tiled_grouped_matmul_up_gate") ||
+               opTypeIs(opId, "tiled_grouped_matmul_down") ||
+               opTypeIs(opId, "swiglu_forward");
+    }
+
     size_t serializedSize() const {
         size_t cursor = CbCtxBase::serializedSize();
         cursor += static_cast<size_t>(totalTileCount) * sizeof(uint8_t);
@@ -31,6 +39,19 @@ struct SkipInactiveCtx : CbCtxBase {
     }
 
     std::vector<uint8_t> serialize() const {
+        for (uint32_t opId = 0; opId < opCount; ++opId) {
+            if (isMoeExpertOp(opId)) {
+                const_cast<Op &>(ops[opId]).opPrepareImplIndex = 0;
+            } else if (opTypeIs(opId, "custom.op")) {
+                const_cast<Op &>(ops[opId]).opPrepareImplIndex = 1;
+            }
+        }
+        for (uint32_t tileId = 0; tileId < totalTileCount; ++tileId) {
+            auto opId = tiles[tileId].opId;
+            if (isMoeExpertOp(opId) || opTypeIs(opId, "custom.op")) {
+                const_cast<Tile &>(tiles[tileId]).tileReadyImplIndex = 0;
+            }
+        }
         std::vector<uint8_t> blob = CbCtxBase::serialize();
         size_t cursor = CbCtxBase::serializedSize();
         blob.resize(serializedSize(), 0);

@@ -80,7 +80,7 @@ size_t CbCtxBase::serializedSize() const {
     reserveScalar<uint32_t>(cursor); // edgeCount
     reserveScalar<uint32_t>(cursor); // totalTileCount
     reserveScalar<uint32_t>(cursor); // readyTileCount
-    reserveSegment<OpRange>(cursor, opCount); // opRanges
+    reserveSegment<Op>(cursor, opCount); // ops
     reserveSegment<Tile>(cursor, totalTileCount); // tileInofs
     reserveSegment<uint32_t>(cursor, edgeCount); // edges
     reserveSegment<uint32_t>(cursor, readyTileCount); // readyTiles
@@ -97,7 +97,7 @@ std::vector<uint8_t> CbCtxBase::serialize() const {
     writeScalar<uint32_t>(blob.data(), cursor, edgeCount);
     writeScalar<uint32_t>(blob.data(), cursor, totalTileCount);
     writeScalar<uint32_t>(blob.data(), cursor, readyTileCount);
-    writeSegment<OpRange>(blob.data(), cursor, opRanges, opCount);
+    writeSegment<Op>(blob.data(), cursor, ops, opCount);
     writeSegment<Tile>(blob.data(), cursor, tiles, totalTileCount);
     writeSegment<uint32_t>(blob.data(), cursor, edges, edgeCount);
     writeSegment<uint32_t>(blob.data(), cursor, readyTiles, readyTileCount);
@@ -119,7 +119,7 @@ bool CbCtxBase::deserialize(const void *blob) {
     readScalar<uint32_t>(src, cursor, totalTileCount);
     readScalar<uint32_t>(src, cursor, readyTileCount);
 
-    opRanges = readSegment<OpRange>(src, cursor, static_cast<size_t>(opCount));
+    ops = readSegment<Op>(src, cursor, static_cast<size_t>(opCount));
     tiles = readSegment<Tile>(src, cursor, static_cast<size_t>(totalTileCount));
     edges = readSegment<uint32_t>(src, cursor, static_cast<size_t>(edgeCount));
     readyTiles = readSegment<uint32_t>(src, cursor, static_cast<size_t>(readyTileCount));
