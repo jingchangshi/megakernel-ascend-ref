@@ -144,6 +144,7 @@ target_compile_options(mega_pybind PRIVATE
     -O2
     -std=c++17
     -fvisibility=default
+    ${LIBMEGA_EXTRA_FLAGS}
 )
 
 target_link_libraries(mega_pybind PRIVATE
