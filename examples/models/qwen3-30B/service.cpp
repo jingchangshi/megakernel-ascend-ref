@@ -139,7 +139,8 @@ void megaInit(uint64_t streamAddress, std::string libCbPath, std::string megaKer
     if (tpSize > 1) {
         uint64_t localMemSize = 1024UL * 1024UL * 1024UL;
         std::cout << "ShmemInit rankId " << rankId << " tpSize " << tpSize << std::endl;
-        ShmemInit(rankId, tpSize, localMemSize);
+        Mega::Result bgErr = ShmemInit(rankId, tpSize, localMemSize);
+        MK_ERR_ASSERT(bgErr == MEGA_OK, "ShmemInit error");
         std::cout << "ShmemInit completed" << std::endl;
     } else {
         std::cout << "ShmemInit SKIPPED (single card)" << std::endl;
