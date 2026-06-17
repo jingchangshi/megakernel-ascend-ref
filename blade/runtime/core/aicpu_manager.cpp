@@ -333,7 +333,7 @@ static inline void setRegStnpLow(uint32_t globalBlockID, uint32_t reg, uint32_t 
     // spin_lock(&reg_lock);
     /* 读取当前16字节 */
     __asm__ volatile(
-        "dsb sy\n\t"
+        //"dsb sy\n\t"
         "ldnp %0, %1, [%2]"
         : "=r" (old_low), "=r" (old_high)
         : "r" (addr)
@@ -345,9 +345,9 @@ static inline void setRegStnpLow(uint32_t globalBlockID, uint32_t reg, uint32_t 
 
     /* 写回 */
     __asm__ volatile(
-        "dsb sy\n\t"
+        //"dsb sy\n\t"
         "stnp %0, %1, [%2]\n\t"
-        "dsb sy\n\t"
+        //"dsb sy\n\t"
         :
         : "r" (new_low), "r" (old_high), "r" (addr)
         : "memory"
