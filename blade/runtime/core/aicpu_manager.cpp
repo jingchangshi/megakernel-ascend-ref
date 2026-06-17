@@ -197,6 +197,9 @@ struct AicpuLocal {
         AicLocal* al;
         uint64_t finishedIdx;//, lastDMB;  //DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
         uint32_t preLoadFlag, lastDMB;
+        uint64_t regHighValue;
+        uint32_t regLow4;
+        uint32_t regHigh4;
     };
     struct __attribute__((aligned(64))) ThreadInfo {
         uint32_t startBID, endBID;
@@ -297,27 +300,30 @@ static inline void setRegStnpHigh(uint32_t globalBlockID, uint32_t reg, uint32_t
     unsigned long new_low;
 
     // spin_lock(&reg_lock);
-    /* 读取当前16字节 */
-    __asm__ volatile(
-        "dsb sy\n\t"
-        "ldnp %0, %1, [%2]"
-        : "=r" (old_low), "=r" (old_high)
-        : "r" (addr)
-        : "memory"
-    );
+    // /* 读取当前16字节 */
+    // __asm__ volatile(
+    //     "dsb sy\n\t"
+    //     "ldnp %0, %1, [%2]"
+    //     : "=r" (old_low), "=r" (old_high)
+    //     : "r" (addr)
+    //     : "memory"
+    // );
 
-    /* 只修改old_low高32bit */
-    new_low = (old_low & ~0xFFFFFFFF00000000ULL) | (val << 32);
-
+    // mk_debug("old_high %llu, regHighValue %llu old_low %u regLow4 %u\n", old_high, ci.regHighValue, (old_low & ~0xFFFFFFFF00000000ULL), ci.regLow4);
+    // /* 只修改old_low高32bit */
+    // new_low = (old_low & ~0xFFFFFFFF00000000ULL) | (val << 32);
+    new_low = ci.regLow4 | (val << 32);
     /* 写回 */
     __asm__ volatile(
-        "dsb sy\n\t"
+        // "dsb sy\n\t"
         "stnp %0, %1, [%2]\n\t"
-        "dsb sy\n\t"
+        // "dsb sy\n\t"
         :
-        : "r" (new_low), "r" (old_high), "r" (addr)
+        // : "r" (new_low), "r" (old_high), "r" (addr)
+        : "r" (new_low), "r" (ci.regHighValue), "r" (addr)
         : "memory"
     );
+    ci.regHigh4 = data;
     // spin_unlock(&reg_lock);
 }
 
@@ -331,28 +337,49 @@ static inline void setRegStnpLow(uint32_t globalBlockID, uint32_t reg, uint32_t 
     unsigned long new_low;
 
     // spin_lock(&reg_lock);
+    // /* 读取当前16字节 */
+    // __asm__ volatile(
+    //     "dsb sy\n\t"
+    //     "ldnp %0, %1, [%2]"
+    //     : "=r" (old_low), "=r" (old_high)
+    //     : "r" (addr)
+    //     : "memory"
+    // );
+    // mk_debug("old_high %llx, regHighValue %llx old_low %u regHigh4 %u\n", old_high, ci.regHighValue, (old_low >> 32), ci.regHigh4);
+    // /* 只修改old_low低32bit */
+    // new_low = (old_low & ~0xFFFFFFFFULL) | val;
+    
+    new_low = (ci.regHigh4 << 32) | val;
+    /* 写回 */
+    __asm__ volatile(
+        // "dsb sy\n\t"
+        "stnp %0, %1, [%2]\n\t"
+        // "dsb sy\n\t"
+        :
+        // : "r" (new_low), "r" (old_high), "r" (addr)
+        : "r" (new_low), "r" (ci.regHighValue), "r" (addr)
+        : "memory"
+    );
+    // spin_unlock(&reg_lock);
+    ci.regLow4 = data;
+}
+
+static inline uint64_t getDataBaseHighValue(uint32_t globalBlockID, uint32_t reg)
+{
+    unsigned long old_high;
+    unsigned long old_low;
+    auto& ci = g_lctx.coreInfo[globalBlockID];
+    volatile uint64_t* addr = reinterpret_cast<volatile uint64_t*>(reinterpret_cast<char*>(ci.regBase) + reg);
     /* 读取当前16字节 */
     __asm__ volatile(
-        //"dsb sy\n\t"
+        // "dsb sy\n\t"
         "ldnp %0, %1, [%2]"
         : "=r" (old_low), "=r" (old_high)
         : "r" (addr)
         : "memory"
     );
 
-    /* 只修改old_low低32bit */
-    new_low = (old_low & ~0xFFFFFFFFULL) | val;
-
-    /* 写回 */
-    __asm__ volatile(
-        //"dsb sy\n\t"
-        "stnp %0, %1, [%2]\n\t"
-        //"dsb sy\n\t"
-        :
-        : "r" (new_low), "r" (old_high), "r" (addr)
-        : "memory"
-    );
-    // spin_unlock(&reg_lock);
+    return old_high;
 }
 
 int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
@@ -469,6 +496,8 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 ci.finishedIdx = 0;
                 ci.lastDMB = 0;
                 ci.preLoadFlag = 0;
+                ci.regHigh4 = 0;
+                ci.regLow4 = 0;
 #if MEGAKERNEL_KO_ENABLE
                 if (dfxVal & DFX_AIC_FLAG) {
                     MK_ASSERT(ci.globalBlockID < totalDim);
@@ -483,6 +512,7 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 ci.al = &al[i];
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN, true,
                          REG_SPR_FAST_PATH_CLOSE);
+                ci.regHighValue = getDataBaseHighValue(x.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG);
                 setRegStnpLow(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
                 //setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
 #if MEGAKERNEL_KO_ENABLE
