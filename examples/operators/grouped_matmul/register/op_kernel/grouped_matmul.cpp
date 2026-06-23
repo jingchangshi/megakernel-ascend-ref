@@ -41,6 +41,7 @@ void tiled_grouped_matmul_##NAME##_impl(__gm__ uint8_t* ios, \
     unsigned int n = (unsigned int)(args_ptr[1]); \
     unsigned int k = (unsigned int)(args_ptr[2]); \
     unsigned int tileN = (unsigned int)(args_ptr[3]); \
+    unsigned int ldn = (unsigned int)(args_ptr[4]); /* full N for NZ layout stride (like BLAS ldb) */ \
     using DispatchPolicy = Gemm::MmadAtlasA2FullLoadA<UNIT_FLAG>; \
     using L1TileShape = GemmShape<L1M, L1N, L1K>; \
     using L0TileShape = GemmShape<L1M, L1N, (L1K / 4)>; \
@@ -50,9 +51,9 @@ void tiled_grouped_matmul_##NAME##_impl(__gm__ uint8_t* ios, \
     MatmulKernel gemm_op; \
     GemmCoord problemShape{m, n, k}; \
     LayoutA layoutA{m, k}; \
-    LayoutB layoutB= LayoutB::template MakeLayout<BlockMmad::ElementB>(k, n); \
+    LayoutB layoutB= LayoutB::template MakeLayout<BlockMmad::ElementB>(k, ldn); /* Use ldn, not n, for NZ layout stride */ \
     LayoutC layoutC{m, n}; \
-    MatmulKernel::Params params{problemShape, tCnt, tId, tileN, groupList, A, layoutA, B, layoutB, C, layoutC}; \
+    MatmulKernel::Params params{problemShape, tCnt, tId, tileN, ldn, groupList, A, layoutA, B, layoutB, C, layoutC}; \
     gemm_op(params); \
 } \
 extern "C" __global__ __aicore__ \
@@ -70,7 +71,8 @@ void tiled_grouped_matmul_##NAME##_mk_impl(__gm__ uint8_t* ios, \
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; \
     unsigned int N = (unsigned int)(args_ptr[1]); \
     unsigned int TN = (unsigned int)(args_ptr[3]); \
-    unsigned int numGroups = (unsigned int)(args_ptr[4]); \
+    unsigned int ldn = (unsigned int)(args_ptr[4]); \
+    unsigned int numGroups = (unsigned int)(args_ptr[5]); \
     unsigned int tileNNum = (N + TN - 1) / TN; \
     unsigned int totalTiles = numGroups * tileNNum; \
     unsigned int perCore = (totalTiles + tCnt - 1) / tCnt; \
@@ -89,4 +91,72 @@ void tiled_grouped_matmul_##NAME##_mk() { \
 DEFINE_TILED_GROUPEDMATMUL_MK(up_gate)
 DEFINE_TILED_GROUPEDMATMUL_MK(down)
 
-// tp4 
+// ── N-only split variant ──────────────────────────────────────────────────
+// Each tile covers ALL experts but only one N-slice.
+// Tile count = ceil(N / TN) instead of numExperts * ceil(N / TN).
+// The kernel loops over all experts internally, skipping those with currentM==0.
+
+#include "grouped_matmul_nsplit_tile_kernel.hpp"
+
+#define DEFINE_TILED_GROUPEDMATMUL_N_SPLIT(NAME, \
+    L1M, L1N, L1K, \
+    UNIT_FLAG) \
+extern "C" __attribute__((noinline)) __aicore__ \
+void tiled_grouped_matmul_##NAME##_nsplit_impl(__gm__ uint8_t* ios, \
+    __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt) { \
+    __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios; \
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(ios_ptr[0]); \
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(ios_ptr[1]); \
+    __gm__ uint8_t *groupList = (__gm__ uint8_t*)(ios_ptr[2]); \
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(ios_ptr[3]); \
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; \
+    unsigned int M  = (unsigned int)(args_ptr[0]); \
+    unsigned int N  = (unsigned int)(args_ptr[1]); \
+    unsigned int K  = (unsigned int)(args_ptr[2]); \
+    unsigned int TN = (unsigned int)(args_ptr[3]); \
+    unsigned int ldn = (unsigned int)(args_ptr[4]); \
+    unsigned int numGroups = (unsigned int)(args_ptr[5]); \
+    using DispatchPolicy = Gemm::MmadAtlasA2FullLoadA<UNIT_FLAG>; \
+    using L1TileShape = GemmShape<L1M, L1N, L1K>; \
+    using L0TileShape = GemmShape<L1M, L1N, (L1K / 4)>; \
+    using BlockMmad = Gemm::Block::BlockMmad<DispatchPolicy, L1TileShape, L0TileShape, AType, BType, CType>; \
+    using BlockEpilogue = void; \
+    using MatmulKernel = Gemm::Kernel::GroupedMatmulSliceN<BlockMmad, BlockEpilogue, BlockScheduler, int32_t>; \
+    MatmulKernel gemm_op; \
+    GemmCoord problemShape{M, N, K}; \
+    LayoutA layoutA{M, K}; \
+    LayoutB layoutB = LayoutB::template MakeLayout<BlockMmad::ElementB>(K, ldn); \
+    LayoutC layoutC{M, ldn}; \
+    unsigned int tileNNum = (N + TN - 1) / TN; \
+    MatmulKernel::Params params{problemShape, numGroups, tId, tileNNum, TN, ldn, \
+        groupList, A, layoutA, B, layoutB, C, layoutC}; \
+    gemm_op(params); \
+} \
+extern "C" __global__ __aicore__ \
+void tiled_grouped_matmul_##NAME##_nsplit() { \
+    tiled_grouped_matmul_##NAME##_nsplit_impl(nullptr, nullptr, 0, 0); \
+}
+
+#define DEFINE_TILED_GROUPEDMATMUL_N_SPLIT_MK(NAME) \
+extern "C" __attribute__((noinline)) __aicore__ \
+void tiled_grouped_matmul_##NAME##_nsplit_mk_impl(__gm__ uint8_t* ios, \
+    __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt) { \
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; \
+    unsigned int N = (unsigned int)(args_ptr[1]); \
+    unsigned int TN = (unsigned int)(args_ptr[3]); \
+    unsigned int tileNNum = (N + TN - 1) / TN; \
+    unsigned int perCore = (tileNNum + tCnt - 1) / tCnt; \
+    unsigned int start = tId * perCore; \
+    unsigned int end = start + perCore; \
+    if (end > tileNNum) end = tileNNum; \
+    for (unsigned int tid = start; tid < end; ++tid) { \
+        tiled_grouped_matmul_##NAME##_nsplit_impl(ios, args, (uint16_t)tid, (uint16_t)tileNNum); \
+    } \
+} \
+extern "C" __global__ __aicore__ \
+void tiled_grouped_matmul_##NAME##_nsplit_mk() { \
+    tiled_grouped_matmul_##NAME##_nsplit_mk_impl(nullptr, nullptr, 0, 0); \
+}
+
+DEFINE_TILED_GROUPEDMATMUL_N_SPLIT(up_gate, 16, 32, 384, true)
+DEFINE_TILED_GROUPEDMATMUL_N_SPLIT_MK(up_gate)
