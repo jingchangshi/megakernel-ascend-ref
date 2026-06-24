@@ -81,7 +81,7 @@ static inline void mk_logger_close()
 #define unlikely(x) (__builtin_expect(!!(x), 0))
 #endif
 
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
 
 #define mk_info(fmt, ...)                                                    \
     do {                                                                     \

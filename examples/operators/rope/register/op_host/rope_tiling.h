@@ -7,7 +7,7 @@
 #include "ge_error_codes.h"
 inline void PrintTiling(const RopeWithSinCosCacheTilingData& tilingData)
 {
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout << "tilingData.dataType " << tilingData.dataType << "\n"
               << "tilingData.core_num_use " << tilingData.core_num_use << "\n"
               << "tilingData.num_tokens " << tilingData.num_tokens << "\n"

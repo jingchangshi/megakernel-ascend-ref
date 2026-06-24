@@ -1,7 +1,7 @@
 #include "register_moe_compute_expert_tokens.h"
 #include "op_host/moe_compute_expert_tokens_tiling.h"
 #include "blade.h"
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
 #include <iostream>
 #endif
 namespace mk::operators {
@@ -39,7 +39,7 @@ std::vector<mk::TileSize> MoeComputeExpertTokensTilingFunc(
     }
     opArgs.tilingData = fullTiling;
     int64_t coreNum = fullTiling.usedCoreNumBefore;
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout << "moe_compute_expert_tokens tiling: tilingKey=" << fullTiling.tilingKey
               << " totalCoreNum=" << fullTiling.totalCoreNum
               << " usedCoreNumBefore=" << fullTiling.usedCoreNumBefore

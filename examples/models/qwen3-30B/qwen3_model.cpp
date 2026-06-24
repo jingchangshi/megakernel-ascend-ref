@@ -123,7 +123,7 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
     kRopeOutputs_.resize(numHiddenLayers_);
     attnAllReduceOutputs_.resize(numHiddenLayers_);
     postAttnAddRmsNormOutputs_.resize(numHiddenLayers_);
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout<<"opsArgs_.rankId:"<<opsArgs_.rankId<<std::endl;
 #endif
 }
@@ -426,7 +426,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     // NOT opsArgs_.seq_len (which equals q_seq_len = 1 for decode). The kernel uses this value
     // for block table offset calculations and workspace sizing during tiling.
     faiAttrs.items["maxKvSeqLen"] = static_cast<int64_t>(opsArgs_.max_position_embeddings);
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     // --- Debug print for tiled_fai operator inputs ---
     std::cout << "[tiled_fai debug] layerId=" << layerId << std::endl;
     std::cout << "[tiled_fai debug] faiAttrs:" << std::endl;
@@ -488,7 +488,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         allReduceAttrs.items["use_shmem"] = static_cast<int64_t>(1);
         attnOutput = ops::all_reduce(allReduceAttrs, oProjOutput).pool(MemoryPool::External).addr(g_allReduceBuffer);
         attnAllReduceOutputs_[layerId] = attnOutput;
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"g_allReduceBuffer:"<<g_allReduceBuffer<<std::endl;
 #endif
     } else {
@@ -783,14 +783,14 @@ mk::MErrorCode Qwen3Model::buildGraph()
     vCacheNames_.clear();
     kCacheOutNames_.clear();
     vCacheOutNames_.clear();
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout<<"AllocSize:"<<numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t)<<std::endl;
     std::cout<<"buildGraph alloc g_allReduceBuffer begin"<<std::endl;
 #endif
     if (this->g_allReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"buildGraph alloc attn allReduceBuffer ok:"<<tmpPtr<<std::endl;
 #endif
         this->g_allReduceBuffer = tmpPtr;
@@ -798,7 +798,7 @@ mk::MErrorCode Qwen3Model::buildGraph()
     if (opsArgs_.ranks > 1 && this->g_moeAllReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"buildGraph alloc moe allReduceBuffer ok:"<<tmpPtr<<std::endl;
 #endif
         this->g_moeAllReduceBuffer = tmpPtr;
@@ -810,12 +810,12 @@ mk::MErrorCode Qwen3Model::buildGraph()
         aclrtMalloc(&tmpPtr, zerosBytes, ACL_MEM_MALLOC_HUGE_FIRST);
         // Zero-fill the buffer so finalize_routing skip1 adds nothing
         aclrtMemset(tmpPtr, zerosBytes, 0, zerosBytes);
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"buildGraph alloc zerosBuffer ok:"<<tmpPtr<<std::endl;
 #endif
         this->g_zerosBuffer = tmpPtr;
     }
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout<<"buildGraph alloc g_allReduceBuffer ok:"<<g_allReduceBuffer<<std::endl;
 #endif
     // 1. Embedding
@@ -870,7 +870,7 @@ void Qwen3Model::DumpOpHandles(int rankId) {
 
 mk::MErrorCode Qwen3Model::allocateBuffers()
 {
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout<<"[allocateBuffers]enter!!"<<std::endl;
 #endif
     try {
@@ -907,7 +907,7 @@ mk::MErrorCode Qwen3Model::allocateBuffers()
 
 mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, const ExternalAddrs& extAddrs)
 {
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout<<"Qwen3Model::build enter"<<std::endl;
 #endif
     for (const auto& it : weights) {
@@ -916,21 +916,21 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
     extAddrs_ = extAddrs;
 
     try {
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"Qwen3Model::try ok"<<std::endl;
 #endif
         auto bgErr = buildGraph();
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"Qwen3Model::buildGraph ok"<<std::endl;
 #endif
         MK_ERR_RETURN(bgErr == mk::MErrorCode::SUCCESS, bgErr, "buildGraph");
         auto cpErr = compilePlan();
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"Qwen3Model::compilePlan ok"<<std::endl;
 #endif
         MK_ERR_RETURN(cpErr == mk::MErrorCode::SUCCESS, cpErr, "compilePlan");
         auto abErr = allocateBuffers();
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout<<"Qwen3Model::allocateBuffers ok"<<std::endl;
 #endif
         MK_ERR_RETURN(abErr == mk::MErrorCode::SUCCESS, abErr, "allocateBuffers");
@@ -949,7 +949,7 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
     // Mark as built and cache the tiling key for reuse detection
     isBuilt_ = true;
     lastTilingKey_ = computeTilingCacheKey();
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout<<"Qwen3Model::build ok (tiling cache key hash="<<lastTilingKey_.hash()<<")"<<std::endl;
 #endif
     return mk::MErrorCode::SUCCESS;
@@ -1621,7 +1621,7 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
         mk_err("updateExternalAddrs exception: %s", e.what());
         return mk::MErrorCode::ERR_MEM_INVALID_PTR;
     }
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout << "[updateExternalAddrs] Updated dynamic tensor addresses for "
               << numHiddenLayers_ << " layers + input_ids, re-bound OpHandles" << std::endl;
 #endif

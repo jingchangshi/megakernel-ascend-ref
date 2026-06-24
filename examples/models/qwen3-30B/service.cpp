@@ -170,7 +170,7 @@ try {
     extAddrs.blockTables = blockTables;
     extAddrs.qSeqLen = qSeqLen;
     extAddrs.kvSeqLen = kvSeqLen;
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     std::cout<<"[megaForward]kvSeqLen:"<<extAddrs.kvSeqLen<<std::endl;
 #endif
     extAddrs.mask = mask;
@@ -182,7 +182,7 @@ try {
     if (!g_model) {
         // First call ever — must build
         needFullBuild = true;
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         std::cout << "[megaForward] No existing model, performing full build" << std::endl;
 #endif
     } else {
@@ -207,13 +207,13 @@ try {
 
         if (g_model->needsRebuild(newKey)) {
             needFullBuild = true;
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
             std::cout << "[megaForward] Tiling cache key mismatch, performing full rebuild" << std::endl;
             std::cout << "  old key hash=" << g_model->computeTilingCacheKey().hash()
                       << " new key hash=" << newKey.hash() << std::endl;
 #endif
         } else {
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
             std::cout << "[megaForward] Tiling cache HIT, reusing built model (key hash="
                       << newKey.hash() << ")" << std::endl;
 #endif
@@ -346,7 +346,7 @@ try {
     if (fwdErr != mk::MErrorCode::SUCCESS) {
         std::cerr << "Qwen3Model::forward() failed with error: " << static_cast<int32_t>(fwdErr) << std::endl;
     }
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     // Dump tensors to files if dumpDir is provided
     std::cout<<"checkAccuracy:"<<checkAccuracy<<std::endl;
 #endif

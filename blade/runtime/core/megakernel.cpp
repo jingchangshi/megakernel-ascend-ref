@@ -126,7 +126,7 @@ uint64_t get_register_base_addr(int32_t deviceId) {
     }
 
     if (regBaseAddrArray[deviceId].flag == true) {
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
         printf("register base addr 0x%" PRIx64 ".\n", regBaseAddrArray[deviceId].regBaseAddr);
 #endif
         return regBaseAddrArray[deviceId].regBaseAddr;
@@ -357,7 +357,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 {
     int ret;
     FILE *fp;
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     printf("[mega_init_ctx] devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
            env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim);
     fflush(stdout);
@@ -517,7 +517,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     printf("aclrtLaunchMega OK\n");
     fflush(stdout);
 #endif

@@ -33,7 +33,7 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ 
     tiling.basicRowLen = (uint16_t)(args_ptr2[4]);
     tiling.basicColLen = (uint16_t)(args_ptr2[5]);
     tiling.dataType = (uint16_t)(args_ptr2[6]);
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     AscendC::printf("[swiglu_forward_impl]tileI:%d tileCnt:%d \n", tileI, tileCnt);
     AscendC::printf("[swiglu_forward_impl]ios_ptr:%llx\n", ios_ptr);
     AscendC::printf("[swiglu_forward_impl]args_ptr:%llx\n", args_ptr);
@@ -104,7 +104,7 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_mk_impl(__gm
     uint32_t end = start + perCore;
     if (end > numGroups)
         end = numGroups;
-#if DEBUG_ENABLE
+#ifdef DEBUG_ENABLE
     AscendC::printf("[swiglu_mk] tId:%d tCnt:%d numGroups:%d range:[%d,%d)\n", tId, tCnt, numGroups, start, end);
 #endif
     if (tiling.dataType == TileOps::TENSOR_DTYPE_BF16) {
