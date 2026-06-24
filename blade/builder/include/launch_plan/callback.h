@@ -5,6 +5,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <thread>
 
 #include "common/atomic.h"
 #include "launch_plan/cb_ctx.h"
@@ -15,14 +16,18 @@ __attribute__((weak)) int lazyTileLaunch(int opId, int tileId, int tileCnt, void
     return 0;
 }
 
-__attribute__((weak)) int cacheTileLaunch() {
+__attribute__((weak)) int dispatchTask(int opId, int tileId, int tileCnt, void *data) {
+    return 0;
+}
+
+__attribute__((weak)) int notifyDispatch(int requireThreadId) {
     return 0;
 }
 }
 
 namespace mk {
 
-using CbFunc = int (*)(void *ctx, int opId, const std::vector<int> &tileIds, int tileCount);
+using CbFunc = int (*)(void *ctx, int opId, const std::vector<int> &tileIds, int tileCount, int threadId, int totalThread);
 
 namespace detail {
 
@@ -67,6 +72,17 @@ struct Runtime {
     std::vector<uint32_t> completeTiles;
 };
 
+struct DispatchInfo {
+    uint8_t status;
+    int mergeId;
+    Runtime *dispatchRuntime;
+};
+
+template <class Ctx>
+std::vector<Runtime> g_runtimes;
+template <class Ctx>
+DispatchInfo g_dispatchInfo;
+
 template <class Ctx>
 inline bool deserializePolicyCtx(Ctx &dst, const void *rawCtx) {
     static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
@@ -75,7 +91,7 @@ inline bool deserializePolicyCtx(Ctx &dst, const void *rawCtx) {
 }
 
 template <class Ctx>
-inline bool initGlobalParams(const void *rawCtx, int opId) {
+inline bool initGlobalParams(const void *rawCtx, int opId, int totalThread) {
     if (opId != -1) {
         return true;
     }
@@ -85,6 +101,7 @@ inline bool initGlobalParams(const void *rawCtx, int opId) {
     g_opPrepared<Ctx> = std::vector<uint8_t>(static_cast<size_t>(g_ctx<Ctx>.opCount), 0);
     g_scoreboard<Ctx> = g_ctx<Ctx>.scoreboard;
     g_scoreboardProgress<Ctx> = g_ctx<Ctx>.scoreboardProgress;
+    g_runtimes<Ctx>.resize(totalThread);
     return true;
 }
 
@@ -149,16 +166,6 @@ inline void collectPostReady(int opId, const std::vector<int> &tileIds,
 }
 
 template <class Policy, class Ctx>
-inline void maybeTileReady(const std::vector<uint32_t> &readyTiles,
-    std::vector<uint32_t> &launchTiles, std::vector<uint32_t> &completeTiles) {
-    if constexpr (hasTileReady<Policy, Ctx>::value) {
-        Policy::tileReady(g_ctx<Ctx>, readyTiles, launchTiles, completeTiles);
-    } else {
-        launchTiles.insert(launchTiles.end(), readyTiles.begin(), readyTiles.end());
-    }
-}
-
-template <class Policy, class Ctx>
 inline void seedReadyGlobals(Runtime &runtime, int opId, const std::vector<int> &tileIds) {
     runtime.readyTiles.clear();
 
@@ -180,16 +187,17 @@ inline void prepareOpsForBatch(std::vector<uint32_t> &readyTiles) {
             if (g_ctx<Ctx>.ops[tile.opId].opPrepareImplIndex == -1) {
                 continue;
             }
-            if (g_opPrepared<Ctx>[tile.opId] == static_cast<uint8_t>(OpPrepareStatus::Finished)) {
+            if (__atomic_load_n(g_opPrepared<Ctx>.data() + tile.opId, __ATOMIC_ACQUIRE) == static_cast<uint8_t>(OpPrepareStatus::Finished)) {
                 continue;
             }
             auto expected = static_cast<uint8_t>(OpPrepareStatus::Waiting);
             auto desired = static_cast<uint8_t>(OpPrepareStatus::Running);
-            if (__atomic_compare_exchange_n(&(g_opPrepared<Ctx>[tile.opId]), &expected, desired, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            if (__atomic_compare_exchange_n(g_opPrepared<Ctx>.data() + tile.opId, &expected, desired, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
                 Policy::opPrepare(tile.opId, g_ctx<Ctx>);
-                g_opPrepared<Ctx>[tile.opId] = static_cast<uint8_t>(OpPrepareStatus::Finished);
+                __atomic_store_n(g_opPrepared<Ctx>.data() + tile.opId, static_cast<uint8_t>(OpPrepareStatus::Finished), __ATOMIC_RELEASE);
             } else {
-                while (g_opPrepared<Ctx>[tile.opId] != static_cast<uint8_t>(OpPrepareStatus::Finished)) {
+                while (__atomic_load_n(g_opPrepared<Ctx>.data() + tile.opId, __ATOMIC_ACQUIRE) != static_cast<uint8_t>(OpPrepareStatus::Finished)) {
+                    std::this_thread::yield();
                 }
             }
         }
@@ -200,52 +208,187 @@ template <class Policy, class Ctx>
 inline void runTileReadyPolicy(Runtime &runtime) {
     runtime.launchTiles.clear();
     runtime.completeTiles.clear();
-    maybeTileReady<Policy, Ctx>(runtime.readyTiles, runtime.launchTiles, runtime.completeTiles);
+    if constexpr (hasTileReady<Policy, Ctx>::value) {
+        Policy::tileReady(g_ctx<Ctx>, runtime.readyTiles, runtime.launchTiles, runtime.completeTiles);
+    } else {
+        runtime.launchTiles.insert(runtime.launchTiles.end(), runtime.readyTiles.begin(), runtime.readyTiles.end());
+    }
+}
+
+template <class Policy, class Ctx>
+inline void launch(Runtime &runtime) {
     // dispatchLaunchTiles(runtime.launchTiles);
     for (auto &index : runtime.launchTiles) {
         // p_debug("begin to launch %d-%d", tile.opId, tile.tileId);
         const auto &tile = g_ctx<Ctx>.tiles[index];
         lazyTileLaunch(tile.opId, tile.tileId, g_ctx<Ctx>.ops[tile.opId].totalTiles, nullptr);
     }
-    if (!runtime.completeTiles.empty()) {
-        cacheTileLaunch();
-    }
+    runtime.launchTiles.clear();
 }
 
 template <class Policy, class Ctx>
 inline void finalizeCompletedTiles(Runtime &runtime) {
     runtime.readyTiles.clear();
     for (const auto &index : runtime.completeTiles) {
-        const auto &tile = g_ctx<Ctx>.tiles[index];
-        auto baseIndex = g_ctx<Ctx>.ops[tile.opId].baseIndex;
-        satisfyOutgoing<Ctx>(baseIndex + tile.tileId, runtime.readyTiles, false);
+        satisfyOutgoing<Ctx>(index, runtime.readyTiles, false);
     }
 }
 
 template <class Policy, class Ctx>
-inline void drainReadyBatches(Runtime &runtime) {
-    while (!runtime.readyTiles.empty()) {
+inline bool DispatchReadyTile(Runtime &runtime, int threadId) {
+    bool dispatchReadyTile = false;
+    if constexpr (hasTileReady<Policy, Ctx>::value) {
+        if (unlikely(runtime.readyTiles.size() >= (1 << 5))) {
+            auto expected = static_cast<uint8_t>(OpPrepareStatus::Waiting);
+            auto desired = static_cast<uint8_t>(OpPrepareStatus::Running);
+            if (__atomic_compare_exchange_n(&(g_dispatchInfo<Ctx>.status), &expected, desired, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                g_dispatchInfo<Ctx>.mergeId = 0;
+                g_dispatchInfo<Ctx>.dispatchRuntime = &runtime;
+                notifyDispatch(threadId);
+                dispatchReadyTile = true;
+            }
+        }
+    }
+    return dispatchReadyTile;
+}
+
+template <class  Policy, class  Ctx>
+inline void handleDispatchedReadyTiles(int threadId, int totalThread) {
+    auto &runtime = g_runtimes<Ctx>[threadId];
+    runtime.readyTiles.clear();
+    runtime.launchTiles.clear();
+    runtime.completeTiles.clear();
+    if (g_dispatchInfo<Ctx>.dispatchRuntime == nullptr) {
+        __atomic_fetch_add(&(g_dispatchInfo<Ctx>.mergeId), 1, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&(g_dispatchInfo<Ctx>.mergeId), __ATOMIC_ACQUIRE) != totalThread) {
+            std::this_thread::yield();
+        }
+        return;
+    }
+    auto &dispatchRuntime = *(g_dispatchInfo<Ctx>.dispatchRuntime);
+    int readyTileNum = static_cast<int>(dispatchRuntime.readyTiles.size());
+    int mean = readyTileNum / totalThread;
+    int remain = readyTileNum % totalThread;
+    int startIndex = threadId * mean + std::min(remain, threadId);
+    int endIndex = startIndex + mean + (remain > threadId ? 1 : 0);
+    if (startIndex != endIndex) {
+        runtime.readyTiles.insert(runtime.readyTiles.end(), dispatchRuntime.readyTiles.begin() + startIndex, dispatchRuntime.readyTiles.begin() + endIndex);
         prepareOpsForBatch<Policy, Ctx>(runtime.readyTiles);
-        runTileReadyPolicy<Policy, Ctx>(runtime);
-        finalizeCompletedTiles<Policy, Ctx>(runtime);
+        if constexpr (hasTileReady<Policy, Ctx>::value) {
+            Policy::tileReady(g_ctx<Ctx>, runtime.readyTiles, runtime.launchTiles, runtime.completeTiles);
+        } else {
+            runtime.launchTiles = runtime.readyTiles;
+        }
+    }
+    runtime.readyTiles.clear();
+    __atomic_fetch_add(&(g_dispatchInfo<Ctx>.mergeId), 1, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&(g_dispatchInfo<Ctx>.mergeId), __ATOMIC_ACQUIRE) != totalThread) {
+        std::this_thread::yield();
     }
 }
 
+template <class  Policy, class  Ctx>
+inline void handleDispatchedLaunchTiles(int threadId, int totalThread) {
+    int launchTileNum = 0;
+    for (auto &gRuntime : g_runtimes<Ctx>) {
+        launchTileNum += static_cast<int>(gRuntime.launchTiles.size());
+    }
+    int mean = launchTileNum / totalThread;
+    int remain = launchTileNum % totalThread;
+    int startIndex = threadId * mean + std::min(remain, threadId);
+    int endIndex = startIndex + mean + (remain > threadId ? 1 : 0);
+    if (startIndex == endIndex) {
+        return;
+    }
+    int index = 0;
+    for (auto &gRuntime : g_runtimes<Ctx>) {
+        for (auto tileIndex : gRuntime.launchTiles) {
+            if (index >= startIndex && index < endIndex) {
+                const auto &tile = g_ctx<Ctx>.tiles[tileIndex];
+                dispatchTask(tile.opId, tile.tileId, g_ctx<Ctx>.ops[tile.opId].totalTiles, nullptr);
+            }
+            ++index;
+        }
+    }
+}
+
+template <class  Policy, class  Ctx>
+inline void handleDispatchedCompleteTiles(Runtime &runtime, int threadId, int totalThread) {
+    runtime.readyTiles.clear();
+    runtime.completeTiles.clear();
+    int completeTileNum = 0;
+    for (auto &gRuntime : g_runtimes<Ctx>) {
+        completeTileNum += static_cast<int>(gRuntime.completeTiles.size());
+    }
+    int mean = completeTileNum / totalThread;
+    int remain = completeTileNum % totalThread;
+    int startIndex = threadId * mean + std::min(remain, threadId);
+    int endIndex = startIndex + mean + (remain > threadId ? 1 : 0);
+    if (startIndex == endIndex) {
+        return;
+    }
+    int index = 0;
+    for (auto &gRuntime : g_runtimes<Ctx>) {
+        for (auto tileIndex : gRuntime.completeTiles) {
+            if (index >= startIndex && index < endIndex) {
+                satisfyOutgoing<Ctx>(tileIndex, runtime.readyTiles, false);
+            }
+            ++index;
+        }
+    }
+    prepareOpsForBatch<Policy, Ctx>(runtime.readyTiles);
+    runTileReadyPolicy<Policy, Ctx>(runtime);
+    launch<Policy, Ctx>(runtime);
+    while (!runtime.completeTiles.empty()) {
+        finalizeCompletedTiles<Policy, Ctx>(runtime);
+        prepareOpsForBatch<Policy, Ctx>(runtime.readyTiles);
+        runTileReadyPolicy<Policy, Ctx>(runtime);
+        launch<Policy, Ctx>(runtime);
+    }
+}
+
+template <class Policy, class Ctx>
+inline void drainReadyBatches(Runtime &runtime, int threadId, int totalThread) {
+    if (runtime.readyTiles.empty()) {
+        return;
+    }
+    auto dispatch = DispatchReadyTile<Policy, Ctx>(runtime, threadId);
+    if (unlikely(dispatch)) {
+        handleDispatchedReadyTiles<Policy, Ctx>(threadId, totalThread);
+        handleDispatchedLaunchTiles<Policy, Ctx>(threadId, totalThread);
+        handleDispatchedCompleteTiles<Policy, Ctx>(runtime, threadId, totalThread);
+        __atomic_store_n(&(detail::g_dispatchInfo<Ctx>.status), static_cast<uint8_t>(detail::OpPrepareStatus::Waiting), __ATOMIC_RELEASE);
+    } else {
+        do {
+            prepareOpsForBatch<Policy, Ctx>(runtime.readyTiles);
+            runTileReadyPolicy<Policy, Ctx>(runtime);
+            launch<Policy, Ctx>(runtime);
+            finalizeCompletedTiles<Policy, Ctx>(runtime);
+        } while (!runtime.readyTiles.empty());
+    }
+}
 } // namespace detail
 
 template <class Policy, class Ctx>
 int runPolicyCallback(
-    void *rawCtx, int opId, const std::vector<int> &tileIds, int tileCount) {
+    void *rawCtx, int opId, const std::vector<int> &tileIds, int tileCount, int threadId, int totalThread) {
     static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
     static_assert(std::is_trivially_copyable_v<Ctx>, "Ctx must be trivially copyable");
 
     static thread_local detail::Runtime runtime;
-    if (!detail::initGlobalParams<Ctx>(rawCtx, opId)) {
+    if (!detail::initGlobalParams<Ctx>(rawCtx, opId, totalThread)) {
         return -1;
     }
 
-    detail::seedReadyGlobals<Policy, Ctx>(runtime, opId, tileIds);
-    detail::drainReadyBatches<Policy, Ctx>(runtime);
+    if (opId != -2) {
+        detail::seedReadyGlobals<Policy, Ctx>(runtime, opId, tileIds);
+        detail::drainReadyBatches<Policy, Ctx>(runtime, threadId, totalThread);
+    } else {
+        // process dispatched tasks.
+        detail::handleDispatchedReadyTiles<Policy, Ctx>(threadId, totalThread);
+        detail::handleDispatchedLaunchTiles<Policy, Ctx>(threadId, totalThread);
+        detail::handleDispatchedCompleteTiles<Policy, Ctx>(runtime, threadId, totalThread);
+    }
 
     (void)tileCount;
     return 0;
@@ -253,10 +396,10 @@ int runPolicyCallback(
 
 } // namespace mk
 
-#define MK_DEFINE_CALLBACK_ENTRY(PolicyType, CtxType)                                          \
-    extern "C" int cbFunc(                                                                     \
-        void *rawCtx, int opId, const std::vector<int> &tileIds, int tileCount) {              \
-        return ::mk::runPolicyCallback<PolicyType, CtxType>(rawCtx, opId, tileIds, tileCount); \
-    }                                                                                          \
-    static_assert(std::is_same_v<decltype(&cbFunc), ::mk::CbFunc>,                             \
+#define MK_DEFINE_CALLBACK_ENTRY(PolicyType, CtxType)                                                                     \
+    extern "C" int cbFunc(                                                                                                \
+        void *rawCtx, int opId, const std::vector<int> &tileIds, int tileCount, int threadId, int totalThread) {          \
+        return ::mk::runPolicyCallback<PolicyType, CtxType>(rawCtx, opId, tileIds, tileCount, threadId, totalThread);     \
+    }                                                                                                                     \
+    static_assert(std::is_same_v<decltype(&cbFunc), ::mk::CbFunc>,                                                        \
         "plugin entry must match mk::CbFunc")
