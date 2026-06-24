@@ -978,7 +978,7 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 #endif
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
                               libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0));
-    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+    //MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
 
     // D2D copy final output to Python's hidden_states buffer.
     int outputId = outputTensor_.id();

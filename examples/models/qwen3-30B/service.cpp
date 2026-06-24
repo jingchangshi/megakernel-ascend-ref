@@ -113,10 +113,9 @@ std::string GetAvailableIPPort(int rankId, int tpSize)
     return ipPort;
 }
 
-void megaInit(uint64_t streamAddress, std::string libCbPath, std::string megaKernelDir,
+void megaInit(std::string libCbPath, std::string megaKernelDir,
               int32_t deviceID, int32_t tpSize, int32_t rankId)
 {
-    stm_ = (aclrtStream)streamAddress;
     deviceId_ = deviceID;
 
     // Validate callback library exists
@@ -147,7 +146,7 @@ void megaInit(uint64_t streamAddress, std::string libCbPath, std::string megaKer
     }
 }
 
-std::map<std::string, uint64_t> megaForward(const std::map<std::string, int>& modelArgs, int32_t aicpuDim, int32_t qSeqLens,
+std::map<std::string, uint64_t> megaForward(uint64_t streamAddress, const std::map<std::string, int>& modelArgs, int32_t aicpuDim, int32_t qSeqLens,
                   std::vector<uint64_t> layersToCapture, std::vector<uint64_t> auxHiddenStates, uint64_t hiddenStatesPtr,
                   uint64_t inputIdsPtr, uint64_t positionPtr, uint64_t sinCosPtr, std::map<std::string, int64_t> weights,
                   std::vector<uint64_t> kCache, std::vector<uint64_t> vCache, uint64_t blockTables, uint64_t slotMapping,
@@ -158,6 +157,7 @@ std::map<std::string, uint64_t> megaForward(const std::map<std::string, int>& mo
                   // std::vector<int32_t> groupListHostData,
                   int32_t numBlocks, int32_t maskType, int32_t tpSize, int rankId, bool checkAccuracy, std::map<std::string, int64_t> dumpOutput)
 try {
+    stm_ = (aclrtStream)streamAddress;
     std::map<std::string, uint64_t> result;
 
     // ── Build ExternalAddrs from the per-decode-step parameters ──
@@ -416,10 +416,10 @@ PYBIND11_MODULE(mega_pybind, m)
 {
     m.doc() = "Python binding for mega_mq functions";
 
-    m.def("init", &megaInit, "init for megakernel mq", py::arg("stream_address"), py::arg("lib_cb_path"),
+    m.def("init", &megaInit, "init for megakernel mq", py::arg("lib_cb_path"),
           py::arg("mega_kernel_dir"), py::arg("deviceID"), py::arg("tp_size"), py::arg("rank_id"));
 
-    m.def("forward", &megaForward, "forward for megakernel mq", py::arg("modelArgs"), py::arg("aicpuDim"),
+    m.def("forward", &megaForward, "forward for megakernel mq", py::arg("stream_address"), py::arg("modelArgs"), py::arg("aicpuDim"),
           py::arg("q_seq_lens"), py::arg("layers_to_capture"), py::arg("aux_hidden_states"),
           py::arg("hidden_states_ptr"), py::arg("input_ids_ptr"), py::arg("position_ptr"), py::arg("sin_cos_ptr"),
           py::arg("weights"), py::arg("k_cache"), py::arg("v_cache"), py::arg("block_tables"), py::arg("slot_mapping"),
