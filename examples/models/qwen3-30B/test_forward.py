@@ -117,7 +117,6 @@ def main():
         sys.exit(1)
 
     mega_pybind.init(
-        stream_address=acl_stream,
         lib_cb_path=lib_cb_path,
         mega_kernel_dir=MK_HOME,
         deviceID=DEVICE_ID,
@@ -565,6 +564,7 @@ def main():
     }
     torch.npu.synchronize()
     fwd_result = mega_pybind.forward(
+        streamAddress = acl_stream,
         modelArgs=modelArgs,
         aicpuDim=4,
         q_seq_lens=SEQ_LEN,
