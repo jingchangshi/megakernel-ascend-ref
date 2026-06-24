@@ -138,7 +138,8 @@ void megaInit(std::string libCbPath, std::string megaKernelDir,
     if (tpSize > 1) {
         uint64_t localMemSize = 1024UL * 1024UL * 1024UL;
         std::cout << "ShmemInit rankId " << rankId << " tpSize " << tpSize << std::endl;
-        Mega::Result bgErr = ShmemInit(rankId, tpSize, localMemSize);
+        std::string ipPort = GetAvailableIPPort(rankId, tpSize);
+        Mega::Result bgErr = ShmemInit(rankId, tpSize, localMemSize, ipPort.c_str()); // 使用动态ipport防止port冲突导致初始化失败
         MK_ERR_ASSERT(bgErr == MEGA_OK, "ShmemInit error");
         std::cout << "ShmemInit completed" << std::endl;
     } else {
