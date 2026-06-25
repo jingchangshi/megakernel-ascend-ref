@@ -1,9 +1,7 @@
 #include "register_moe_compute_expert_tokens.h"
 #include "op_host/moe_compute_expert_tokens_tiling.h"
 #include "blade.h"
-#ifdef DEBUG_ENABLE
-#include <iostream>
-#endif
+
 namespace mk::operators {
 
 mk::SchemaBuilder defineMoeComputeExpertTokensSchema() {
@@ -39,18 +37,7 @@ std::vector<mk::TileSize> MoeComputeExpertTokensTilingFunc(
     }
     opArgs.tilingData = fullTiling;
     int64_t coreNum = fullTiling.usedCoreNumBefore;
-#ifdef DEBUG_ENABLE
-    std::cout << "moe_compute_expert_tokens tiling: tilingKey=" << fullTiling.tilingKey
-              << " totalCoreNum=" << fullTiling.totalCoreNum
-              << " usedCoreNumBefore=" << fullTiling.usedCoreNumBefore
-              << " usedCoreNumAfter=" << fullTiling.usedCoreNumAfter
-              << " normalCoreHandleNumBefore=" << fullTiling.normalCoreHandleNumBefore
-              << " tailCoreHandleNumBefore=" << fullTiling.tailCoreHandleNumBefore
-              << " sortedExpertNum=" << fullTiling.sortedExpertNum
-              << " numOfExpert=" << fullTiling.numOfExpert
-              << " userWorkspaceSize=" << fullTiling.userWorkspaceSize
-              << std::endl;
-#endif
+
     std::vector<std::vector<int64_t>> splitsByDim;
     std::vector<int64_t> mSplits;
     for (int64_t i = 0; i < coreNum - 1; i++) {

@@ -75,8 +75,8 @@ int mega_register_kernel(void **hdl){
     size_t binSize = _binary_kernel_o_end - _binary_kernel_o_start;
     rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF, .version = 0, .data = bin, .length = binSize};
     ret = rtRegisterAllKernel(&binary, hdl);
-    if(ret){
-        printf("mega register kernel failed %d\n", ret);
+    if (ret) {
+        mk_err("mega register kernel failed %d\n", ret);
         return ret;
     }
     return 0;
@@ -105,7 +105,8 @@ int mega_init_device(uint32_t devId){
     MK_ASSERT(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
     MK_ASSERT(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &env.aivDim));
-    printf("[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n", devId, env.aicDim, env.aivDim, env.aivDim/env.aicDim);
+    mk_info("[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n",
+        devId, env.aicDim, env.aivDim, env.aivDim / env.aicDim);
     fflush(stdout);
     if (g_logfp) { fprintf(g_logfp, "[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n", devId, env.aicDim, env.aivDim, env.aivDim/env.aicDim); fflush(g_logfp); }
     MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
@@ -121,21 +122,19 @@ int mega_init_device(uint32_t devId){
 
 uint64_t get_register_base_addr(int32_t deviceId) {
     if (deviceId >= DEVICE_NUM) {
-        printf("Invalid device ID %d.\n", deviceId);
+        mk_err("Invalid device ID %d.\n", deviceId);
         return 0;
     }
 
     if (regBaseAddrArray[deviceId].flag == true) {
-#ifdef DEBUG_ENABLE
-        printf("register base addr 0x%" PRIx64 ".\n", regBaseAddrArray[deviceId].regBaseAddr);
-#endif
+        mk_err("register base addr 0x%" PRIx64 ".\n", regBaseAddrArray[deviceId].regBaseAddr);
         return regBaseAddrArray[deviceId].regBaseAddr;
     }
 
     auto halFunc = (int (*)(int type, void *paramValue, size_t paramValueSize, void *outValue,
         size_t *outSizeRet))dlsym(nullptr, "halMemCtl");
     if (halFunc == nullptr) {
-        printf("Hal function not found.");
+        mk_err("Hal function not found.");
         return 0;
     }
 
@@ -146,7 +145,7 @@ uint64_t get_register_base_addr(int32_t deviceId) {
     auto ret = halFunc(0, reinterpret_cast<void *>(&inMapPara), sizeof(struct AddrMapInPara),
         reinterpret_cast<void *>(&outMapPara), nullptr);
     if (ret != 0) {
-        printf("Map reg addr fail, maybe others are using current device. (ret=%d)\n", ret);
+        mk_err("Map reg addr fail, maybe others are using current device. (ret=%d)\n", ret);
         return 0;
     }
     // printf("ptr = 0x%llx , len = %llu\n", outMapPara.ptr, outMapPara.len);
@@ -176,7 +175,7 @@ int mega_launch_aicpu(
     //ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU, "LOADCB_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
     if(ret){
-        printf("%s aicpu launch error\n", __func__);
+        mk_err("%s aicpu launch error\n", __func__);
         return ret;
     }
     return 0;
@@ -191,7 +190,7 @@ int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
     rtArgs.argsSize = sizeof(void *);
 
     if((ret = rtKernelLaunchWithHandleV2(env.aicHdl, 0, blockDim, &rtArgs, NULL, (rtStream_t)env.aicStream, NULL))){
-        printf("%s launch error\n", __func__);
+        mk_err("%s launch error\n", __func__);
         return ret;
     }
     return 0;
@@ -239,7 +238,7 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAi
     std::string command = "nm -C " + std::string(handle.objectPath) + " | grep " + std::string(handle.kernelName);
     FILE *pipe = popen(command.c_str(), "r");
     if (!pipe) {
-        printf("Failed to execute command: %s\n", command.c_str());
+        mk_err("Failed to execute command: %s\n", command.c_str());
         return false;
     }
 
@@ -312,11 +311,11 @@ int register_and_get_base_addr(const OpHandle &handle, void *&baseAddr)
     auto ret = rtFunctionRegister(binHdl, handle.kernelName, handle.kernelName, handle.kernelName, 0);
     if (ret != ACL_ERROR_NONE) {
         if (ret != ACL_ERROR_RT_KERNEL_DUPLICATE) {
-            printf("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernelName, ret);
+            mk_err("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernelName, ret);
             free(buf);
             return ret;
         }
-        printf("[WARN] kernel %s has registered before.\n", handle.kernelName);
+        mk_debug("[WARN] kernel %s has registered before.\n", handle.kernelName);
     }
 
     void *stubFunc;
@@ -357,16 +356,14 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 {
     int ret;
     FILE *fp;
-#ifdef DEBUG_ENABLE
-    printf("[mega_init_ctx] devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
-           env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim);
+    mk_info("[mega_init_ctx] devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
+        env.devId, env.aicDim, env.aivDim, env.aivDim / std::max(env.aicDim, 1L), blockDim);
     fflush(stdout);
     if (fp = fopen("/tmp/mk_core_info.txt", "w")) {
         fprintf(fp, "devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
             env.devId, env.aicDim, env.aivDim, env.aivDim/std::max(env.aicDim, 1L), blockDim);
         fclose(fp);
     }
-#endif
     // cbData copy
     if (cbData != nullptr) {
         MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
@@ -481,31 +478,31 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     std::lock_guard<std::mutex> lk(g_mutex);
     int32_t devId;
     if((ret = aclrtGetDevice(&devId))){
-        printf("mega get devID wrong\n");
+        mk_err("mega get devID wrong\n");
         return ret;
     }
 
     // init device
     if((ret = mega_init_device(devId))){
-        printf("mega init device wrong\n");
+        mk_err("mega init device wrong\n");
         return ret;
     }
     DevEnv &env = g_devEnv[devId];
 
     // init ctx
     if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream))){
-        printf("mega init ctx wrong\n");
+        mk_err("mega init ctx wrong\n");
         return ret;
     }
     // launch aicore
     if((ret = mega_launch_aicore(env, blockDim))){
-        printf("mega launch aicore error\n");
+        mk_err("mega launch aicore error\n");
         return ret;
     }
 
     // launch aicpu
     if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
-        printf("mega launch aicpu error\n");
+        mk_err("mega launch aicpu error\n");
         return ret;
     }
 #if LAUNCH_MAGA_SYNCHRONIZE
@@ -517,10 +514,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
-#ifdef DEBUG_ENABLE
-    printf("aclrtLaunchMega OK\n");
-    fflush(stdout);
-#endif
+    mk_info("aclrtLaunchMega OK\n");
     return ret;
 }
 
@@ -534,7 +528,7 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data) {
     int32_t devId = 0;
     int ret = 0;
     if ((ret = aclrtGetDevice(&devId))) {
-        printf("mega get devID wrong\n");
+        mk_err("mega get devID wrong\n");
         return ret;
     }
  
@@ -553,14 +547,14 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data) {
     rtArgs.argsSize = sizeof(args);
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
-    printf("start aicpu_mq_agent !\n");
+    mk_info("start aicpu_mq_agent !\n");
     ret = rtAicpuKernelLaunchExWithArgs(
         rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
     if (ret) {
-        printf("%s aicpu launch error\n", __func__);
+        mk_err("%s aicpu launch error\n", __func__);
         return ret;
     }
-    printf("start aicpu_mq_agent done !\n");
+    mk_info("start aicpu_mq_agent done !\n");
     return 0;
 }
 

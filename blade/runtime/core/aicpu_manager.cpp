@@ -586,9 +586,7 @@ int doLaunch(int cid, const TaskEle& ele)
     // if(ele.opId != QUIT_OPCODE){
     //     mk_debug("do launch cid %d op %d tile %d", cid, ele.opId, ele.tileId);
     // }
-#ifdef DEBUG_ENABLE
     mk_debug("doLaunch: cid=%d opId=%d tileId=%d tileCnt=%d", cid, ele.opId, ele.tileId, ele.tileCnt);
-#endif
     PROFILE_BEGIN_L(writeTask, LOG_LEVEL_3)
     auto& ci = g_lctx.coreInfo[cid];
     ci.runningTaskCnt++;
@@ -874,9 +872,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
 
 extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
 {
-#ifdef DEBUG_ENABLE
     mk_debug("lazyTileLaunch: opCode=%d tileId=%d tileCnt=%d", opCode, tileId, tileCnt);
-#endif
     const int* innerId = &curTid;
     size_t offset = MEGA_KERNEL_TASK_SIZE * (*innerId);
     size_t index = offset + ((g_index[(*innerId)]++) & (MEGA_KERNEL_TASK_SIZE - 1));

@@ -5,35 +5,6 @@
 #ifndef MEGAKERNEL_ROPE_TILING_H
 #define MEGAKERNEL_ROPE_TILING_H
 #include "ge_error_codes.h"
-inline void PrintTiling(const RopeWithSinCosCacheTilingData& tilingData)
-{
-#ifdef DEBUG_ENABLE
-    std::cout << "tilingData.dataType " << tilingData.dataType << "\n"
-              << "tilingData.core_num_use " << tilingData.core_num_use << "\n"
-              << "tilingData.num_tokens " << tilingData.num_tokens << "\n"
-              << "tilingData.num_q_heads " << tilingData.num_q_heads << "\n"
-              << "tilingData.num_kv_heads " << tilingData.num_kv_heads << "\n"
-              << "tilingData.head_size " << tilingData.head_size << "\n"
-              << "tilingData.rotary_dim " << tilingData.rotary_dim << "\n"
-              << "tilingData.mrope_section0 " << tilingData.mrope_section0 << "\n"
-              << "tilingData.mrope_section1 " << tilingData.mrope_section1 << "\n"
-              << "tilingData.mrope_section2 " << tilingData.mrope_section2 << "\n"
-              << "tilingData.q_leading_dimension " << tilingData.q_leading_dimension << "\n"
-              << "tilingData.k_leading_dimension " << tilingData.k_leading_dimension << "\n"
-              << "tilingData.isNeoxStyle " << tilingData.isNeoxStyle << "\n"
-              << "tilingData.front_core " << tilingData.front_core << "\n"
-              << "tilingData.tail_core " << tilingData.tail_core << "\n"
-              << "tilingData.num_tokens_front_core_each_loop " << tilingData.num_tokens_front_core_each_loop << "\n"
-              << "tilingData.num_tokens_tail_core_each_loop " << tilingData.num_tokens_tail_core_each_loop << "\n"
-              << "tilingData.num_tokens_each_front_core " << tilingData.num_tokens_each_front_core << "\n"
-              << "tilingData.num_tokens_each_tail_core " << tilingData.num_tokens_each_tail_core << "\n"
-              << "tilingData.loop_time_each_front_core " << tilingData.loop_time_each_front_core << "\n"
-              << "tilingData.loop_time_each_tail_core " << tilingData.loop_time_each_tail_core << "\n"
-              << "tilingData.num_tokens_front_core_last_loop " << tilingData.num_tokens_front_core_last_loop << "\n"
-              << "tilingData.num_tokens_tail_core_last_loop " << tilingData.num_tokens_tail_core_last_loop << "\n"
-              << std::endl;
-#endif
-}
 
 inline ge::graphStatus TilingRopeWithSinCosCache(uint64_t numQHeads, uint64_t numKHeads, uint64_t headSize, uint64_t qStride,
                                    uint64_t kStride, bool isNeoxStyle, std::vector<uint64_t> mRope,
@@ -108,7 +79,6 @@ inline ge::graphStatus TilingRopeWithSinCosCache(uint64_t numQHeads, uint64_t nu
     tilingData.num_tokens_tail_core_each_loop = num_tokens_tail_core_each_loop;
     tilingData.num_tokens_tail_core_last_loop = num_tokens_tail_core_last_loop;
 
-    PrintTiling(tilingData);
     return ge::GRAPH_SUCCESS;
 }
 #endif //MEGAKERNEL_ROPE_TILING_H
