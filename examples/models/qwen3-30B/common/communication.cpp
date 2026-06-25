@@ -5,13 +5,14 @@
 #include <stdio.h>
 #include <string.h>
 #include "communication.h"
+#include "logger.h"
 namespace Mega {
 void *shmemPtr_g = nullptr;
 uint64_t g_local_mem_block = 0;
 
 Result ShmemInit(uint32_t rank_id, uint32_t n_ranks, uint64_t local_mem_size, std::string ipport)
 {
-    printf("[ShmemInit]rank_id:%d n_ranks:%d local_mem_size:%ld ipport:%s\n" , rank_id, n_ranks, local_mem_size, ipport.c_str());
+    printf("[ShmemInit] rank_id=%d n_ranks=%u local_mem_size=%lu ipport=%s", rank_id, n_ranks, local_mem_size, ipport.c_str());
     auto ret = shmem_set_conf_store_tls(false, nullptr, 0);
     std::cout << "init shmem tls result:" << ret << std::endl;
     shmem_init_attr_t attributes;
@@ -30,7 +31,7 @@ Result ShmemInit(uint32_t rank_id, uint32_t n_ranks, uint64_t local_mem_size, st
                                DEFAULT_TIMEOUT, DEFAULT_TIMEOUT};
     int status = aclshmemx_init_attr(ACLSHMEMX_INIT_WITH_DEFAULT, &attributes);
     if (status != ACLSHMEM_SUCCESS) {
-        std::cout << "aclshmemx_init_attr fail" << std::endl;
+        mk_err("aclshmemx_init_attr fail");
         return MEGA_ERROR;
     }
     shmemPtr_g = aclshmem_malloc(g_local_mem_block * (BLOCK_MB_SIZE));

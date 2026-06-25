@@ -170,9 +170,7 @@ try {
     extAddrs.blockTables = blockTables;
     extAddrs.qSeqLen = qSeqLen;
     extAddrs.kvSeqLen = kvSeqLen;
-#if DEBUG_ENABLE
-    std::cout<<"[megaForward]kvSeqLen:"<<extAddrs.kvSeqLen<<std::endl;
-#endif
+    mk_debug("[megaForward] kvSeqLen=%p", (void*)(uintptr_t)extAddrs.kvSeqLen);
     extAddrs.mask = mask;
     extAddrs.kCache = kCache;
     extAddrs.vCache = vCache;
@@ -182,9 +180,7 @@ try {
     if (!g_model) {
         // First call ever — must build
         needFullBuild = true;
-#if DEBUG_ENABLE
-        std::cout << "[megaForward] No existing model, performing full build" << std::endl;
-#endif
+        mk_debug("[megaForward] No existing model, performing full build");
     } else {
         // Model exists — check if the tiling config has changed
         TilingCacheKey newKey;
@@ -207,16 +203,10 @@ try {
 
         if (g_model->needsRebuild(newKey)) {
             needFullBuild = true;
-#if DEBUG_ENABLE
-            std::cout << "[megaForward] Tiling cache key mismatch, performing full rebuild" << std::endl;
-            std::cout << "  old key hash=" << g_model->computeTilingCacheKey().hash()
-                      << " new key hash=" << newKey.hash() << std::endl;
-#endif
+            mk_debug("[megaForward] Tiling cache key mismatch, performing full rebuild. Old key hash=%lu new key hash=%lu",
+                     g_model->computeTilingCacheKey().hash(), newKey.hash());
         } else {
-#if DEBUG_ENABLE
-            std::cout << "[megaForward] Tiling cache HIT, reusing built model (key hash="
-                      << newKey.hash() << ")" << std::endl;
-#endif
+            mk_debug("[megaForward] Tiling cache HIT, reusing built model (key hash=%lu)", newKey.hash());
         }
     }
 
@@ -226,7 +216,7 @@ try {
                                                tpSize, rankId, numBlocks, maskType, &g_planCache);
         mk::MErrorCode buildErr = g_model->build(weights, extAddrs);
         if (buildErr != mk::MErrorCode::SUCCESS) {
-            std::cerr << "Qwen3Model::build() failed with error: " << static_cast<int32_t>(buildErr) << std::endl;
+            mk_err("Qwen3Model::build() failed with error: %d", static_cast<int32_t>(buildErr));
             g_model.reset();
             return result;
         }
@@ -235,7 +225,7 @@ try {
         // Reuse: only update the per-decode-step external tensor addresses
         mk::MErrorCode updateErr = g_model->updateExternalAddrs(extAddrs);
         if (updateErr != mk::MErrorCode::SUCCESS) {
-            std::cerr << "Qwen3Model::updateExternalAddrs() failed with error: " << static_cast<int32_t>(updateErr) << std::endl;
+            mk_err("Qwen3Model::updateExternalAddrs() failed with error: %d", static_cast<int32_t>(updateErr));
             // Fall back to full rebuild
             g_model.reset();
             return result;
@@ -344,12 +334,10 @@ try {
 
     mk::MErrorCode fwdErr = g_model->forward(args);
     if (fwdErr != mk::MErrorCode::SUCCESS) {
-        std::cerr << "Qwen3Model::forward() failed with error: " << static_cast<int32_t>(fwdErr) << std::endl;
+        mk_err("Qwen3Model::forward() failed with error: %d", static_cast<int32_t>(fwdErr));
     }
-#if DEBUG_ENABLE
     // Dump tensors to files if dumpDir is provided
-    std::cout<<"checkAccuracy:"<<checkAccuracy<<std::endl;
-#endif
+    mk_info("checkAccuracy:%d", checkAccuracy);
     if (checkAccuracy) {
         g_model->dumpTensorsToFiles(args.dumpDir);
     }
@@ -366,7 +354,7 @@ try {
     result["topk_bytes"] = ptrs.topkBytes;
     return result;
 } catch (const std::exception& e) {
-    std::cerr << "megaForward EXCEPTION: " << e.what() << std::endl;
+    mk_err("megaForward EXCEPTION: %s", e.what());
     g_model.reset();
     return {};
 }
@@ -392,7 +380,7 @@ void megaWriteTensor(const std::string& filePath, std::string opName, std::strin
     buffer = (void*)dataPtr;
     bool writeSuccess = WriteFile(filePath, opName, binName, buffer, size);
     if (!writeSuccess) {
-        std::cout << "Failed to write file " << filePath << std::endl;
+        mk_err("Failed to write file %s", filePath.c_str());
     }
 }
 
@@ -407,7 +395,7 @@ py::bytes megaD2H(uint64_t devPtr, size_t sizeBytes)
     std::vector<char> hostBuf(sizeBytes, 0);
     aclError ret = aclrtMemcpy(hostBuf.data(), sizeBytes, (void*)devPtr, sizeBytes, ACL_MEMCPY_DEVICE_TO_HOST);
     if (ret != ACL_SUCCESS) {
-        std::cerr << "megaD2H: aclrtMemcpy D2H failed, ret=" << ret << std::endl;
+        mk_err("megaD2H: aclrtMemcpy D2H failed, ret=%d", ret);
         return py::bytes();
     }
     return py::bytes(hostBuf.data(), sizeBytes);
