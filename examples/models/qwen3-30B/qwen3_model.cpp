@@ -123,9 +123,7 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
     kRopeOutputs_.resize(numHiddenLayers_);
     attnAllReduceOutputs_.resize(numHiddenLayers_);
     postAttnAddRmsNormOutputs_.resize(numHiddenLayers_);
-#if DEBUG_ENABLE
-    std::cout<<"opsArgs_.rankId:"<<opsArgs_.rankId<<std::endl;
-#endif
+    mk_debug("opsArgs_.rankId:%d", opsArgs_.rankId);
 }
 
 // ============================================================================
@@ -426,38 +424,28 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     // NOT opsArgs_.seq_len (which equals q_seq_len = 1 for decode). The kernel uses this value
     // for block table offset calculations and workspace sizing during tiling.
     faiAttrs.items["maxKvSeqLen"] = static_cast<int64_t>(opsArgs_.max_position_embeddings);
-#if DEBUG_ENABLE
-    // --- Debug print for tiled_fai operator inputs ---
-    std::cout << "[tiled_fai debug] layerId=" << layerId << std::endl;
-    std::cout << "[tiled_fai debug] faiAttrs:" << std::endl;
-    std::cout << "  numHeads=" << std::get<int64_t>(faiAttrs.items.at("numHeads"))
-              << ", numKvHeads=" << std::get<int64_t>(faiAttrs.items.at("numKvHeads"))
-              << ", headDim=" << std::get<int64_t>(faiAttrs.items.at("headDim"))
-              << ", numBlocks=" << std::get<int64_t>(faiAttrs.items.at("numBlocks"))
-              << ", blockSize=" << std::get<int64_t>(faiAttrs.items.at("blockSize"))
-              << ", batch=" << std::get<int64_t>(faiAttrs.items.at("batch"))
-              << ", maskType=" << std::get<int64_t>(faiAttrs.items.at("maskType"))
-              << ", numHeadsInTile=" << std::get<int64_t>(faiAttrs.items.at("numHeadsInTile"))
-              << ", maxKvSeqLen=" << std::get<int64_t>(faiAttrs.items.at("maxKvSeqLen")) << std::endl;
-    std::cout << "[tiled_fai debug] workspace sizes:" << std::endl;
-    std::cout << " tilingDeviceSize=" << sizeof(FATilingData) << std::endl;
-    std::cout << "[tiled_fai debug] input tensor external addrs:" << std::endl;
-    std::cout << "  qRopeOutput(name=" << qRopeOutput.name() << ", id=" << qRopeOutput.id() << ")" << std::endl;
-    std::cout << "  faiK(name=" << faiK.name() << ", id=" << faiK.id() << ")" << std::endl;
-    std::cout << "  faiV(name=" << faiV.name() << ", id=" << faiV.id() << ")" << std::endl;
-    std::cout << "  faiMask(name=" << faiMask.name() << ", id=" << faiMask.id() << ", addr=" << (void*)extAddrs_.mask << ")" << std::endl;
-    std::cout << "  faiBlockTables(name=" << faiBlockTables.name() << ", id=" << faiBlockTables.id() << ", addr=" << (void*)extAddrs_.blockTables << ")" << std::endl;
-    std::cout << "  faiQSeq(name=" << faiQSeq.name() << ", id=" << faiQSeq.id() << ", addr=" << (void*)extAddrs_.qSeqLen << ")" << std::endl;
-    std::cout << "  faiKvSeq(name=" << faiKvSeq.name() << ", id=" << faiKvSeq.id() << ", addr=" << (void*)extAddrs_.kvSeqLen << ")" << std::endl;
-    std::cout << "[tiled_fai debug] derived dimensions:" << std::endl;
-    std::cout << "  numTokens=" << numTokens_
-              << ", numHeads=" << numHeads_
-              << ", numKvHeads=" << numKvHeads_
-              << ", headDim=" << headDim_
-              << ", numBlocks=" << numBlocks_
-              << ", batchSize=" << opsArgs_.batch_size
-              << ", seq_len=" << opsArgs_.seq_len << std::endl;
-#endif
+mk_debug("[tiled_fai debug] layerId=%d numHeads=%ld numKvHeads=%ld headDim=%ld numBlocks=%ld blockSize=%ld batch=%ld maskType=%ld numHeadsInTile=%ld maxKvSeqLen=%ld workspace_tilingDeviceSize=%ld",
+        layerId,
+        std::get<int64_t>(faiAttrs.items.at("numHeads")),
+        std::get<int64_t>(faiAttrs.items.at("numKvHeads")),
+        std::get<int64_t>(faiAttrs.items.at("headDim")),
+        std::get<int64_t>(faiAttrs.items.at("numBlocks")),
+        std::get<int64_t>(faiAttrs.items.at("blockSize")),
+        std::get<int64_t>(faiAttrs.items.at("batch")),
+        std::get<int64_t>(faiAttrs.items.at("maskType")),
+        std::get<int64_t>(faiAttrs.items.at("numHeadsInTile")),
+        std::get<int64_t>(faiAttrs.items.at("maxKvSeqLen")),
+        sizeof(FATilingData));
+    mk_debug("[tiled_fai debug] input tensor external addrs: qRopeOutput(name=%s,id=%d) faiK(name=%s,id=%d) faiV(name=%s,id=%d) faiMask(name=%s,id=%d,addr=%p) faiBlockTables(name=%s,id=%d,addr=%p) faiQSeq(name=%s,id=%d,addr=%p) faiKvSeq(name=%s,id=%d,addr=%p)",
+        qRopeOutput.name().c_str(), qRopeOutput.id(),
+        faiK.name().c_str(), faiK.id(),
+        faiV.name().c_str(), faiV.id(),
+        faiMask.name().c_str(), faiMask.id(), (void*)extAddrs_.mask,
+        faiBlockTables.name().c_str(), faiBlockTables.id(), (void*)extAddrs_.blockTables,
+        faiQSeq.name().c_str(), faiQSeq.id(), (void*)extAddrs_.qSeqLen,
+        faiKvSeq.name().c_str(), faiKvSeq.id(), (void*)extAddrs_.kvSeqLen);
+    mk_debug("[tiled_fai debug] derived dimensions: numTokens=%ld numHeads=%d numKvHeads=%d headDim=%d numBlocks=%d batchSize=%d seq_len=%d",
+        numTokens_, numHeads_, numKvHeads_, headDim_, numBlocks_, opsArgs_.batch_size, opsArgs_.seq_len);
     // tiled_fai: inputs("q", "k", "v", "mask", "blockTables", "qSeq", "kvSeq",
     //                    "faiWorkspace_s", "faiWorkspace_p", "faiWorkspace_o",
     //                    "faiWorkspace_oUpdate", "faiWorkspace_tilingDevice")
@@ -488,9 +476,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         allReduceAttrs.items["use_shmem"] = static_cast<int64_t>(1);
         attnOutput = ops::all_reduce(allReduceAttrs, oProjOutput).pool(MemoryPool::External).addr(g_allReduceBuffer);
         attnAllReduceOutputs_[layerId] = attnOutput;
-#if DEBUG_ENABLE
-        std::cout<<"g_allReduceBuffer:"<<g_allReduceBuffer<<std::endl;
-#endif
+    mk_debug("g_allReduceBuffer=%p", (void*)g_allReduceBuffer);
     } else {
         attnOutput = oProjOutput;
         attnAllReduceOutputs_[layerId] = attnOutput;
@@ -783,24 +769,17 @@ mk::MErrorCode Qwen3Model::buildGraph()
     vCacheNames_.clear();
     kCacheOutNames_.clear();
     vCacheOutNames_.clear();
-#if DEBUG_ENABLE
-    std::cout<<"AllocSize:"<<numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t)<<std::endl;
-    std::cout<<"buildGraph alloc g_allReduceBuffer begin"<<std::endl;
-#endif
+    mk_debug("AllocSize=%zu buildGraph alloc g_allReduceBuffer begin", numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t));
     if (this->g_allReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
-#if DEBUG_ENABLE
-        std::cout<<"buildGraph alloc attn allReduceBuffer ok:"<<tmpPtr<<std::endl;
-#endif
+        mk_debug("buildGraph alloc attn allReduceBuffer ok:%p", (void*)tmpPtr);
         this->g_allReduceBuffer = tmpPtr;
     }
     if (opsArgs_.ranks > 1 && this->g_moeAllReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
-#if DEBUG_ENABLE
-        std::cout<<"buildGraph alloc moe allReduceBuffer ok:"<<tmpPtr<<std::endl;
-#endif
+        mk_debug("buildGraph alloc moe allReduceBuffer ok:%p", (void*)tmpPtr);
         this->g_moeAllReduceBuffer = tmpPtr;
     }
     // Allocate a zero-filled device buffer for finalize_routing skip1 (no residual add inside MoE)
@@ -810,14 +789,10 @@ mk::MErrorCode Qwen3Model::buildGraph()
         aclrtMalloc(&tmpPtr, zerosBytes, ACL_MEM_MALLOC_HUGE_FIRST);
         // Zero-fill the buffer so finalize_routing skip1 adds nothing
         aclrtMemset(tmpPtr, zerosBytes, 0, zerosBytes);
-#if DEBUG_ENABLE
-        std::cout<<"buildGraph alloc zerosBuffer ok:"<<tmpPtr<<std::endl;
-#endif
+        mk_debug("buildGraph alloc zerosBuffer ok:%p", (void*)tmpPtr);
         this->g_zerosBuffer = tmpPtr;
     }
-#if DEBUG_ENABLE
-    std::cout<<"buildGraph alloc g_allReduceBuffer ok:"<<g_allReduceBuffer<<std::endl;
-#endif
+    mk_debug("buildGraph alloc g_allReduceBuffer ok:%p", (void*)g_allReduceBuffer);
     // 1. Embedding
     GraphTensor hiddenStates = buildEmbedding();
 
@@ -870,9 +845,7 @@ void Qwen3Model::DumpOpHandles(int rankId) {
 
 mk::MErrorCode Qwen3Model::allocateBuffers()
 {
-#if DEBUG_ENABLE
-    std::cout<<"[allocateBuffers]enter!!"<<std::endl;
-#endif
+    mk_debug("[allocateBuffers]enter!!");
     try {
         bufferMgr_ = std::make_shared<mk::BufferManager<mk::callbacks::SkipInactiveCtx>>(*plan_);
         std::cout<<"tpSize_:"<<tpSize_<<std::endl;
@@ -907,32 +880,22 @@ mk::MErrorCode Qwen3Model::allocateBuffers()
 
 mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, const ExternalAddrs& extAddrs)
 {
-#if DEBUG_ENABLE
-    std::cout<<"Qwen3Model::build enter"<<std::endl;
-#endif
+    mk_debug("Qwen3Model::build enter");
     for (const auto& it : weights) {
         weightCache_[it.first] = (bfloat16*)it.second;
     }
     extAddrs_ = extAddrs;
 
     try {
-#if DEBUG_ENABLE
-        std::cout<<"Qwen3Model::try ok"<<std::endl;
-#endif
+        mk_debug("Qwen3Model::try ok");
         auto bgErr = buildGraph();
-#if DEBUG_ENABLE
-        std::cout<<"Qwen3Model::buildGraph ok"<<std::endl;
-#endif
+        mk_debug("Qwen3Model::buildGraph ok");
         MK_ERR_RETURN(bgErr == mk::MErrorCode::SUCCESS, bgErr, "buildGraph");
         auto cpErr = compilePlan();
-#if DEBUG_ENABLE
-        std::cout<<"Qwen3Model::compilePlan ok"<<std::endl;
-#endif
+        mk_debug("Qwen3Model::compilePlan ok");
         MK_ERR_RETURN(cpErr == mk::MErrorCode::SUCCESS, cpErr, "compilePlan");
         auto abErr = allocateBuffers();
-#if DEBUG_ENABLE
-        std::cout<<"Qwen3Model::allocateBuffers ok"<<std::endl;
-#endif
+        mk_debug("Qwen3Model::allocateBuffers ok");
         MK_ERR_RETURN(abErr == mk::MErrorCode::SUCCESS, abErr, "allocateBuffers");
     } catch (const std::exception& e) {
         mk_err("build exception: %s", e.what());
@@ -949,9 +912,7 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
     // Mark as built and cache the tiling key for reuse detection
     isBuilt_ = true;
     lastTilingKey_ = computeTilingCacheKey();
-#if DEBUG_ENABLE
-    std::cout<<"Qwen3Model::build ok (tiling cache key hash="<<lastTilingKey_.hash()<<")"<<std::endl;
-#endif
+    mk_debug("Qwen3Model::build ok (tiling cache key hash=%lu)", lastTilingKey_.hash());
     return mk::MErrorCode::SUCCESS;
 }
 
@@ -1621,10 +1582,7 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
         mk_err("updateExternalAddrs exception: %s", e.what());
         return mk::MErrorCode::ERR_MEM_INVALID_PTR;
     }
-#if DEBUG_ENABLE
-    std::cout << "[updateExternalAddrs] Updated dynamic tensor addresses for "
-              << numHiddenLayers_ << " layers + input_ids, re-bound OpHandles" << std::endl;
-#endif
+    mk_debug("[updateExternalAddrs] Updated dynamic tensor addresses for %d layers + input_ids, re-bound OpHandles", numHiddenLayers_);
     return mk::MErrorCode::SUCCESS;
 }
 
