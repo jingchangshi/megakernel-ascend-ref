@@ -633,9 +633,9 @@ int doLaunch(int cid, const TaskEle& ele)
     return 0;
 }
 
-alignas(64) std::vector<aligned_size_t_64> g_index;
+alignas(64) aligned_size_t_64 g_index[MAX_CPU_DIM];
 
-std::vector<TaskEle> g_tasks;
+TaskEle g_tasks[MEGA_KERNEL_TASK_SIZE * MAX_CPU_DIM];
 std::mutex g_tasks_mtx;
 
 #define LAZY_SIZE_MAX 16
@@ -958,7 +958,7 @@ extern "C" int notifyPreTileRun(int cid, int opId, int tileId, int* sbp)
 
 void reset_mq_global_info()
 {
-    g_tasks.clear();
+    std::fill(std::begin(g_tasks), std::end(g_tasks), TaskEle{});
 }
 
 void uninitialed()
@@ -1128,9 +1128,6 @@ extern "C" int testFunc(void* _args)
                     mk_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
                 }
             }
-
-            g_tasks.resize(MEGA_KERNEL_TASK_SIZE * g_lctx.cpuDim);
-            g_index.resize(g_lctx.cpuDim);
             for (auto i = 0; i < g_lctx.cpuDim; ++i) {
                 g_index[i] = MEGA_KERNEL_TASK_SIZE * i;
                 g_preload_tileinfo[i].valid = OLD_PRELOAD_INFO;
@@ -1564,14 +1561,14 @@ extern "C" int kernelLaunch(int opCode, int tileCnt, void* data)
     {
         std::lock_guard<std::mutex> lk(g_tasks_mtx);
         for (size_t cpuId = 0; cpuId < g_lctx.cpuDim; cpuId++) {
-            TaskEle ele;
-            ele.opId = opCode;
-            ele.tileCnt = tileCnt;
-            ele.data = data;
-            ele.taskMode = MEGA_KERNEL_TASK_MODE;
-            g_tasks.push_back(ele);
-            size_t index = g_tasks.size() - 1;
-            //            mk_debug("rte_ring_enqueue with index: %d ", index);
+            size_t offset = MEGA_KERNEL_TASK_SIZE * cpuId;
+            size_t index = offset + ((g_index[cpuId]++) & (MEGA_KERNEL_TASK_SIZE - 1));
+            g_tasks[index].opId = opCode;
+            g_tasks[index].tileCnt = tileCnt;
+            g_tasks[index].data = data;
+            g_tasks[index].taskMode = MEGA_KERNEL_TASK_MODE;
+            g_tasks[index].scoreboradPtr = nullptr;
+            // mk_debug("rte_ring_enqueue with index: %d ", index);
             MK_ASSERT(0 == rte_ring_enqueue(g_taskQueue, (void*)index));
             ++g_lctx.tileLaunchedCnt;
         }
