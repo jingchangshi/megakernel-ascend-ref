@@ -375,65 +375,65 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
             MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
                                             ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         }
-        if (!g_aicCopyBuf) {
-            aclrtMallocHost(&g_aicCopyBuf, MEGA_MAX_AIC_CTX_SIZE);
-        }
-        AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
-        memset(ctx, 0, offsetof(AicCtx, opCtx));
-        ctx->opLen = opLen;
-        ctx->local = (AicLocal *)env.aicLocal;
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-        ctx->profSts = (Metrics *)env.aicProfSts;
-#endif
-        ctx->cbHash = std::hash<std::string>()(cbSoName);
-        ctx->blockDim = blockDim;
-        ctx->aicCnt = env.aicDim;
-        ctx->aivCnt = env.aivDim;
-        ctx->devId = env.devId;
-        ctx->ioCapacity = OpHandle::kIoCapacity;
-        
-        uint64_t fftsAddr{0};
-        uint32_t fftsLen{0};
-        rtGetC2cCtrlAddr(&fftsAddr, &fftsLen);
-        ctx->fftsAddr = fftsAddr;
-
-        char *args_start = (char *)&ctx->opCtx[opLen];
-        args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
-        for (size_t i = 0; i < opLen; i++) {
-            const OpHandle &x = oh[i];
-            OpCtx &y = ctx->opCtx[i];
-            auto it = env.opMap.find(x.kernelName);
-            if (it != env.opMap.end()) {
-                y.addr = env.opMap[x.kernelName].addr;
-                y.mix_aiv_offset = env.opMap[x.kernelName].mix_aiv_offset;
-            } else {
-                ret = get_op_addr(x, y.addr, y.mix_aiv_offset);
-                if (ret != 0) {
-                    std::cerr << "MEGA Error: get_op_addr failed for op[" << i << "] kernel=" << x.kernelName << std::endl;
-                    return ret;
-                }
-                env.opMap.insert({x.kernelName, {y.addr, y.mix_aiv_offset}});
-            }
-            y.args_offset = args_start - (char *)g_aicCopyBuf;
-            y.type = OP_TYPE_CUBE + x.type;
-            if (y.args_offset + x.tilingDataSize > MEGA_MAX_AIC_CTX_SIZE) {
-                std::cerr << "MEGA Error: args_offset+tilingSize:" << (y.args_offset + x.tilingDataSize)
-                    << " exceed MAX:" << MEGA_MAX_AIC_CTX_SIZE << " op[" << i << "] kernel=" << x.kernelName << std::endl;
-                return -1;
-            }
-            // copy the ios
-            memcpy(args_start, x.io, sizeof(void*) * OpHandle::kIoCapacity);
-            args_start += sizeof(void*) * OpHandle::kIoCapacity;
-            // copy the tilingData
-            memcpy(args_start, x.tilingData, x.tilingDataSize);
-            args_start += x.tilingDataSize;
-            args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
-        }
-
-        MK_ASSERT(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
-                                        ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
-        // env.ctxCopied = true;
+        env.ctxCopied = true;
     }
+    if (!g_aicCopyBuf) {
+        aclrtMallocHost(&g_aicCopyBuf, MEGA_MAX_AIC_CTX_SIZE);
+    }
+    AicCtx *ctx = (AicCtx *)g_aicCopyBuf;
+    memset(ctx, 0, offsetof(AicCtx, opCtx));
+    ctx->opLen = opLen;
+    ctx->local = (AicLocal *)env.aicLocal;
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+    ctx->profSts = (Metrics *)env.aicProfSts;
+#endif
+    ctx->cbHash = std::hash<std::string>()(cbSoName);
+    ctx->blockDim = blockDim;
+    ctx->aicCnt = env.aicDim;
+    ctx->aivCnt = env.aivDim;
+    ctx->devId = env.devId;
+    ctx->ioCapacity = OpHandle::kIoCapacity;
+    
+    uint64_t fftsAddr{0};
+    uint32_t fftsLen{0};
+    rtGetC2cCtrlAddr(&fftsAddr, &fftsLen);
+    ctx->fftsAddr = fftsAddr;
+
+    char *args_start = (char *)&ctx->opCtx[opLen];
+    args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
+    for (size_t i = 0; i < opLen; i++) {
+        const OpHandle &x = oh[i];
+        OpCtx &y = ctx->opCtx[i];
+        auto it = env.opMap.find(x.kernelName);
+        if (it != env.opMap.end()) {
+            y.addr = env.opMap[x.kernelName].addr;
+            y.mix_aiv_offset = env.opMap[x.kernelName].mix_aiv_offset;
+        } else {
+            ret = get_op_addr(x, y.addr, y.mix_aiv_offset);
+            if (ret != 0) {
+                std::cerr << "MEGA Error: get_op_addr failed for op[" << i << "] kernel=" << x.kernelName << std::endl;
+                return ret;
+            }
+            env.opMap.insert({x.kernelName, {y.addr, y.mix_aiv_offset}});
+        }
+        y.args_offset = args_start - (char *)g_aicCopyBuf;
+        y.type = OP_TYPE_CUBE + x.type;
+        if (y.args_offset + x.tilingDataSize > MEGA_MAX_AIC_CTX_SIZE) {
+            std::cerr << "MEGA Error: args_offset+tilingSize:" << (y.args_offset + x.tilingDataSize)
+                << " exceed MAX:" << MEGA_MAX_AIC_CTX_SIZE << " op[" << i << "] kernel=" << x.kernelName << std::endl;
+            return -1;
+        }
+        // copy the ios
+        memcpy(args_start, x.io, sizeof(void*) * OpHandle::kIoCapacity);
+        args_start += sizeof(void*) * OpHandle::kIoCapacity;
+        // copy the tilingData
+        memcpy(args_start, x.tilingData, x.tilingDataSize);
+        args_start += x.tilingDataSize;
+        args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
+    }
+
+    MK_ASSERT(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
+                                        ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
     size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)

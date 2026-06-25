@@ -564,7 +564,7 @@ def main():
     }
     torch.npu.synchronize()
     fwd_result = mega_pybind.forward(
-        streamAddress = acl_stream,
+        stream_address = acl_stream,
         modelArgs=modelArgs,
         aicpuDim=4,
         q_seq_lens=SEQ_LEN,
