@@ -13,6 +13,7 @@
 #include <unordered_set>
 #include <mutex>
 #include <vector>
+#include <algorithm>
 #include <sstream>
 #include <chrono>
 #include <dlfcn.h>
@@ -84,7 +85,6 @@ int mega_register_kernel(void **hdl){
     }
     return 0;
 }
-
 /*
 void mega_init_routine(){
     printf("mega init routine...\n");
@@ -355,6 +355,27 @@ int get_op_addr(const OpHandle &handle, void *&addr, int64_t &mixAivoffset)
     return 0;
 }
 
+int get_or_cache_op_addr(const OpHandle& x, DevEnv& env, void*& addr,
+                        int64_t& mix_aiv_offset, size_t op_idx)
+{
+    auto it = env.opMap.find(x.kernelName);
+    if (it != env.opMap.end()) {
+        addr = it->second.addr;
+        mix_aiv_offset = it->second.mix_aiv_offset;
+        return 0;
+    }
+
+    int ret = get_op_addr(x, addr, mix_aiv_offset);
+    if (ret != 0) {
+        std::cerr << "MEGA Error: get_op_addr failed for op[" << op_idx
+                  << "] kernel=" << x.kernelName << std::endl;
+        return ret;
+    }
+
+    env.opMap.insert({x.kernelName, {addr, mix_aiv_offset}});
+    return 0;
+}
+
 int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, void* cbData,
                   size_t cbDataSize, aclrtStream aicpuStream)
 {
@@ -409,17 +430,9 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         for (size_t i = 0; i < opLen; i++) {
             const OpHandle &x = oh[i];
             OpCtx &y = ctx->opCtx[i];
-            auto it = env.opMap.find(x.kernelName);
-            if (it != env.opMap.end()) {
-                y.addr = env.opMap[x.kernelName].addr;
-                y.mix_aiv_offset = env.opMap[x.kernelName].mix_aiv_offset;
-            } else {
-                ret = get_op_addr(x, y.addr, y.mix_aiv_offset);
-                if (ret != 0) {
-                    std::cerr << "MEGA Error: get_op_addr failed for op[" << i << "] kernel=" << x.kernelName << std::endl;
-                    return ret;
-                }
-                env.opMap.insert({x.kernelName, {y.addr, y.mix_aiv_offset}});
+            ret = get_or_cache_op_addr(x, env, y.addr, y.mix_aiv_offset, i);
+            if (ret != 0) {
+                return ret;
             }
             char *io_ptr = io_start + i * ioBytes;
             memcpy(io_ptr, x.io, ioBytes);
@@ -433,7 +446,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
             }
             memcpy(args_start, x.tilingData, x.tilingDataSize);
             args_start += x.tilingDataSize;
-            args_start = (char *)ALIGN_UP((unsigned long long)args_start, 8);
+            args_start = reinterpret_cast<char *>(ALIGN_UP((unsigned long long)args_start, 8));
         }
 
         MK_ASSERT(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - (char *)ctx,
