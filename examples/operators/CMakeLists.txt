@@ -116,6 +116,7 @@ function(mk_add_example EXAMPLE_NAME)
         -O2
         -xcce
         -std=c++17
+        ${LIBMEGA_EXTRA_FLAGS}
     )
 
     set(MK_BUILD_DIR ${CMAKE_BINARY_DIR})
