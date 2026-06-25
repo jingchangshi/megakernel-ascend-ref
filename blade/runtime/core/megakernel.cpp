@@ -377,7 +377,7 @@ int get_or_cache_op_addr(const OpHandle& x, DevEnv& env, void*& addr,
 }
 
 inline void fill_aic_ctx_meta(AicCtx *ctx, const DevEnv &env, size_t opLen,
-                                     uint32_t blockDim, const std::string &cbSoName)
+    uint32_t blockDim, const std::string &cbSoName)
 {
     ctx->opLen = opLen;
     ctx->cbHash = std::hash<std::string>()(cbSoName);
