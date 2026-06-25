@@ -47,6 +47,16 @@ void writeSegment(uint8_t *dst, size_t &cursor, const T *src, size_t count) {
 }
 
 template <class T>
+void writeZeroSegment(uint8_t *dst, size_t &cursor, size_t count) {
+    if (count == 0) {
+        return;
+    }
+    cursor = alignUp(cursor, alignof(T));
+    std::memset(dst + cursor, 0, count * sizeof(T));
+    cursor += count * sizeof(T);
+}
+
+template <class T>
 void readScalar(const uint8_t *src, size_t &cursor, T &value) {
     cursor = alignUp(cursor, alignof(T));
     std::memcpy(&value, src + cursor, sizeof(T));
@@ -85,6 +95,7 @@ size_t CbCtxBase::serializedSize() const {
     reserveSegment<uint32_t>(cursor, edgeCount); // edges
     reserveSegment<uint32_t>(cursor, readyTileCount); // readyTiles
     reserveSegment<int32_t>(cursor, totalTileCount); // scoreboard
+    reserveSegment<int32_t>(cursor, totalTileCount); // scoreboardProgress
     reserveSegment<char>(cursor, opTypesBytes(*this)); // opTypesData
     return cursor;
 }
@@ -102,6 +113,7 @@ std::vector<uint8_t> CbCtxBase::serialize() const {
     writeSegment<uint32_t>(blob.data(), cursor, edges, edgeCount);
     writeSegment<uint32_t>(blob.data(), cursor, readyTiles, readyTileCount);
     writeSegment<int32_t>(blob.data(), cursor, scoreboard, totalTileCount);
+    writeZeroSegment<int32_t>(blob.data(), cursor, totalTileCount);
     writeSegment<char>(blob.data(), cursor, opTypesData, opTypesBytes(*this));
     return blob;
 }
@@ -124,6 +136,7 @@ bool CbCtxBase::deserialize(const void *blob) {
     edges = readSegment<uint32_t>(src, cursor, static_cast<size_t>(edgeCount));
     readyTiles = readSegment<uint32_t>(src, cursor, static_cast<size_t>(readyTileCount));
     scoreboard = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount)));
+    scoreboardProgress = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount)));
     opTypesData = readSegment<char>(src, cursor, static_cast<size_t>(opCount) * opTypeStride);
     return true;
 }

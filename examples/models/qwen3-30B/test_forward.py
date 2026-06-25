@@ -563,33 +563,35 @@ def main():
         "groupListPtr": group_list_npu.data_ptr(),
     }
     torch.npu.synchronize()
-    fwd_result = mega_pybind.forward(
-        streamAddress = acl_stream,
-        modelArgs=modelArgs,
-        aicpuDim=4,
-        q_seq_lens=SEQ_LEN,
-        layers_to_capture=[],
-        aux_hidden_states=[],
-        hidden_states_ptr=hidden_states.data_ptr(),
-        input_ids_ptr=input_ids.data_ptr(),
-        position_ptr=positions.data_ptr(),
-        sin_cos_ptr=sin_cos.data_ptr(),
-        weights=device_weights,
-        k_cache=K_cache,
-        v_cache=V_cache,
-        block_tables=block_tables.data_ptr(),
-        slot_mapping=slot_mapping.data_ptr(),
-        kv_seq_len=kv_seq_len.data_ptr(),
-        q_seq_len=q_seq_len.data_ptr(),
-        mask=mask.data_ptr(),
-        num_blocks=NUM_BLOCKS,
-        mask_type=1,
-        tp_size=TP_SIZE,
-        rankId=RANK_ID,
-        check_accuracy=False,
-        dumpOutput=dump_output,
-    )
-    torch.npu.synchronize()
+    for _ in range(2):
+        fwd_result = mega_pybind.forward(
+            stream_address = acl_stream,
+            modelArgs=modelArgs,
+            aicpuDim=4,
+            q_seq_lens=SEQ_LEN,
+            layers_to_capture=[],
+            aux_hidden_states=[],
+            hidden_states_ptr=hidden_states.data_ptr(),
+            input_ids_ptr=input_ids.data_ptr(),
+            position_ptr=positions.data_ptr(),
+            sin_cos_ptr=sin_cos.data_ptr(),
+            weights=device_weights,
+            k_cache=K_cache,
+            v_cache=V_cache,
+            block_tables=block_tables.data_ptr(),
+            slot_mapping=slot_mapping.data_ptr(),
+            kv_seq_len=kv_seq_len.data_ptr(),
+            q_seq_len=q_seq_len.data_ptr(),
+            mask=mask.data_ptr(),
+            num_blocks=NUM_BLOCKS,
+            mask_type=1,
+            tp_size=TP_SIZE,
+            rankId=RANK_ID,
+            check_accuracy=False,
+            dumpOutput=dump_output,
+        )
+        torch.npu.synchronize()
+        print("First call done!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!", flush=True)
     print("    megaForward OK")
     print(f"    fwd_result keys: {list(fwd_result.keys()) if fwd_result else 'empty'}")
     if fwd_result:

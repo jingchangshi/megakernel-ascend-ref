@@ -29,7 +29,8 @@ struct CbCtxBase {
     const Tile *tiles{nullptr};                       // size: totalTileCount
     const uint32_t *edges{nullptr};                   // size: edgeCount
     const uint32_t *readyTiles{nullptr};
-    int32_t *scoreboard{nullptr};                     // size: totalTileCount
+    int32_t *scoreboard{nullptr};                     // const indegree size: totalTileCount
+    int32_t *scoreboardProgress{nullptr};             // runtime stisfied count size: totalTileCount 
     const char *opTypesData{nullptr};                 // size: opCount * opTypeStride
     uint32_t opTypeStride{0};
     uint32_t opCount{0};

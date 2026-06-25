@@ -51,6 +51,8 @@ template <class Ctx>
 std::vector<uint8_t> g_opPrepared;
 template <class Ctx>
 int32_t *g_scoreboard = nullptr;
+template <class Ctx>
+int32_t *g_scoreboardProgress = nullptr;
 
 enum class OpPrepareStatus : uint8_t {
     Waiting,
@@ -82,6 +84,7 @@ inline bool initGlobalParams(const void *rawCtx, int opId) {
     }
     g_opPrepared<Ctx> = std::vector<uint8_t>(static_cast<size_t>(g_ctx<Ctx>.opCount), 0);
     g_scoreboard<Ctx> = g_ctx<Ctx>.scoreboard;
+    g_scoreboardProgress<Ctx> = g_ctx<Ctx>.scoreboardProgress;
     return true;
 }
 
@@ -117,13 +120,15 @@ inline void satisfyOutgoing(int tileGlobal, std::vector<uint32_t> &readyTiles, b
         if (to >= g_ctx<Ctx>.totalTileCount) {
             continue;
         }
-        auto v = atomic_sub(g_scoreboard<Ctx> + to, 1);
-        if (v == 0) {
+        const int target = g_scoreboard<Ctx>[to];
+        auto v = atomic_add(g_scoreboardProgress<Ctx> + to, 1);
+        if (v == target) {
             if (g_ctx<Ctx>.tiles[to].opId != UINT16_MAX) {
                 readyTiles.push_back(to);
             } else {
                 satisfyOutgoing<Ctx>(to, readyTiles, g_ctx<Ctx>.tiles[to].tileId == 1);
             }
+            g_scoreboardProgress<Ctx>[to] = 0;
         }
     }
 }
