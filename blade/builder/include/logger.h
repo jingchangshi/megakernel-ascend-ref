@@ -88,12 +88,13 @@ static inline void mk_logger_close()
         if (g_logfp) {                                                       \
             char ts[MK_TM_STR_LEN];                                          \
             mk_get_now_time_str(ts);                                         \
-            fprintf(g_logfp, "[MK_INFO] %s %s:%d " fmt "\n",                \
+            fprintf(g_logfp, "[MK_INFO] %s %s:%d " fmt "\n",                 \
                 ts, __FILE__, __LINE__, ##__VA_ARGS__);                      \
             fflush(g_logfp);                                                 \
         } else {                                                             \
-            printf("[MK_INFO] %s:%d " fmt "\n",                             \
+            printf("[MK_INFO] %s:%d " fmt "\n",                              \
                 __FILE__, __LINE__, ##__VA_ARGS__);                          \
+            fflush(stdout);                                                  \
         }                                                                    \
     } while (0)
 
@@ -102,12 +103,13 @@ static inline void mk_logger_close()
         if (g_logfp) {                                                       \
             char ts[MK_TM_STR_LEN];                                          \
             mk_get_now_time_str(ts);                                         \
-            fprintf(g_logfp, "[MK_DEBUG] %s %s:%d " fmt "\n",               \
+            fprintf(g_logfp, "[MK_DEBUG] %s %s:%d " fmt "\n",                \
                 ts, __FILE__, __LINE__, ##__VA_ARGS__);                      \
             fflush(g_logfp);                                                 \
         } else {                                                             \
-            printf("[MK_DEBUG] %s:%d " fmt "\n",                            \
+            printf("[MK_DEBUG] %s:%d " fmt "\n",                             \
                 __FILE__, __LINE__, ##__VA_ARGS__);                          \
+            fflush(stdout);                                                  \
         }                                                                    \
     } while (0)
 
@@ -121,11 +123,13 @@ static inline void mk_logger_close()
 #define mk_err(fmt, ...)                                                     \
     do {                                                                     \
         if (g_logfp) {                                                       \
-            fprintf(g_logfp, "[MK_ERROR] %s:%d " fmt "\n",                  \
+            fprintf(g_logfp, "[MK_ERROR] %s:%d " fmt "\n",                   \
                 __FILE__, __LINE__, ##__VA_ARGS__);                          \
+            fflush(g_logfp);                                                 \
         } else {                                                             \
-            fprintf(stderr, "[MK_ERROR] %s:%d " fmt "\n",                   \
+            fprintf(stderr, "[MK_ERROR] %s:%d " fmt "\n",                    \
                 __FILE__, __LINE__, ##__VA_ARGS__);                          \
+            fflush(stderr);                                                  \
         }                                                                    \
     } while (0)
 
