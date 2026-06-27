@@ -24,7 +24,7 @@ extern "C"{
 __attribute__((visibility("default"))) int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                    uint32_t blockDim, uint32_t aicpuBlockDim,
                    aclrtStream aicpuStream, const std::string &cb, void *cbCtx, size_t cbCtxSize,
-                    uint32_t flags);
+                    uint32_t flags, bool refreshCtx = false);
 
 __attribute__((visibility("default"))) int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data);
 
