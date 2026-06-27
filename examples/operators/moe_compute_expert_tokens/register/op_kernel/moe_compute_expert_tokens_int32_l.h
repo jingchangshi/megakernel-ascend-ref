@@ -389,6 +389,7 @@ __aicore__ inline void MoeComputeExpertTokensInt32L<T>::CopyOutBefore(int64_t lo
     uint16_t dstStride = (usedCoreNumBefore3_ - 1) * sizeof(T);
     DataCopyParams dataCopyParams {blockCount, blockLen, srcStride, dstStride};
     DataCopyPad(gmWorkspace_[tileIdx + (handleExpertNumMainCorePerLoop_ * loop1Idx) * usedCoreNumBefore3_], output, dataCopyParams);
+    pipe_barrier(PIPE_MTE3);
     tmpOutQueue_.FreeTensor(output);
 }
 

@@ -9,23 +9,18 @@
 #include <cmath>
 #include <algorithm>
 
-int main() {
+static int runMoeComputeExpertTokensTest(
+    int64_t numTokens, int64_t numExperts, int64_t k,
+    aclrtStream stream, int deviceId)
+{
     using namespace mk;
 
-    const char* devIdEnv = std::getenv("DEVICE_ID");
-    int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
-    aclInit(nullptr);
-    aclrtSetDevice(deviceId);
-    aclrtStream stm = nullptr;
-    aclrtCreateStream(&stm);
+    std::cout << "\n=== MoeComputeExpertTokens Test: numTokens=" << numTokens
+              << " numExperts=" << numExperts << " k=" << k << " ===" << std::endl;
 
-    GraphBuilder gb;
-
-    int64_t numTokens = 64;
-    int64_t numExperts = 8;
-    int64_t k = 2;
     int64_t sortedExpertLen = numTokens * k;
 
+    GraphBuilder gb;
 
     GraphTensor sorted_experts = gb.tensor("sortedExperts", {sortedExpertLen}, DType::I32).pool(MemoryPool::Recyclable);
     GraphTensor num_expert = gb.tensor("numExpert", {numExperts}, DType::I32).pool(MemoryPool::Recyclable);
@@ -45,13 +40,22 @@ int main() {
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
     LaunchPlan plan = compiler.buildLaunchPlan(graph, compileOpts);
 
+    // Generate sortedExperts: tokens are sorted by expert assignment.
+    // When sortedExpertLen >= numExperts, each expert gets sortedExpertLen/numExperts consecutive entries.
+    // When sortedExpertLen < numExperts (e.g. batchSize=1), distribute entries round-robin so each
+    // entry goes to a distinct expert, and remaining experts get 0 entries.
     std::vector<int32_t> hostSortedExperts(sortedExpertLen);
-    std::vector<int32_t> hostOut(numTokens * numTokens, 0);
-
-    for (int64_t i = 0; i < sortedExpertLen; i++) {
-        hostSortedExperts[i] = static_cast<int32_t>(i / (sortedExpertLen / numExperts));
+    if (sortedExpertLen >= numExperts) {
+        for (int64_t i = 0; i < sortedExpertLen; i++) {
+            hostSortedExperts[i] = static_cast<int32_t>(i / (sortedExpertLen / numExperts));
+        }
+    } else {
+        for (int64_t i = 0; i < sortedExpertLen; i++) {
+            hostSortedExperts[i] = static_cast<int32_t>(i);
+        }
     }
 
+    // Compute expected prefix sum output
     std::vector<int32_t> expectedOut(numExperts, 0);
     int32_t prefixSum = 0;
     for (int64_t e = 0; e < numExperts; e++) {
@@ -65,6 +69,7 @@ int main() {
         expectedOut[e] = prefixSum;
     }
 
+    std::vector<int32_t> hostOut(numExperts, 0);
     std::vector<int32_t> hostNumExpert(numExperts, 0);
     std::vector<int32_t> hostWorkspace(16 * 1024 * 1024 / 4, 0);
 
@@ -76,20 +81,15 @@ int main() {
     bufferManager.bindOpHandles();
 
     aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),
-                    24, 1, stm,
+                    24, 1, stream,
                     compileOpts.mega_kernel_home + "/libprint_callback.so",
-                    plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
+                    plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0, true);
 
-    aclrtSynchronizeStream(stm);
+    aclrtSynchronizeStream(stream);
 
-    int out_id = op_result.output(0);
     bufferManager.copyFromTensor(hostOut.data(), op_result.output(0));
 
-    std::cout << "=== MoeComputeExpertTokens Test Results ===" << std::endl;
-    std::cout << "Shape: numTokens=" << numTokens << ", numExperts=" << numExperts
-              << ", k=" << k << std::endl;
-
-    std::cout << "Expected output (prefix sum of expert token boundaries):" << std::endl;
+    std::cout << "Expected output (prefix sum):" << std::endl;
     for (int64_t e = 0; e < numExperts; e++) {
         std::cout << "  expert[" << e << "] = " << expectedOut[e] << std::endl;
     }
@@ -114,9 +114,31 @@ int main() {
         std::cout << "Accuracy failed: " << err_cnt << " experts out of tolerance" << std::endl;
     }
 
+    return err_cnt;
+}
+
+int main() {
+    const char* devIdEnv = std::getenv("DEVICE_ID");
+    int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
+    aclInit(nullptr);
+    aclrtSetDevice(deviceId);
+    aclrtStream stm = nullptr;
+    aclrtCreateStream(&stm);
+
+    int totalErrors = 0;
+
+    // Test 1: original small-scale case
+    totalErrors += runMoeComputeExpertTokensTest(64, 8, 2, stm, deviceId);
+
+    // Test 2: 128 experts, top-8 routing (keeps 8 active experts per token)
+    totalErrors += runMoeComputeExpertTokensTest(64, 128, 8, stm, deviceId);
+
+    // Test 3: batchSize=1 with 128 experts, top-8 routing
+    totalErrors += runMoeComputeExpertTokensTest(1, 128, 8, stm, deviceId);
+
     MK_ASSERT(ACL_ERROR_NONE == aclrtDestroyStream(stm));
     MK_ASSERT(ACL_ERROR_NONE == aclrtResetDevice(deviceId));
     MK_ASSERT(ACL_ERROR_NONE == aclFinalize());
 
-    return err_cnt ? 1 : 0;
+    return totalErrors ? 1 : 0;
 }

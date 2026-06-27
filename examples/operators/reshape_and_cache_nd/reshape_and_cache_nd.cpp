@@ -66,6 +66,14 @@ int main() {
     GraphTensor valueCacheIn = gb.tensor("valueCacheIn", {numSlots, kvDim}, DType::BF16).pool(MemoryPool::External).addr(valueCacheDevPtr);
     GraphTensor slotMapping = gb.tensor("slotMapping", {numTokens}, DType::I32).pool(MemoryPool::External).addr(slotMappingDevPtr);
 
+    // Output tensors: must be External pointing to the same KV cache device addresses,
+    // because the kernel writes in-place (io[5]=keyCacheOut, io[6]=valueCacheOut).
+    // addOpWithShapeInfer would override poolHint to Recyclable, creating detached
+    // output buffers. Use explicit outputs via ops::reshape_and_cache_nd to match
+    // the qwen3_model.cpp pattern.
+    GraphTensor keyCacheOut = gb.tensor("keyCacheOut", {numSlots, kvDim}, DType::BF16).pool(MemoryPool::External).addr(keyCacheDevPtr);
+    GraphTensor valueCacheOut = gb.tensor("valueCacheOut", {numSlots, kvDim}, DType::BF16).pool(MemoryPool::External).addr(valueCacheDevPtr);
+
     // Add op with attrs matching qwen3_model.cpp (QKV-style V offset)
     OpAttributes reshapeAttrs;
     reshapeAttrs.items["kv_heads"] = static_cast<int64_t>(kvHeads);
@@ -75,8 +83,10 @@ int main() {
     reshapeAttrs.items["strideK"] = static_cast<int64_t>(kvDim);   // row stride for K input = 512
     reshapeAttrs.items["strideV"] = static_cast<int64_t>(qkvSize); // row stride for V input (QKV output) = 5120
 
-    std::vector<int> inputs = {keyIn.id(), valueIn.id(), keyCacheIn.id(), valueCacheIn.id(), slotMapping.id()};
-    auto result = gb.addOpWithShapeInfer("reshape_and_cache_nd", "reshape_and_cache_nd", inputs, reshapeAttrs);
+    // Use explicit output tensors (same pattern as qwen3_model.cpp)
+    // This ensures io[5]/io[6] point to the real KV cache, not detached Recyclable buffers
+    ops::reshape_and_cache_nd(reshapeAttrs, {keyCacheOut, valueCacheOut},
+        keyIn, valueIn, keyCacheIn, valueCacheIn, slotMapping);
 // 4. Compile
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner compiler;
@@ -109,15 +119,11 @@ int main() {
     bufferManager.allocate();
     bufferManager.copyToTensor("keyIn", hostKeyIn.data());
     bufferManager.copyToTensor("valueIn", hostValueIn.data());
-    // Bind output tensors (same addresses as input - in-place write)
-    int keyCacheOutId = result.output(0);
-    int valueCacheOutId = result.output(1);
-    // bufferManager.updateTensorAddress("keyCacheOut", keyCacheDevPtr);
-    // bufferManager.updateTensorAddress("valueCacheOut", valueCacheDevPtr);
     bufferManager.bindOpHandles();
 
     // Print tiling params
-    auto* handle = &plan.opHandles[result.opId];
+    int opId = 0;  // single op in the graph
+    auto* handle = &plan.opHandles[opId];
     auto* tiling = handle ? static_cast<mk::operators::ReshapeAndCacheOpArgs*>(handle->tilingData) : nullptr;
     if (tiling) {
         std::cout << "=== ReshapeAndCache Tiling ===" << std::endl;

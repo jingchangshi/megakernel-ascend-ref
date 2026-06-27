@@ -322,6 +322,10 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
                 i);
         op.Process(i);
     }
+    // finalize Routing算子只有一个tile，无需SyncAll()
+    GlobalTensor<int32_t> syncGlobal_;
+    syncGlobal_.SetGlobalBuffer((__gm__ int32_t*)expertForSourceRow, 128);
+    InitOutput<int32_t>(syncGlobal_, 128, 0);
 }
 
 extern "C" __global__ __aicore__ void moe_finalize_routing_v2()

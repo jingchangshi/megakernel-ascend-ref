@@ -362,6 +362,7 @@ __aicore__ inline void MoeComputeExpertTokensInt32M<T>::CopyOutBefore(uint16_t t
     uint16_t dstStride = (usedCoreNumBefore_ - 1) * sizeof(T);
     DataCopyParams dataCopyParams {blockCount, blockLen, srcStride, dstStride};
     DataCopyPad(gmWorkspace_[tileIdx], outputQueueBefore_, dataCopyParams);
+    pipe_barrier(PIPE_MTE3);
 }
 
 template <typename T>
