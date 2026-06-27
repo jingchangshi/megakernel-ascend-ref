@@ -27,9 +27,11 @@ void opPrepareOfMoE(mk::callbacks::SkipInactiveCtx &ctx, uint32_t opId) {
     // Read groupList from device memory to determine which experts have 0 tokens.
     auto *inactive = const_cast<uint8_t *>(ctx.inactiveTiles);
     uint8_t allInactive = op.totalTiles > 0 ? 1 : 0;
+    const uint32_t tilesPerExpert = (ctx.numExperts > 0) ? (op.totalTiles / ctx.numExperts) : 1;
     for (uint32_t tileId = 0; tileId < op.totalTiles; ++tileId) {
+        const uint32_t expertIndex = tileId / tilesPerExpert;
         const uint32_t tileGlobal = op.baseIndex + tileId;
-        if (expertTokenCount(ctx, tileId) == 0) {
+        if (expertTokenCount(ctx, expertIndex) == 0) {
             inactive[tileGlobal] = 1;
         } else {
             inactive[tileGlobal] = 0;
