@@ -602,6 +602,9 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
 
     if (groupList_g_ == nullptr) {
         aclrtMalloc(reinterpret_cast<void **>(&groupList_g_), numExperts_ * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST);
+        // Zero-initialize groupList so the first compute_expert_tokens invocation
+        // sees gmOutput_ == 0 before any atomic_max (required for correctness).
+        aclrtMemset(groupList_g_, numExperts_ * sizeof(uint32_t), 0, numExperts_ * sizeof(uint32_t));
     }
 
     // GraphTensor groupList = gb_->tensor(prefix + ".computeExpert_tokens_output_group_list",
@@ -629,9 +632,16 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .pool(MemoryPool::External)
         .addr((void*)weightCache_[layerWeightPrefix + ".mlp.experts.w13_weight"]);
 
-    // tiled_grouped_matmul_up_gate: inputs("X", "W", "groupList")
+    // tiled_grouped_matmul_up_gate_nsplit: inputs("X", "W", "groupList")
+    // N-only tiling: each tile covers ALL experts but one N-slice.
+    // Total tiles = ceil(N / tile_n) — no expert splitting.
+    // TP=4: N=384, tile_n=16 → 24 tiles (vs 3072 with per-expert tiling).
+    // TP=1: N=1536, tile_n=384 → 4 tiles (vs 512).
+    // Dramatically reduces tile-graph edges from init_routing → up_gate.
+    OpAttributes gmmUpGateAttrs;
+    gmmUpGateAttrs.items["tile_n"] = static_cast<int64_t>(1536 / opsArgs_.ranks / 2);
     GraphTensor gmmUpGateOutput = ops::tiled_grouped_matmul_up_gate(
-        initRoutingOutput, w13Weight, computeExpertTokensOutput);
+        gmmUpGateAttrs, initRoutingOutput, w13Weight, computeExpertTokensOutput);
     moeOps_.gmmUpGateId = gmmUpGateOutput.producerOpId();
     gmmUpGateOutputs_[layerId] = gmmUpGateOutput;
 
@@ -648,8 +658,12 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .addr((void*)weightCache_[layerWeightPrefix + ".mlp.experts.w2_weight"]);
 
     // tiled_grouped_matmul_down: inputs("X", "W", "groupList")
+    // TP=4: N=2048, tile_n=2048 → 128 experts × 1 = 128 tiles (no N-split).
+    // TP=1: N=2048, tile_n=2048 → 128 experts × 1 = 128 tiles.
+    OpAttributes gmmDownAttrs;
+    gmmDownAttrs.items["tile_n"] = static_cast<int64_t>(hiddenSize_ / 2);
     GraphTensor gmmDownOutput = ops::tiled_grouped_matmul_down(
-        swigluOutput, w2Weight, computeExpertTokensOutput);
+        gmmDownAttrs, swigluOutput, w2Weight, computeExpertTokensOutput);
     moeOps_.gmmDownId = gmmDownOutput.producerOpId();
     gmmDownOutputs_[layerId] = gmmDownOutput;
 
