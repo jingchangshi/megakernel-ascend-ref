@@ -601,15 +601,10 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .pool(MemoryPool::Recyclable);
 
     if (groupList_g_ == nullptr) {
-        aclrtMalloc(reinterpret_cast<void **>(&groupList_g_), numExperts_ * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST);
-        // Zero-initialize groupList so the first compute_expert_tokens invocation
-        // sees gmOutput_ == 0 before any atomic_max (required for correctness).
-        aclrtMemset(groupList_g_, numExperts_ * sizeof(uint32_t), 0, numExperts_ * sizeof(uint32_t));
+        aclrtMalloc(reinterpret_cast<void **>(&groupList_g_), numExperts_ * sizeof(uint32_t) * numLayersBuilt_, ACL_MEM_MALLOC_HUGE_FIRST);
+        aclrtMemset(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0, 
+            numExperts_ * sizeof(uint32_t) * numLayersBuilt_);
     }
-
-    // GraphTensor groupList = gb_->tensor(prefix + ".computeExpert_tokens_output_group_list",
-    //     {numExperts_}, DType::I32)
-    //     .pool(MemoryPool::External).addr(groupList_g_);
 
     GraphTensor computeExpertWS = gb_->tensor(prefix + ".computeExpert_tokens_output_ws",
         {1024}, DType::I32)
@@ -618,7 +613,8 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     // moe_compute_expert_tokens: inputs("sortedExperts", "numExpert", "workspace")
     GraphTensor computeExpertTokensOutput = ops::moe_compute_expert_tokens(
         initRoutingExpertIdx, numExpert, computeExpertWS);
-    computeExpertTokensOutput.pool(MemoryPool::External).addr(groupList_g_);
+    uint8_t *groupList_layer_i = &groupList_g_[layerId * numExperts_ * sizeof(uint32_t)];
+    computeExpertTokensOutput.pool(MemoryPool::External).addr(groupList_layer_i);
     moeOps_.computeExpertTokensId = computeExpertTokensOutput.producerOpId();
     computeExpertTokensOutputs_[layerId] = computeExpertTokensOutput;
 
@@ -953,7 +949,11 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 #endif
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
                               libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0));
-    //MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+    
+    if(groupList_g_ != 0) {
+        aclrtMemsetAsync(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0,
+            numExperts_ * sizeof(uint32_t) * numLayersBuilt_, launchStream);
+    }
 
     // D2D copy final output to Python's hidden_states buffer.
     int outputId = outputTensor_.id();
