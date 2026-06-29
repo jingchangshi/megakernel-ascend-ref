@@ -14,4 +14,3 @@ struct SwigluForwardOpArgs {
 }  // namespace mk::operators
 
 MK_DECLARE_OP(swiglu_forward, 1);
-MK_DECLARE_OP(swiglu_forward_mk, 1);

@@ -17,19 +17,6 @@ mk::SchemaBuilder defineSwigluForwardSchema()
     return op;
 }
 
-mk::SchemaBuilder defineSwigluForwardMkSchema()
-{
-    using namespace mk;
-    auto op = schemaBuilder("swiglu_forward_mk").inputs("input", "groupList").outputs("output");
-    op.output("output").like(op.input("input")).shape({dim("input", 0), dim("input", 1), dim("input", 2) / 2});
-    const auto dimHalf = dim("input", 2) / 2;
-    op.outputTile("output")
-        .tileDims("e", "m", "d")
-        .reads("input", {axismap::dim("e"), axismap::dim("m"), axismap::dim("d")})
-        .reads("input", {axismap::dim("e"), axismap::dim("m"), axismap::offset("d", dimHalf)});
-    return op;
-}
-
 // Shared tiling computation used by both swiglu_forward and swiglu_forward_mk.
 // Fills opArgs with kernel tiling parameters from the input shape and dtype.
 static void ComputeSwigluTilingArgs(const OpTilingContext& ctx, SwigluForwardOpArgs& opArgs,
@@ -86,34 +73,12 @@ std::vector<mk::TileSize> SwigluForwardTilingFunc(const OpTilingContext& ctx, Sw
     return {mk::TileSize{"output", outShape}};
 }
 
-// swiglu_forward_mk: single MK tile covering all experts, kernel distributes internally.
-std::vector<mk::TileSize> SwigluForwardMkTilingFunc(const OpTilingContext& ctx, SwigluForwardOpArgs& opArgs)
-{
-    uint32_t rowLen, colLen;
-    ComputeSwigluTilingArgs(ctx, opArgs, rowLen, colLen);
-
-    auto outputShape = ctx.outputs[0].shape;
-    // TileSize e-dim = numExperts: single tile, _mk_impl distributes experts
-    // across AICores internally.
-    std::vector<int64_t> outShape{static_cast<int64_t>(outputShape[0]), outputShape[1], outputShape[2]};
-    return {mk::TileSize{"output", outShape}};
-}
-
 }  // namespace mk::operators
 
 MK_DEFINE_OP(swiglu_forward, mk::operators::SwigluForwardOpArgs, mk::operators::defineSwigluForwardSchema,
              mk::operators::SwigluForwardTilingFunc,
              {
                  "swiglu_forward",
-                 "swiglu_forward",
-                 "./operators/swiglu_forward/kernel/swiglu_forward.cpp",
-                 mk::TileOpTypeVector,
-             });
-
-MK_DEFINE_OP(swiglu_forward_mk, mk::operators::SwigluForwardOpArgs, mk::operators::defineSwigluForwardMkSchema,
-             mk::operators::SwigluForwardMkTilingFunc,
-             {
-                 "swiglu_forward_mk",
                  "swiglu_forward",
                  "./operators/swiglu_forward/kernel/swiglu_forward.cpp",
                  mk::TileOpTypeVector,
