@@ -635,7 +635,8 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     // TP=1: N=1536, tile_n=384 → 4 tiles (vs 512).
     // Dramatically reduces tile-graph edges from init_routing → up_gate.
     OpAttributes gmmUpGateAttrs;
-    gmmUpGateAttrs.items["tile_n"] = static_cast<int64_t>(1536 / opsArgs_.ranks / 2);
+    // 首个GMM暂时不切N, 保证算子前后开销不增加
+    gmmUpGateAttrs.items["tile_n"] = static_cast<int64_t>(opsArgs_.intermediate_size / opsArgs_.ranks);
     GraphTensor gmmUpGateOutput = ops::tiled_grouped_matmul_up_gate(
         gmmUpGateAttrs, initRoutingOutput, w13Weight, computeExpertTokensOutput);
     moeOps_.gmmUpGateId = gmmUpGateOutput.producerOpId();
