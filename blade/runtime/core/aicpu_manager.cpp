@@ -153,8 +153,8 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
     sigaction(SIGKILL, &sa, nullptr);*/
 }
 
-//from megakernel.h
-typedef int (*TileCallback)(void* cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt);
+// from megakernel.h
+typedef int (*TileCallback)(void *cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt, int threadId, int totalThread);
 // #define FAST_PATH_OPEN_CLOSE_EACH_TIME
 
 #define REG_AIC_CORE_ADDR_OFFSET (0x400000ULL + 0x400000ULL)
@@ -202,6 +202,7 @@ struct AicpuLocal {
         uint32_t regHigh4;
     };
     struct __attribute__((aligned(64))) ThreadInfo {
+        uint8_t dispatchSignal;
         uint32_t startBID, endBID;
         uint32_t unUsedAic, unUsedAiv;
         uint32_t runningAic, runningAiv;
@@ -789,6 +790,17 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
 #define OP_ID_SHIFT_BITS 6
 uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 
+void handleDispatchedTasks(TileCallback cb) {
+    PROFILE_BEGIN_L(handleDispatchedTasks, LOG_LEVEL_3)
+    auto &ti = g_lctx.tInfo[curTid];
+    if (__atomic_load_n(&(ti.dispatchSignal), __ATOMIC_ACQUIRE) == 0) {
+        return;
+    }
+    cb(nullptr, -2, {}, 0, curTid, g_lctx.cpuDim);
+    __atomic_store_n(&(ti.dispatchSignal), 0, __ATOMIC_RELEASE);
+    PROFILE_END_L(handleDispatchedTasks, LOG_LEVEL_3, curTid)
+}
+
 uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb)
 {
     auto& ci = g_lctx.coreInfo[cid];
@@ -833,7 +845,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
             if (std::get<0>(lastCb) == ci.al->ring[idx].opId) {
                 std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
             } else {
-                cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
+                cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, g_lctx.cpuDim);
                 lazyTileEnque(ci.threadID, true);
                 lazyTileEnque(ci.threadID, false);
                 std::get<2>(lastCb).clear();
@@ -849,7 +861,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
                 if (std::get<0>(lastCb) == ci.al->ring[idx].opId) {
                     std::get<2>(lastCb).push_back(ci.al->ring[idx].tileId);
                 } else {
-                    cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
+                    cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, g_lctx.cpuDim);
                     lazyTileEnque(ci.threadID, true);
                     lazyTileEnque(ci.threadID, false);
                     std::get<2>(lastCb).clear();
@@ -903,13 +915,42 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data)
     return 0;
 }
 
-extern "C" int cacheTileLaunch() {
-    const int* innerId = &curTid;
-    if (!g_lazyTileInfo[*innerId].indexAiv.empty()) {
-        lazyTileEnque(*innerId, true);
+extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data)
+{
+    auto task = TaskEle();
+    task.opId = opCode;
+    task.tileId = tileId;
+    task.tileCnt = tileCnt;
+    task.scoreboradPtr = nullptr;
+    task.data = data;
+    auto opType = g_lctx.opCtx[opCode].type;
+    if (opType == OP_TYPE_VEC) {
+        g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
+        int cId = getCIDToLaunch(curTid, OP_TYPE_VEC);
+        doLaunch(cId, task);
+    } else {
+        int cId = getCIDToLaunch(curTid, OP_TYPE_CUBE);
+        g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
+        doLaunch(cId, task);
+        if (opType == OP_TYPE_MIX) {
+            g_lctx.tileLaunchedCnt.fetch_add(g_lctx.vdc, std::memory_order_relaxed);
+            for (int j = 0; j < g_lctx.vdc; ++j) {
+                auto vId = g_lctx.blockDim + (cId) * g_lctx.vdc + j;
+                doLaunch(vId, task);
+            }
+        }
     }
-    if (!g_lazyTileInfo[*innerId].indexAic.empty()) {
-        lazyTileEnque(*innerId, false);
+    return 0;
+}
+
+extern "C" int notifyDispatch(int requireThreadId)
+{
+    for (size_t i = 0; i < g_lctx.tInfo.size(); ++i) {
+        if (i == requireThreadId) {
+            __atomic_store_n(&(g_lctx.tInfo[i].dispatchSignal), 0, __ATOMIC_RELEASE);
+        } else {
+            __atomic_store_n(&(g_lctx.tInfo[i].dispatchSignal), 1, __ATOMIC_RELEASE);
+        }
     }
     return 0;
 }
@@ -1007,7 +1048,7 @@ void afd_service(TileCallback cb, AicpuCtxArgs* args, int opCode, int tileId, in
         cv1_ready = false;
         args->cbData = pullTask();
         mk_info("==============afd_service call cb with opCode 2");
-        cb(args->cbData, TILE_OP_TASK, {0}, 1);  // data, opCode, tileId, tileCnt
+        cb(args->cbData, TILE_OP_TASK, {0}, 1, curTid, g_lctx.cpuDim); // data, opCode, tileId, tileCnt
     }
 }
 
@@ -1112,6 +1153,7 @@ extern "C" int testFunc(void* _args)
                 g_lctx.tInfo.resize(totalThread);
                 for (int i = 0; i < totalThread; i++) {
                     auto& x = g_lctx.tInfo[i];
+                    x.dispatchSignal = 0;
                     x.startBID = i * perThreadCnt;
                     x.endBID = std::min(x.startBID + perThreadCnt, (uint32_t)totalDim);
                     x.threadTileFinishCnt = 0;
@@ -1164,7 +1206,7 @@ extern "C" int testFunc(void* _args)
     if (!tid) {
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             mk_debug("testFunc: calling first cb with opCode=-1 cbData=%p", args->cbData);
-            int cbRet = cb(args->cbData, -1, {0}, 1);
+            int cbRet = cb(args->cbData, -1, {0}, 1, curTid, g_lctx.cpuDim);
             mk_debug("testFunc: first cb returned %d, tileLaunchedCnt=%ld lazyAic=%zu lazyAiv=%zu",
                     cbRet, g_lctx.tileLaunchedCnt.load(),
                     g_lazyTileInfo[tid].indexAic.size(), g_lazyTileInfo[tid].indexAiv.size());
@@ -1201,12 +1243,14 @@ extern "C" int testFunc(void* _args)
         }
         if (finishCnt > 0) {
             // PROFILE_BEGIN_L(callback, LOG_LEVEL_0)
-            cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb));
+            cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, g_lctx.cpuDim);
             // PROFILE_END_L(callback, LOG_LEVEL_0, curTid)
             lazyTileEnque(tid, true);
             lazyTileEnque(tid, false);
             g_lctx.tileFinishedCnt.fetch_add(finishCnt, std::memory_order_release);
         }
+
+        handleDispatchedTasks(cb);
 
         // PROFILE_BEGIN_L(readyQue, LOG_LEVEL_0)
         for (size_t i = 0; i < ci.readyInfo.size();) {
@@ -1255,9 +1299,8 @@ extern "C" int testFunc(void* _args)
                         MK_ASSERT(0 == doLaunch(currId, *ele[j]));
 
                         if (unlikely(opCtx.type == OP_TYPE_MIX)) {
-                            int vecId = 0;
                             for (int i = 0; i < g_lctx.vdc; ++i) {
-                                vecId = g_lctx.blockDim + currId * (int)g_lctx.vdc + i;
+                                int vecId = g_lctx.blockDim + currId * g_lctx.vdc + i;
                                 MK_ASSERT(0 == doLaunch(vecId, *ele[j]));
                             }
                         }
@@ -1361,8 +1404,7 @@ extern "C" int testFunc(void* _args)
         }
         // 不能获取正常任务，且存在空闲aic，进行预取操作
         if (!hasNormTask && ci.unUsedAic != 0) {
-            int dequeueRet = rte_ring_dequeue_burst_elem(
-                g_taskPrefetchQueueAic, (void**)(&ele[0]), sizeof(TaskEle *),
+            int dequeueRet = rte_ring_dequeue_burst_elem(g_taskPrefetchQueueAic, (void**)(&ele[0]), sizeof(TaskEle *),
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
