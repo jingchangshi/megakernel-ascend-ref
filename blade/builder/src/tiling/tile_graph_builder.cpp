@@ -6,22 +6,25 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <algorithm>
+#include <map>
+#include <set>
 
 namespace mk {
 
-namespace {
+// namespace {
 
-struct OpEdge {
-    int src;
-    int dst;
-};
+// struct OpEdge {
+//     int src;
+//     int dst;
+// };
 
 struct Interval {
     int64_t lo{0};
     int64_t hi{0};
 };
 
-static std::vector<OpEdge> buildOpEdges(const OpGraph &g) {
+std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOps) {
     std::unordered_map<int, int> producer;
     for (const auto &op : g.ops) {
         for (int tid : op.outputs) {
@@ -39,8 +42,44 @@ static std::vector<OpEdge> buildOpEdges(const OpGraph &g) {
                     static_cast<uint32_t>(op.id);
                 if (seen.insert(key).second) {
                     edges.push_back(OpEdge{it->second, op.id});
+
+                    if (!hideOps.empty()) {
+                        auto isInOps = std::find(g.ops.at(op.id).dependOpsId.begin(), g.ops.at(op.id).dependOpsId.end(), it->second);
+                        if (isInOps != g.ops[op.id].dependOpsId.end()) {
+                            // continue;
+                        } else {
+                            auto opsSet = hideOps[op.id];
+                            auto isInHideOps = opsSet.find(it->second);
+
+                            if (isInHideOps != opsSet.end()) {
+                                // continue;
+                            } else {
+                                g.ops.at(op.id).dependOpsId.push_back(it->second);
+                                std::cout << "opId = "<< op.id << ", dependId = " << it->second << std::endl;
+                            }
+                        }
+                        isInOps = std::find(g.ops.at(it->second).dependedOpsId.begin(), g.ops.at(it->second).dependedOpsId.end(), op.id);
+                        if (isInOps != g.ops[it->second].dependedOpsId.end()) {
+                            // continue;
+                        } else {
+                            g.ops.at(it->second).dependedOpsId.push_back(op.id);
+                            std::cout << "opId = "<< it->second << ", dependedOpsId = " << op.id << std::endl;
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    for (auto &op : g.ops) {
+        std::cout << "opId = "<< op.id << ", op.dependOpsId size = " << op.dependOpsId.size() 
+            << ", op.dependedOpsId size = " << op.dependedOpsId.size()<< std::endl;
+        for (int i = 0; i < op.dependOpsId.size(); ++i) {
+            std::cout << "opId = " << op.id << ", op.dependOpsId[" << i << "] = " << op.dependOpsId[i] << std::endl;
+        }
+
+        for (int i = 0; i < op.dependedOpsId.size(); ++i) {
+            std::cout << "opId = " << op.id << ", op.dependedOpsId[" << i << "] = " << op.dependedOpsId[i] << std::endl;
         }
     }
     return edges;
@@ -308,13 +347,14 @@ static bool buildEdgesForSharedTensor(
     return true;
 }
 
-} // namespace
+// } // namespace
 
-void buildTileGraphEdges(const OpGraph &g,
+void buildTileGraphEdges(OpGraph &g,
     TilingResult &tiling,
     std::vector<std::pair<int, int>> &coarseBinding,
     const TileGraphBuildOptions &opts) {
-    auto opEdges = buildOpEdges(g);
+    std::map<int, std::set<int>> hideOps;
+    auto opEdges = buildOpEdges(g, hideOps);
 
     // Build a map from tensor id to its shape for read region computation
     std::unordered_map<int, std::vector<int64_t>> tensorShapeById;

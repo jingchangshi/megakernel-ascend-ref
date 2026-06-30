@@ -19,15 +19,16 @@ mk::SchemaBuilder defineFaiSchema() {
     op.output("o").shapeLike(op.input("q"));
     // Tile over tokens (s) and head-dim (d) to match FAI head-group parallelism.
     // Each tile reads all of K, V, mask, blockTables, qSeq, kvSeq.
-    op.outputTile("o")
-        .tileDims("s", "d")
-        .reads("q", {axismap::dim("s"), axismap::all()})
-        .reads("k", {axismap::all(), axismap::all()})
-        .reads("v", {axismap::all(), axismap::all()})
-        .reads("mask", {axismap::all(), axismap::all()})
-        .reads("blockTables", {axismap::all()})
-        .reads("qSeq", {axismap::all()})
-        .reads("kvSeq", {axismap::all()});
+    op.coarse();
+    // op.outputTile("o")
+    //     .tileDims("s", "d")
+    //     .reads("q", {axismap::dim("s"), axismap::all()})
+    //     .reads("k", {axismap::all(), axismap::all()})
+    //     .reads("v", {axismap::all(), axismap::all()})
+    //     .reads("mask", {axismap::all(), axismap::all()})
+    //     .reads("blockTables", {axismap::all()})
+    //     .reads("qSeq", {axismap::all()})
+    //     .reads("kvSeq", {axismap::all()});
     return op;
 }
 

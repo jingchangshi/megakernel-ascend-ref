@@ -64,6 +64,11 @@ GraphTensor get(const StaticOpResult<N> &result) {
     return result.outputs[I];
 }
 
+struct OpEdge {
+    int src;
+    int dst;
+};
+
 struct OpGraph {
     std::vector<Tensor> tensors;
     std::vector<OpNode> ops;

@@ -30,7 +30,18 @@ mk::SchemaBuilder defineMoeFinalizeRoutingV2Schema() {
     // N comes from skip1.shape[0] (always provided in all current use cases)
     op.output("y").like(op.input("expanded_x"))
         .shape({dim("skip1", 0), dim("expanded_x", 2)});
-    op.coarse();
+    // op.coarse();
+    op.outputTile("y")
+        .tileDims("m", "n")
+        .reads("expanded_x", {axismap::all(), axismap::all(), axismap::all()})
+        .reads("expanded_row_idx", {axismap::all()})
+        .reads("skip1", {axismap::all(), axismap::all()})
+        .reads("skip2", {axismap::all(), axismap::all()})
+        .reads("bias", {axismap::all(), axismap::all()})
+        .reads("scales", {axismap::all()})
+        .reads("expert_idx", {axismap::all(), axismap::all()})
+        .reads("userWS", {axismap::all()});
+    
     return op;
 }
 

@@ -563,7 +563,7 @@ def main():
         "groupListPtr": group_list_npu.data_ptr(),
     }
     torch.npu.synchronize()
-    for _ in range(2):
+    for _ in range(5):
         fwd_result = mega_pybind.forward(
             stream_address = acl_stream,
             modelArgs=modelArgs,

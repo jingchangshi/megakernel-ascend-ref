@@ -22,6 +22,17 @@ struct Tile {
     int32_t tileReadyImplIndex{-1};    // -1 represents tileReadyFunc is nullptr
 };
 
+// 该结构体不可以随便修改，需要和utils.h中的保持一致
+#define DEP_MAX_OP_NUM 5
+struct __attribute__((aligned(64))) HostDependInfo {
+    uint8_t opIsNotFineGrainedOp; // 当前算子是粗粒度依赖算子 true是细粒度
+    uint8_t nextOpIsNotFineGrainedOp; // 依赖算子是否是粗粒度依赖算子(可能是多个算子, 只要有一个是粗粒度就提前下发setcond合理吗？,目前看依赖的算子都是相同类型，都是粗粒度或者都是细粒度)
+    uint8_t scoreboardSynCount; // 当前算子依赖的op数量
+    uint32_t scoreboardDepTileCount[DEP_MAX_OP_NUM]; // 每个依赖op的tile数量
+    uint64_t scoreboardDepSynList[DEP_MAX_OP_NUM]; // 当前算子需要进行同步检查的scoreboard链表
+    uint64_t scoreboardUpdate; // 保存 完整updateTotalScoreboard中当前op对应的位置，updateScoreboard + offset
+};
+
 // Stable callback ABI. This struct is intentionally POD-like so it can be copied
 // across host/device boundaries after its pointer fields are rebound.
 struct CbCtxBase {
@@ -32,6 +43,8 @@ struct CbCtxBase {
     int32_t *scoreboard{nullptr};                     // const indegree size: totalTileCount
     int32_t *scoreboardProgress{nullptr};             // runtime stisfied count size: totalTileCount 
     const char *opTypesData{nullptr};                 // size: opCount * opTypeStride
+    uint8_t *dependInfosScoreboard{nullptr};
+    const HostDependInfo *dependInfos{nullptr};              // size: 先设置为opCount，后续考虑是否需要优化
     uint32_t opTypeStride{0};
     uint32_t opCount{0};
     uint32_t edgeCount{0};
@@ -59,6 +72,7 @@ struct CbCtxBase {
     size_t serializedSize() const;
     std::vector<uint8_t> serialize() const;
     bool deserialize(const void *blob);
+    void SetDependsInfoScoreboard();
 };
 
 struct SerializedCbCtx {
