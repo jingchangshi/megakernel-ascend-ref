@@ -321,7 +321,7 @@ static inline void setRegStnpLow(uint32_t globalBlockID, uint32_t reg, uint32_t 
     uint64_t old_high;
     uint64_t new_low;
     
-    new_low = (reinterpret_cast<uint64_t>(ci.regHigh4) << 32) | val;
+    new_low = (static_cast<uint64_t>(ci.regHigh4) << 32) | val;
     // 写回 该种读写寄存器的方法没有问题
     __asm__ volatile(
         "stnp %0, %1, [%2]\n\t"
