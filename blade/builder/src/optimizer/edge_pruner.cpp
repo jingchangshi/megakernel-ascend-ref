@@ -1,11 +1,18 @@
 #include "edge_pruner.h"
 #include <queue>
+#include <set>
+#include <map>
 
 namespace mk {
+
+// extern struct OpEdge;
+extern std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOps);
+
 void EdgePruner::optimize(OpGraph &g, TileGraph &tg, std::vector<std::pair<int, int>> &coarseBinding) {
     buildOutTensor2Op(g);
     buildOpLifeTables(g, coarseBinding);
     buildOp2OpTables(tg);
+    std::map<int, std::set<int>> hideOpsEdges;
     for (const auto &op : g.ops) {
         std::set<int> preOpIds;
         for (auto inTensor : op.inputs) {
@@ -22,11 +29,15 @@ void EdgePruner::optimize(OpGraph &g, TileGraph &tg, std::vector<std::pair<int, 
                 if (opLifeTables_[preOpId1].count(preOpId2)) {
                     for (auto edgeIndex : op2OpTables_[std::make_pair(static_cast<uint16_t>(preOpId2), static_cast<uint16_t>(op.id))]) {
                         tg.edges[edgeIndex].origin = EdgeOrigin::Hidden;
+                  
                     }
+                    hideOpsEdges[op.id].insert(preOpId2);
                 }
             }
         }
     }
+
+    (void)buildOpEdges(g, hideOpsEdges);
 }
 
 void EdgePruner::buildOutTensor2Op(OpGraph &g) {

@@ -59,6 +59,9 @@ struct DevEnv{
     DevPtr aicCtx = NULL;
     DevPtr aicLocal = NULL;
     DevPtr cbData = NULL;
+    uint64_t cbDependScoreBoardOffset = 0;
+    uint64_t cbDependScoreBoardSize = 0;
+
     bool ctxCopied = false;
     bool cbDataCopied = false;
     uint32_t ioTableOffset = 0;
@@ -398,9 +401,20 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         env.devId, env.aicDim, env.aivDim, env.aivDim / std::max(env.aicDim, 1L), blockDim);
     
     if (cbData != nullptr && !env.cbDataCopied) {
+        env.cbDependScoreBoardOffset = *((uint64_t*)cbData);
+        env.cbDependScoreBoardSize = (*((uint64_t*)cbData + 1)) * 64;
+        mk_info("[mega_init_ctx] cbDependScoreBoardOffset = %llu, cbDependScoreBoardSize = %llu, env.cbData: %llx\n", 
+            env.cbDependScoreBoardOffset, env.cbDependScoreBoardSize, env.cbData);
+
         MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
                                         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.cbDataCopied = true;
+    } else if (env.cbDependScoreBoardSize > 0) {
+        MK_ASSERT(0 == aclrtMemset(reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset), 
+            env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize));
+    } else {
+        std::cerr << "MEGA Error: env.cbDependScoreBoardSize is: " << env.cbDependScoreBoardSize << std::endl;
+        return -1;
     }
     
     if ((!env.ctxCopied) || refreshCtx) {
@@ -525,18 +539,18 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     DevEnv &env = g_devEnv[devId];
 
     // init ctx
-    if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream, refreshCtx))){
+    if (ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream, refreshCtx)) {
         mk_err("mega init ctx wrong\n");
         return ret;
     }
     // launch aicore
-    if((ret = mega_launch_aicore(env, blockDim))){
+    if (ret = mega_launch_aicore(env, blockDim)){
         mk_err("mega launch aicore error\n");
         return ret;
     }
 
     // launch aicpu
-    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
+    if (ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags)) {
         mk_err("mega launch aicpu error\n");
         return ret;
     }

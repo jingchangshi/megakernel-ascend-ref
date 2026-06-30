@@ -9,6 +9,7 @@ mk::SchemaBuilder defineSwigluForwardSchema()
     using namespace mk;
     auto op = schemaBuilder("swiglu_forward").inputs("input", "groupList").outputs("output");
     op.output("output").like(op.input("input")).shape({dim("input", 0), dim("input", 1), dim("input", 2) / 2});
+    // op.coarse();
     const auto dimHalf = dim("input", 2) / 2;
     op.outputTile("output")
         .tileDims("e", "m", "d")

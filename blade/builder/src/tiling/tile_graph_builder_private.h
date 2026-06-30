@@ -20,7 +20,7 @@ struct TileGraphBuildOptions {
     uint64_t max_full_edges{1000000};
 };
 
-void buildTileGraphEdges(const OpGraph &g,
+void buildTileGraphEdges(OpGraph &g,
     TilingResult &tiling,
     std::vector<std::pair<int, int>> &coarseBinding,
     const TileGraphBuildOptions &opts = {});

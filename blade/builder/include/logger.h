@@ -19,14 +19,14 @@
  * If not set, all logs are printed to screen (stdout/stderr).
  */
 
-#ifdef __CCE_AICORE__
-/* ======================== Device side (AICore) ======================== */
+// #ifdef __CCE_AICORE__
+// /* ======================== Device side (AICore) ======================== */
 
-#define mk_info(fmt, ...)  AscendC::printf("[MK_INFO] " fmt "\n", ##__VA_ARGS__)
-#define mk_debug(fmt, ...) AscendC::printf("[MK_DEBUG] " fmt "\n", ##__VA_ARGS__)
-#define mk_err(fmt, ...)   AscendC::printf("[MK_ERROR] " fmt "\n", ##__VA_ARGS__)
+// #define mk_info(fmt, ...)  AscendC::printf("[MK_INFO] " fmt "\n", ##__VA_ARGS__)
+// #define mk_debug(fmt, ...) AscendC::printf("[MK_DEBUG] " fmt "\n", ##__VA_ARGS__)
+// #define mk_err(fmt, ...)   AscendC::printf("[MK_ERROR] " fmt "\n", ##__VA_ARGS__)
 
-#else
+// #else
 /* ======================== Host side (atrt/core) ======================== */
 #include <cstdio>
 #include <cstdlib>
@@ -133,7 +133,7 @@ static inline void mk_logger_close()
         }                                                                    \
     } while (0)
 
-#endif /* __CCE_AICORE__ */
+// #endif /* __CCE_AICORE__ */
 
 /* Include error_code.h for MK_ERR_ASSERT/MK_ASSERT/MK_ERR_RETURN macros.
  * Circular include is safe: error_code.h includes logger.h, but MK_UTIL_LOGGER_H
