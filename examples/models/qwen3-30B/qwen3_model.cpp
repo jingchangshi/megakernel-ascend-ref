@@ -833,6 +833,7 @@ mk::MErrorCode Qwen3Model::compilePlan()
         plan_ = std::make_shared<mk::LaunchPlan<mk::callbacks::SkipInactiveCtx>>(compiler.buildLaunchPlan<mk::callbacks::SkipInactiveCtx>(graph, compileOpts));
         plan_->ctx.groupList = groupList_g_;
         plan_->ctx.numExperts = numExperts_;
+        plan_->ctx.skipSteps = 3;
         plan_->syncSerializedCbCtx();  // persist groupList device addr + numExperts into serialized blob
 
     } catch (const std::exception& e) {
