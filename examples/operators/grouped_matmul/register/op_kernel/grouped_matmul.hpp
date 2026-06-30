@@ -148,7 +148,7 @@ public:
         uint32_t startCoreIdx = 0;
 
         gmGroupOffsetA = groupList.GetValue(groupIdx) * inGroupProblemShape.k();
-        gmGroupOffsetB = groupIdx + inGroupProblemShape.k() * inGroupProblemShape.n();
+        gmGroupOffsetB = groupIdx * inGroupProblemShape.k() * inGroupProblemShape.n();
         gmGroupOffsetC = groupList.GetValue(groupIdx) * inGroupProblemShape.n();
 
         // tiling方式，既拆group，又拆group内的tile

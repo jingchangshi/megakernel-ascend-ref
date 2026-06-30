@@ -64,7 +64,11 @@ std::vector<mk::TileSize> FaiTilingFunc(
     faInfo.maskType = static_cast<MaskType>(maskTypeAttr);
 
     // Compute tiling parameters
+#ifdef ENABLE_PLATFORM_A3
     uint32_t blockDim = 24;  // match aclrtLaunchMega aicore count
+#else
+    uint32_t blockDim = 20;  // match aclrtLaunchMega aicore count
+#endif
     FATilingData faTilingData;
     FAInferTiling::GetFATilingParam(faInfo, blockDim, faTilingData, maxKvSeqLenAttr);
 

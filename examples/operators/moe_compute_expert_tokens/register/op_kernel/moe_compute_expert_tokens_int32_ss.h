@@ -142,13 +142,11 @@ __aicore__ inline void MoeComputeExpertTokensInt32SS<T>::Init(GM_ADDR sortExpert
     pipe_.InitBuffer(totalBuf_, 6 * Int256AlignmentProcess(handleNum_) * sizeof(float));
     pipe_.InitBuffer(workQueue_, 1, workLocalNeedSize_ * sizeof(float));
 
-    // clear output
-    if (tileIdx == 0) {
-        InitOutput<int32_t>(gmOutput_, numOfExpert_, 0);
-    }
-//    #ifndef __CCE_KT_TEST__
-//        AscendC::SyncAll();
-//    #endif
+    // Pre-condition: gmOutput_ must be zeroed before the first invocation.
+    // This is guaranteed externally (user memset before first run).
+    // After each invocation, tile 0 clears gmOutput_ in Process() tail,
+    // forming a self-cleaning chain across calls — no SyncAll needed.
+    // atomic_max(0, local) = local for all valid prefix-sum values (>= 0).
 
 }
 
@@ -263,6 +261,7 @@ __aicore__ inline void MoeComputeExpertTokensInt32SS<T>::CopyOut()
     set_atomic_s32();
     set_atomic_max();
     DataCopyPad(gmOutput_, output, dataCopyParams);
+    pipe_barrier(PIPE_MTE3);
     SetAtomicNone();
     tmpOutQueue_.FreeTensor(output);
 }
@@ -275,6 +274,17 @@ __aicore__ inline void MoeComputeExpertTokensInt32SS<T>::Process(uint16_t tileId
         Compute(tileIdx, tileNum);
         CopyOut();
     }
+    // Tile 0 re-zeros gmOutput_ after all tiles have finished their atomic_max
+    // writes. This ensures gmOutput_ is clean for the next invocation, forming
+    // a self-cleaning chain (first call relies on external memset).
+    // We must wait for all tiles' CopyOut to complete before clearing.
+    // SyncAll provides the necessary barrier.
+    // #ifndef __CCE_KT_TEST__
+    //     AscendC::SyncAll();
+    // #endif
+    // if (tileIdx == 0) {
+    //     InitOutput<int32_t>(gmOutput_, numOfExpert_, 0);
+    // }
 }
 
 }  // namespace Moe

@@ -175,6 +175,8 @@ try {
     extAddrs.kCache = kCache;
     extAddrs.vCache = vCache;
 
+    
+
     // ── Tiling cache: decide whether to rebuild or reuse ──
     bool needFullBuild = false;
     if (!g_model) {

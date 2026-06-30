@@ -8,6 +8,11 @@ target_include_directories(mk_operators
         "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/"
 )
 
+target_compile_options(mk_operators
+    PRIVATE
+        ${LIBMEGA_EXTRA_FLAGS}
+)
+
 target_link_libraries(mk_operators
     PUBLIC
         mk_system_builder
@@ -63,6 +68,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
     set(REGISTER_SRC "${CMAKE_CURRENT_SOURCE_DIR}/${OP_NAME}/register/register_${OP_NAME}.cpp")
     file(GLOB TILING_SRC "${CMAKE_CURRENT_SOURCE_DIR}/${OP_NAME}/register/op_host/*.cpp")
     set(KERNEL_SRC "${CMAKE_CURRENT_SOURCE_DIR}/${OP_NAME}/register/op_kernel/${OP_NAME}.cpp")
+    file(GLOB KERNEL_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/${OP_NAME}/register/op_kernel/*.hpp")
 
     set(KERNEL_TMP_OBJ "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}/register/${OP_NAME}.tmp.o")
 
@@ -82,6 +88,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
         
         COMMAND ${CCEC}
                 ${MK_CCE_COMMON_FLAGS}
+                ${LIBMEGA_EXTRA_FLAGS}
                 --cce-aicore-arch=${KERNEL_ARCH}
                 ${MK_CCE_COMMON_INCLUDES}
                 ${MK_CCE_COMMON_DEFINES}
@@ -93,7 +100,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
                 -static
                 -o ${KERNEL_OBJ}
                 ${KERNEL_TMP_OBJ}
-        DEPENDS ${KERNEL_SRC}
+        DEPENDS ${KERNEL_SRC} ${KERNEL_HEADERS}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
         COMMENT "Building ${OP_NAME} kernel object: ${KERNEL_OBJ}"
         VERBATIM
@@ -116,7 +123,6 @@ function(mk_add_example EXAMPLE_NAME)
         -O2
         -xcce
         -std=c++17
-        ${LIBMEGA_EXTRA_FLAGS}
     )
 
     set(MK_BUILD_DIR ${CMAKE_BINARY_DIR})

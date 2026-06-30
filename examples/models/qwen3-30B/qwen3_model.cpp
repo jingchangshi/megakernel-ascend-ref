@@ -601,12 +601,10 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .pool(MemoryPool::Recyclable);
 
     if (groupList_g_ == nullptr) {
-        aclrtMalloc(reinterpret_cast<void **>(&groupList_g_), numExperts_ * sizeof(uint32_t), ACL_MEM_MALLOC_HUGE_FIRST);
+        aclrtMalloc(reinterpret_cast<void **>(&groupList_g_), numExperts_ * sizeof(uint32_t) * numLayersBuilt_, ACL_MEM_MALLOC_HUGE_FIRST);
+        aclrtMemset(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0, 
+            numExperts_ * sizeof(uint32_t) * numLayersBuilt_);
     }
-
-    // GraphTensor groupList = gb_->tensor(prefix + ".computeExpert_tokens_output_group_list",
-    //     {numExperts_}, DType::I32)
-    //     .pool(MemoryPool::External).addr(groupList_g_);
 
     GraphTensor computeExpertWS = gb_->tensor(prefix + ".computeExpert_tokens_output_ws",
         {1024}, DType::I32)
@@ -615,7 +613,8 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     // moe_compute_expert_tokens: inputs("sortedExperts", "numExpert", "workspace")
     GraphTensor computeExpertTokensOutput = ops::moe_compute_expert_tokens(
         initRoutingExpertIdx, numExpert, computeExpertWS);
-    computeExpertTokensOutput.pool(MemoryPool::External).addr(groupList_g_);
+    uint8_t *groupList_layer_i = &groupList_g_[layerId * numExperts_ * sizeof(uint32_t)];
+    computeExpertTokensOutput.pool(MemoryPool::External).addr(groupList_layer_i);
     moeOps_.computeExpertTokensId = computeExpertTokensOutput.producerOpId();
     computeExpertTokensOutputs_[layerId] = computeExpertTokensOutput;
 
@@ -629,9 +628,17 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .pool(MemoryPool::External)
         .addr((void*)weightCache_[layerWeightPrefix + ".mlp.experts.w13_weight"]);
 
-    // tiled_grouped_matmul_up_gate: inputs("X", "W", "groupList")
+    // tiled_grouped_matmul_up_gate_nsplit: inputs("X", "W", "groupList")
+    // N-only tiling: each tile covers ALL experts but one N-slice.
+    // Total tiles = ceil(N / tile_n) — no expert splitting.
+    // TP=4: N=384, tile_n=16 → 24 tiles (vs 3072 with per-expert tiling).
+    // TP=1: N=1536, tile_n=384 → 4 tiles (vs 512).
+    // Dramatically reduces tile-graph edges from init_routing → up_gate.
+    OpAttributes gmmUpGateAttrs;
+    // 首个GMM暂时不切N, 保证算子前后开销不增加
+    gmmUpGateAttrs.items["tile_n"] = static_cast<int64_t>(opsArgs_.intermediate_size / opsArgs_.ranks);
     GraphTensor gmmUpGateOutput = ops::tiled_grouped_matmul_up_gate(
-        initRoutingOutput, w13Weight, computeExpertTokensOutput);
+        gmmUpGateAttrs, initRoutingOutput, w13Weight, computeExpertTokensOutput);
     moeOps_.gmmUpGateId = gmmUpGateOutput.producerOpId();
     gmmUpGateOutputs_[layerId] = gmmUpGateOutput;
 
@@ -648,8 +655,12 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         .addr((void*)weightCache_[layerWeightPrefix + ".mlp.experts.w2_weight"]);
 
     // tiled_grouped_matmul_down: inputs("X", "W", "groupList")
+    // TP=4: N=2048, tile_n=2048 → 128 experts × 1 = 128 tiles (no N-split).
+    // TP=1: N=2048, tile_n=2048 → 128 experts × 1 = 128 tiles.
+    OpAttributes gmmDownAttrs;
+    gmmDownAttrs.items["tile_n"] = static_cast<int64_t>(hiddenSize_ / 2);
     GraphTensor gmmDownOutput = ops::tiled_grouped_matmul_down(
-        swigluOutput, w2Weight, computeExpertTokensOutput);
+        gmmDownAttrs, swigluOutput, w2Weight, computeExpertTokensOutput);
     moeOps_.gmmDownId = gmmDownOutput.producerOpId();
     gmmDownOutputs_[layerId] = gmmDownOutput;
 
@@ -939,7 +950,11 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 #endif
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
                               libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0));
-    //MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+    
+    if(groupList_g_ != 0) {
+        aclrtMemsetAsync(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0,
+            numExperts_ * sizeof(uint32_t) * numLayersBuilt_, launchStream);
+    }
 
     // D2D copy final output to Python's hidden_states buffer.
     int outputId = outputTensor_.id();

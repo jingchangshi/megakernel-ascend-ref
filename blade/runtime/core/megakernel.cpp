@@ -389,7 +389,7 @@ inline void fill_aic_ctx_meta(AicCtx *ctx, const DevEnv &env, size_t opLen,
 }
 
 int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, void* cbData,
-                  size_t cbDataSize, aclrtStream aicpuStream)
+                  size_t cbDataSize, aclrtStream aicpuStream, bool refreshCtx)
 {
     int ret;
     FILE *fp;
@@ -403,7 +403,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         env.cbDataCopied = true;
     }
     
-    if (!env.ctxCopied) {
+    if ((!env.ctxCopied) || refreshCtx) {
         if (!g_aicCopyBuf) {
             aclrtMallocHost(&g_aicCopyBuf, MEGA_MAX_AIC_CTX_SIZE);
         }
@@ -508,7 +508,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
-                    size_t cbDataSize, uint32_t flags){
+                    size_t cbDataSize, uint32_t flags, bool refreshCtx) {
     int ret;
     std::lock_guard<std::mutex> lk(g_mutex);
     int32_t devId;
@@ -525,7 +525,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     DevEnv &env = g_devEnv[devId];
 
     // init ctx
-    if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream))){
+    if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream, refreshCtx))){
         mk_err("mega init ctx wrong\n");
         return ret;
     }
