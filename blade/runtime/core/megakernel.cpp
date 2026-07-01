@@ -64,6 +64,7 @@ struct DevEnv{
 
     bool ctxCopied = false;
     bool cbDataCopied = false;
+    bool scoreboardPreCleared = false; // true when scoreboard has been async-zeroed at end of previous launch
     uint32_t ioTableOffset = 0;
 #ifdef ENABLE_PROFILE
     DevPtr aicProfSts = NULL;
@@ -410,8 +411,14 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
                                         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.cbDataCopied = true;
     } else if (env.cbDependScoreBoardSize > 0) {
-        MK_ASSERT(0 == aclrtMemset(reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset), 
-            env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize));
+        if (!env.scoreboardPreCleared) {
+            // First launch: scoreboard not yet pre-cleared by a previous launch's tail work.
+            // Use async memset to avoid blocking the host thread.
+            MK_ASSERT(0 == aclrtMemsetAsync(reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
+                env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
+        }
+        // When scoreboardPreCleared==true, scoreboard was already zeroed at the end
+        // of the previous launch via async memset — nothing to do here.
     } else {
         std::cerr << "MEGA Error: env.cbDependScoreBoardSize is: " << env.cbDependScoreBoardSize << std::endl;
         return -1;
@@ -563,6 +570,20 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
+
+    // ── Deferred scoreboard pre-clear for next launch ──
+    // After aicore kernel + aicpu both complete, asynchronously zero the scoreboard
+    // region on aicStream. Stream ordering guarantees the memset runs after both
+    // aicore and aicpu finish, so the current launch's scoreboard writes are safe.
+    // The next aclrtLaunchMega will find scoreboardPreCleared==true and skip the
+    // synchronous memset that previously blocked the host.
+    if (env.cbDependScoreBoardSize > 0) {
+        MK_ASSERT(0 == aclrtMemsetAsync(
+            reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
+            env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
+        env.scoreboardPreCleared = true;
+    }
+
     mk_info("aclrtLaunchMega OK\n");
     return ret;
 }
