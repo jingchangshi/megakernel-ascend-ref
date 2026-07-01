@@ -20,6 +20,11 @@ extern "C"{
  * aicpuStream：megakernel执行流
  * cb：动态链接库路径，包含cbFunc作为回调函数名
  * cbCtx：传给cbFunc的参数
+ *
+ * 优化：scoreboard清零从launch前的同步aclrtMemset改为
+ * 上一次launch结束后的异步aclrtMemsetAsync，避免host阻塞。
+ * 首次launch时使用aclrtMemsetAsync（不阻塞host），
+ * 后续launch的scoreboard已由前一次launch尾部异步清零完毕。
  */
 __attribute__((visibility("default"))) int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                    uint32_t blockDim, uint32_t aicpuBlockDim,
