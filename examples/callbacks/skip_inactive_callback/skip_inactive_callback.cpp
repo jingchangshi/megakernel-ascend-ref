@@ -3,95 +3,35 @@
 #include <vector>
 
 namespace {
-// Read expert token count from groupList (cumsum offset format) on device memory.
-// groupList[i] = cumulative offset for experts 0..i.
-// Expert i's token count = (i==0) ? groupList[0] : groupList[i] - groupList[i-1].
-// Returns 0 if the expert has no tokens, >0 otherwise.
-uint32_t expertTokenCount(const mk::callbacks::SkipInactiveCtx &ctx, uint32_t expertIndex, uint8_t *groupList_i) {
-    if (!groupList_i || ctx.numExperts == 0 || expertIndex >= ctx.numExperts) {
-        return 1; // conservative: assume active if no groupList info
-    }
-    const auto *gl = reinterpret_cast<const uint32_t *>(groupList_i);
-    if (expertIndex == 0) {
-        return gl[0];
-    }
-    return gl[expertIndex] - gl[expertIndex - 1];
-}
+typedef void (*tileReadyImpl)(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uint32_t *, uint32_t> &cache, uint32_t opId, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, int32_t &completeNum);
 
-typedef void(*opPrepareImpl)(mk::callbacks::SkipInactiveCtx &ctx, uint32_t opId);
-typedef void(*tileReadyImpl)(const uint8_t *inactiveTiles, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, std::vector<uint32_t> &completeGlobalIndex);
-
-void opPrepareOfMoE(mk::callbacks::SkipInactiveCtx &ctx, uint32_t opId) {
-    const auto &op = ctx.ops[opId];
-    // For MoE expert ops (GMM + SwiGLU), tileId == expertIndex.
-    // Read groupList from device memory to determine which experts have 0 tokens.
-    auto *inactive = const_cast<uint8_t *>(ctx.inactiveTiles);
-    uint8_t allInactive = op.totalTiles > 0 ? 1 : 0;
-    const uint32_t tilesPerExpert = (ctx.numExperts > 0) ? (op.totalTiles / ctx.numExperts) : 1;
-    int layerId = opId / 19;
-    uint8_t *groupList_i = &ctx.groupList[layerId * ctx.numExperts * sizeof(uint32_t)];
-    for (uint32_t tileId = 0; tileId < op.totalTiles; ++tileId) {
-        const uint32_t expertIndex = tileId / tilesPerExpert;
-        const uint32_t tileGlobal = op.baseIndex + tileId;
-        if (expertTokenCount(ctx, expertIndex, groupList_i) == 0) {
-            inactive[tileGlobal] = 1;
-        } else {
-            inactive[tileGlobal] = 0;
-            allInactive = 0;
-        }
+void tileReadyOfMoE(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uint32_t *, uint32_t> &cache, uint32_t opId, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, int32_t &completeNum) {
+    if (cache.first == nullptr) {
+        auto layerId = opId / 19;
+        cache.first = reinterpret_cast<uint32_t *>(ctx.groupList + layerId * ctx.numExperts * sizeof(uint32_t));
+        cache.second = (ctx.numExperts > 0) ? (ctx.ops[opId].totalTiles / ctx.numExperts) : 1;
     }
-    ctx.skipEntireOp[opId] = allInactive;
-}
-
-void opPrepareOfCustom(mk::callbacks::SkipInactiveCtx &ctx, uint32_t opId) {
-    const auto &op = ctx.ops[opId];
-    // Original logic for generic custom ops
-    uint8_t allInactive = op.totalTiles > 0 ? 1 : 0;
-    for (uint32_t tileId = 0; tileId < op.totalTiles; ++tileId) {
-        const uint32_t tileGlobal = op.baseIndex + tileId;
-        if (!ctx.inactiveTiles[tileGlobal]) {
-            allInactive = 0;
-            break;
-        }
-    }
-    ctx.skipEntireOp[opId] = allInactive;
-}
-
-void tileReadyOfMoE(const uint8_t *inactiveTiles, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, std::vector<uint32_t> &completeGlobalIndex) {
-    if (inactiveTiles && inactiveTiles[index]) {
-        completeGlobalIndex.push_back(index);
-    } else {
+    auto gl = cache.first;
+    auto tilesPerExpert = cache.second;
+    auto expertIndex = (index - ctx.ops[opId].baseIndex) / tilesPerExpert;
+    auto activeNum = expertIndex == 0 ? gl[0] : gl[expertIndex] - gl[expertIndex - 1];
+    if (activeNum > 0) {
         launchGlobalIndex.push_back(index);
+    } else {
+        ++completeNum;
     }
 }
 
-std::vector<opPrepareImpl> opPrepareImpls{opPrepareOfMoE, opPrepareOfCustom};
 std::vector<tileReadyImpl> tileReadyImpls{tileReadyOfMoE};
 
 struct SkipInactivePolicy {
-    static void opPrepare(uint32_t opId, mk::callbacks::SkipInactiveCtx &ctx) {
-        if (opId >= ctx.opCount) {
-            return;
-        }
-
-        if (ctx.ops[opId].opPrepareImplIndex == -1) {
-            return;
-        }
-
-        if (ctx.skipEntireOp) {
-            ctx.skipEntireOp[opId] = 0;
-        }
-
-        if (!ctx.skipEntireOp || !ctx.inactiveTiles) {
-            return;
-        }
-        opPrepareImpls[ctx.ops[opId].opPrepareImplIndex](ctx, opId);
-    }
-
     static void tileReady(mk::callbacks::SkipInactiveCtx &ctx,
         const std::vector<uint32_t> &readyTiles,
         std::vector<uint32_t> &launchTiles, std::vector<uint32_t> &completeTiles) {
-        for (auto index  : readyTiles) {
+        int32_t completeNum = 0;
+        uint32_t opId = 0;
+        std::pair<uint32_t *, uint32_t> cache(nullptr, 0);
+        for (auto index : readyTiles) {
             const auto &tile = ctx.tiles[index];
             if (tile.tileReadyImplIndex == -1) {
                 launchTiles.push_back(index);
@@ -100,11 +40,18 @@ struct SkipInactivePolicy {
             if (tile.opId >= ctx.opCount) {
                 continue;
             }
-            if (ctx.skipEntireOp && ctx.skipEntireOp[tile.opId]) {
-                completeTiles.push_back(index);
-                continue;
+            opId = tile.opId;
+            tileReadyImpls[tile.tileReadyImplIndex](ctx, cache, opId, index, launchTiles, completeNum);
+        }
+        if (completeNum > 0) {
+            auto moeDownOp = opId + ctx.skipSteps - 1;
+            auto tilesPerExpert = (ctx.numExperts > 0) ? (ctx.ops[moeDownOp].totalTiles / ctx.numExperts) : 1;
+            completeNum = completeNum / cache.second * tilesPerExpert;
+            auto moeFinalOp = opId + ctx.skipSteps;
+            auto baseIndex = ctx.ops[moeFinalOp].baseIndex;
+            for (uint32_t i = 0; i < ctx.ops[moeFinalOp].totalTiles; ++i) {
+                atomic_add(ctx.scoreboardProgress + (baseIndex + i), completeNum);
             }
-            tileReadyImpls[tile.tileReadyImplIndex](ctx.inactiveTiles, index, launchTiles, completeTiles);
         }
     }
 };
