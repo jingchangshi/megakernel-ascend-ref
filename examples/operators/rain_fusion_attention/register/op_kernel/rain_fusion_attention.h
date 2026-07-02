@@ -90,9 +90,6 @@ public:
         uint32_t tileId,
         uint32_t tileNum)
     {
-        // uint64_t mm1OutSize = tiling.mm1OutSize;
-        // uint64_t smOnlineOutSize = tiling.smOnlineOutSize;
-        // uint64_t mm2OutSize = tiling.mm2OutSize;
     
         uint32_t qHeads = tiling.numHeads;
         uint32_t kvHeads = tiling.numKvHeads;
@@ -134,10 +131,6 @@ public:
         uint32_t subIdx = blockIdx % subNum;
 
         rawCoreIdx = blockIdx / subNum;
-
-        // AscendC::printf(
-        //     "[VEC-INIT] blockIdx=%u rawCoreIdx=%u subIdx=%u subNum=%u tileId=%u tileNum=%u\n",
-        //     blockIdx, rawCoreIdx, subIdx, subNum, tileId, tileNum);
         #endif
         
         GM_ADDR workspaceS =
@@ -165,18 +158,6 @@ public:
         GlobalTensor<ElementUpdate> gOUpdate;
         gOUpdate.SetGlobalBuffer((__gm__ ElementUpdate *)workspaceOUpdate);
         
-        // GlobalTensor<ElementLse> gLse;
-        // gLse.SetGlobalBuffer((__gm__ ElementLse *)params.softmaxLse);
-    
-        // GlobalTensor<ElementS> gS;
-        // gS.SetGlobalBuffer((__gm__ ElementS *)params.workspace);
-        // GlobalTensor<ElementP> gP;
-        // gP.SetGlobalBuffer((__gm__ ElementP *)(params.workspace + mm1OutSize));
-        // GlobalTensor<ElementOTmp> gOTmp;
-        // gOTmp.SetGlobalBuffer((__gm__ ElementOTmp *)(params.workspace + mm1OutSize + smOnlineOutSize));
-        // GlobalTensor<ElementUpdate> gOUpdate;
-        // gOUpdate.SetGlobalBuffer((__gm__ ElementUpdate *)(params.workspace + mm1OutSize + smOnlineOutSize + mm2OutSize));
-    
     #ifdef __DAV_C220_CUBE__
         SetCubeFlags();
         static constexpr uint32_t L1_QK_SIZE =
@@ -291,7 +272,7 @@ public:
                 LayoutS layOutS(rowNum, stackSeqTile, stackSeqTilePad);
     
     #ifdef __DAV_C220_CUBE__
-                WriteTrace(params.debugBuf, 10, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 10, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 blockMmadQK(gQ[gmOffsetQ],
                     gK[gmOffsetK],
                     gS[gmOffsetS],
@@ -309,10 +290,9 @@ public:
                     curSelectNum,
                     kvYBlockNum,
                     kvSeqlen);
-                WriteTrace(params.debugBuf, 11, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 11, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 NpuArch::Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(qkReady);
-                WriteTrace(params.debugBuf, 12, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
-                AscendC::printf("blockMmadQK Ready : tileid : %d , tileNum: %d\n",tileId,tileNum);
+                // WriteTrace(params.debugBuf, 12, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
 
     #endif
     
@@ -320,11 +300,11 @@ public:
                 LayoutP layOutP(rowNum, stackSeqTile, stackSeqTilePad);
                 uint64_t gmOffsetP = gmOffsetS;
 
-                WriteTrace(params.debugBuf, 20, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 20, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
 
                 NpuArch::Arch::CrossCoreWaitFlag(qkReady);
 
-                WriteTrace(params.debugBuf, 21, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 21, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 epilogueOnlineSoftmax(gP[gmOffsetP],
                     gS[gmOffsetS],
                     layOutP,
@@ -335,11 +315,9 @@ public:
                     qSBlockSize,
                     qNBlockSize,
                     curStackTileMod);
-                WriteTrace(params.debugBuf, 22, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
-                // NpuArch::Arch::CrossCoreBarrier<0x1,PIPE_MTE3>();    
-
+                // WriteTrace(params.debugBuf, 22, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 NpuArch::Arch::CrossCoreSetFlag<0x2, PIPE_MTE3>(softmaxReady);
-                WriteTrace(params.debugBuf, 23, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 23, tileId, rawCoreIdx, kvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 
 
     #endif
@@ -364,7 +342,7 @@ public:
                 LayoutP layoutPTemp(rowNum, stackSeqTile, stackSeqTilePad);
                 uint64_t gmOffsetP = static_cast<uint64_t>(curStackTileMod) * WORKSPACE_BLOCK_SIZE_DB;
                 
-                WriteTrace(params.debugBuf, 30, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 30, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 blockMmadPV(gP[gmOffsetP],
                     gV[gmOffsetV],
                     gOTmp[gmOffsetOTmp],
@@ -384,10 +362,9 @@ public:
                     qBlockY,
                     curSelectNum,
                     kvYBlockNum);
-                WriteTrace(params.debugBuf, 31, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 31, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 NpuArch::Arch::CrossCoreSetFlag<0x2, PIPE_FIX>(pvReady);
-                AscendC::printf("pvReady Ready : tileid : %d , tileNum: %d\n",tileId,tileNum);
-                WriteTrace(params.debugBuf, 32, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 32, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
 
 
     #endif
@@ -397,9 +374,9 @@ public:
                 LayoutUpdate layoutUpdate(rowNum, embed, embedRound);
                 uint64_t gmOffsetUpdate =0;
 
-                WriteTrace(params.debugBuf, 40, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 40, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
                 NpuArch::Arch::CrossCoreWaitFlag(pvReady);
-                WriteTrace(params.debugBuf, 41, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+                // WriteTrace(params.debugBuf, 41, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
 
                 epilogueRescaleO(gO[gmOffsetO],
                     gOTmp[gmOffsetOTmp],
@@ -413,9 +390,8 @@ public:
                     (stackSeqCount - PRE_LAUNCH == 0),
                     nowkvSIdx + blockStackNum >= kvSLoopNumTotal,
                     curStackTileMod);
-                WriteTrace(params.debugBuf, 42, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
-                // NpuArch::Arch::CrossCoreBarrier<0x1,PIPE_MTE3>();
-                AscendC::printf("epilogueRescaleO Ready : tileid : %d , tileNum: %d\n",tileId,tileNum);
+                // WriteTrace(params.debugBuf, 42, tileId, rawCoreIdx, nowkvSIdx, stackSeqCount, curStackTileMod, __LINE__);
+               
     #endif
             }
     

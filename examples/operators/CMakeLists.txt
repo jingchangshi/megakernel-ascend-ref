@@ -50,8 +50,8 @@ set(MK_CCE_COMMON_FLAGS
     -std=c++17
     --cce-aicore-only
     -Wno-macro-redefined
-    -D__ENABLE_ASCENDC_PRINTF__
-    -DASCENDC_DUMP
+    # -D__ENABLE_ASCENDC_PRINTF__
+    # -DASCENDC_DUMP
 )
 
 function(mk_add_operator OP_NAME ARCH_KIND)

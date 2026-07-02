@@ -22,18 +22,8 @@ constexpr uint32_t IOS_WORKSPACE_P = 9;
 constexpr uint32_t IOS_WORKSPACE_O_TMP = 10;
 constexpr uint32_t IOS_WORKSPACE_O_UPDATE = 11;
 constexpr uint32_t IOS_BLOCK_TABLE = 12;
-
-// constexpr uint32_t IOS_Y = 13;
 constexpr uint32_t IOS_DEBUG_BUF = 13;
 constexpr uint32_t IOS_Y = 14;
- 
-// TODO: 按你们 MK 框架真实 IO/Scratch 布局调整。
-// 如果 softmax_lse 不作为输出，保持 nullptr。
-// 如果 workspace 不在 ios 中，请替换为框架提供的 scratch/workspace 地址。
-
-//TODO : workSpace 定义！！！！
-// constexpr uint32_t IOS_WORKSPACE = 9;
-// constexpr uint32_t IOS_SOFTMAX_LSE = 10;
  
 __aicore__ inline RainFusionMkParams ParseIos(__gm__ uint8_t *ios)
 {

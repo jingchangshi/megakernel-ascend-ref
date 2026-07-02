@@ -101,11 +101,6 @@ int main(int argc, char *argv[])
     constexpr uint32_t workspaceBufferNum = Mega::RAIN_FUSION_WORKSPACE_BUFFER_NUM; 
     constexpr uint32_t PRE_LAUNCH = Mega::RAIN_FUSION_PRE_LAUNCH;    
 
-    // size_t workspaceSSize = workspaceBlockSize * workspaceBufferNum * sizeof(float);
-    // size_t workspacePSize = workspaceBlockSize * workspaceBufferNum * sizeof(float);
-    // size_t workspaceOTmpSize = workspaceBlockSize * workspaceBufferNum * sizeof(float);  
-    // size_t workspaceOUpdateSize = workspaceBlockSize * sizeof(float);
-
     // Workspace: keep compatible with original RainFusion workspace partition.
     uint64_t mm1OutSize = AICORE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(float) * 3;
     uint64_t smOnlineOutSize = AICORE_NUM * WORKSPACE_BLOCK_SIZE_DB * sizeof(fp16_t) * 3;
@@ -178,7 +173,7 @@ int main(int argc, char *argv[])
     //         }
     //     }
     // }
-    
+    // 每个block 设置为 V[j, d] = 0 + 0.001 * d
     for (int64_t t = 0; t < totalKvTokens; ++t) {
         int32_t kvBlock = static_cast<int32_t>(t / blockShapeY);
         for (int32_t h = 0; h < numKvHeads; ++h) {
@@ -189,10 +184,10 @@ int main(int argc, char *argv[])
             }
         }
     }
-    // KV block 0: 0, 0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.007
-    // KV block 1: 1, 1.001, 1.002, 1.003, 1.004, 1.005, 1.006, 1.007
-    // KV block 2: 2, 2.001, 2.002, 2.003, 2.004, 2.005, 2.006, 2.007
-    // KV block 3: 3, 3.001, 3.002, 3.003, 3.004, 3.005, 3.006, 3.007
+    // V block 0: 0, 0.001, 0.002, 0.003, 0.004, 0.005, 0.006, 0.007
+    // V block 1: 1, 1.001, 1.002, 1.003, 1.004, 1.005, 1.006, 1.007
+    // V block 2: 2, 2.001, 2.002, 2.003, 2.004, 2.005, 2.006, 2.007
+    // V block 3: 3, 3.001, 3.002, 3.003, 3.004, 3.005, 3.006, 3.007
 
     
     auto setSelect = [&](int32_t qb, int32_t h, std::initializer_list<int64_t> blocks) {
@@ -206,7 +201,7 @@ int main(int argc, char *argv[])
         }
     };
 
-    // 方案 1：真正做稀疏选择。
+    // 稀疏选择。
     // Q block 0 只看 KV block 0；Q block 1 只看 KV block 2 和 3。
     // 因为 Q/K 全 0，所以期望：
     //   Q block 0 输出 ≈ 0.0 + 0.001 * d
@@ -222,7 +217,6 @@ int main(int argc, char *argv[])
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(blockShapeDevice, blockShapeSize, hostBlockShape.data(), blockShapeSize, ACL_MEMCPY_HOST_TO_DEVICE));
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(actualSeqDevice, seqLenSize, hostActualSeq.data(), seqLenSize, ACL_MEMCPY_HOST_TO_DEVICE));
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(actualSeqKvDevice, seqLenSize, hostActualSeqKv.data(), seqLenSize, ACL_MEMCPY_HOST_TO_DEVICE));
-    // MK_ASSERT(ACL_ERROR_NONE == aclrtMemset(workspaceDevice, workspaceSize, 0, workspaceSize));
     MK_ASSERT(ACL_ERROR_NONE ==aclrtMemset(workspaceSDevice, workspaceSSize, 0, workspaceSSize));
     MK_ASSERT(ACL_ERROR_NONE ==aclrtMemset(workspacePDevice, workspacePSize, 0, workspacePSize));
     MK_ASSERT(ACL_ERROR_NONE ==aclrtMemset(workspaceOTmpDevice, workspaceOTmpSize, 0, workspaceOTmpSize));
@@ -254,10 +248,6 @@ int main(int argc, char *argv[])
     GraphTensor actualSeqKvTensor = gb.tensor("actual_seq_lengths_kv", {batch}, DType::I64)
         .pool(MemoryPool::External).addr(actualSeqKvDevice);
  
-    // If your schema includes workspace as an explicit input, pass this tensor to the op.
-    // If workspace is provided by MK runtime/scratch, remove this tensor and op arg.
-    // GraphTensor workspaceTensor = gb.tensor("rain_fusion_workspace", {static_cast<int64_t>(workspaceSize)}, DType::U8)
-    //     .pool(MemoryPool::External).addr(workspaceDevice);
     GraphTensor wsSTensor = gb.tensor("workspace_s",
         {static_cast<int64_t>(workspaceSSize / sizeof(float))}, DType::F32)
         .pool(MemoryPool::External).addr(workspaceSDevice);
@@ -290,7 +280,7 @@ int main(int argc, char *argv[])
     attrs.items["core_num"] = static_cast<int64_t>(AICORE_NUM);
  
     // Pick the call form that matches your generated register function.
-    // If schema has 12 inputs:
+    // If schema has 13 inputs:
     auto result = ops::rain_fusion_attention(
         attrs,
         qTensor, kTensor, vTensor,
@@ -298,13 +288,6 @@ int main(int argc, char *argv[])
         actualSeqTensor, actualSeqKvTensor,
         wsSTensor, wsPTensor, wsOTmpTensor, wsOUpdateTensor, blockTableTensor, debugTensor);
     
-    // If you changed schema to include workspace as input, use this instead:
-    // auto result = ops::rain_fusion_attention(
-    //     attrs,
-    //     qTensor, kTensor, vTensor,
-    //     selectIdxTensor, selectNumTensor, blockShapeTensor,
-    //     actualSeqTensor, actualSeqKvTensor,
-    //     workspaceTensor);
  
     OpGraph graph = gb.buildOpGraph();
  
@@ -361,8 +344,8 @@ int main(int argc, char *argv[])
         0);
 
     // std::cout << "aclrtLaunchMega ret=" << ret << aclGetRecentErrMsg() << std::endl;
-
     // MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
+
     aclError ret1 = aclrtSynchronizeStream(stm);
     if (ret1 != ACL_SUCCESS) {
         fprintf(stderr,
@@ -435,7 +418,6 @@ int main(int argc, char *argv[])
     int infCnt = 0;
     int errCnt = 0;
     float maxAbsErr = 0.0f;
-    // constexpr float atol = 5e-2f;
     constexpr float atol = 8e-2f;
     constexpr float rtol = 8e-2f;
  
@@ -449,18 +431,6 @@ int main(int argc, char *argv[])
             ++infCnt;
             continue;
         }
- 
-        // float expected = 1.0f;
-        // float absErr = std::abs(actual - expected);
-        // maxAbsErr = std::max(maxAbsErr, absErr);
-        // if (absErr > atol) {
-        //     if (errCnt < 8) {
-        //         cout << "Mismatch at " << i << ": actual=" << actual
-        //              << ", expected=" << expected
-        //              << ", absErr=" << absErr << endl;
-        //     }
-        //     ++errCnt;
-        // }
         int32_t d = static_cast<int32_t>(i % headDim);
         int32_t h = static_cast<int32_t>((i / headDim) % numHeads);
         int32_t q = static_cast<int32_t>(i / (numHeads * headDim));

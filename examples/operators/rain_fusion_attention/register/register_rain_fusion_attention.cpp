@@ -23,7 +23,6 @@ mk::SchemaBuilder defineRainFusionAttentionSchema() {
         .reads("block_shape", {axismap::all()})
         .reads("actual_seq_lengths", {axismap::all()})
         .reads("actual_seq_lengths_kv", {axismap::all()});
-    // op.coarse();
 
     return op;
 
