@@ -44,13 +44,15 @@ struct SkipInactivePolicy {
             tileReadyImpls[tile.tileReadyImplIndex](ctx, cache, opId, index, launchTiles, completeNum);
         }
         if (completeNum > 0) {
-            auto moeDownOp = opId + ctx.skipSteps - 1;
+            // GMM-Down and Final-Routing are coarse-matching.
+            auto moeDownOp = opId + ctx.skipSteps;
             auto tilesPerExpert = (ctx.numExperts > 0) ? (ctx.ops[moeDownOp].totalTiles / ctx.numExperts) : 1;
             completeNum = completeNum / cache.second * tilesPerExpert;
-            auto moeFinalOp = opId + ctx.skipSteps;
-            auto baseIndex = ctx.ops[moeFinalOp].baseIndex;
-            for (uint32_t i = 0; i < ctx.ops[moeFinalOp].totalTiles; ++i) {
-                atomic_add(ctx.scoreboardProgress + (baseIndex + i), completeNum);
+            auto moeDownTile0Index = ctx.ops[moeDownOp].baseIndex;
+            auto &moeDownTile0 = ctx.tiles[moeDownTile0Index];
+            auto tos = ctx.edges + moeDownTile0.offset;
+            for (uint32_t i = 0; i < moeDownTile0.count; ++i) {
+                atomic_add(ctx.scoreboardProgress + tos[i], completeNum);
             }
         }
     }
