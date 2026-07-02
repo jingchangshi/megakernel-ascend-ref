@@ -163,7 +163,8 @@ int main(int argc, char *argv[])
     std::vector<int64_t> hostBlockShape = {blockShapeX, blockShapeY};
     std::vector<int64_t> hostActualSeq(batch, qSeqlen);
     std::vector<int64_t> hostActualSeqKv(batch, kvSeqlen);
- 
+    
+    // 不做稀疏设置，此处hostSelectIdx选择所有的KV block
     // for (int32_t qb = 0; qb < selectQBlockNum; ++qb) {
     //     for (int32_t h = 0; h < numHeads; ++h) {
     //         hostSelectNum[qb * numHeads + h] = maxKvBlockNum;
@@ -173,6 +174,7 @@ int main(int argc, char *argv[])
     //         }
     //     }
     // }
+
     // 每个block 设置为 V[j, d] = 0 + 0.001 * d
     for (int64_t t = 0; t < totalKvTokens; ++t) {
         int32_t kvBlock = static_cast<int32_t>(t / blockShapeY);
@@ -206,6 +208,7 @@ int main(int argc, char *argv[])
     // 因为 Q/K 全 0，所以期望：
     //   Q block 0 输出 ≈ 0.0 + 0.001 * d
     //   Q block 1 输出 ≈ 2.5 + 0.001 * d
+    
     setSelect(0, 0, {0});
     setSelect(1, 0, {2, 3});
     
