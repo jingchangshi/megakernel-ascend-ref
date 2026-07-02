@@ -164,6 +164,8 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
     op.outputs = outputs;
     op.workspaces = workspaceIds;
     op.attrs = attrs;
+    std::cout << "11111111111111 schema->coarse = " << (uint32_t)schema->coarse << std::endl;
+    op.coarse = schema->coarse;
 
     g_.ops.push_back(op);
     return OpResult{id, outputs};
@@ -235,6 +237,8 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
     op.outputs = outputIds;
     op.workspaces = workspaceIds;
     op.attrs = attrs;
+    op.coarse = schema->coarse;
+    std::cout << "222222222222  schema->coarse = " << (uint32_t)schema->coarse << std::endl;
 
     g_.ops.push_back(op);
     return OpResult{id, outputIds};

@@ -9,6 +9,7 @@ mk::SchemaBuilder defineSwigluForwardSchema()
     using namespace mk;
     auto op = schemaBuilder("swiglu_forward").inputs("input", "groupList").outputs("output");
     op.output("output").like(op.input("input")).shape({dim("input", 0), dim("input", 1), dim("input", 2) / 2});
+    // op.coarse();
     const auto dimHalf = dim("input", 2) / 2;
     op.outputTile("output")
         .tileDims("e", "m", "d")
@@ -17,12 +18,15 @@ mk::SchemaBuilder defineSwigluForwardSchema()
     return op;
 }
 
-std::vector<mk::TileSize> SwigluForwardTilingFunc(const OpTilingContext& ctx, SwigluForwardOpArgs& opArgs)
+// Shared tiling computation used by both swiglu_forward and swiglu_forward_mk.
+// Fills opArgs with kernel tiling parameters from the input shape and dtype.
+static void ComputeSwigluTilingArgs(const OpTilingContext& ctx, SwigluForwardOpArgs& opArgs,
+                                    uint32_t& rowLen, uint32_t& colLen)
 {
     const auto& inputShape = ctx.inputs[0].shape;
-    uint32_t rowLen = static_cast<uint32_t>(inputShape[1]);
+    rowLen = static_cast<uint32_t>(inputShape[1]);
     uint32_t totalColLen = static_cast<uint32_t>(inputShape[2]);
-    uint32_t colLen = totalColLen / 2;
+    colLen = totalColLen / 2;
 
     uint32_t dataType;
     if (ctx.inputs[0].dtype == DType::BF16) {
@@ -54,9 +58,19 @@ std::vector<mk::TileSize> SwigluForwardTilingFunc(const OpTilingContext& ctx, Sw
     opArgs.fields[4] = fullTilingData.basicRowLen;
     opArgs.fields[5] = fullTilingData.basicColLen;
     opArgs.fields[6] = fullTilingData.dataType;
-    opArgs.fields[7] = 0;  // numGroups (unused for now)
+    opArgs.fields[7] = static_cast<uint64_t>(inputShape[0]);  // numGroups = expertNum
+}
+
+// swiglu_forward: one MK tile per expert, framework distributes tiles across AICores.
+std::vector<mk::TileSize> SwigluForwardTilingFunc(const OpTilingContext& ctx, SwigluForwardOpArgs& opArgs)
+{
+    uint32_t rowLen, colLen;
+    ComputeSwigluTilingArgs(ctx, opArgs, rowLen, colLen);
+
     auto outputShape = ctx.outputs[0].shape;
-    std::vector<int64_t> outShape{static_cast<int64_t>(1), outputShape[1], outputShape[2]};
+    // TileSize e-dim = 1: one tile per expert, framework creates numExperts MK tiles
+    // and distributes them across AICores for parallel execution.
+    std::vector<int64_t> outShape{1, outputShape[1], outputShape[2]};
     return {mk::TileSize{"output", outShape}};
 }
 

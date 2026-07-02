@@ -210,7 +210,7 @@ public:
                 // ProcessCoreMultiUbMultiAlign(ridx, coreIdx, basicRowLenCal);
                 ProcessCoreMultiUbMultiAlign(ridx, rowOffset, basicRowLenCal);
             } else {  // colLen 非32B对齐
-                ProcessCoreMultiUbMultiNotAlign(ridx, coreIdx, basicRowLenCal);
+                ProcessCoreMultiUbMultiNotAlign(ridx, rowOffset, basicRowLenCal);
             }
         }
     }
@@ -236,7 +236,7 @@ public:
         CopyOut(splitCopyoutOffset, splitCopyoutParams);
     }
 
-    __aicore__ inline void ProcessCoreMultiUbMultiNotAlign(uint32_t ridx, uint64_t coreIdx, uint16_t basicRowLenCal)
+    __aicore__ inline void ProcessCoreMultiUbMultiNotAlign(uint32_t ridx, uint64_t rowOffset, uint16_t basicRowLenCal)
     {
         AscendC::DataCopyExtParams splitCopyinParams;
         AscendC::DataCopyExtParams splitCopyoutParams;
@@ -246,11 +246,11 @@ public:
         // 先处理一个basicblock
         splitCopyinParams = {basicRowLenCal, basicColLen * sizeof(inType),
                              (SPLIT_NUM * colLen - basicColLen) * sizeof(inType), 0, 0};
-        splitCopyinOffset = coreIdx * rowLenPerTile * SPLIT_NUM * colLen + ridx * basicRowLen * SPLIT_NUM * colLen;
+        splitCopyinOffset = rowOffset * SPLIT_NUM * colLen + ridx * basicRowLen * SPLIT_NUM * colLen;
         padParams = {false, 0, 0, 0};
         splitCopyoutParams = {basicRowLenCal, (basicColLen * sizeof(outType)), 0,
                               (colLenPerTile - basicColLen) * sizeof(outType), 0};
-        splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen;
+        splitCopyoutOffset = rowOffset * colLen + ridx * basicRowLen * colLen;
         CopyInPad(splitCopyinOffset, splitCopyinParams, padParams);
         Compute(basicRowLen * basicColLen);
         CopyOutPad(splitCopyoutOffset, splitCopyoutParams);
@@ -258,11 +258,11 @@ public:
         splitCopyinParams = {basicRowLenCal, (colLenPerTile - basicColLen) * sizeof(inType),
                              (SPLIT_NUM * colLen - (colLenPerTile - basicColLen)) * sizeof(inType), 0, 0};
         splitCopyinOffset =
-            coreIdx * rowLenPerTile * SPLIT_NUM * colLen + ridx * basicRowLen * SPLIT_NUM * colLen + basicColLen;
+            rowOffset * SPLIT_NUM * colLen + ridx * basicRowLen * SPLIT_NUM * colLen + basicColLen;
         padParams = {false, 0, 0, 0};
         splitCopyoutParams = {basicRowLenCal, (colLenPerTile - basicColLen) * sizeof(outType), 0,
                               (colLen - (colLenPerTile - basicColLen)) * sizeof(outType), 0};
-        splitCopyoutOffset = coreIdx * rowLenPerTile * colLen + ridx * basicRowLen * colLen + basicColLen;
+        splitCopyoutOffset = rowOffset * colLen + ridx * basicRowLen * colLen + basicColLen;
         CopyInPad(splitCopyinOffset, splitCopyinParams, padParams);
         Compute(basicRowLen * basicColLen);
         CopyOutPad(splitCopyoutOffset, splitCopyoutParams);

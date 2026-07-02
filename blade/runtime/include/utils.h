@@ -5,7 +5,7 @@
 #endif
 
 #define MEGA_MAX_AIC_CTX_SIZE (2UL<<20)
-#define MEGA_MAX_CB_CTX_SIZE (16UL<<20)
+#define MEGA_MAX_CB_CTX_SIZE (4UL<<20)
 #define DFX_AIV_FLAG (1<<16)
 #define DFX_AIC_FLAG (2<<16)
 #define DFX_STS_MASK 0xffff
@@ -41,6 +41,16 @@ struct Metrics {
   TaskStat tasks[AICORE_MAX_EVENT_NUMS];
 };
 
+#define DEP_MAX_OP_NUM 5
+struct __attribute__((aligned(64))) DependInfo {
+    uint8_t opIsNotFineGrainedOp; // 当前算子是粗粒度依赖算子
+    uint8_t nextOpIsNotFineGrainedOp; // 依赖算子是否是粗粒度依赖算子(可能是多个算子, 只要有一个是粗粒度就提前下发setcond合理吗？,目前看依赖的算子都是相同类型，都是粗粒度或者都是细粒度)
+    uint8_t scoreboardSynCount = 0; // 当前算子依赖的op数量
+    uint32_t scoreboardDepTileCount[DEP_MAX_OP_NUM] = {0}; // 每个依赖op的tile数量
+    __gm__ uint8_t *scoreboardDepSynList[DEP_MAX_OP_NUM] = {nullptr}; // 当前算子需要进行同步检查的scoreboard链表
+    __gm__ uint8_t *scoreboardUpdate = nullptr; // 保存 完整updateTotalScoreboard中当前op对应的位置，updateScoreboard + offset
+};
+
 struct __attribute__((aligned(64))) TaskEle {
     uint16_t opId;
     uint16_t tileId;
@@ -48,6 +58,7 @@ struct __attribute__((aligned(64))) TaskEle {
     uint16_t taskMode = 0; // default mode
     __gm__ void* scoreboradPtr = nullptr; // 存储下发核的cid
     __gm__ void *data = nullptr; // args ptr
+    __gm__ struct DependInfo *dependInfo = nullptr;
     TaskEle() = default;
     TaskEle(uint16_t opIdIN, uint16_t tileIdIn, uint16_t tileCntIn): opId(opIdIN), tileId(tileIdIn), tileCnt(tileCntIn){};
 

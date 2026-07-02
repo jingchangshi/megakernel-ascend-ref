@@ -17,17 +17,18 @@ mk::SchemaBuilder defineMoeInitRoutingSchema() {
     op.output("expandedX").like(op.input("x")).shape({dim("expertIdx", 0) * dim("expertIdx", 1), dim("x", 1)}).poolHint(MemoryPool::Recyclable);
     op.output("expandedRowIdx").shape({dim("expertIdx", 0) * dim("expertIdx", 1)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
     op.output("expandedExpertIdx").shape({dim("expertIdx", 0) * dim("expertIdx", 1)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
-    op.outputTile("expandedX")
-        .tileDims("m", "n")
-        .reads("x", {axismap::all(), axismap::all()})
-        .reads("rowIdx", {axismap::all(), axismap::all()})
-        .reads("expertIdx", {axismap::all(), axismap::all()});
-    op.outputTile("expandedRowIdx")
-        .tileDims("m")
-        .reads("rowIdx", {axismap::all(), axismap::all()});
-    op.outputTile("expandedExpertIdx")
-        .tileDims("m")
-        .reads("expertIdx", {axismap::all(), axismap::all()});
+    op.coarse();
+    // op.outputTile("expandedX")
+    //     .tileDims("m", "n")
+    //     .reads("x", {axismap::all(), axismap::all()})
+    //     .reads("rowIdx", {axismap::all(), axismap::all()})
+    //     .reads("expertIdx", {axismap::all(), axismap::all()});
+    // op.outputTile("expandedRowIdx")
+    //     .tileDims("m")
+    //     .reads("rowIdx", {axismap::all(), axismap::all()});
+    // op.outputTile("expandedExpertIdx")
+    //     .tileDims("m")
+    //     .reads("expertIdx", {axismap::all(), axismap::all()});
     return op;
 }
 

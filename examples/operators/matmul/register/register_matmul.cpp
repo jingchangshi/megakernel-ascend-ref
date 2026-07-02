@@ -8,11 +8,11 @@ mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
-    // op.coarse();
-    op.outputTile("C")
-        .tileDims("m", "n")
-        .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::dim("n")});
+    op.coarse();
+    // op.outputTile("C")
+    //     .tileDims("m", "n")
+    //     .reads("A", {axismap::dim("m"), axismap::all()})
+    //     .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 
@@ -75,10 +75,11 @@ mk::SchemaBuilder defineMatmulQkvSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_qkv").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
-    op.outputTile("C")
-        .tileDims("m", "n")
-        .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::dim("n")});
+    op.coarse();
+    // op.outputTile("C")
+    //     .tileDims("m", "n")
+    //     .reads("A", {axismap::dim("m"), axismap::all()})
+    //     .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 
@@ -86,10 +87,11 @@ mk::SchemaBuilder defineMatmulGateSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_gate").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
-    op.outputTile("C")
-        .tileDims("m", "n")
-        .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::dim("n")});
+    op.coarse();
+    // op.outputTile("C")
+    //     .tileDims("m", "n")
+    //     .reads("A", {axismap::dim("m"), axismap::all()})
+    //     .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 
@@ -97,10 +99,11 @@ mk::SchemaBuilder defineMatmulLmHeadSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_lmhead").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
-    op.outputTile("C")
-        .tileDims("m", "n")
-        .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::dim("n")});
+    op.coarse();
+    // op.outputTile("C")
+    //     .tileDims("m", "n")
+    //     .reads("A", {axismap::dim("m"), axismap::all()})
+    //     .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 

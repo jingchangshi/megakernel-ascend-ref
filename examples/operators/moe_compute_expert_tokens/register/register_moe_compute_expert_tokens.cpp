@@ -13,9 +13,10 @@ mk::SchemaBuilder defineMoeComputeExpertTokensSchema() {
         .inputs("sortedExperts", "numExpert", "workspace")
         .outputs("out");
     op.output("out").like(op.input("sortedExperts")).shape({dim("numExpert", 0)});
-    op.outputTile("out")
-        .tileDims("m")
-        .reads("sortedExperts", {axismap::all()});
+    op.coarse();
+    // op.outputTile("out")
+    //     .tileDims("m")
+    //     .reads("sortedExperts", {axismap::all()});
     return op;
 }
 

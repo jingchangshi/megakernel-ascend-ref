@@ -76,22 +76,22 @@ int main() {
     // 显存管理
     BufferManager bufferManager(plan); // 创建管理器
     bufferManager.allocate(); // 分配显存
-    bufferManager.copyToTensor("A", hostA.data()); // 提供输入
-    bufferManager.copyToTensor("B", hostB.data()); // 提供输入
-    bufferManager.updateTensorAddress("weight", weightPtr); // 提供外部指针
-    bufferManager.bindOpHandles();
+
 
     std::string result = compileOpts.mega_kernel_home + "/libprint_callback.so";
-    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
-        compileOpts.mega_kernel_home + "/libprint_callback.so", 
-        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
-
-    // printf("result = %s\n", result.c_str());
-
-    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
+    for (int i = 0; i < 5; ++i) {
+        bufferManager.copyToTensor("A", hostA.data()); // 提供输入
+        bufferManager.copyToTensor("B", hostB.data()); // 提供输入
+        bufferManager.updateTensorAddress("weight", weightPtr); // 提供外部指针
+        bufferManager.bindOpHandles();
+        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+            compileOpts.mega_kernel_home + "/libprint_callback.so", 
+            plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
+        // printf("result = %s\n", result.c_str());
+        MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
+    }
 
     bufferManager.copyFromTensor(hostResult.data(), mm2.id()); // 获取输出
-
     int err_cnt = 0;
     for(int i = 0; i < 128 * 256; i++){
         if((float)hostResult[i] != 65536.0f) {
@@ -107,15 +107,18 @@ int main() {
         std::cout << "Total error count is " << err_cnt << std::endl;
     }
 
-    // update the weight
-    bufferManager.updateTensorAddress("weight", weight1Ptr);
-    bufferManager.bindOpHandles();
+    for (int i = 0; i < 50; ++i) {
+        // update the weight
+        bufferManager.updateTensorAddress("weight", weight1Ptr);
+        bufferManager.copyToTensor("A", hostA.data()); // 提供输入
+        bufferManager.copyToTensor("B", hostB.data()); // 提供输入
+        bufferManager.bindOpHandles();
+        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+            compileOpts.mega_kernel_home + "/libprint_callback.so",
+            plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
 
-    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
-        compileOpts.mega_kernel_home + "/libprint_callback.so",
-        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0));
-
-    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
+        MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
+    }
 
     bufferManager.copyFromTensor(hostResult.data(), mm2.id()); // 获取输出
 

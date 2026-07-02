@@ -73,7 +73,61 @@ inline [aicore]  void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
+///////////////////////////////////////////////////////////////////////
+// score board format
+// tile 0 flag (128Byte) | tile 1 flag(128Byte) | ......| tile tileCnt-1 flag(128Byte)
+///////////////////////////////////////////////////////////////////////
+inline [aicore] void updateDep(__gm__ uint8_t *score_board, int tile_index)
+{
+    // set flag 1
+    if (score_board == nullptr) {
+        // AscendC::printf("score_board is null\n");
+        return;
+    }
+    score_board[tile_index * 64] = 1;
+    dcci(&(score_board[tile_index * 64]), SINGLE_CACHE_LINE);
+}
+
+inline [aicore] bool compare(__gm__ uint8_t *score_board, int last_op_tile_cnt)
+{
+    // AscendC::DataCopyPad<datatype>(yGm, yLocal, copyParams);
+    for (int i = 0; i < last_op_tile_cnt; ++i) {
+        dcci(&(score_board[i * 64]), SINGLE_CACHE_LINE);
+
+        if (score_board[i * 64] != 1) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+inline [aicore] void SynchronizeDep(__gm__ uint8_t* dependInfoIn, uint16_t opId)
+{
+    if (dependInfoIn == nullptr) {
+        return;
+    }
+    
+    __gm__ struct DependInfo *dependInfo = (__gm__ struct DependInfo *)dependInfoIn;
+    // check all flags
+    bool allFlagOk = false;
+    while (true) {
+        // mte to ub last_op_tile_cnt
+        for (int i = 0; i < dependInfo->scoreboardSynCount; ++i) {
+            allFlagOk = compare(dependInfo->scoreboardDepSynList[i], dependInfo->scoreboardDepTileCount[i]);
+            if (!allFlagOk) {
+                break;
+            }
+        }
+
+        if (allFlagOk) {
+            break;
+        }
+    }
+}
+
 typedef void (*TritonFunc)(uint64_t, GM_ADDR, GM_ADDR,  __gm__ int64_t*, int32_t, int32_t);
+// typedef void (*AscendCFunc)(__gm__ uint8_t*&, __gm__ uint8_t*, uint16_t, uint16_t);
 typedef void (*AscendCFunc)(__gm__ uint8_t*, __gm__ uint8_t*, uint16_t, uint16_t);
 
 //#define ENABLE_PROFILE_AICORE
@@ -103,7 +157,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 
     SetStatus(lctx, STAGE_START);
 
-    for(;;){
+    for(;;) {
         auto sts = GetStatus(lctx);
         if(sts == STAGE_AICPU_HS)break;
     }
@@ -136,6 +190,8 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         ele.tileCnt = lctx->ring[idx].tileCnt;
         ele.data = lctx->ring[idx].data;
         ele.scoreboradPtr = lctx->ring[idx].scoreboradPtr;
+        ele.dependInfo = lctx->ring[idx].dependInfo;
+
         if(ele.opId == QUIT_OPCODE)
             break;
 
@@ -143,6 +199,15 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
         while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
             preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
+        }
+
+        // 位置待调整
+        if (ele.opId != 0 && ele.dependInfo != nullptr && ele.dependInfo->opIsNotFineGrainedOp) { // 第一个算子的tile没有依赖，不需要执行dep
+            SynchronizeDep((__gm__ uint8_t *)ele.dependInfo, ele.opId);
+        }
+        
+        if (ele.dependInfo != nullptr && ele.dependInfo->nextOpIsNotFineGrainedOp) {
+            set_cond(++lastCond); // 下一个算子是粗粒度依赖，cb可提前执行
         }
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
@@ -160,6 +225,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
 #else
         uintptr_t func = (uintptr_t)oc->addr;
 #endif
+
         __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
         __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->tiling_offset;
         if (oc->type & TRITON_FLAG) {
@@ -178,9 +244,15 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
             }
         }
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-        AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
+    AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
 #endif
-        set_cond(++lastCond);
+        if (ele.dependInfo != nullptr && ele.dependInfo->nextOpIsNotFineGrainedOp) { // 下一个op是粗粒度依赖，因此需要更新scoreboard_next
+            updateDep((__gm__ uint8_t *)ele.dependInfo->scoreboardUpdate, tileId); // 更新下一个op的scoreBoard的i位置
+        }
+
+        if (ele.dependInfo != nullptr && (!ele.dependInfo->nextOpIsNotFineGrainedOp)) {
+            set_cond(++lastCond); // 下一个算子是非粗粒度依赖，cb调用不变
+        }
     }
 
     lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
@@ -196,7 +268,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
             break;
         }
     }
-#if KERNEL_PRINTF_ENABLE
+#if __ENABLE_ASCENDC_PRINTF__
     asm __volatile__("END\n":); // 仅在开启printf后用于强制退出,--cce-enable-print编译选项开启后如不强制退出会出现CCU PC地址异常等问题
 #endif
 }

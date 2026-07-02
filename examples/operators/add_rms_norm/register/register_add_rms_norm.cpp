@@ -12,19 +12,20 @@ mk::SchemaBuilder defineAddRmsNormSchema() {
     op.output("y").like(op.input("x1")).shape({dim("x1", 0), dim("x1", 1)}).poolHint(MemoryPool::Recyclable);
     op.output("x").like(op.input("x1")).shape({dim("x1", 0), dim("x1", 1)}).poolHint(MemoryPool::Recyclable);
     op.output("rstd").like(op.input("x1")).shape({dim("x1", 0), cst(1)}).poolHint(MemoryPool::Recyclable);
-    op.outputTile("y")
-        .tileDims("m", "n")
-        .reads("x1", {axismap::dim("m"), axismap::all()})
-        .reads("x2", {axismap::dim("m"), axismap::all()})
-        .reads("gamma", {axismap::all()});
-    op.outputTile("x")
-        .tileDims("m", "n")
-        .reads("x1", {axismap::dim("m"), axismap::all()})
-        .reads("x2", {axismap::dim("m"), axismap::all()});
-    op.outputTile("rstd")
-        .tileDims("m", "n")
-        .reads("x1", {axismap::dim("m"), axismap::all()})
-        .reads("x2", {axismap::dim("m"), axismap::all()});
+    op.coarse();
+    // op.outputTile("y")
+    //     .tileDims("m", "n")
+    //     .reads("x1", {axismap::dim("m"), axismap::all()})
+    //     .reads("x2", {axismap::dim("m"), axismap::all()})
+    //     .reads("gamma", {axismap::all()});
+    // op.outputTile("x")
+    //     .tileDims("m", "n")
+    //     .reads("x1", {axismap::dim("m"), axismap::all()})
+    //     .reads("x2", {axismap::dim("m"), axismap::all()});
+    // op.outputTile("rstd")
+    //     .tileDims("m", "n")
+    //     .reads("x1", {axismap::dim("m"), axismap::all()})
+    //     .reads("x2", {axismap::dim("m"), axismap::all()});
 
     return op;
 }

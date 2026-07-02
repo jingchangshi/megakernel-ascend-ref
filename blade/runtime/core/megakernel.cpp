@@ -59,8 +59,12 @@ struct DevEnv{
     DevPtr aicCtx = NULL;
     DevPtr aicLocal = NULL;
     DevPtr cbData = NULL;
+    uint64_t cbDependScoreBoardOffset = 0;
+    uint64_t cbDependScoreBoardSize = 0;
+
     bool ctxCopied = false;
     bool cbDataCopied = false;
+    bool scoreboardPreCleared = false; // true when scoreboard has been async-zeroed at end of previous launch
     uint32_t ioTableOffset = 0;
 #ifdef ENABLE_PROFILE
     DevPtr aicProfSts = NULL;
@@ -389,7 +393,7 @@ inline void fill_aic_ctx_meta(AicCtx *ctx, const DevEnv &env, size_t opLen,
 }
 
 int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, void* cbData,
-                  size_t cbDataSize, aclrtStream aicpuStream)
+                  size_t cbDataSize, aclrtStream aicpuStream, bool refreshCtx)
 {
     int ret;
     FILE *fp;
@@ -398,12 +402,29 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         env.devId, env.aicDim, env.aivDim, env.aivDim / std::max(env.aicDim, 1L), blockDim);
     
     if (cbData != nullptr && !env.cbDataCopied) {
+        env.cbDependScoreBoardOffset = *((uint64_t*)cbData);
+        env.cbDependScoreBoardSize = (*((uint64_t*)cbData + 1)) * 64;
+        mk_info("[mega_init_ctx] cbDependScoreBoardOffset = %llu, cbDependScoreBoardSize = %llu, env.cbData: %llx\n", 
+            env.cbDependScoreBoardOffset, env.cbDependScoreBoardSize, env.cbData);
+
         MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
                                         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.cbDataCopied = true;
+    } else if (env.cbDependScoreBoardSize > 0) {
+        if (!env.scoreboardPreCleared) {
+            // First launch: scoreboard not yet pre-cleared by a previous launch's tail work.
+            // Use async memset to avoid blocking the host thread.
+            MK_ASSERT(0 == aclrtMemsetAsync(reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
+                env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
+        }
+        // When scoreboardPreCleared==true, scoreboard was already zeroed at the end
+        // of the previous launch via async memset — nothing to do here.
+    } else {
+        std::cerr << "MEGA Error: env.cbDependScoreBoardSize is: " << env.cbDependScoreBoardSize << std::endl;
+        return -1;
     }
     
-    if (!env.ctxCopied) {
+    if ((!env.ctxCopied) || refreshCtx) {
         if (!g_aicCopyBuf) {
             aclrtMallocHost(&g_aicCopyBuf, MEGA_MAX_AIC_CTX_SIZE);
         }
@@ -508,7 +529,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
-                    size_t cbDataSize, uint32_t flags){
+                    size_t cbDataSize, uint32_t flags, bool refreshCtx) {
     int ret;
     std::lock_guard<std::mutex> lk(g_mutex);
     int32_t devId;
@@ -525,18 +546,18 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     DevEnv &env = g_devEnv[devId];
 
     // init ctx
-    if((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream))){
+    if (ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream, refreshCtx)) {
         mk_err("mega init ctx wrong\n");
         return ret;
     }
     // launch aicore
-    if((ret = mega_launch_aicore(env, blockDim))){
+    if (ret = mega_launch_aicore(env, blockDim)){
         mk_err("mega launch aicore error\n");
         return ret;
     }
 
     // launch aicpu
-    if((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))){
+    if (ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags)) {
         mk_err("mega launch aicpu error\n");
         return ret;
     }
@@ -549,6 +570,20 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
+
+    // ── Deferred scoreboard pre-clear for next launch ──
+    // After aicore kernel + aicpu both complete, asynchronously zero the scoreboard
+    // region on aicStream. Stream ordering guarantees the memset runs after both
+    // aicore and aicpu finish, so the current launch's scoreboard writes are safe.
+    // The next aclrtLaunchMega will find scoreboardPreCleared==true and skip the
+    // synchronous memset that previously blocked the host.
+    if (env.cbDependScoreBoardSize > 0) {
+        MK_ASSERT(0 == aclrtMemsetAsync(
+            reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
+            env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
+        env.scoreboardPreCleared = true;
+    }
+
     mk_info("aclrtLaunchMega OK\n");
     return ret;
 }

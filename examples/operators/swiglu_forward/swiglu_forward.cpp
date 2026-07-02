@@ -92,7 +92,7 @@ int main()
 
     std::cout << "Calling aclrtLaunchMega..." << std::endl;
     int mega_ret = aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
-                                   "./callbacks/libdefault_callback.so", plan.serializedCbCtx.data(),
+                                   compileOpts.mega_kernel_home + "/libprint_callback.so", plan.serializedCbCtx.data(),
                                    plan.serializedCbCtx.size(), 0);
     std::cout << "aclrtLaunchMega returned " << mega_ret << std::endl;
 

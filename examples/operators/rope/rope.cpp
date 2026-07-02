@@ -36,8 +36,8 @@ int main() {
 
 
     GraphTensor position = gb.tensor("position", {numTokens}, DType::I64).pool(MemoryPool::Recyclable);
-    GraphTensor query = gb.tensor("query", {numTokens, numQHeads, headSize}, DType::BF16).pool(MemoryPool::Recyclable);
-    GraphTensor key = gb.tensor("key", {numTokens, numKHeads, headSize}, DType::BF16).pool(MemoryPool::Recyclable);
+    GraphTensor query = gb.tensor("query", {numTokens, numQHeads * headSize}, DType::BF16).pool(MemoryPool::Recyclable);
+    GraphTensor key = gb.tensor("key", {numTokens, numKHeads * headSize}, DType::BF16).pool(MemoryPool::Recyclable);
     GraphTensor cache = gb.tensor("cosSinCache", {maxPositionEmbedding, rotaryDim}, DType::BF16).pool(MemoryPool::Recyclable);
 
     // Add the rope op with 4 inputs and 2 outputs
@@ -83,12 +83,13 @@ int main() {
         hostKey[i] = bfloat16((i % 15) / 3.0f + 0.5f);
     }
 
-    // Initialize cos/sin cache
-    for (uint64_t t = 0; t < numTokens; t++) {
-        for (uint64_t d = 0; d < rotaryDim; d++) {
-            float freq = 1.0f / pow(10000.0f, static_cast<float>(d) / static_cast<float>(rotaryDim));
+    // Initialize cos/sin cache: layout [maxPos, rotaryDim] where [:rotaryDim/2]=cos, [rotaryDim/2:]=sin
+    for (uint64_t t = 0; t < maxPositionEmbedding; t++) {
+        for (uint64_t d = 0; d < rotaryDim / 2; d++) {
+            float freq = 1.0f / pow(10000.0f, static_cast<float>(2 * d) / static_cast<float>(rotaryDim));
             float angle = freq * static_cast<float>(t);
             hostCosSinCache[t * rotaryDim + d] = bfloat16(cosf(angle));
+            hostCosSinCache[t * rotaryDim + rotaryDim / 2 + d] = bfloat16(sinf(angle));
         }
     }
 

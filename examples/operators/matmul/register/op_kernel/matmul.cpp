@@ -32,6 +32,7 @@ extern "C" __attribute__((noinline)) __aicore__ unsigned int div(unsigned int a,
 // MegaKernel-compatible tiled_matmul_qkv: reads A,B,C from ios, M,N,K,TM,TN from args
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_qkv_mk_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -88,13 +89,15 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_qkv_mk_impl(
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul_qkv_mk(){
-    tiled_matmul_qkv_mk_impl(nullptr, nullptr, 0, 0);
+    __gm__ uint8_t* null_ptr = nullptr;
+    tiled_matmul_qkv_mk_impl(null_ptr, nullptr, 0, 0);
 }
 
 // MegaKernel-compatible tiled_matmul_gate: reads A,B,C from ios, M,N,K,TM,TN from args
 // L1TileShape 16x16x1024 (same as DEFINE_TILED_MATMUL(gate,...))
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_gate_mk_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -151,11 +154,13 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_gate_mk_impl(
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul_gate_mk(){
-    tiled_matmul_gate_mk_impl(nullptr, nullptr, 0, 0);
+    __gm__ uint8_t* null_ptr = nullptr;
+    tiled_matmul_gate_mk_impl(null_ptr, nullptr, 0, 0);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -223,11 +228,13 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul(){
-    tiled_matmul_impl(nullptr, nullptr, 0, 0);
+    __gm__ uint8_t* null_ptr = nullptr;
+    tiled_matmul_impl(null_ptr, nullptr, 0, 0);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajor_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -293,5 +300,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajor_im
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul_columnmajor(){
-    tiled_matmul_columnmajor_impl(nullptr, nullptr, 0, 0);
+    __gm__ uint8_t* null_ptr = nullptr;
+    tiled_matmul_columnmajor_impl(null_ptr, nullptr, 0, 0);
 }

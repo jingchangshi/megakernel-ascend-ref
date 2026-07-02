@@ -14,8 +14,8 @@ set(AICORE_FLAGS
     -mllvm -cce-aicore-dcci-insert-for-scalar=false
     -D__MIX__
     #--cce-enable-print
-    -D__ENABLE_ASCENDC_PRINTF__
-    -DASCENDC_DUMP
+    # -D__ENABLE_ASCENDC_PRINTF__
+    # -DASCENDC_DUMP
 )
 
 set(AICORE_INCLUDE_DIR

@@ -34,6 +34,9 @@ struct OpNode {
     std::vector<int> outputs; // tensor ids
     std::vector<int> workspaces; // hidden tensor ids, bound after outputs
     OpAttributes attrs;
+    bool coarse; // 粗粒度
+    std::vector<int> dependOpsId; // 当前op依赖的op
+    std::vector<int> dependedOpsId; // 依赖当前op的op
 };
 
 } // namespace mk

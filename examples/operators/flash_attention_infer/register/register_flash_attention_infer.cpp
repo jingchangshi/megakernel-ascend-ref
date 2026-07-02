@@ -19,15 +19,16 @@ mk::SchemaBuilder defineFaiSchema() {
     op.output("o").shapeLike(op.input("q"));
     // Tile over tokens (s) and head-dim (d) to match FAI head-group parallelism.
     // Each tile reads all of K, V, mask, blockTables, qSeq, kvSeq.
-    op.outputTile("o")
-        .tileDims("s", "d")
-        .reads("q", {axismap::dim("s"), axismap::all()})
-        .reads("k", {axismap::all(), axismap::all()})
-        .reads("v", {axismap::all(), axismap::all()})
-        .reads("mask", {axismap::all(), axismap::all()})
-        .reads("blockTables", {axismap::all()})
-        .reads("qSeq", {axismap::all()})
-        .reads("kvSeq", {axismap::all()});
+    op.coarse();
+    // op.outputTile("o")
+    //     .tileDims("s", "d")
+    //     .reads("q", {axismap::dim("s"), axismap::all()})
+    //     .reads("k", {axismap::all(), axismap::all()})
+    //     .reads("v", {axismap::all(), axismap::all()})
+    //     .reads("mask", {axismap::all(), axismap::all()})
+    //     .reads("blockTables", {axismap::all()})
+    //     .reads("qSeq", {axismap::all()})
+    //     .reads("kvSeq", {axismap::all()});
     return op;
 }
 
@@ -64,7 +65,11 @@ std::vector<mk::TileSize> FaiTilingFunc(
     faInfo.maskType = static_cast<MaskType>(maskTypeAttr);
 
     // Compute tiling parameters
+#ifdef ENABLE_PLATFORM_A3
     uint32_t blockDim = 24;  // match aclrtLaunchMega aicore count
+#else
+    uint32_t blockDim = 20;  // match aclrtLaunchMega aicore count
+#endif
     FATilingData faTilingData;
     FAInferTiling::GetFATilingParam(faInfo, blockDim, faTilingData, maxKvSeqLenAttr);
 

@@ -18,19 +18,20 @@ mk::SchemaBuilder defineReshapeAndCacheSchema() {
                   .outputs("keyCacheOut", "valueCacheOut");
     op.output("keyCacheOut").shapeLike(op.input("keyCacheIn")).poolHint(MemoryPool::External);
     op.output("valueCacheOut").shapeLike(op.input("valueCacheIn")).poolHint(MemoryPool::External);
-    // 2D tile dims matching output rank. Single tile covers entire cache.
-    op.outputTile("keyCacheOut")
-        .tileDims("s", "d")
-        .reads("keyIn", {axismap::dim("s"), axismap::all()})
-        .reads("valueIn", {axismap::dim("s"), axismap::all()})
-        .reads("slotMapping", {axismap::dim("s")})
-        .reads("keyCacheIn", {axismap::all(), axismap::all()})
-        .reads("valueCacheIn", {axismap::all(), axismap::all()});
-    op.outputTile("valueCacheOut")
-        .tileDims("s", "d")
-        .reads("valueIn", {axismap::dim("s"), axismap::all()})
-        .reads("slotMapping", {axismap::dim("s")})
-        .reads("valueCacheIn", {axismap::all(), axismap::all()});
+    op.coarse();
+    // // 2D tile dims matching output rank. Single tile covers entire cache.
+    // op.outputTile("keyCacheOut")
+    //     .tileDims("s", "d")
+    //     .reads("keyIn", {axismap::dim("s"), axismap::all()})
+    //     .reads("valueIn", {axismap::dim("s"), axismap::all()})
+    //     .reads("slotMapping", {axismap::dim("s")})
+    //     .reads("keyCacheIn", {axismap::all(), axismap::all()})
+    //     .reads("valueCacheIn", {axismap::all(), axismap::all()});
+    // op.outputTile("valueCacheOut")
+    //     .tileDims("s", "d")
+    //     .reads("valueIn", {axismap::dim("s"), axismap::all()})
+    //     .reads("slotMapping", {axismap::dim("s")})
+    //     .reads("valueCacheIn", {axismap::all(), axismap::all()});
     return op;
 }
 
