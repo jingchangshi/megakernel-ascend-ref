@@ -45,8 +45,8 @@ set(MK_CCE_COMMON_FLAGS
     -std=c++17
     --cce-aicore-only
     -Wno-macro-redefined
-    #-D__ENABLE_ASCENDC_PRINTF__
-    #-DASCENDC_DUMP
+    -D__ENABLE_ASCENDC_PRINTF__
+    -DASCENDC_DUMP
 )
 
 function(mk_add_operator OP_NAME ARCH_KIND)
@@ -264,8 +264,9 @@ mk_add_operator(moe_finalize_routing_v2 vec)
 mk_add_operator(moe_compute_expert_tokens vec)
 mk_add_operator(moe_gating_topk_softmax vec)
 mk_add_operator(flash_attention_infer mix)
-mk_add_operator(all_reduce vec)
-mk_add_operator(all_gather vec)
+# mk_add_operator(all_reduce vec)
+# mk_add_operator(all_gather vec)
+mk_add_operator(rain_fusion_attention mix)
 
 mk_add_example(matmul)
 mk_add_example(grouped_matmul)
@@ -280,5 +281,6 @@ mk_add_example(moe_finalize_routing_v2)
 mk_add_example(moe_compute_expert_tokens)
 mk_add_example(moe_gating_topk_softmax)
 mk_add_example(flash_attention_infer)
-mk_add_example_with_shmem(all_reduce)
-mk_add_example_with_shmem(all_gather)
+mk_add_example(rain_fusion_attention)
+# mk_add_example_with_shmem(all_reduce)
+# mk_add_example_with_shmem(all_gather)
