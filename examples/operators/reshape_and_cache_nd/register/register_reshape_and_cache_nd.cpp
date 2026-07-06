@@ -104,8 +104,8 @@ std::vector<mk::TileSize> ReshapeAndCacheTilingFunc(
     const auto &valueCacheShape = ctx.inputs[3].shape;
 
     return {
-        TileSize{"keyCacheOut", std::vector<int64_t>(keyCacheShape.begin(), keyCacheShape.end())},
-        TileSize{"valueCacheOut", std::vector<int64_t>(valueCacheShape.begin(), valueCacheShape.end())}
+        mk::repeatedTile("keyCacheOut", std::vector<int64_t>(keyCacheShape.begin(), keyCacheShape.end()), tilingData.numTokens),
+        mk::repeatedTile("valueCacheOut", std::vector<int64_t>(valueCacheShape.begin(), valueCacheShape.end()), tilingData.numTokens)
     };
 }
 

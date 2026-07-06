@@ -244,7 +244,7 @@ extern "C" __global__ [aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
             }
         }
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-    AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
+        AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
 #endif
         if (ele.dependInfo != nullptr && ele.dependInfo->nextOpIsNotFineGrainedOp) { // 下一个op是粗粒度依赖，因此需要更新scoreboard_next
             updateDep((__gm__ uint8_t *)ele.dependInfo->scoreboardUpdate, tileId); // 更新下一个op的scoreBoard的i位置

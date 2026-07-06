@@ -134,6 +134,7 @@ GraphTensor Qwen3Model::buildEmbedding()
 {
     GraphTensor inputIds = gb_->tensor("input_ids", {numTokens_}, DType::I32)
         .pool(MemoryPool::External).addr((void*)extAddrs_.inputIdsPtr);
+    inputIds_ = inputIds;
 
     // Record the dynamic tensor name for updateExternalAddrs
     inputIdsName_ = "input_ids";
@@ -420,6 +421,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     faiAttrs.items["batch"] = static_cast<int64_t>(opsArgs_.batch_size);
     faiAttrs.items["maskType"] = static_cast<int64_t>(maskType_);
     faiAttrs.items["numHeadsInTile"] = static_cast<int64_t>(8);
+    faiAttrs.items["seq_len"] = static_cast<int64_t>(opsArgs_.seq_len);
     // Fix: maxKvSeqLen should be the maximum possible KV sequence length (max_position_embeddings),
     // NOT opsArgs_.seq_len (which equals q_seq_len = 1 for decode). The kernel uses this value
     // for block table offset calculations and workspace sizing during tiling.
@@ -607,7 +609,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     }
 
     GraphTensor computeExpertWS = gb_->tensor(prefix + ".computeExpert_tokens_output_ws",
-        {1024}, DType::I32)
+        {32768}, DType::I32)
         .pool(MemoryPool::Recyclable);
 
     // moe_compute_expert_tokens: inputs("sortedExperts", "numExpert", "workspace")
@@ -636,7 +638,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     // Dramatically reduces tile-graph edges from init_routing → up_gate.
     OpAttributes gmmUpGateAttrs;
     // 首个GMM暂时不切N, 保证算子前后开销不增加
-    gmmUpGateAttrs.items["tile_n"] = static_cast<int64_t>(opsArgs_.intermediate_size / opsArgs_.ranks);
+
     GraphTensor gmmUpGateOutput = ops::tiled_grouped_matmul_up_gate(
         gmmUpGateAttrs, initRoutingOutput, w13Weight, computeExpertTokensOutput);
     moeOps_.gmmUpGateId = gmmUpGateOutput.producerOpId();
@@ -658,7 +660,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     // TP=4: N=2048, tile_n=2048 → 128 experts × 1 = 128 tiles (no N-split).
     // TP=1: N=2048, tile_n=2048 → 128 experts × 1 = 128 tiles.
     OpAttributes gmmDownAttrs;
-    gmmDownAttrs.items["tile_n"] = static_cast<int64_t>(hiddenSize_ / 2);
+
     GraphTensor gmmDownOutput = ops::tiled_grouped_matmul_down(
         gmmDownAttrs, swigluOutput, w2Weight, computeExpertTokensOutput);
     moeOps_.gmmDownId = gmmDownOutput.producerOpId();
@@ -682,7 +684,7 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
         {0, hiddenSize_}, DType::BF16)
         .pool(MemoryPool::Persistent);
 
-    int64_t finalizeWorkspaceSize = 4 * 1024 * 1024;
+    int64_t finalizeWorkspaceSize = 64 * 1024 * 1024;
     GraphTensor finalizeUserWS = gb_->tensor(prefix + ".finalize_userWS",
         {finalizeWorkspaceSize}, DType::I32)
         .pool(MemoryPool::Recyclable);
@@ -790,6 +792,7 @@ mk::MErrorCode Qwen3Model::buildGraph()
     if (opsArgs_.ranks > 1 && this->g_moeAllReduceBuffer == nullptr) {
         void *tmpPtr;
         aclrtMalloc(&tmpPtr, numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
+        //aclrtMalloc(&tmpPtr, 128 * 8 * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t), ACL_MEM_MALLOC_HUGE_FIRST);
         mk_debug("buildGraph alloc moe allReduceBuffer ok:%p", (void*)tmpPtr);
         this->g_moeAllReduceBuffer = tmpPtr;
     }
@@ -950,7 +953,7 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
     uint32_t aiCoreCount = 20;
 #endif
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
-                              libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0));
+        libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0, args.refreshCtx));
     
     if(groupList_g_ != 0) {
         aclrtMemsetAsync(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0,
@@ -1398,6 +1401,20 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
             }
         }
     }
+    // inputIds: [numTokens] i32
+    if (dump.inputIdsPtr != 0) {
+        int tensorId = inputIds_.id();
+        void* devPtr = nullptr;
+        try { devPtr = bufferMgr_->devicePtr(tensorId); } catch (...) { }
+        if (devPtr) {
+            size_t bytes = plan_->memoryPlan.addrByTensor[tensorId].bytes;
+            if (bytes > 0) {
+                MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.inputIdsPtr, bytes, devPtr, bytes,
+                                           ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
+                MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(launchStream));
+            }
+        }
+    }
 
     lastOutputPtrs_.outputDevPtr = args.hiddenStatesPtr;
     // Fix: lm_head output is [numTokens, vocabSize], not [numTokens, hiddenSize]
@@ -1493,6 +1510,7 @@ void Qwen3Model::dumpTensorsToFiles(const std::string& dumpDir)
     }
 
     // Dump model-level intermediate tensors
+    dumpSingleTensor("input_ids", "output", inputIds_.id());
     dumpSingleTensor("embedding", "output", embedOutput_.id());
     dumpSingleTensor("fai", "output", faiOutput_.id());
     dumpSingleTensor("final_norm", "output", finalNormOutput_.id());

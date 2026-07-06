@@ -121,9 +121,15 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::CopyOut(int64_t offset, uint32_t
     dataCoptExtParams.srcStride = 0;
     dataCoptExtParams.dstStride = 0;
     LocalTensor<int8_t> yLocal = inQueue_.DeQue<int8_t>();
-    event_t eventIdVtoMTE3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_MTE3));
-    SetFlag<HardEvent::V_MTE3>(eventIdVtoMTE3);
-    WaitFlag<HardEvent::V_MTE3>(eventIdVtoMTE3);
+    // Fix: Use MTE2_MTE3 instead of V_MTE3. The gather_v2 kernel is a pure
+    // DMA pipeline (MTE2 load -> MTE3 store) with no vector computation.
+    // V_MTE3 waits for Vector engine completion, but no vector ops exist,
+    // so MTE3 can start before MTE2 finishes loading data into UB.
+    // With BS>1 (many tiles), MTE3 wins the race and reads stale/uninitialized
+    // UB data. MTE2_MTE3 correctly ensures MTE2 completes before MTE3 starts.
+    event_t eventIdMTE2toMTE3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE2_MTE3));
+    SetFlag<HardEvent::MTE2_MTE3>(eventIdMTE2toMTE3);
+    WaitFlag<HardEvent::MTE2_MTE3>(eventIdMTE2toMTE3);
     DataCopyPad(yGm_[offset], yLocal, dataCoptExtParams);
     inQueue_.FreeTensor(yLocal);
 }
@@ -176,9 +182,13 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::NoSplitColProcess(int64_t colsAl
         int64_t rows = (i == loopNum - 1) ? (currentCoreElements_ - i * onceMaxRows) : onceMaxRows;
         int64_t cols = tilingData_->innerSize;
         LocalTensor<int8_t> xLocal = inQueue_.AllocTensor<int8_t>();
-        event_t eventIdMTE3toV = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_V));
-        SetFlag<HardEvent::MTE3_V>(eventIdMTE3toV);
-        WaitFlag<HardEvent::MTE3_V>(eventIdMTE3toV);
+        // Fix: Use MTE3_MTE2 instead of MTE3_V. We need MTE2 (CopyIn) to wait
+        // for the previous iteration's MTE3 (CopyOut) to complete before reusing
+        // the UB buffer. MTE3_V waits for Vector completion, but no vector ops
+        // exist in this pure DMA pipeline, so the wait is ineffective.
+        event_t eventIdMTE3toMTE2 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_MTE2));
+        SetFlag<HardEvent::MTE3_MTE2>(eventIdMTE3toMTE2);
+        WaitFlag<HardEvent::MTE3_MTE2>(eventIdMTE3toMTE2);
         for (int64_t j = 0; j < rows; j++) {
             int64_t yIdx = yStart + i * onceMaxRows + j;
             int64_t batchI = yIdx / (outerSize_ * gatherSize_);
@@ -237,9 +247,12 @@ __aicore__ inline void Gatherv2Simd<INDICES_T>::SplitColProcess(int64_t colsAlig
             } else {
                 assert((tilingData_->supportOutOfBoundIndex == 1), "Index %d out of range[%d %d)!\n", index, 0,
                        gatherDimSize_);
-                event_t eventIdMTE3toV = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_V));
-                SetFlag<HardEvent::MTE3_V>(eventIdMTE3toV);
-                WaitFlag<HardEvent::MTE3_V>(eventIdMTE3toV);
+                // Fix: Use MTE3_MTE2 instead of MTE3_V for the same reason as
+                // NoSplitColProcess — ensure previous MTE3 completes before
+                // reusing the UB buffer in this pure DMA pipeline.
+                event_t eventIdMTE3toMTE2 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_MTE2));
+                SetFlag<HardEvent::MTE3_MTE2>(eventIdMTE3toMTE2);
+                WaitFlag<HardEvent::MTE3_MTE2>(eventIdMTE3toMTE2);
             }
             inQueue_.EnQue<int8_t>(xLocal);
             int64_t yOffset = (yIndex + j * tilingData_->maxElement) * tilingData_->dtypeSize;

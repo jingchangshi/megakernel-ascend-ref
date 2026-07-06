@@ -561,6 +561,7 @@ def main():
         "expandedExpertIdxPtr": sorted_expert_idx_npu.data_ptr(),
         "expandedRowIdxPtr": expand_src_to_dst_row_npu.data_ptr(),
         "groupListPtr": group_list_npu.data_ptr(),
+        "inputIdsPtr": input_ids.data_ptr(),
     }
     torch.npu.synchronize()
     for _ in range(5):

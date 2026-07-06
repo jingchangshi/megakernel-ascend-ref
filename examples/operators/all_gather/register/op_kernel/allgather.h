@@ -64,7 +64,9 @@ inline __aicore__ void ag_CopyGMToGM(
     AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID1);
 }
 
-inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
+inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr,
+                                        uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i,
+                                        uint32_t numTokens)
 {
     size_t flag_offset = 99 * AG_MB_SIZE;
 
@@ -81,13 +83,40 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     shmemx_signal_op(set_flag_ptr, local_flag_value, ACLSHMEM_SIGNAL_SET, i);
     shmem_signal_wait_until(wait_flag_ptr, ACLSHMEM_CMP_EQ, local_flag_value);
 
-    GM_ADDR src_ptr = reinterpret_cast<GM_ADDR>(shmem_ptr(inData, i));
-    GM_ADDR dst_ptr = reinterpret_cast<GM_ADDR>(outData) + i * len;
+    // ---------------------------------------------------------------------------
+    // Bug fix: scatter rank-major input into token-major output.
+    //
+    // Input  (inData, this rank's shmem chunk): [numTokens, vocabLocal] row-major,
+    //   laid out contiguously as
+    //     token0[vocabLocal] | token1[vocabLocal] | ... | token(numTokens-1)[vocabLocal]
+    //   total bytes = len.
+    //
+    // Output (outData): [numTokens, vocabSize] row-major where vocabSize =
+    //   vocabLocal * rankSize.  Rank i's vocabLocal slice for token t lives at
+    //     outData + t * (vocabLocal * rankSize) + i * vocabLocal   (bytes).
+    //
+    // The old code did a single contiguous copy to `outData + i * len`, which is
+    // the rank-major layout [rankSize, numTokens, vocabLocal].  For BS=1
+    // (numTokens=1) both layouts coincide; for BS>1 they differ, scrambling
+    // per-token logits across the batch (different reqs get different vocab
+    // rows).  This produced large divergence from sglang under TP=4 BS>1.
+    // ---------------------------------------------------------------------------
+    uint32_t perTokenBytes = (numTokens > 0) ? (len / numTokens) : len; // vocabLocal * dtypeSize
+    uint32_t outTokenStride = perTokenBytes * rankSize;                 // vocabSize  * dtypeSize
+
     AscendC::GlobalTensor<uint8_t> src;
-    src.SetGlobalBuffer(src_ptr);
     AscendC::GlobalTensor<uint8_t> dst;
-    dst.SetGlobalBuffer(dst_ptr);
-    ag_CopyGMToGM(dst, src, len, len);
+    __gm__ uint8_t* srcBase = reinterpret_cast<__gm__ uint8_t*>(shmem_ptr(inData, i));
+    __gm__ uint8_t* dstBase = reinterpret_cast<__gm__ uint8_t*>(outData);
+
+    for (uint32_t t = 0; t < numTokens; ++t) {
+        src.SetGlobalBuffer(srcBase + t * perTokenBytes);
+        dst.SetGlobalBuffer(dstBase + t * outTokenStride + i * perTokenBytes);
+        // perTokenBytes is vocabLocal*2 (bf16).  For Qwen3-30B vocab=151936,
+        // vocabLocal=37984, perTokenBytes=75968 — well under the 90KB UB cap
+        // inside ag_CopyGMToGM, so it copies in a single pass.
+        ag_CopyGMToGM(dst, src, perTokenBytes, perTokenBytes);
+    }
     AscendC::PipeBarrier<PIPE_ALL>();
 }
 

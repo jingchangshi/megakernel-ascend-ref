@@ -130,12 +130,14 @@ public:
         std::vector<uint64_t> vCacheOutPtrs;               // reshape_and_cache_nd value cache output [numSlots*headDim, numKvHeads] bf16
         // Model-level single instance
         uint64_t allGatherOutputPtr = 0;             // all_gather after lm_head matmul [numTokens, vocabSize] bf16
+        uint64_t inputIdsPtr = 0;                    // input_ids [numTokens] i32
     };
 
     struct ForwardArgs {
         uint64_t hiddenStatesPtr;  // output buffer (D2D copy target)
         DumpInfo dumpInfo;
         bool checkAccuracy;
+        bool refreshCtx;
         std::string dumpDir;  // base directory for dumping tensors to files
     };
 
@@ -238,6 +240,7 @@ private:
     mk::GraphTensor gateOutput_;
     mk::GraphTensor topkOutput_;
 
+    mk::GraphTensor inputIds_;                       // input_ids [numTokens] i32 (for dump)
     // Newly added GraphTensors for missing operator dumps
     mk::GraphTensor embedOutput_;                    // gather_v2 embedding output
     mk::GraphTensor allGatherOutput_;                // all_gather after lm_head matmul

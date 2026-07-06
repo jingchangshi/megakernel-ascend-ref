@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <unordered_set>
 
+#include "logger.h"
+
 #include "fusion/kernel_fusion.h"
 #include "launch_planner.h"
 #include "../registry/op_registry_private.h"
@@ -164,7 +166,7 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
     op.outputs = outputs;
     op.workspaces = workspaceIds;
     op.attrs = attrs;
-    std::cout << "11111111111111 schema->coarse = " << (uint32_t)schema->coarse << std::endl;
+    mk_info("schema->coarse = %d", (uint32_t)schema->coarse);
     op.coarse = schema->coarse;
 
     g_.ops.push_back(op);
@@ -238,7 +240,7 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
     op.workspaces = workspaceIds;
     op.attrs = attrs;
     op.coarse = schema->coarse;
-    std::cout << "222222222222  schema->coarse = " << (uint32_t)schema->coarse << std::endl;
+    mk_info("schema->coarse = %d", (uint32_t)schema->coarse);
 
     g_.ops.push_back(op);
     return OpResult{id, outputIds};

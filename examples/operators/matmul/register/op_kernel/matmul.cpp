@@ -236,20 +236,34 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajor_im
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
     // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
+    // ---------------------------------------------------------------------------
+    // Bug fix: the original implementation swapped A↔B and M↔N, computing
+    // C^T = lmHeadWeight^T * normOutput^T and writing the result in [N,M]
+    // row-major layout.  This is correct ONLY when M==1 (BS=1).  For BS>1
+    // the output buffer — declared as [M,N] = [numTokens, vocabLocal] row-major
+    // — receives transposed data, scrambling per-token logits and producing
+    // large divergence from the reference (sglang).
+    //
+    // Fix: compute C = A * B directly (A = normOutput [M,K] row-major,
+    // B = lmHeadWeight [K,N] column-major) and write C in [M,N] row-major,
+    // matching the output tensor's declared layout.  The larger L1TileShape
+    // (128×256×256) is retained — its N=256 still accommodates the large
+    // vocabLocal N dimension, which was the original optimisation goal.
+    // ---------------------------------------------------------------------------
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    __gm__ uint8_t *B = (__gm__ uint8_t*)(ios_ptr[0]);
-    __gm__ uint8_t *A = (__gm__ uint8_t*)(ios_ptr[1]);
-    __gm__ uint8_t *C = (__gm__ uint8_t*)(ios_ptr[2]);
+    __gm__ uint8_t *A = (__gm__ uint8_t*)(ios_ptr[0]);   // normOutput  [M, K] row-major
+    __gm__ uint8_t *B = (__gm__ uint8_t*)(ios_ptr[1]);   // lmHeadWeight [K, N] column-major
+    __gm__ uint8_t *C = (__gm__ uint8_t*)(ios_ptr[2]);   // output       [M, N] row-major
 
-    unsigned int m = (unsigned int)(args_ptr[0]);
-    unsigned int n = (unsigned int)(args_ptr[1]);
-    unsigned int k = (unsigned int)(args_ptr[2]);
+    unsigned int m = (unsigned int)(args_ptr[0]);  // numTokens
+    unsigned int n = (unsigned int)(args_ptr[1]);  // vocabLocal
+    unsigned int k = (unsigned int)(args_ptr[2]);  // hiddenSize
     unsigned int tm = (unsigned int)(args_ptr[3]);
     unsigned int tn = (unsigned int)(args_ptr[4]);
 
-    unsigned int numRows = (n + tn - 1) / tn;
-    unsigned int numCols = (m + tm - 1) / tm;
+    unsigned int numRows = (m + tm - 1) / tm;
+    unsigned int numCols = (n + tn - 1) / tn;
 
     using LayoutA = layout::RowMajor;
     using LayoutB = layout::ColumnMajor;
@@ -276,13 +290,13 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajor_im
 
     MatmulKernel gemm_op;
 
-    GemmCoord problemShape{n, m, k};
+    GemmCoord problemShape{m, n, k};
 
-    LayoutA layoutA{n, k};
-    LayoutB layoutB{k, m};
-    LayoutC layoutC{n, m};
+    LayoutA layoutA{m, k};
+    LayoutB layoutB{k, n};
+    LayoutC layoutC{m, n};
 
-    GemmCoord tileShape = {tn, tm, k};
+    GemmCoord tileShape = {tm, tn, k};
     GemmCoord tileCoord = {tId / numCols, tId % numCols, 0};
     GemmCoord tileOffset = tileShape * tileCoord;
     __gm__ uint8_t* tilePtrA = A + layoutA.GetOffset(tileOffset.GetCoordMK()) * sizeof(BlockMmad::ElementA);

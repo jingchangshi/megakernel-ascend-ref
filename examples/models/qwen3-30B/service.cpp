@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include <acl/acl.h>
 #include <pybind11/pybind11.h>
@@ -34,7 +35,17 @@ std::string megaHome_;  // output directory for operator .o files
 
 static std::unique_ptr<Qwen3Model> g_model;
 
-mk::GraphCache g_planCache(256);
+mk::GraphCache g_planCache(64);
+
+// ── Model-level cache ──
+// Caches fully-built Qwen3Model instances keyed by TilingCacheKey::hash().
+// Only consulted when needFullBuild==true (i.e. batch size / config changed).
+// On a cache hit the cached model is restored (skipping buildGraph + compilePlan
+// + allocateBuffers); on a miss the freshly built model is stashed for future
+// reuse. The active model (g_model) is never held in the cache simultaneously —
+// it is swapped in/out on each switch, so eviction never touches the live model.
+static std::unordered_map<size_t, std::unique_ptr<Qwen3Model>> g_modelCache;
+static constexpr size_t MODEL_CACHE_CAPACITY = 16;
 
 
 
@@ -178,30 +189,32 @@ try {
     
 
     // ── Tiling cache: decide whether to rebuild or reuse ──
+    // newKey is hoisted out so it is usable as the model-cache lookup key in the
+    // needFullBuild branch below. haveNewKey is false on the very first call
+    // (no existing model to compute the key from), in which case we always build
+    // and skip the cache lookup.
     bool needFullBuild = false;
+    TilingCacheKey newKey;
+    bool haveNewKey = false;
     if (!g_model) {
         // First call ever — must build
         needFullBuild = true;
         mk_debug("[megaForward] No existing model, performing full build");
     } else {
         // Model exists — check if the tiling config has changed
-        TilingCacheKey newKey;
-        // Construct the new key from current parameters.
-        // We need a temporary model args to compute the key, but the key only
-        // depends on the static config that was set at construction time.
-        // The key is computed from the *existing* model's config (which may
-        // differ from the original if numBlocks/maskType/qSeqLens changed).
-        // So we compute the new key from the model's current opsArgs_ and
-        // the new runtime parameters (numBlocks, maskType, qSeqLens).
-        //
-        // For simplicity and correctness, we create a lightweight check:
-        // if numBlocks, maskType, or qSeqLens changed, rebuild is needed.
         newKey = g_model->computeTilingCacheKey();
+        // Use the batch_size from user-provided modelArgs to update newKey,
+        // so that if the user passes a different batch_size (e.g., bs=4 vs previous bs=1),
+        // the needsRebuild check will correctly detect the change and trigger a full rebuild.
+        if (modelArgs.count("batch_size") > 0) {
+            newKey.batchSize = modelArgs.at("batch_size");
+        }
         // Update the runtime-varying fields:
         newKey.numBlocks = numBlocks;
         newKey.maskType = maskType;
         newKey.seqLen = qSeqLens;
         newKey.numTokens = newKey.batchSize * qSeqLens;
+        haveNewKey = true;
 
         if (g_model->needsRebuild(newKey)) {
             needFullBuild = true;
@@ -213,16 +226,66 @@ try {
     }
 
     if (needFullBuild) {
-        // Full build: create model, build graph, compile plan, allocate buffers
-        g_model = std::make_unique<Qwen3Model>(modelArgs, aicpuDim, qSeqLens, deviceId_, stm_, libcbPath_, megaHome_,
-                                               tpSize, rankId, numBlocks, maskType, &g_planCache);
-        mk::MErrorCode buildErr = g_model->build(weights, extAddrs);
-        if (buildErr != mk::MErrorCode::SUCCESS) {
-            mk_err("Qwen3Model::build() failed with error: %d", static_cast<int32_t>(buildErr));
-            g_model.reset();
-            return result;
+        // ── Model-level cache lookup (only when config changed) ──
+        // Keyed by newKey.hash() — the same hash computed above for the
+        // rebuild decision. On a hit we restore a previously-built model
+        // (skipping buildGraph + compilePlan + allocateBuffers entirely);
+        // on a miss we build fresh and stash the outgoing model for reuse.
+        bool cacheHit = false;
+        if (haveNewKey) {
+            const size_t newKeyHash = newKey.hash();
+            auto it = g_modelCache.find(newKeyHash);
+            if (it != g_modelCache.end()) {
+                // Cache HIT: swap the outgoing model into the cache and
+                // retrieve the cached model as the new active model.
+                const size_t curKeyHash = g_model->computeTilingCacheKey().hash();
+                g_modelCache[curKeyHash] = std::move(g_model);
+                g_model = std::move(it->second);
+                g_modelCache.erase(it);
+                mk_debug("[megaForward] Model cache HIT (key hash=%lu), restored cached model", newKeyHash);
+                // The restored model's device buffers are still valid; only the
+                // per-decode-step external tensor addresses need refreshing.
+                mk::MErrorCode updateErr = g_model->updateExternalAddrs(extAddrs);
+                if (updateErr != mk::MErrorCode::SUCCESS) {
+                    mk_err("Qwen3Model::updateExternalAddrs() failed on model cache hit: %d",
+                           static_cast<int32_t>(updateErr));
+                    g_model.reset();
+                    return result;
+                }
+                cacheHit = true;
+            }
         }
-        g_model->DumpOpHandles(rankId);
+
+        if (!cacheHit) {
+            // Cache MISS: stash the outgoing model (if any) into the cache,
+            // then build a brand-new model for the new config.
+            if (g_model) {
+                // Evict before stashing so we never discard the entry we are
+                // about to insert (unordered_map::begin is arbitrary, but the
+                // active model is not in the cache so eviction is always safe).
+                while (g_modelCache.size() >= MODEL_CACHE_CAPACITY) {
+                    const size_t evicted = g_modelCache.begin()->first;
+                    g_modelCache.erase(g_modelCache.begin());
+                    mk_debug("[megaForward] Model cache full, evicted entry (key hash=%lu)", evicted);
+                }
+                const size_t curKeyHash = g_model->computeTilingCacheKey().hash();
+                g_modelCache[curKeyHash] = std::move(g_model);
+                mk_debug("[megaForward] Stashed outgoing model into cache (key hash=%lu), cache size=%zu",
+                         curKeyHash, g_modelCache.size());
+            }
+            // Full build: create model, build graph, compile plan, allocate buffers
+            g_model = std::make_unique<Qwen3Model>(modelArgs, aicpuDim, qSeqLens, deviceId_, stm_, libcbPath_, megaHome_,
+                                                   tpSize, rankId, numBlocks, maskType, &g_planCache);
+            mk::MErrorCode buildErr = g_model->build(weights, extAddrs);
+            if (buildErr != mk::MErrorCode::SUCCESS) {
+                mk_err("Qwen3Model::build() failed with error: %d", static_cast<int32_t>(buildErr));
+                g_model.reset();
+                return result;
+            }
+#ifdef DEBUG_ENABLE
+            g_model->DumpOpHandles(rankId);
+#endif
+        }
     } else {
         // Reuse: only update the per-decode-step external tensor addresses
         mk::MErrorCode updateErr = g_model->updateExternalAddrs(extAddrs);
@@ -237,6 +300,7 @@ try {
     Qwen3Model::ForwardArgs args;
     args.hiddenStatesPtr = hiddenStatesPtr;
     args.checkAccuracy = checkAccuracy;
+    args.refreshCtx = needFullBuild;
 
     GetCheckResultPath(args.dumpDir, true, tpSize, rankId, 0);
 
@@ -298,6 +362,9 @@ try {
     }
     if (dumpOutput.count("allGatherOutputPtr") > 0) {
         dumpInfo.allGatherOutputPtr = static_cast<uint64_t>(dumpOutput["allGatherOutputPtr"]);
+    }
+    if (dumpOutput.count("inputIdsPtr") > 0) {
+        dumpInfo.inputIdsPtr = static_cast<uint64_t>(dumpOutput["inputIdsPtr"]);
     }
     // Per-layer tensor pointers (single int from Python, wrap in vector)
     if (dumpOutput.count("inputLayernormOutputPtrs") > 0) {

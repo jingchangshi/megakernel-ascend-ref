@@ -37,6 +37,12 @@ target_compile_definitions(mk_system_builder
         TRDPARTY_SRC_DIR="${3RDPARTY_SRC_DIR}"
 )
 
+target_compile_options(mk_system_builder PRIVATE
+    -O2
+    -std=c++17
+    ${LIBMEGA_EXTRA_FLAGS}
+)
+
 set_target_properties(mk_system_builder PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     LIBRARY_OUTPUT_DIRECTORY "${MK_OUTPUT_DIR}/lib"

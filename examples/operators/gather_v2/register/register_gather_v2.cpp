@@ -82,6 +82,16 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
     tilingData.indiceUbSize = INDICES_SIZE;
     tilingData.dtypeSize = dtypeSize;
     tilingData.supportOutOfBoundIndex = 0;
+    mk_info("[gather_v2_tiling] needCoreNum=%ld, batchSize=%ld, outerSize=%ld, gatherDimSize=%ld, gatherSize=%ld, innerSize=%ld, blockFactor=%ld, tailBlockFactor=%ld, ySize=%ld\n",
+        tilingData.needCoreNum,
+        tilingData.batchSize,
+        tilingData.outerSize,
+        tilingData.gatherDimSize,
+        tilingData.gatherSize,
+        tilingData.innerSize,
+        blockFactor,
+        tailBlockFactor,
+        tilingData.ySize);
 
     // Each MK tile corresponds to one "core" in the kernel's Process() logic.
     // Process() uses tId to determine which rows to process via perCoreElements/lastCoreElements.
