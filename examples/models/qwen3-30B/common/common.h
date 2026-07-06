@@ -166,7 +166,7 @@ inline bool WriteFile(const std::string &dataPath, std::string binName, std::str
                 return Mega::MErrorCode::MEGA_ERROR;
             }
         }
-    int fd = open(filePath.c_str(), O_RDWR | O_CREAT, 0666);
+    int fd = open(filePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd == -1) {
         ERROR_LOG("Open file failed. path = %s", filePath.c_str());
         return false;
@@ -202,10 +202,9 @@ inline bool WriteFile(const std::string &dataPath, std::string binName, std::str
         ptr += written;
         remaining -= written;
     }
-
+    fsync(fd);
     // unlock
     flock(fd, LOCK_UN);
-
     close(fd);
     return true;
 }

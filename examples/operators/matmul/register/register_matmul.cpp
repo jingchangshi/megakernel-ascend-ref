@@ -23,6 +23,22 @@ void DefaultTilingStrategy(int m, int n, int k, int l1m_block, int l1n_block, in
     } else {
         tn = l1n_block;
     }
+    int tilesN = n / tn;
+    if (tilesN <= 12) {
+        int tilesM = 24 / tilesN;
+        tm  = (m + tilesM - 1) / tilesM; // 低时延场景BS很小，优先切N再切M
+    }
+    return;
+}
+
+void TilingStrategyLmHead(int m, int n, int k, int l1m_block, int l1n_block, int l1k_block, uint64_t& tm, uint64_t& tn) {
+    // lmhead的N较大，可以只切N
+    tm = l1m_block;
+    if ((n / l1n_block) > 22) {
+        tn = (n / 22 + 128 - 1) / 128 * 128;
+    } else {
+        tn = l1n_block;
+    }
     return;
 }
 
@@ -65,7 +81,7 @@ std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[1];
     tilingData.K = ctx.inputs[1].shape[0];
-    DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
+    TilingStrategyLmHead(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
     return {{"C", sizes}};

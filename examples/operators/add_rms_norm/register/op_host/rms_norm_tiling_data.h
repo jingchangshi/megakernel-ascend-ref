@@ -111,7 +111,7 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
         }
     }
     uint32_t numRow = static_cast<uint32_t>(numRowTmp);
-    uint32_t rowFactor = 64;
+    uint32_t rowFactor = 1;
     auto dataType = dtype;
     uint32_t dtypeKey = DTYPE_KEY_FP16;
     if (dataType == TENSOR_DTYPE_FLOAT) {

@@ -54,6 +54,7 @@ struct DevEnv{
     std::unordered_map<std::string, OpInfo> opMap;
 
     aclrtEvent ev;
+    aclrtEvent evPrevLaunch;  // recorded at the end of each aclrtLaunchMega; next refreshCtx waits on this (non-blocking) instead of aclrtSynchronizeStream
 
     void *aicHdl = NULL;
     DevPtr aicCtx = NULL;
@@ -72,7 +73,7 @@ struct DevEnv{
 
     int64_t aicDim, aivDim;
     uint32_t devId;
-
+    uint32_t cbDataCapacity;
     bool inited = false;
     DevEnv(){
     }
@@ -121,9 +122,10 @@ int mega_init_device(uint32_t devId){
 #ifdef ENABLE_PROFILE
     MK_ASSERT(0 == aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
 #endif
-    MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_MAX_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
-
+    MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
+    env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.evPrevLaunch, ACL_EVENT_SYNC));
     env.inited = true;
     return 0;
 }
@@ -401,13 +403,40 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     mk_info("[mega_init_ctx] devId=%u aicDim=%ld aivDim=%ld vdc=%ld blockDim=%u\n",
         env.devId, env.aicDim, env.aivDim, env.aivDim / std::max(env.aicDim, 1L), blockDim);
     
+    if (refreshCtx) {
+        // Non-blocking stream ordering: aicStream's subsequent async ops (memcpy,
+        // memset, kernel launch) will wait for the previous launch to complete.
+        // The host is NOT blocked here — it continues immediately to queue more
+        // ops. This replaces the old aclrtSynchronizeStream which blocked the host.
+        // On the very first launch evPrevLaunch has never been recorded; stream
+        // wait on an unrecorded event is a no-op (same pattern as env.ev at line 168).
+        MK_ASSERT(0 == aclrtStreamWaitEvent(env.aicStream, env.evPrevLaunch));
+        env.cbDataCopied = false;
+        env.scoreboardPreCleared = false;
+        env.ctxCopied = false;
+    }
+    
     if (cbData != nullptr && !env.cbDataCopied) {
         env.cbDependScoreBoardOffset = *((uint64_t*)cbData);
         env.cbDependScoreBoardSize = (*((uint64_t*)cbData + 1)) * 64;
         mk_info("[mega_init_ctx] cbDependScoreBoardOffset = %llu, cbDependScoreBoardSize = %llu, env.cbData: %llx\n", 
             env.cbDependScoreBoardOffset, env.cbDependScoreBoardSize, env.cbData);
+        if (cbDataSize > env.cbDataCapacity) { // 对于比当前cbDataCapacity小的场景就不再重新申请了
+            // Host-side aclrtFree requires the device to have finished using the old
+            // cbData buffer. The stream wait above only orders device-side operations;
+            // the host still needs to block before calling aclrtFree. We use
+            // aclrtSynchronizeEvent (lighter than aclrtSynchronizeStream — only waits
+            // for the evPrevLaunch recording point, not all queued ops on the stream).
+            // On first launch evPrevLaunch is unrecorded; aclrtSynchronizeEvent returns
+            // immediately, which is safe since the buffer was just malloc'd, never used.
+            MK_ASSERT(0 == aclrtSynchronizeEvent(env.evPrevLaunch));
+            aclrtFree(env.cbData);
+            MK_ASSERT(0 == aclrtMalloc(&env.cbData, cbDataSize, ACL_MEM_MALLOC_HUGE_FIRST));
+            mk_info("[mega_init_ctx] Reallocated cbData to %zu bytes\n", cbDataSize);
+            env.cbDataCapacity = cbDataSize;
+        }
 
-        MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, MEGA_MAX_CB_CTX_SIZE, cbData, cbDataSize,
+        MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, cbDataSize, cbData, cbDataSize,
                                         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.cbDataCopied = true;
     } else if (env.cbDependScoreBoardSize > 0) {
@@ -561,7 +590,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         mk_err("mega launch aicpu error\n");
         return ret;
     }
-#if LAUNCH_MAGA_SYNCHRONIZE
+#ifdef ENABLE_TENSOR_DUMP
     // not enable LAUNCH_MAGA_SYNC by default
     // wait for aicore and aicpu to finish
     aclrtSynchronizeStream(g_devEnv[devId].aicStream);
@@ -583,6 +612,13 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
             env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
         env.scoreboardPreCleared = true;
     }
+
+    // ── Record event for next launch's refreshCtx ──
+    // Marks the tail of this launch on aicStream. The next aclrtLaunchMega with
+    // refreshCtx=true will aclrtStreamWaitEvent on this instead of blocking the
+    // host with aclrtSynchronizeStream. Must be recorded AFTER all aicStream ops
+    // (including the deferred scoreboard memset above) are queued.
+    MK_ASSERT(0 == aclrtRecordEvent(env.evPrevLaunch, env.aicStream));
 
     mk_info("aclrtLaunchMega OK\n");
     return ret;

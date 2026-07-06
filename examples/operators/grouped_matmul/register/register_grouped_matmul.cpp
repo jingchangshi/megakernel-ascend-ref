@@ -93,9 +93,13 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     //   down:    L1N = 256
     //
     // Alignment: TN must be multiple of C0_NUM_PER_FRACTAL (16 for bf16) for NZ layout.
-    constexpr uint64_t UP_GATE_L1N = 128; //192;
-    constexpr uint64_t DOWN_L1N = 1024;
-    constexpr uint64_t NZ_COL_ALIGN = 16;
+    uint64_t UP_GATE_L1N = opArgs.N;
+    uint64_t DOWN_L1N = opArgs.N;
+    uint64_t NZ_COL_ALIGN = 16;
+
+    if (opArgs.M == 1) {
+        DOWN_L1N  /= 2;
+    }
 
     auto itTN = ctx.attrs.items.find("tile_n");
     if (itTN != ctx.attrs.items.end()) {

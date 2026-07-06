@@ -46,10 +46,14 @@ std::vector<mk::TileSize> FaiTilingFunc(
     int64_t maskTypeAttr = ctx.attrs.get<int64_t>("maskType", 1);
     int64_t numHeadsInTileAttr = ctx.attrs.get<int64_t>("numHeadsInTile", 16);
     int64_t maxKvSeqLenAttr = ctx.attrs.get<int64_t>("maxKvSeqLen", 1);
+    int64_t seqLenAttr = ctx.attrs.get<int64_t>("seq_len", 1);
 
     uint32_t numHeadsInTile = static_cast<uint32_t>(numHeadsInTileAttr);
     uint32_t groupSize = static_cast<uint32_t>(numHeadsAttr / numKvHeadsAttr);
     uint32_t kvHeadsInTile = (numHeadsInTile + groupSize - 1) / groupSize;
+
+    uint32_t seqLen = static_cast<uint32_t>(seqLenAttr);
+    
 
     // Build FAInfo for tiling
     FAInfo faInfo;
@@ -77,7 +81,7 @@ std::vector<mk::TileSize> FaiTilingFunc(
     // The first 16 fields go into io[0..15] and are populated in forward().
     tilingData.batch = static_cast<uint64_t>(batchAttr);
     tilingData.numHeadsTotal = static_cast<uint64_t>(numHeadsAttr);
-    tilingData.q_seq_len = static_cast<uint64_t>(faInfo.numTokens);
+    tilingData.q_seq_len = seqLen;
     tilingData.numHeadsInTile = numHeadsInTile;
     tilingData.kvHeadsInTile = kvHeadsInTile;
     tilingData.headDim = static_cast<uint64_t>(headDimAttr);
@@ -95,7 +99,7 @@ std::vector<mk::TileSize> FaiTilingFunc(
     const auto &qShape = ctx.inputs[0].shape;
     int64_t tileDimD = qShape[1] / tilePerBatch;  // qSize / tilePerBatch
     return {
-        mk::TileSize{"o", std::vector<int64_t>{qShape[0], tileDimD}}
+        mk::TileSize{"o", std::vector<int64_t>{tilingData.q_seq_len, tileDimD}}
     };
 }
 

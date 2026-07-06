@@ -76,7 +76,7 @@ std::vector<mk::TileSize> RmsNormTilingFunc(
 
     if (headDimAttr > 0 && numHeadsAttr > 0) {
         return {TileSize{"y", std::vector<int64_t>{
-            static_cast<int64_t>(numToken),
+            static_cast<int64_t>(1),
             static_cast<int64_t>(numHeadsAttr) * static_cast<int64_t>(headDimAttr)}}};
     }
     return {TileSize{"y", std::vector<int64_t>{static_cast<int64_t>(fullTiling.blockFactor), static_cast<int64_t>(fullTiling.numCol)}}};

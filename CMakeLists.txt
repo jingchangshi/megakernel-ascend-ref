@@ -45,6 +45,11 @@ endif()
 if (${CMAKE_BUILD_TYPE} MATCHES "Debug")
     message(STATUS "DEBUG_ENABLE is ON")
     set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DDEBUG_ENABLE)
+endif()
+
+if (${CMAKE_BUILD_TYPE} MATCHES "Dump")
+    message(STATUS "DEBUG_DUMP is ON")
+    set(LIBMEGA_EXTRA_FLAGS ${LIBMEGA_EXTRA_FLAGS} -DENABLE_TENSOR_DUMP)
 endif() 
 
 add_subdirectory(blade)

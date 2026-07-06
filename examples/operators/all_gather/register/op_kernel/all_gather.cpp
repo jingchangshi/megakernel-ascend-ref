@@ -25,12 +25,13 @@ extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm
     uint32_t rank = tiling_ptr->rank;
     uint32_t rankSize = tiling_ptr->rankSize;
     uint32_t useShmem = tiling_ptr->useShmem;
+    uint32_t numTokens = tiling_ptr->numTokens;
 
     if (useShmem) {
         if (tileI >= rankSize) {
             return;
         }
-        all_gather_shmem(inData, outData, inData, len, rank, rankSize, tileI);
+        all_gather_shmem(inData, outData, inData, len, rank, rankSize, tileI, numTokens);
     } else {
         all_gather_identity(inData, outData, len);
     }

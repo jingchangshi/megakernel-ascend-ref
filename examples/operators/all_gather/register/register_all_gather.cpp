@@ -34,6 +34,10 @@ std::vector<mk::TileSize> AllGatherTilingFunc(
     opArgs.tilingData.rank = rank;
     opArgs.tilingData.rankSize = rankSize;
     opArgs.tilingData.useShmem = useShmem;
+    // dim0 is numTokens (batch * seqLen). Needed by the kernel to scatter
+    // each rank's contiguous chunk into the token-major output layout
+    // [numTokens, vocabSize] = [numTokens, dim1 * rankSize].
+    opArgs.tilingData.numTokens = static_cast<uint32_t>(dim0);
 
     std::vector<int64_t> sizes = {dim0, dim1};
     return {{"y", sizes}};

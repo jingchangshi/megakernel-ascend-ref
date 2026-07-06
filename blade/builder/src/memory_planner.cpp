@@ -9,6 +9,16 @@
 namespace mk {
 #define defaultMemAlign 128
 #define BLOCK_MB_SIZE (100 * 1024 * 1024)
+
+// Compile-time switch for memory reuse. Default enabled (preserves existing
+// behavior). Disable by passing -DENABLE_TENSOR_DUMP to the compiler.
+
+#ifdef ENABLE_TENSOR_DUMP
+#define MEMORY_REUSE_ENABLE 0
+#else
+#define MEMORY_REUSE_ENABLE 1
+#endif
+
 static inline size_t alignUp(size_t size, size_t align) {
     return (size + align - 1) & ~(align - 1);
 }
@@ -430,6 +440,7 @@ static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g,
         }
         tensorMemoryInfos.insert(std::make_pair(t.id, std::make_shared<MemoryBlock>(t.desc.bytes(), t.id)));
     }
+#if MEMORY_REUSE_ENABLE
     std::unordered_set<int> hasVisitedOpIds;
     std::queue<CoarseNode *> postCoarseNodes;
     postCoarseNodes.push(coarseNodeTree.get());
@@ -449,6 +460,9 @@ static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g,
         auto preProducerCoarseNodes = getPreProducerCoarseNodes(curCoarseNode, true);
         greedyMatch(curCoarseNode, preProducerCoarseNodes, &tensorMemoryInfos);
     }
+#else
+    (void)coarseNodeTree;
+#endif
     return tensorMemoryInfos;
 }
 

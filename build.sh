@@ -24,7 +24,7 @@ Build the megakernel project.
 Options:
   -c, --clean        Clean build directory before building
   -j, --jobs N       Number of parallel jobs (default: ${JOBS})
-  -t, --type TYPE    Build type: Release|Debug (default: ${BUILD_TYPE})
+  -t, --type TYPE    Build type: Release|Debug|Dump (default: ${BUILD_TYPE})
   -h, --help         Show this help message
 
 Environment variables:
