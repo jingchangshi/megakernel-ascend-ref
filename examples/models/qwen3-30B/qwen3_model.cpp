@@ -200,6 +200,17 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     OpAttributes qNormAttrs;
     qNormAttrs.items["head_dim"] = static_cast<int64_t>(headDim_);
     qNormAttrs.items["num_heads"] = static_cast<int64_t>(numHeads_);
+    // stride: row stride of the input QKV tensor ([numTokens, qkvSize_]).
+    // The rms_norm per-head mode (head_dim>0 && num_heads>0) defaults stride to
+    // head_dim when this attr is absent, which is ONLY correct when each input
+    // row is exactly num_heads*head_dim wide. Here the input is the full fused
+    // qkvOutput [numTokens, qkvSize_] where qkvSize_ = qSize_ + 2*kvSize_, so
+    // the per-token row stride is qkvSize_, NOT head_dim. Without this attr the
+    // kernel computes xGm = x + tId * headDim, which for BatchSize>1 makes
+    // tId=numHeads read token 0's K portion instead of token 1's Q head 0,
+    // producing garbage q_norm output for every non-first request. This is the
+    // root cause of the BatchSize>1 accuracy regression.
+    qNormAttrs.items["stride"] = static_cast<int64_t>(qkvSize_);
 
     // rms_norm with attrs: inputs("x", "gamma")
     GraphTensor qNormOutput = ops::rms_norm(qNormAttrs, qkvOutput, qNormWeight);
@@ -212,9 +223,14 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .addr((void*)weightCache_[attnWeightPrefix + ".k_norm.weight"]);
 
     OpAttributes kNormAttrs;
+    // offset: K starts after Q in every qkvOutput row.
     kNormAttrs.items["offset"] = static_cast<int64_t>(qSize_);
     kNormAttrs.items["head_dim"] = static_cast<int64_t>(headDim_);
     kNormAttrs.items["num_heads"] = static_cast<int64_t>(numKvHeads_);
+    // stride: same root-cause fix as q_norm — the input row stride is qkvSize_,
+    // not head_dim. Without this, k_norm reads token 0's V portion (and beyond)
+    // for tId >= numKvHeads when BatchSize>1.
+    kNormAttrs.items["stride"] = static_cast<int64_t>(qkvSize_);
 
     GraphTensor kNormOutput = ops::rms_norm(kNormAttrs, qkvOutput, kNormWeight);
     kNormOutputs_[layerId] = kNormOutput;

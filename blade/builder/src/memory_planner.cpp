@@ -440,7 +440,6 @@ static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g,
         }
         tensorMemoryInfos.insert(std::make_pair(t.id, std::make_shared<MemoryBlock>(t.desc.bytes(), t.id)));
     }
-#if MEMORY_REUSE_ENABLE
     std::unordered_set<int> hasVisitedOpIds;
     std::queue<CoarseNode *> postCoarseNodes;
     postCoarseNodes.push(coarseNodeTree.get());
@@ -460,9 +459,6 @@ static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g,
         auto preProducerCoarseNodes = getPreProducerCoarseNodes(curCoarseNode, true);
         greedyMatch(curCoarseNode, preProducerCoarseNodes, &tensorMemoryInfos);
     }
-#else
-    (void)coarseNodeTree;
-#endif
     return tensorMemoryInfos;
 }
 
@@ -494,7 +490,9 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     size_t curPersistent = 0;
     size_t curRecyclable = 0;
     size_t curShmem = 0;
-
+#if MEMORY_REUSE_ENABLE == 0
+    tensorMemoryInfos.clear();
+#endif
     for (const auto &t : g.tensors) {
 #if TENSOR_SHAPE_PRINT_ENABLE
         std::string tensorName = t.name;
