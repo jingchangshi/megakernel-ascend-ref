@@ -1,5 +1,29 @@
 # callbacks/CMakeLists.txt
 
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND $ENV{ENABLE_PLATFORM_A5} STREQUAL "ON")
+    set(CMAKE_CXX_COMPILER /usr/local/bin/aarch64-linux-gnu-g++)
+endif()
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    set(ARCH_PREFIX "aarch64-linux")
+    set(CROSS_COMPILE ON)
+else()
+    set(ARCH_PREFIX "x86_64-linux")
+    set(CROSS_COMPILE OFF)
+endif()
+
+option(AICORE_ARCH "AI Core architecture: c220 or c310" "c310")
+
+if (AICORE_ARCH STREQUAL "c220")
+    set(MK_CCE_COMMON_DEFINES # todo
+        -DCATLASS_ARCH=2201
+    )
+elseif (AICORE_ARCH STREQUAL "c310")
+    set(MK_CCE_COMMON_DEFINES # todo
+        -DCATLASS_ARCH=3510
+)
+endif()
+
 set(MK_CALLBACK_OUTPUT_DIR ${MK_OUTPUT_DIR})
 
 set(MK_CALLBACK_COMMON_COMPILE_OPTIONS
@@ -9,19 +33,19 @@ set(MK_CALLBACK_COMMON_COMPILE_OPTIONS
 
 set(MK_CALLBACK_COMMON_INCLUDES
     "${MK_SOURCE_DIR}/blade/builder/include"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
     "${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn"
     "${ASCEND_TOOLKIT_HOME}/include"
     "${ASCEND_TOOLKIT_HOME}/include/experiment/runtime"
     "${ASCEND_TOOLKIT_HOME}/include/experiment/msprof"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw"
 )
 
 function(mk_add_callback CB_NAME)

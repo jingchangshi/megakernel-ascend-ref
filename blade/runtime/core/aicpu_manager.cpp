@@ -155,8 +155,16 @@ typedef int (*TileCallback)(void *cbCtx, int opCode, const std::vector<int> &til
 
 #define REG_AIC_CORE_ADDR_OFFSET (0x400000ULL + 0x400000ULL)
 #define REG_AIC_CORE_CUBE_VECTOR_OFFSET 0x100000ULL
+#ifdef ENABLE_PLATFORM_A3
 #define SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG 0xA0
 #define SOC_AIC_SC_REG_COND_SPR_0_REG 0x4C8
+#endif
+ 
+#ifdef ENABLE_PLATFORM_A5
+#define SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG 0xD0
+#define SOC_AIC_SC_REG_COND_SPR_0_REG 0x5108
+#endif // ENABLE_PLATFORM_A5
+
 #define REG_SPR_FAST_PATH_ENABLE 0x18
 #define REG_SPR_FAST_PATH_OPEN 0xE
 #define REG_SPR_FAST_PATH_CLOSE 0xF
@@ -168,6 +176,9 @@ std::mutex g_lk;
 bool g_inited = false;
 std::atomic<int32_t> g_devId{-1};
 void* g_aicRegBase = NULL;
+
+uint64_t g_regs[DAV_3510::MAX_CORE * 3];
+
 #if MEGAKERNEL_KO_ENABLE
 int g_ko_fd = -1;
 #endif
@@ -235,6 +246,7 @@ struct AicpuLocal {
  */
 void* getRegBase(bool isAic, uint16_t cid)
 {
+#ifdef ENABLE_PLATFORM_A3
     int coreId;
     if (isAic) {
         coreId = cid;
@@ -244,7 +256,12 @@ void* getRegBase(bool isAic, uint16_t cid)
         return (char*)g_aicRegBase + (coreId / g_lctx.vdc) * REG_AIC_CORE_ADDR_OFFSET +
                (coreId % g_lctx.vdc + 1ULL) * REG_AIC_CORE_CUBE_VECTOR_OFFSET;
     }
+#endif
+#ifdef ENABLE_PLATFORM_A5
+    return (void *)g_regs[cid];
+#endif
 }
+
 void setReg(uint32_t globalBlockID, uint32_t reg, uint64_t val)
 {
     //mk_info("set block %u reg %u to %lu", globalBlockID, reg, val);
@@ -426,6 +443,7 @@ uint16_t getThreadIDByBlockId(uint16_t blockId, int totalDim, int vdc, int total
 
 void regFastPathClose(AicCtx* ctx)
 {
+#ifdef ENABLE_PLATFORM_A3
     auto al = ctx->local;
     const int totalCnt = ctx->aivCnt + ctx->aicCnt;
     for (int i = 0; i < totalCnt; i++) {
@@ -433,6 +451,7 @@ void regFastPathClose(AicCtx* ctx)
         auto& ci = g_lctx.coreInfo[x.globalBlockID];
         setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
     }
+#endif
 }
 
 void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
@@ -490,8 +509,10 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 }
                 ci.regBase = getRegBase(!!(dfxVal & DFX_AIC_FLAG), ci.coreID);
                 ci.al = &al[i];
+#ifdef ENABLE_PLATFORM_A3
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN, true,
                          REG_SPR_FAST_PATH_CLOSE);
+#endif
                 ci.regHighValue = getDataBaseHighValue(x.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG);
                 setRegStnpLow(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
                 //setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
@@ -819,6 +840,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
 
     PROFILE_BEGIN_L(readCond, LOG_LEVEL_2)
     uint64_t cond = getReg(ci.globalBlockID, SOC_AIC_SC_REG_COND_SPR_0_REG);
+    uint64_t dataMainBase = getReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG);
     PROFILE_END_L(readCond, LOG_LEVEL_2, curTid)
 
     if (cond == ci.finishedIdx) {
@@ -1108,8 +1130,16 @@ extern "C" int testFunc(void* _args)
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
             g_lctx.opCtx = ctx->opCtx;
+#ifdef ENABLE_PLATFORM_A3
             g_aicRegBase = reinterpret_cast<void *>(args->regBaseAddr);
-            handShakeAic(ctx, static_cast<int>(totalDim), static_cast<int>(totalThread));
+#endif
+#ifdef ENABLE_PLATFORM_A5
+            for (int i = 0; i< DAV_3510::MAX_CORE * 3; ++i) {
+                g_regs[i] = args->regsAddr[i];
+                mk_info("g_cubeRegs[%d] = %llx\n", i, g_regs[i]);
+            }
+#endif
+            handShakeAic(ctx, totalDim, totalThread);
 #if MEGAKERNEL_KO_ENABLE
             for (uint32_t i = 0; i < totalDim + totalDim * g_lctx.vdc; i++) {
                 auto& ci = g_lctx.coreInfo[i];
@@ -1504,6 +1534,7 @@ extern "C" int loadCb(void* ctx)
     mk_debug("loadCb: hash=%zu bufSize=%zu kernelName=%s soName=%s",
         args->hash, args->bufSize, args->kernelName, args->soName);
     std::string fn = "/tmp/" + std::to_string(args->hash) + ".so";
+
     // write so
     {
         int fd = open(fn.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0700);

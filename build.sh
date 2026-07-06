@@ -31,7 +31,8 @@ Environment variables:
   ASCEND_TOOLKIT_HOME  Path to Ascend toolkit (required)
   ENABLE_PROFILE       Set to ON to enable profiling
   ENABLE_PROFILE_AICORE  Set to ON to enable AICore profiling
-  ENABLE_PLATFORM_A3   Set to ON to enable A3 platform support
+  ENABLE_PLATFORM_A3   Set to ON to enable A3 platform support (AICORE_ARCH=c220)
+  ENABLE_PLATFORM_A5   Set to ON to enable A5 platform support (AICORE_ARCH=c310)
   BUILD_TYPE           CMake build type (default: Release)
   JOBS                 Number of parallel jobs (default: nproc)
 
@@ -65,7 +66,20 @@ done
 # WARNING: ENABLE_PROFILE must stay OFF to avoid 507018 aicpu exception
 export ENABLE_PROFILE="${ENABLE_PROFILE:-OFF}"
 export ENABLE_PROFILE_AICORE="${ENABLE_PROFILE_AICORE:-OFF}"
-export ENABLE_PLATFORM_A3="${ENABLE_PLATFORM_A3:-ON}"
+export ENABLE_PLATFORM_A5="${ENABLE_PLATFORM_A5:-OFF}"   # 默认关闭
+export ENABLE_PLATFORM_A3="${ENABLE_PLATFORM_A3:-OFF}"   # 默认关闭
+
+# ── 互斥检查 ───────────────────────────────────────────────────────────
+if [[ "${ENABLE_PLATFORM_A5}" == "ON" && "${ENABLE_PLATFORM_A3}" == "ON" ]]; then
+    log_error "Cannot enable both A5 and A3 platform support simultaneously!"
+    exit 1
+fi
+
+# ── 设置 AICORE_ARCH ───────────────────────────────────────────────────
+AICORE_ARCH="c310"  # A5 默认值
+if [[ "${ENABLE_PLATFORM_A3}" == "ON" ]]; then
+    AICORE_ARCH="c220"
+fi
 
 if [ -z "${ASCEND_TOOLKIT_HOME:-}" ]; then
     log_error "ASCEND_TOOLKIT_HOME is not set."
@@ -77,6 +91,8 @@ log_info "  ASCEND_TOOLKIT_HOME  = ${ASCEND_TOOLKIT_HOME}"
 log_info "  ENABLE_PROFILE       = ${ENABLE_PROFILE}"
 log_info "  ENABLE_PROFILE_AICORE= ${ENABLE_PROFILE_AICORE}"
 log_info "  ENABLE_PLATFORM_A3   = ${ENABLE_PLATFORM_A3}"
+log_info "  ENABLE_PLATFORM_A5   = ${ENABLE_PLATFORM_A5}"
+log_info "  AICORE_ARCH          = ${AICORE_ARCH}"
 log_info "  Build type           = ${BUILD_TYPE}"
 log_info "  Parallel jobs        = ${JOBS}"
 
@@ -104,7 +120,8 @@ log_info "pybind11 cmake dir = ${PYBIND11_CMAKE_DIR}"
 log_info "Running CMake configure..."
 cmake -S . -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
-    -Dpybind11_DIR="${PYBIND11_CMAKE_DIR}"
+    -Dpybind11_DIR="${PYBIND11_CMAKE_DIR}" \
+    -DAICORE_ARCH="${AICORE_ARCH}"
 
 log_info "Building project (${JOBS} jobs)..."
 cmake --build "${BUILD_DIR}" -j"${JOBS}"
