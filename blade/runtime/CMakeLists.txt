@@ -75,7 +75,7 @@ set(LIBMEGA_PATH ${MEGA_KERNEL_BUILD_DIR}/libmega.so)
 
 add_custom_target(build_libmega ALL
     COMMAND g++ ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBMEGA_INCLUDE_DIR} -o libmega_cpu.o -c ${LIBMEGA_SRC}
-    COMMAND ld -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime -lasrtc -lascendalog -lacl_rtc -lascend_dump -lascendc_runtime
+    COMMAND ld -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime -lasrtc -lascendalog -lacl_rtc -lascend_dump -lascendc_runtime -lc_sec
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
 )
 
@@ -106,6 +106,7 @@ add_custom_command(
             ${LIBMEGA_EXTRA_FLAGS}
             -I${MK_SOURCE_DIR}/blade/builder/include
             -I${MK_SOURCE_DIR}/blade/runtime/include
+            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
             ${AICPU_MANAGER_SRC}
             -o ${AICPU_MANAGER_LIB_PATH}
     DEPENDS ${AICPU_MANAGER_SRC}
