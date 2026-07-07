@@ -19,7 +19,7 @@ class ToJSONConverter:
         self._json_filename = os.path.join(data_dir, f"mk_profile_{now}.json")
         self._heads = ["ph", "cat", "name", "pid", "tid", "ts", "dur"]
         self._ns_to_us = 1000
-        self._aicore_time_factor = 50   # aicore 50MHz
+        self._aicore_time_factor = 50   # aicore 50MHz (raw cycles, converted to ns in host_to_json --merge)
 
     def convert_to_json(self):
         """

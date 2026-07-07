@@ -633,3 +633,29 @@ struct PrintCtx: CbCtxBase {
 ### FRAMEWORK TODO
 - 评估是否将 `bindOpHandles()` 自动集成到 `allocate()` 和 `updateTensorAddress()` 中。
 - 评估是否对 `aclrtLaunchMega` 提供更高层封装。
+
+
+## PROFILE
+
+# 1. 编译时开启 profile
+export ENABLE_PROFILE=ON
+export ENABLE_PROFILE_AICORE=ON 
+bash build.sh -c
+
+# 2. 在 host 代码中（megakernel.cpp 已有打点，无需额外修改）
+#    如需新增打点：
+#    HOST_PROF_BEGIN_L(my_stage, 2)
+#    ... code ...
+#    HOST_PROF_END_L(my_stage, 2)
+
+# 3. 程序入口处初始化、退出处 dump（需用户添加到 aclrtLaunchMega 或 main）
+#    HOST_PROF_INIT(1000000)  // 1M events ~ 88MB
+#    ...
+#    HOST_PROF_DUMP()
+
+# 4. 运行后解析
+bash tools/profile/mega_profile.sh
+或
+python3 tools/profile/host_to_json.py --data_path /tmp --analyze
+
+# 5. 用 MindStudio / Perfetto / chrome://tracing 打开 mk_host_profile_*.json
