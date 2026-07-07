@@ -194,7 +194,7 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
     char kernelName[64] = {'\0'};
     char soName[64] = {'\0'};
     void *cbData;
-    int32_t aicpuDim;
+    uint32_t aicpuDim;
     AicCtx *ctx;
     uint32_t flags;
     uint64_t regBaseAddr;

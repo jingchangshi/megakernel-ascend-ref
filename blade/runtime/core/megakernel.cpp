@@ -21,12 +21,13 @@
 #include "tracer.h"
 #include "utils.h"
 
-
 uint64_t rdtsc_resolution_hz = 0;
 
-extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
+extern "C" {
+__attribute__((weak)) void *__dso_handle = nullptr;
+}
 
-typedef void * DevPtr;
+using DevPtr = void *;
 
 extern char _binary_kernel_o_start[];
 extern char _binary_kernel_o_end[];
@@ -39,16 +40,15 @@ void *g_aicCopyBuf = nullptr;
 struct tagRegBaseAddr {
     bool flag;
     uint64_t regBaseAddr;
-    tagRegBaseAddr():flag(false), regBaseAddr(0) {}
-
+    tagRegBaseAddr() : flag(false), regBaseAddr(0) {}
 };
 tagRegBaseAddr regBaseAddrArray[DEVICE_NUM];
 
-struct DevEnv{
+struct DevEnv {
     aclrtStream aicStream = NULL;
     std::unordered_set<std::string> cbMap;
-    struct OpInfo{
-        void* addr;
+    struct OpInfo {
+        void *addr;
         int64_t mix_aiv_offset;
     };
     std::unordered_map<std::string, OpInfo> opMap;
@@ -56,10 +56,10 @@ struct DevEnv{
     aclrtEvent ev;
     aclrtEvent evPrevLaunch;  // recorded at the end of each aclrtLaunchMega; next refreshCtx waits on this (non-blocking) instead of aclrtSynchronizeStream
 
-    void *aicHdl = NULL;
-    DevPtr aicCtx = NULL;
-    DevPtr aicLocal = NULL;
-    DevPtr cbData = NULL;
+    void *aicHdl = nullptr;
+    DevPtr aicCtx = nullptr;
+    DevPtr aicLocal = nullptr;
+    DevPtr cbData = nullptr;
     uint64_t cbDependScoreBoardOffset = 0;
     uint64_t cbDependScoreBoardSize = 0;
 
@@ -68,18 +68,18 @@ struct DevEnv{
     bool scoreboardPreCleared = false; // true when scoreboard has been async-zeroed at end of previous launch
     uint32_t ioTableOffset = 0;
 #ifdef ENABLE_PROFILE
-    DevPtr aicProfSts = NULL;
+    DevPtr aicProfSts = nullptr;
 #endif
 
     int64_t aicDim, aivDim;
     uint32_t devId;
     uint32_t cbDataCapacity;
     bool inited = false;
-    DevEnv(){
-    }
-}g_devEnv[16];
+    DevEnv() {}
+} g_devEnv[16];
 
-int mega_register_kernel(void **hdl){
+int mega_register_kernel(void **hdl)
+{
     int ret;
     void *bin = _binary_kernel_o_start;
     size_t binSize = _binary_kernel_o_end - _binary_kernel_o_start;
@@ -91,22 +91,15 @@ int mega_register_kernel(void **hdl){
     }
     return 0;
 }
-/*
-void mega_init_routine(){
-    printf("mega init routine...\n");
-    mega_register_kernel(&g_hdl);
 
-    uint32_t devCnt = 0;
-    aclrtGetDeviceCount(&devCnt);
-    if(devCnt > sizeof(g_devEnv)/sizeof(g_devEnv[0])){
-        printf("mega init wrong! too many device\n");
-    }
-}*/
-int mega_init_device(uint32_t devId){
+int mega_init_device(uint32_t devId)
+{
     mk_logger_init();
-    MK_ASSERT(devId < sizeof(g_devEnv)/sizeof(g_devEnv[0]));
+    MK_ASSERT(devId < sizeof(g_devEnv) / sizeof(g_devEnv[0]));
     auto &env = g_devEnv[devId];
-    if(env.inited)return 0;
+    if (env.inited) {
+        return 0;
+    }
     mega_register_kernel(&env.aicHdl);
 
     env.devId = devId;
@@ -117,10 +110,15 @@ int mega_init_device(uint32_t devId){
     mk_info("[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n",
         devId, env.aicDim, env.aivDim, env.aivDim / env.aicDim);
     fflush(stdout);
-    if (g_logfp) { fprintf(g_logfp, "[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n", devId, env.aicDim, env.aivDim, env.aivDim/env.aicDim); fflush(g_logfp); }
+    if (g_logfp) {
+        fprintf(g_logfp, "[mega_init_device] devId=%u aicDim=%ld aivDim=%ld vdc=%ld\n", devId, env.aicDim, env.aivDim,
+                env.aivDim / env.aicDim);
+        fflush(g_logfp);
+    }
     MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
 #ifdef ENABLE_PROFILE
-    MK_ASSERT(0 == aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 ==
+              aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
 #endif
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
@@ -130,7 +128,8 @@ int mega_init_device(uint32_t devId){
     return 0;
 }
 
-uint64_t get_register_base_addr(int32_t deviceId) {
+uint64_t get_register_base_addr(int32_t deviceId)
+{
     if (deviceId >= DEVICE_NUM) {
         mk_err("Invalid device ID %d.\n", deviceId);
         return 0;
@@ -142,7 +141,7 @@ uint64_t get_register_base_addr(int32_t deviceId) {
     }
 
     auto halFunc = (int (*)(int type, void *paramValue, size_t paramValueSize, void *outValue,
-        size_t *outSizeRet))dlsym(nullptr, "halMemCtl");
+                            size_t *outSizeRet))dlsym(nullptr, "halMemCtl");
     if (halFunc == nullptr) {
         mk_err("Hal function not found.");
         return 0;
@@ -150,22 +149,21 @@ uint64_t get_register_base_addr(int32_t deviceId) {
 
     struct AddrMapInPara inMapPara;
     struct AddrMapOutPara outMapPara;
-    inMapPara.devid = deviceId;
-    inMapPara.addr_type = ADDR_MAP_TYPE_REG_AIC_CTRL; // ADDR_MAP_TYPE_REG_AIC_CTRL == 2
+    inMapPara.devid = static_cast<uint32_t>(deviceId);
+    inMapPara.addr_type = ADDR_MAP_TYPE_REG_AIC_CTRL;  // ADDR_MAP_TYPE_REG_AIC_CTRL == 2
     auto ret = halFunc(0, reinterpret_cast<void *>(&inMapPara), sizeof(struct AddrMapInPara),
-        reinterpret_cast<void *>(&outMapPara), nullptr);
+                       reinterpret_cast<void *>(&outMapPara), nullptr);
     if (ret != 0) {
         mk_err("Map reg addr fail, maybe others are using current device. (ret=%d)\n", ret);
         return 0;
     }
-    // printf("ptr = 0x%llx , len = %llu\n", outMapPara.ptr, outMapPara.len);
     regBaseAddrArray[deviceId].regBaseAddr = outMapPara.ptr;
     regBaseAddrArray[deviceId].flag = true;
     return outMapPara.ptr;
 }
 
-int mega_launch_aicpu(
-    const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags) {
+int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
+{
     int ret = 0;
     MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
     AicpuCtxArgs args;
@@ -175,31 +173,32 @@ int mega_launch_aicpu(
     args.ctx = (AicCtx *)env.aicCtx;
     args.aicpuDim = aicpuBlockDim;
     args.flags = flags;
-    args.regBaseAddr = get_register_base_addr((int32_t &)env.devId);
+    args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
     rtAicpuArgsEx_t rtArgs;
     memset(&rtArgs, 0, sizeof(rtArgs));
     rtArgs.args = &args;
     rtArgs.argsSize = sizeof(args);
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
-    //ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "PK_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
-    ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU, "LOADCB_AICPU", aicpuBlockDim, &rtArgs, NULL, (rtStream_t)aicpuStream, 0);
-    if(ret){
+    ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU, "LOADCB_AICPU", aicpuBlockDim, &rtArgs, NULL,
+                                        (rtStream_t)aicpuStream, 0);
+    if (ret) {
         mk_err("%s aicpu launch error\n", __func__);
         return ret;
     }
     return 0;
 }
 
-int mega_launch_aicore(const DevEnv &env, uint32_t blockDim){
+int mega_launch_aicore(const DevEnv &env, uint32_t blockDim)
+{
     int ret;
 
     rtArgsEx_t rtArgs;
     memset(&rtArgs, 0, sizeof(rtArgs));
-    rtArgs.args = (void *)&env.aicCtx;
+    rtArgs.args = (void*)&env.aicCtx;
     rtArgs.argsSize = sizeof(void *);
 
-    if((ret = rtKernelLaunchWithHandleV2(env.aicHdl, 0, blockDim, &rtArgs, NULL, (rtStream_t)env.aicStream, NULL))){
+    if ((ret = rtKernelLaunchWithHandleV2(env.aicHdl, 0, blockDim, &rtArgs, NULL, (rtStream_t)env.aicStream, NULL))) {
         mk_err("%s launch error\n", __func__);
         return ret;
     }
