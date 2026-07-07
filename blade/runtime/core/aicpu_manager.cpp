@@ -25,7 +25,7 @@
 #include <sched.h>
 
 #include "logger.h"
-
+#include "securec.h"
 #include "utils.h"
 #include "tracer.h"
 #include "aicpu_manager.h"
@@ -103,7 +103,7 @@ void profile_dump(int cpuid)
 {
     MK_ASSERT(cpuid < g_cpu_dim);
     char filename[256];
-    sprintf(filename, "/tmp/raw_profile_%d.data", cpuid);
+    sprintf_s(filename, sizeof(filename), "/tmp/raw_profile_%d.data", cpuid);
 
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
