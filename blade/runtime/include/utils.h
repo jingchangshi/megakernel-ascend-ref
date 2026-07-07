@@ -110,18 +110,18 @@ enum class MK_KernelType: uint32_t {
     TRITON_MIX  = TRITON_FLAG | MIX
 };
 
-bool is_mix_op_type(uint32_t type)
+inline bool is_mix_op_type(uint32_t type)
 {
     return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::MIX);
 }
 
-bool is_aic_op_type(uint32_t type)
+inline bool is_aic_op_type(uint32_t type)
 {
     // AIC = AscendC_CUBE → op type == CUBE
     return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::CUBE);
 }
 
-bool is_aiv_op_type(uint32_t type)
+inline bool is_aiv_op_type(uint32_t type)
 {
     // AIV = AscendC_VEC → op type == VEC
     return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::VEC);

@@ -996,14 +996,11 @@ void reset_mq_global_info()
 
 void uninitialed()
 {
-    g_lk.lock();
+    std::lock_guard<std::mutex> guard(g_lk);
     if (g_inited) {
-        // cid.store(0);
-        // vid.store(0);
         g_inited = false;
         reset_mq_global_info();
     }
-    g_lk.unlock();
 }
 
 extern "C" void* pullTask()
@@ -1061,12 +1058,11 @@ void bind_thread_to_core(int core_id)
 {
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
-    CPU_SET(core_id, &cpuset);
+    CPU_SET(static_cast<size_t>(core_id), &cpuset);
     pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset);
 }
 
 #define DEQUEUE_MAX 10U
-
 
 extern "C" int testFunc(void* _args)
 {
@@ -1082,19 +1078,16 @@ extern "C" int testFunc(void* _args)
     {
         auto it = g_funcMap.find(ctx->cbHash);
         mk_debug("testFunc: cbHash=%zu found=%d g_funcMap.size=%zu cbData=%p flags=%u opLen=%u",
-               (size_t)ctx->cbHash, (it != g_funcMap.end()), g_funcMap.size(), args->cbData, flags, ctx->opLen);
+                 (size_t)ctx->cbHash, (it != g_funcMap.end()), g_funcMap.size(), args->cbData, flags, ctx->opLen);
         if (it == g_funcMap.end()) {
             mk_err("testFunc: cbHash %zu not found in g_funcMap (size=%zu), loadCb may have failed!",
-                  (size_t)ctx->cbHash, g_funcMap.size());
-            for (auto& kv : g_funcMap) {
-                mk_debug("  g_funcMap: hash=%zu func=%p", kv.first, (void*)kv.second);
-            }
+                   (size_t)ctx->cbHash, g_funcMap.size());
             return -1;
         }
         cb = it->second;
         cbData = args->cbData;
     }
-    //初始化地址空间
+    // 初始化地址空间
     {
         int32_t tmp_val = -1;
         g_devId.compare_exchange_weak(tmp_val, ctx->devId);
@@ -1103,33 +1096,35 @@ extern "C" int testFunc(void* _args)
 #endif
     }
 
-    int tid = -1, totalThread = args->aicpuDim, totalDim = ctx->blockDim;
+    int tid = -1;
+    uint32_t totalThread = args->aicpuDim;
+    uint32_t totalDim = ctx->blockDim;
     // scheduler初始化
     {
         static int initId;
-        g_lk.lock();
-        if (g_inited == false) {
-            initId = 0;
-            g_inited = true;
-            MK_ASSERT(0 == pthread_barrier_init(&g_barrier, NULL, totalThread));
+        {
+            std::lock_guard<std::mutex> guard(g_lk);
+            if (g_inited == false) {
+                initId = 0;
+                g_inited = true;
+                MK_ASSERT(0 == pthread_barrier_init(&g_barrier, nullptr, totalThread));
+            }
+            tid = initId++;
+            curTid = tid;
         }
-        tid = initId++;
-        curTid = tid;
-        //bind_thread_to_core(tid);
-        g_lk.unlock();
         if (!tid) {
             // init local ctx
-            mk_info("testFunc:  init local ctx : %p ", &g_lctx);
-            mk_info("kernel_launch_barrier reset with aicpuDim: %d ", args->aicpuDim);
+            mk_info("testFunc: init local ctx.");
+            mk_info("kernel_launch_barrier reset with aicpuDim: %u ", args->aicpuDim);
             kernel_launch_barrier_.init(args->aicpuDim);
             g_lctx.blockDim = totalDim;
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
             g_lctx.opCtx = ctx->opCtx;
-            g_aicRegBase = (void *)args->regBaseAddr;
-            handShakeAic(ctx, totalDim, totalThread);
+            g_aicRegBase = reinterpret_cast<void *>(args->regBaseAddr);
+            handShakeAic(ctx, static_cast<int>(totalDim), static_cast<int>(totalThread));
 #if MEGAKERNEL_KO_ENABLE
-            for (int i = 0; i < totalDim + totalDim * g_lctx.vdc; i++) {
+            for (uint32_t i = 0; i < totalDim + totalDim * g_lctx.vdc; i++) {
                 auto& ci = g_lctx.coreInfo[i];
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
             }
@@ -1146,11 +1141,11 @@ extern "C" int testFunc(void* _args)
             {
                 uint32_t perThreadCnt = (g_lctx.blockDim + totalThread - 1) / totalThread;
                 g_lctx.tInfo.resize(totalThread);
-                for (int i = 0; i < totalThread; i++) {
+                for (uint32_t i = 0; i < totalThread; i++) {
                     auto& x = g_lctx.tInfo[i];
                     x.dispatchSignal = 0;
-                    x.startBID = i * perThreadCnt;
-                    x.endBID = std::min(x.startBID + perThreadCnt, (uint32_t)totalDim);
+                    x.startBID = std::min(i * perThreadCnt, totalDim);
+                    x.endBID = std::min(x.startBID + perThreadCnt, totalDim);
                     x.threadTileFinishCnt = 0;
                     x.threadTileLaunchCnt = 0;
                     x.unUsedAic = x.endBID - x.startBID;
@@ -1158,11 +1153,12 @@ extern "C" int testFunc(void* _args)
                     x.runningAic = 0;
                     x.runningAiv = 0;
                     x.readyInfo.reserve(ctx->aivCnt);
-                    mk_info("thread %d startBID %u endBID %u", i, x.startBID, x.endBID);
+                    mk_info("thread %u startBID %u endBID %u", i, x.startBID, x.endBID);
                 }
             }
+
             for (auto i = 0; i < g_lctx.cpuDim; ++i) {
-                g_index[i] = MEGA_KERNEL_TASK_SIZE * i;
+                g_index[i] = static_cast<size_t>(MEGA_KERNEL_TASK_SIZE * i);
                 g_preload_tileinfo[i].valid = OLD_PRELOAD_INFO;
             }
 
@@ -1187,12 +1183,9 @@ extern "C" int testFunc(void* _args)
         }
         long tfc = g_lctx.tileFinishedCnt.load(std::memory_order_acquire);
         long tlc = g_lctx.tileLaunchedCnt.load(std::memory_order_relaxed);
-
-        if (tlc == tfc)
-            return true;
-        return false;
+        return tlc == tfc;
     };
-    //TRACE_END(startup)
+    // TRACE_END(startup)
     auto& ci = g_lctx.tInfo[tid];
     uint32_t aicThresh = (ci.endBID - ci.startBID) * 2;
     uint32_t aivThresh = (ci.endBID - ci.startBID) * g_lctx.vdc * 2;
@@ -1201,10 +1194,10 @@ extern "C" int testFunc(void* _args)
     if (!tid) {
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             mk_debug("testFunc: calling first cb with opCode=-1 cbData=%p", args->cbData);
-            int cbRet = cb(args->cbData, -1, {0}, 1, curTid, g_lctx.cpuDim);
+            int cbRet = cb(args->cbData, -1, {0}, 1, curTid, static_cast<int>(g_lctx.cpuDim));
             mk_debug("testFunc: first cb returned %d, tileLaunchedCnt=%ld lazyAic=%zu lazyAiv=%zu",
-                    cbRet, g_lctx.tileLaunchedCnt.load(),
-                    g_lazyTileInfo[tid].indexAic.size(), g_lazyTileInfo[tid].indexAiv.size());
+                     cbRet, g_lctx.tileLaunchedCnt.load(),
+                     g_lazyTileInfo[tid].indexAic.size(), g_lazyTileInfo[tid].indexAiv.size());
             lazyTileEnque(tid, true);
             lazyTileEnque(tid, false);
             mk_debug("testFunc: after lazyTileEnque, tileLaunchedCnt=%ld", g_lctx.tileLaunchedCnt.load());
@@ -1229,16 +1222,16 @@ extern "C" int testFunc(void* _args)
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
         finishCnt = 0;
         std::get<2>(lastCb).clear();
-        std::get<0>(lastCb) = -10086;  //为什么是-10086，防止被cb识别为opcode -1
-        for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
-            finishCnt += checkComplete(bid, cb, cbData, lastCb);
-            for (int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
-                finishCnt += checkComplete(totalDim + bid * g_lctx.vdc + sbid, cb, cbData, lastCb);
+        std::get<0>(lastCb) = -10086;  // 为什么是-10086，防止被cb识别为opcode -1
+        for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
+            finishCnt += checkComplete(static_cast<int>(bid), cb, cbData, lastCb);
+            for (uint32_t sbid = 0; sbid < g_lctx.vdc; ++sbid) {
+                finishCnt += checkComplete(static_cast<int>(totalDim + bid * g_lctx.vdc + sbid), cb, cbData, lastCb);
             }
         }
         if (finishCnt > 0) {
             // PROFILE_BEGIN_L(callback, LOG_LEVEL_0)
-            cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, g_lctx.cpuDim);
+            cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, static_cast<int>(g_lctx.cpuDim));
             // PROFILE_END_L(callback, LOG_LEVEL_0, curTid)
             lazyTileEnque(tid, true);
             lazyTileEnque(tid, false);
@@ -1261,14 +1254,18 @@ extern "C" int testFunc(void* _args)
         PROFILE_END_L(readyQue, LOG_LEVEL_0, curTid)
 #endif
         auto hasIdeAic = [&] {
-            for (int i = 0; i < g_lctx.cpuDim; ++i) {
-                if (g_thread_has_ide_aic[i].value) return true;
+            for (uint32_t i = 0; i < g_lctx.cpuDim; ++i) {
+                if (g_thread_has_ide_aic[i].value) {
+                    return true;
+                }
             }
             return false;
         };
         auto hasIdeAiv = [&] {
-            for (int i = 0; i < g_lctx.cpuDim; ++i) {
-                if (g_thread_has_ide_aiv[i].value) return true;
+            for (uint32_t i = 0; i < g_lctx.cpuDim; ++i) {
+                if (g_thread_has_ide_aiv[i].value) {
+                    return true;
+                }
             }
             return false;
         };
@@ -1277,10 +1274,9 @@ extern "C" int testFunc(void* _args)
         PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
         bool hasNormTask = false;
         TaskEle* ele[DEQUEUE_MAX] = {nullptr};
-        if (ci.unUsedAic != 0 || (!hasIdeAic() && ci.runningAic <= aicThresh)) {
-        // if (!(ci.unUsedAic == 0 && (ci.runningAic > aicThresh))) {
+        if ((ci.startBID < ci.endBID) && (ci.unUsedAic != 0 || (!hasIdeAic() && ci.runningAic <= aicThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
-            int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle*),
+            uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle*),
                                                          std::max(1U, ci.unUsedAic), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
@@ -1288,15 +1284,15 @@ extern "C" int testFunc(void* _args)
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        int currId = getCIDToLaunch(tid, opCtx.type);
+                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
                         MK_ASSERT(0 == doLaunch(currId, *ele[j]));
 
                         if (unlikely(opCtx.type == OP_TYPE_MIX)) {
-                            for (int i = 0; i < g_lctx.vdc; ++i) {
-                                int vecId = g_lctx.blockDim + currId * g_lctx.vdc + i;
+                            for (uint32_t i = 0; i < g_lctx.vdc; ++i) {
+                                uint32_t vecId = g_lctx.blockDim + currId * g_lctx.vdc + i;
                                 MK_ASSERT(0 == doLaunch(vecId, *ele[j]));
                             }
                         }
@@ -1305,20 +1301,20 @@ extern "C" int testFunc(void* _args)
                         mk_info("kernel launch real task..........");
                         // 每个线程都拿到任务之后才启动对应数量的任务
                         kernel_launch_barrier_.wait();
-                        for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
+                        for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
                             TaskEle e;
                             e.data = ele[j]->data;
                             e.opId = ele[j]->opId;
                             e.tileCnt = ele[j]->tileCnt;
-                            e.tileId = bid;
+                            e.tileId = static_cast<int>(bid);
                             e.dependInfo = ele[j]->dependInfo;
                             MK_ASSERT(0 == doLaunch(bid, e));
                             // mix mode
                             auto& opCtx = ctx->opCtx[ele[j]->opId];
                             if (opCtx.type == OP_TYPE_MIX) {
-                                int vecId = 0;
-                                for (int i = 0; i < g_lctx.vdc; ++i) {
-                                    vecId = g_lctx.blockDim + bid * (int)g_lctx.vdc + i;
+                                uint32_t vecId = 0;
+                                for (uint32_t i = 0; i < g_lctx.vdc; ++i) {
+                                    vecId = g_lctx.blockDim + bid * g_lctx.vdc + i;
                                     MK_ASSERT(0 == doLaunch(vecId, e));
                                 }
                             }
@@ -1329,10 +1325,9 @@ extern "C" int testFunc(void* _args)
                 hasNormTask = true;
             }
         }
-        if (ci.unUsedAiv != 0 || (!hasIdeAiv() && ci.runningAiv <= aivThresh)) {
-        // if (!(ci.unUsedAiv == 0 && (ci.runningAiv > aivThresh))) {
+        if ((ci.startBID < ci.endBID) && (ci.unUsedAiv != 0 || (!hasIdeAiv() && ci.runningAiv <= aivThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
-            int dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle*),
+            uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle*),
                                                          std::max(1U, ci.unUsedAiv), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
@@ -1340,7 +1335,7 @@ extern "C" int testFunc(void* _args)
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        int currId = getCIDToLaunch(tid, opCtx.type);
+                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
@@ -1350,20 +1345,20 @@ extern "C" int testFunc(void* _args)
                         mk_info("kernel launch real task..........");
                         // 每个线程都拿到任务之后才启动对应数量的任务
                         kernel_launch_barrier_.wait();
-                        for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
+                        for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
                             TaskEle e;
                             e.data = ele[j]->data;
                             e.opId = ele[j]->opId;
                             e.tileCnt = ele[j]->tileCnt;
-                            e.tileId = bid;
+                            e.tileId = static_cast<int>(bid);
                             e.dependInfo = ele[j]->dependInfo;
                             MK_ASSERT(0 == doLaunch(bid, e));
                             // mix mode
                             auto& opCtx = ctx->opCtx[ele[j]->opId];
                             if (opCtx.type == OP_TYPE_MIX) {
-                                int vecId = 0;
-                                for (int i = 0; i < g_lctx.vdc; ++i) {
-                                    vecId = g_lctx.blockDim + bid * (int)g_lctx.vdc + i;
+                                uint32_t vecId = 0;
+                                for (uint32_t i = 0; i < g_lctx.vdc; ++i) {
+                                    vecId = g_lctx.blockDim + bid * g_lctx.vdc + i;
                                     MK_ASSERT(0 == doLaunch(vecId, e));
                                 }
                             }
@@ -1376,7 +1371,7 @@ extern "C" int testFunc(void* _args)
         }
         // 不能获取正常任务，且存在空闲aiv，进行预取操作
         if (!hasNormTask && ci.unUsedAiv != 0) {
-            int dequeueRet = rte_ring_dequeue_burst_elem(
+            uint32_t dequeueRet = rte_ring_dequeue_burst_elem(
                 g_taskPrefetchQueueAiv, (void**)(&ele[0]), sizeof(TaskEle *),
                 std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
@@ -1385,9 +1380,9 @@ extern "C" int testFunc(void* _args)
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        int currId = getCIDToLaunch(tid, opCtx.type);
-                        *(int *)ele[j]->scoreboradPtr = currId;
-                        uint64_t cl = ALIGN_DOWN((uint64_t)((int *)ele[j]->scoreboradPtr), 64);
+                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
+                        *static_cast<int*>(ele[j]->scoreboradPtr) = static_cast<int>(currId);
+                        uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(ele[j]->scoreboradPtr), 64);
                         asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
@@ -1402,16 +1397,16 @@ extern "C" int testFunc(void* _args)
         }
         // 不能获取正常任务，且存在空闲aic，进行预取操作
         if (!hasNormTask && ci.unUsedAic != 0) {
-            int dequeueRet = rte_ring_dequeue_burst_elem(g_taskPrefetchQueueAic, (void**)(&ele[0]), sizeof(TaskEle *),
-                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
+            uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskPrefetchQueueAic, (void**)(&ele[0]),
+                sizeof(TaskEle *), std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
                         auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        int currId = getCIDToLaunch(tid, opCtx.type);
-                        *(int *)ele[j]->scoreboradPtr = currId;
-                        uint64_t cl = ALIGN_DOWN((uint64_t)((int *)ele[j]->scoreboradPtr), 64);
+                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
+                        *static_cast<int*>(ele[j]->scoreboradPtr) = static_cast<int>(currId);
+                        uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(ele[j]->scoreboradPtr), 64);
                         asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
@@ -1420,9 +1415,9 @@ extern "C" int testFunc(void* _args)
                         MK_ASSERT(0 == doLaunch(currId, *ele[j]));
                         PROFILE_END_L(enqueueAIC, LOG_LEVEL_2, curTid)
                         if (unlikely(opCtx.type == OP_TYPE_MIX)) {
-                            int vecId = 0;
-                            for (int i = 0; i < g_lctx.vdc; ++i) {
-                                vecId = g_lctx.blockDim + currId * (int)g_lctx.vdc + i;
+                            uint32_t vecId = 0;
+                            for (uint32_t i = 0; i < g_lctx.vdc; ++i) {
+                                vecId = g_lctx.blockDim + currId * g_lctx.vdc + i;
                                 MK_ASSERT(0 == doLaunch(vecId, *ele[j]));
                             }
                         }
@@ -1436,36 +1431,36 @@ extern "C" int testFunc(void* _args)
     PROFILE_BEGIN_L(quitLoop, LOG_LEVEL_0)
     TaskEle quitEle;
     quitEle.opId = QUIT_OPCODE;
-    for (int bid = ci.startBID; bid < ci.endBID; ++bid) {
+    for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
         doLaunch(bid, quitEle);
-        for (int sbid = 0; sbid < g_lctx.vdc; ++sbid) {
+        for (uint32_t sbid = 0; sbid < g_lctx.vdc; ++sbid) {
             doLaunch(totalDim + bid * g_lctx.vdc + sbid, quitEle);
         }
     }
-    const int totalHSCnt = totalDim + totalDim * g_lctx.vdc;
+    const uint32_t totalHSCnt = totalDim + totalDim * g_lctx.vdc;
     //const int totalCnt = ctx->aivCnt + ctx->aicCnt;
     auto al = ctx->local;
-    int quitCnt = 0;
-    for (int i = 0; i < totalHSCnt; i++) {
+    uint32_t quitCnt = 0;
+    for (uint32_t i = 0; i < totalHSCnt; i++) {
         auto& x = al[i];
         int retry = 0;
         while ((__atomic_load_n(&x.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) != STAGE_QUIT) {
             cpu_relax();
-            mk_debug("STAGE_QUIT:%d wait\n", i);
+            mk_debug("STAGE_QUIT:%u wait\n", i);
             struct timespec sleeptime = {.tv_nsec = (long)NS_PER_SEC / 1000000}; /* 1us */
             nanosleep(&sleeptime, nullptr);
             if (retry++ > 100000) { // wait 100ms max
-                mk_debug("STAGE_QUIT:%d wait timeout\n", i);
+                mk_debug("STAGE_QUIT:%u wait timeout\n", i);
                 return false;
             }
         }
-        mk_debug("STAGE_QUIT:%d ok\n", i);
+        mk_debug("STAGE_QUIT:%u ok\n", i);
         quitCnt++;
     }
     if (quitCnt == totalHSCnt) {
         mk_debug("STAGE_QUIT status check ok\n");
     } else {
-        mk_debug("STAGE_QUIT status check fail (%d of %d ok)\n", quitCnt, totalHSCnt);
+        mk_debug("STAGE_QUIT status check fail (%u of %u ok)\n", quitCnt, totalHSCnt);
         return false;
     }
     mb();
@@ -1493,12 +1488,12 @@ extern "C" int testFunc(void* _args)
     //mk_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
 #endif
     if (!tid) {
-        for (int i = 0; i < totalHSCnt; i++) {
+        for (uint32_t i = 0; i < totalHSCnt; i++) {
             auto& ci = g_lctx.coreInfo[i];
             setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
         }
         mb();
-        for (int i = 0; i < totalHSCnt; i++) {
+        for (uint32_t i = 0; i < totalHSCnt; i++) {
             auto& x = al[i];
             __atomic_store_n(&x.dfxSts, STAGE_QUIT_ACK, __ATOMIC_RELEASE);
         }
