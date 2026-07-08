@@ -185,8 +185,7 @@ try {
     extAddrs.mask = mask;
     extAddrs.kCache = kCache;
     extAddrs.vCache = vCache;
-
-    
+    extAddrs.auxHiddenStates = auxHiddenStates;
 
     // ── Tiling cache: decide whether to rebuild or reuse ──
     // newKey is hoisted out so it is usable as the model-cache lookup key in the
@@ -275,7 +274,7 @@ try {
             }
             // Full build: create model, build graph, compile plan, allocate buffers
             g_model = std::make_unique<Qwen3Model>(modelArgs, aicpuDim, qSeqLens, deviceId_, stm_, libcbPath_, megaHome_,
-                                                   tpSize, rankId, numBlocks, maskType, &g_planCache);
+                                                   tpSize, rankId, numBlocks, maskType, layersToCapture, &g_planCache);
             mk::MErrorCode buildErr = g_model->build(weights, extAddrs);
             if (buildErr != mk::MErrorCode::SUCCESS) {
                 mk_err("Qwen3Model::build() failed with error: %d", static_cast<int32_t>(buildErr));
