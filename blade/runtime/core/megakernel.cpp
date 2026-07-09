@@ -738,7 +738,7 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
 {
     HOST_PROF_BEGIN_L(mega_launch_aicore, 1)
     int ret;
-    // launch aicore
+
     if ((ret = mega_launch_aicore(env, blockDim))) {
         mk_err("mega launch aicore error\n");
         return ret;
@@ -795,7 +795,6 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     HOST_PROF_INIT(1000000);
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
     int ret;
-    std::lock_guard<std::mutex> lk(g_mutex);
     int32_t devId;
     HOST_PROF_BEGIN_L(aclrtGetDevice, 1)
     if ((ret = aclrtGetDevice(&devId))) {
@@ -803,6 +802,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
     HOST_PROF_END_L(aclrtGetDevice, 1)
+    std::unique_lock<std::mutex> lk(g_mutex);
     HOST_PROF_BEGIN_L(mega_init_device, 1)
     // init device
     if ((ret = mega_init_device(devId))) {
@@ -819,6 +819,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
     HOST_PROF_END_L(mega_init_ctx, 1)
+    g_mutex.unlock();
     ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
     HOST_PROF_END_L(aclrtLaunchMega, 0)
     return ret;
