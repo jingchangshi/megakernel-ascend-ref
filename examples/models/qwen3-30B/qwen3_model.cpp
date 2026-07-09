@@ -44,7 +44,7 @@ using namespace mk;
 Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t aicpuDim, int32_t qSeqLens,
                         int32_t deviceId, aclrtStream stream, const std::string& libcbPath,
                         const std::string& megaHome, int32_t tpSize, int32_t rankId,
-                        int32_t numBlocks, int32_t maskType,
+                        int32_t numBlocks, int32_t maskType, std::vector<uint64_t> &layers_to_capture,
                         mk::GraphCache *planCache)
     : deviceId_(deviceId),
       stream_(stream),
@@ -55,7 +55,8 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
       tpSize_(tpSize),
       rankId_(rankId),
       numBlocks_(numBlocks),
-      maskType_(maskType)
+      maskType_(maskType),
+      layers_to_capture_(layers_to_capture)
 {
     opsArgs_ = {.batch_size = modelArgs.at("batch_size"),
                 .max_position_embeddings = modelArgs.at("max_position_embeddings"),
@@ -123,7 +124,6 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
     kRopeOutputs_.resize(numHiddenLayers_);
     attnAllReduceOutputs_.resize(numHiddenLayers_);
     postAttnAddRmsNormOutputs_.resize(numHiddenLayers_);
-    mk_debug("opsArgs_.rankId:%d", opsArgs_.rankId);
 }
 
 // ============================================================================
@@ -172,6 +172,12 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         normOutput = ops::rms_norm(inputTensor, layernormWeight);
         // Layer 0 has no prior residual — save inputTensor as the residual
         // so post-attention add_rms_norm can use layerResidual_ uniformly.
+        // NOTE: layerResidual_ shares the same tensor ID as inputTensor (embedding output).
+        // If layer 0 is in layers_to_capture_, the capture logic in buildDecoderLayer will
+        // set this tensor to External pool, causing gather_v2 (embedding) to write directly
+        // to the auxHiddenStates buffer. This is correct — the embedding output IS the
+        // pre-attention residual for layer 0. EAGLE3 default capture layers are [2, 24, 45]
+        // so layer 0 capture is an unlikely edge case.
         layerResidual_ = inputTensor;
     } else {
         // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3> (y, x, rstd)
@@ -359,9 +365,16 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.mask);
 
+    // block_tables: 2D [batch_size, maxNumBlocksPerBatch] where maxNumBlocksPerBatch =
+    // ceil(maxKvSeqLen / blockSize). The FAI kernel accesses blockTables[batchIdx * maxNumBlocksPerBatch + blockIdx]
+    // (fai_kernel.cpp L220: blockBOffset += maxNumBlocksPerBatch). The previous 1D {numBlocks_}
+    // declaration was semantically incorrect — numBlocks_ is the physical block pool size, not the
+    // logical block table size. Since this is an External tensor, the shape is metadata that must
+    // match the kernel's access pattern for correctness.
+    int32_t maxNumBlocksPerBatch = (opsArgs_.max_position_embeddings + opsArgs_.KVBlockSize - 1) / opsArgs_.KVBlockSize;
     GraphTensor faiBlockTables = gb_->tensor(
         prefixAttn + ".fai_block_tables",
-        {numBlocks_}, DType::I32)
+        {opsArgs_.batch_size, maxNumBlocksPerBatch}, DType::I32)
         .pool(MemoryPool::External)
         .addr((void*)extAddrs_.blockTables);
 
@@ -511,7 +524,23 @@ mk_debug("[tiled_fai debug] layerId=%d numHeads=%ld numKvHeads=%ld headDim=%ld n
 GraphTensor Qwen3Model::buildDecoderLayer(int32_t layerId, const GraphTensor& hiddenInput)
 {
     // 1. Self-attention: input_layernorm → qkv → q_norm → k_norm → rope → reshape_cache → FAI → o_proj
+    //    After buildSelfAttention returns, layerResidual_ holds the PRE-ATTENTION residual
+    //    (x output from input_layernorm's add_rms_norm), which is what EAGLE3 captures.
     GraphTensor attnOutput = buildSelfAttention(layerId, hiddenInput);
+
+    // Capture the PRE-ATTENTION residual (matches SGLang's prepare_attn_and_capture_last_layer_outputs).
+    // The capture must happen here — after buildSelfAttention sets layerResidual_ to the
+    // pre-attention residual, and BEFORE the post-attention add_rms_norm overwrites it.
+    // Setting the tensor to External makes the add_rms_norm op write the residual directly
+    // to the Python-provided auxHiddenStates buffer (no D2D copy).
+    if (!layers_to_capture_.empty() && capturedLayerIdx_ < static_cast<int32_t>(layers_to_capture_.size())
+        && layers_to_capture_[capturedLayerIdx_] == layerId) {
+        layerResidual_ = layerResidual_.pool(MemoryPool::External)
+            .addr((void*)extAddrs_.auxHiddenStates[capturedLayerIdx_]);
+        // Record tensor name for updateExternalAddrs
+        capturedLayerTensorNames_.push_back(layerResidual_.name());
+        capturedLayerIdx_++;
+    }
 
     // 2. Post-attention AddRmsNorm
     auto prefix = "layers." + std::to_string(layerId);
@@ -523,16 +552,13 @@ GraphTensor Qwen3Model::buildDecoderLayer(int32_t layerId, const GraphTensor& hi
         .addr((void*)weightCache_[layerWeightPrefix + ".post_attention_layernorm.weight"]);
 
     // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3>
-    // Fix: use layerResidual_ (accumulated hidden state from self_attn's add_rms_norm)
-    // instead of hiddenInput (raw MoE output from previous layer).
-    // For layer 0, layerResidual_ was set to inputTensor in buildSelfAttention, so this is equivalent.
-    // For layers 1+, layerResidual_ holds the full accumulated residual (all prior skip connections).
+    // x1=attnOutput, x2=layerResidual_ (pre-attention residual, possibly External if captured)
     auto addRmsNormResult = ops::add_rms_norm(attnOutput, layerResidual_, postAttnNormWeight);
     attnOps_.addRmsNormId = addRmsNormResult.opId;
     GraphTensor mlpInput = addRmsNormResult.outputs[0];  // y
-    layerResidual_ = addRmsNormResult.outputs[1];  // x (residual)
     mlpInputs_[layerId] = mlpInput;
     postAttnAddRmsNormOutputs_[layerId] = mlpInput;
+    layerResidual_ = addRmsNormResult.outputs[1];  // x (post-attention residual)
 
     // 3. MLP (SparseMoeBlock)
     GraphTensor mlpOutput = buildMoeMLP(layerId, mlpInput, layerResidual_);
@@ -798,6 +824,8 @@ mk::MErrorCode Qwen3Model::buildGraph()
     vCacheNames_.clear();
     kCacheOutNames_.clear();
     vCacheOutNames_.clear();
+    capturedLayerTensorNames_.clear();
+    capturedLayerIdx_ = 0;
     mk_debug("AllocSize=%zu buildGraph alloc g_allReduceBuffer begin", numTokens_ * hiddenSize_ * opsArgs_.ranks * 2 * sizeof(int16_t));
     if (this->g_allReduceBuffer == nullptr) {
         void *tmpPtr;
@@ -891,17 +919,6 @@ mk::MErrorCode Qwen3Model::allocateBuffers()
         return mk::MErrorCode::ERR_INVALID_PARAM;
     }
 
-    // Patch KV cache output tensor addresses: reshape_and_cache writes in-place,
-    // so keyCacheOut/valueCacheOut must point to the same buffers as keyCache/valueCache inputs.
-    // for (int32_t i = 0; i < numLayersBuilt_; i++) {
-    //     if (kCacheOutTensors_[i].valid() && i < static_cast<int32_t>(extAddrs_.kCache.size())) {
-    //         bufferMgr_->updateTensorAddress(kCacheOutTensors_[i].name(), (void*)extAddrs_.kCache[i]);
-    //     }
-    //     if (vCacheOutTensors_[i].valid() && i < static_cast<int32_t>(extAddrs_.vCache.size())) {
-    //         bufferMgr_->updateTensorAddress(vCacheOutTensors_[i].name(), (void*)extAddrs_.vCache[i]);
-    //     }
-    // }
-
     return mk::MErrorCode::SUCCESS;
 }
 
@@ -916,6 +933,24 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
         weightCache_[it.first] = (bfloat16*)it.second;
     }
     extAddrs_ = extAddrs;
+    if (extAddrs_.auxHiddenStates.size() != layers_to_capture_.size()){
+        mk_err("auxHiddenStates and layers_to_capture shape mis-match: %d vs %d", extAddrs_.auxHiddenStates.size(), layers_to_capture_.size());
+        return mk::MErrorCode::ERR_GRAPH_BUILD_FAILED;
+    }
+    // Validate layers_to_capture_: must be sorted ascending, no duplicates, in range [0, numHiddenLayers_)
+    for (size_t i = 0; i < layers_to_capture_.size(); i++) {
+        uint64_t idx = layers_to_capture_[i];
+        if (idx >= static_cast<uint64_t>(numHiddenLayers_)) {
+            mk_err("layers_to_capture[%zu]=%lu out of range (numHiddenLayers=%ld)",
+                   i, idx, numHiddenLayers_);
+            return mk::MErrorCode::ERR_GRAPH_BUILD_FAILED;
+        }
+        if (i > 0 && idx <= layers_to_capture_[i - 1]) {
+            mk_err("layers_to_capture must be strictly ascending: [%lu] <= [%lu] at index %zu",
+                   idx, layers_to_capture_[i - 1], i);
+            return mk::MErrorCode::ERR_GRAPH_BUILD_FAILED;
+        }
+    }
 
     try {
         mk_debug("Qwen3Model::try ok");
@@ -1558,6 +1593,15 @@ TilingCacheKey Qwen3Model::computeTilingCacheKey() const
     key.vocabSize = static_cast<int32_t>(vocabSize_);
     key.maxPositionEmbeddings = static_cast<int32_t>(opsArgs_.max_position_embeddings);
     key.tpSize = tpSize_;
+    // Hash layers_to_capture_ into the cache key so that models with different
+    // capture configurations are not incorrectly reused from the model cache.
+    {
+        size_t h = 0;
+        for (uint64_t idx : layers_to_capture_) {
+            h ^= std::hash<uint64_t>{}(idx) + 0x9e3779b9 + (h << 6) + (h >> 2);
+        }
+        key.layersToCaptureHash = h;
+    }
     return key;
 }
 
@@ -1592,9 +1636,9 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
             if (i < static_cast<int32_t>(positionNames_.size())) {
                 bufferMgr_->updateTensorAddress(positionNames_[i], (void*)extAddrs_.positionPtr);
             }
-            // if (i < static_cast<int32_t>(sinCosNames_.size())) {
-            //     bufferMgr_->updateTensorAddress(sinCosNames_[i], (void*)extAddrs_.sinCosPtr);
-            // }
+            if (i < static_cast<int32_t>(sinCosNames_.size())) {
+                bufferMgr_->updateTensorAddress(sinCosNames_[i], (void*)extAddrs_.sinCosPtr);
+            }
             if (i < static_cast<int32_t>(slotMappingNames_.size())) {
                 bufferMgr_->updateTensorAddress(slotMappingNames_[i], (void*)extAddrs_.slotMapping);
             }
@@ -1622,6 +1666,13 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
             }
             if (i < static_cast<int32_t>(vCacheOutNames_.size())) {
                 bufferMgr_->updateTensorAddress(vCacheOutNames_[i], (void*)extAddrs_.vCache[i]);
+            }
+        }
+
+        // ── Captured layer residual outputs (auxHiddenStates) ──
+        for (size_t i = 0; i < capturedLayerTensorNames_.size(); i++) {
+            if (i < extAddrs_.auxHiddenStates.size()) {
+                bufferMgr_->updateTensorAddress(capturedLayerTensorNames_[i], (void*)extAddrs_.auxHiddenStates[i]);
             }
         }
 

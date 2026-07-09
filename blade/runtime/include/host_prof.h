@@ -1,0 +1,324 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ */
+
+#ifndef HOST_PROF_H
+#define HOST_PROF_H
+
+/*
+ * Host-side hierarchical profiling mechanism.
+ *
+ * Mirrors the aicpu_prof.h device-side design but adapted for host:
+ *   - Self-contained header-only implementation (static inline + static globals).
+ *   - cpuid is obtained internally via sched_getcpu() — callers never pass it.
+ *   - HOST_PROF_BEGIN_L / HOST_PROF_END_L take only (EVENT_ID, LEVEL),
+ *     matching the existing 2-arg call sites in megakernel.cpp.
+ *   - Single shared buffer with atomic write index (robust against thread
+ *     migration, no need to pre-declare CPU count).
+ *   - Distinct cat ("host_op") and pid (9999) to separate host events from
+ *     AICPU (1234) / AICore (5678) in the trace viewer swimlanes.
+ *   - Dump file: /tmp/raw_host_profile_{pid}.data (host-local, no SCP needed,
+ *     PID-suffixed to avoid collision when multiple instances run concurrently).
+ *
+ * Usage:
+ *   1. Build with ENABLE_PROFILE=ON.
+ *   2. Call HOST_PROF_INIT(max_events) once before any profiling begins.
+ *   3. Wrap code regions with HOST_PROF_BEGIN_L(name, level) / HOST_PROF_END_L(name, level).
+ *   4. Call HOST_PROF_DUMP() at program exit.
+ *   5. Run tools/profile/host_to_json.py --data_path /tmp to generate JSON.
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sched.h>          /* sched_getcpu() */
+#include <unistd.h>         /* getpid() */
+#include <signal.h>         /* sigaction, SIGINT, SIGTERM */
+#include "securec.h"
+#include "tracer.h"         /* rdtsc(), rdtsc_elapsed_ns(), rdtsc_init() */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ------------------------------------------------------------------------- */
+/* Constants                                                                  */
+/* ------------------------------------------------------------------------- */
+
+#define HOST_PROF_PID             9999    /* distinguish Host from AICPU(1234)/AICore(5678) */
+#define HOST_PROF_DEFAULT_MAX_EVENTS  1000000   /* ~88 MB at 88 bytes/event */
+
+/* ------------------------------------------------------------------------- */
+/* Data structure (binary-compatible with aicpu_prof trace_event)             */
+/* ------------------------------------------------------------------------- */
+
+struct host_trace_event {
+    char     phase;      /* always 'X' (Trace Event Format complete event) */
+    char     cat[32];    /* category: "host_op" */
+    char     name[64];   /* event name (stringified macro arg) */
+    int32_t  pid;        /* HOST_PROF_PID */
+    int32_t  tid;        /* sched_getcpu() result — displayed as swimlane */
+    uint64_t ts;         /* absolute timestamp in nanoseconds from rdtsc epoch */
+    uint64_t dur;        /* duration in nanoseconds */
+};
+
+/* ------------------------------------------------------------------------- */
+/* Hierarchical levels (compile-time filtering via HOST_PROF_FILTER_LEVEL)    */
+/* ------------------------------------------------------------------------- */
+
+typedef enum {
+    LOG_LEVEL_0 = 0,  /* aclrtLaunchMega top-level stages */
+    LOG_LEVEL_1 = 1,  /* in aclrtLaunchMega: aclrtGetDevice, mega_init_*, mega_launch_* */
+    LOG_LEVEL_2 = 2,  /* in mega_init_ctx: refreshCtx, cbDataCopy, copyAllCtx, ... */
+    LOG_LEVEL_3 = 3,  /* reserved for finer-grained instrumentation */
+    LOG_LEVEL_4 = 4,
+    LOG_LEVEL_5 = 5
+} host_prof_level_t;
+
+#ifndef HOST_PROF_FILTER_LEVEL
+    /* Default -1 so existing level-1/2/3 instrumentation is not captured. */
+    #define HOST_PROF_FILTER_LEVEL -1
+#endif
+
+/* ------------------------------------------------------------------------- */
+/* Per-TU static state (header-only, no .cpp needed)                          */
+/* ------------------------------------------------------------------------- */
+
+static void     *g_host_prof_base        = NULL;
+static uint64_t  g_host_prof_cur_idx     = 0;        /* atomic write index */
+static uint64_t  g_host_prof_capacity    = 0;        /* max events */
+static int       g_host_prof_initialized = 0;
+
+/* ------------------------------------------------------------------------- */
+/* Inline implementation                                                       */
+/* ------------------------------------------------------------------------- */
+
+/* Forward declaration — atexit() and signal handler in host_prof_init() reference this. */
+static inline void host_prof_dump(void);
+
+/*
+ * Signal handler for SIGINT/SIGTERM — dumps collected events before the
+ * process dies. atexit() does NOT run when a process is killed by a signal,
+ * so without this handler, Ctrl+C on a service process would lose all data.
+ *
+ * After dumping, restores the default signal disposition and re-raises so
+ * the process terminates with the same signal it received (preserves exit
+ * status semantics for parent processes / shell scripts).
+ *
+ * NOTE: calling fprintf() inside a signal handler is not strictly
+ * async-signal-safe, but is acceptable here because the process is about
+ * to terminate and no other thread will touch the buffer afterwards.
+ */
+static inline void host_prof_signal_handler(int sig)
+{
+    host_prof_dump();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+/* ------------------------------------------------------------------------- */
+
+/*
+ * Initialize the host profiling buffer.
+ *   max_events  maximum number of events to store (0 → default)
+ * Returns 0 on success, -1 on failure.
+ */
+static inline int host_prof_init(int max_events)
+{
+    if (g_host_prof_initialized) {
+        return 0;
+    }
+    if (max_events <= 0) {
+        max_events = HOST_PROF_DEFAULT_MAX_EVENTS;
+    }
+
+    /* Calibrate rdtsc frequency so rdtsc_elapsed_ns() produces real ns. */
+    if (rdtsc_init() != 0) {
+        return -1;
+    }
+
+    size_t buf_size = (size_t)max_events * sizeof(struct host_trace_event);
+    g_host_prof_base = malloc(buf_size);
+    if (!g_host_prof_base) {
+        return -1;
+    }
+    memset_s(g_host_prof_base, buf_size, 0, buf_size);
+
+    g_host_prof_capacity    = (uint64_t)max_events;
+    g_host_prof_cur_idx     = 0;
+    g_host_prof_initialized = 1;
+
+    /* Register dump on signal-induced exit (Ctrl+C / kill).
+     * atexit handlers do NOT run when the process is killed by a signal,
+     * which is the common exit path for long-running services. */
+    signal(SIGINT,  host_prof_signal_handler);
+    signal(SIGTERM, host_prof_signal_handler);
+
+    return 0;
+}
+
+/*
+ * Atomic fetch-and-add for uint64_t using aarch64 LL/SC inline assembly.
+ *
+ * Why not __atomic_fetch_add / __sync_fetch_and_add:
+ *   libmega.so is linked with bare `ld -shared` (no libgcc), so any GCC
+ *   outline-atomics helper call (__aarch64_ldadd8_relax / _sync) becomes
+ *   an unresolved symbol. Inline asm sidesteps this entirely.
+ *
+ * Pattern matches blade/builder/include/common/atomic.h.
+ */
+static inline uint64_t host_prof_atomic_fetch_add_u64(uint64_t *ptr, uint64_t inc)
+{
+    uint64_t old_val;
+    uint64_t new_val;
+    uint32_t stat;
+    __asm__ __volatile__(
+        "1: ldxr  %[old_val], [%[ptr]]\n"           /* load-exclusive (relaxed)  */
+        "   add   %[new_val], %[old_val], %[inc]\n" /* compute new value         */
+        "   stxr  %w[stat], %[new_val], [%[ptr]]\n" /* store-exclusive           */
+        "   cbnz  %w[stat], 1b\n"                   /* retry if store failed     */
+        : [old_val] "=&r" (old_val),
+          [new_val] "=&r" (new_val),
+          [stat] "=&r" (stat)
+        : [ptr] "r" (ptr),
+          [inc] "r" (inc)
+        : "memory"
+    );
+    return old_val;
+}
+
+/*
+ * Record one trace event into the shared buffer (lock-free, atomic index).
+ */
+static inline void host_prof_record(const char *name, int32_t tid, uint64_t ts, uint64_t dur)
+{
+    if (!g_host_prof_base) {
+        return;
+    }
+    uint64_t idx = host_prof_atomic_fetch_add_u64(&g_host_prof_cur_idx, 1);
+    if (idx >= g_host_prof_capacity) {
+        return;  /* buffer full — silently drop */
+    }
+    struct host_trace_event *te =
+        (struct host_trace_event *)g_host_prof_base + idx;
+    te->phase = 'X';
+    int ret = snprintf_s(te->cat, sizeof(te->cat), sizeof(te->cat), "%s", "host_op");
+    if (ret < 0) {
+        return;
+    }
+    ret = snprintf_s(te->name, sizeof(te->name), sizeof(te->name), "%s", name);
+    if (ret < 0) {
+        return;
+    }
+    te->pid = HOST_PROF_PID;
+    te->tid = tid;
+    te->ts  = ts;
+    te->dur = dur;
+}
+
+/*
+ * Dump all collected events to /tmp/raw_host_profile_{pid}.data (append mode).
+ * The PID suffix avoids file collision when multiple megakernel instances
+ * run concurrently on the same host — each process writes to its own file.
+ * The text format is identical to aicpu_prof profile_dump():
+ *   "%c %s %s %d %d %llu %llu\n"
+ * so host_to_json.py (glob: raw_host_profile*.data) can parse it directly.
+ */
+static inline void host_prof_dump(void)
+{
+    if (!g_host_prof_base || !g_host_prof_initialized) {
+        return;
+    }
+
+    char filename[256];
+    (void)snprintf_s(filename, sizeof(filename), sizeof(filename), "/tmp/raw_host_profile_%d.data", (int)getpid());
+    FILE *fp = fopen(filename, "a");
+    if (!fp) {
+        return;
+    }
+
+    uint64_t count = g_host_prof_cur_idx;
+    if (count > g_host_prof_capacity) {
+        count = g_host_prof_capacity;
+    }
+
+    struct host_trace_event *te =
+        (struct host_trace_event *)g_host_prof_base;
+    for (uint64_t i = 0; i < count; i++) {
+        fprintf(fp, "%c %s %s %d %d %llu %llu\n",
+                te[i].phase, te[i].cat, te[i].name,
+                te[i].pid, te[i].tid,
+                (unsigned long long)te[i].ts,
+                (unsigned long long)te[i].dur);
+    }
+    fclose(fp);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Macro API                                                                   */
+/* ------------------------------------------------------------------------- */
+
+#ifdef ENABLE_PROFILE
+
+/*
+ * Initialize host profiling. Call once before any HOST_PROF_BEGIN/END.
+ *   max_events  buffer capacity in events (0 uses default 1M ~ 88MB)
+ */
+#define HOST_PROF_INIT(max_events) \
+    MK_ASSERT(0 == host_prof_init(max_events));
+
+/*
+ * Begin a timed region. Always declares the begin-timestamp variable
+ * so HOST_PROF_END_L can reference it unconditionally.
+ *   EVENT_ID  C identifier (stringified as the event name)
+ *   LEVEL     hierarchy level (0=coarsest, 5=finest); filtered by HOST_PROF_FILTER_LEVEL
+ *
+ * cpuid is NOT a parameter — it is obtained internally via sched_getcpu()
+ * in HOST_PROF_END_L.
+ */
+#define HOST_PROF_BEGIN_L(EVENT_ID, LEVEL) \
+    uint64_t tpBegin##EVENT_ID = 0; \
+    if (LEVEL <= HOST_PROF_FILTER_LEVEL && g_host_prof_initialized) { \
+        tpBegin##EVENT_ID = rdtsc(); \
+    }
+
+/*
+ * End a timed region and record the event. Obtains cpuid internally via
+ * sched_getcpu() — the CPU number is stored as the event's tid so the
+ * trace viewer shows per-CPU swimlanes.
+ */
+#define HOST_PROF_END_L(EVENT_ID, LEVEL) \
+    if (LEVEL <= HOST_PROF_FILTER_LEVEL && g_host_prof_initialized) { \
+        uint64_t tpEnd##EVENT_ID = rdtsc(); \
+        int hpCpuid = sched_getcpu(); \
+        if (hpCpuid >= 0) { \
+            host_prof_record( \
+                #EVENT_ID, (int32_t)hpCpuid, \
+                rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), \
+                rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
+        } \
+    }
+
+/* Level-0 convenience wrappers. */
+#define HOST_PROF_BEGIN(EVENT_ID) HOST_PROF_BEGIN_L(EVENT_ID, LOG_LEVEL_0)
+#define HOST_PROF_END(EVENT_ID)   HOST_PROF_END_L(EVENT_ID, LOG_LEVEL_0)
+
+/* Dump all collected events to /tmp/raw_host_profile.data. */
+#define HOST_PROF_DUMP() host_prof_dump();
+
+#else  /* !ENABLE_PROFILE — all macros are no-ops */
+
+#define HOST_PROF_INIT(max_events)
+#define HOST_PROF_BEGIN_L(EVENT_ID, LEVEL)
+#define HOST_PROF_END_L(EVENT_ID, LEVEL)
+#define HOST_PROF_BEGIN(EVENT_ID)
+#define HOST_PROF_END(EVENT_ID)
+#define HOST_PROF_DUMP()
+
+#endif /* ENABLE_PROFILE */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  /* HOST_PROF_H */

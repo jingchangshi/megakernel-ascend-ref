@@ -21,6 +21,7 @@
 #include <dlfcn.h>
 #include "tracer.h"
 #include "utils.h"
+#include "host_prof.h"
 
 uint64_t rdtsc_resolution_hz = 0;
 
@@ -165,6 +166,7 @@ uint64_t get_register_base_addr(int32_t deviceId)
 
 int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
 {
+    HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
     int ret = 0;
     MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
     AicpuCtxArgs args;
@@ -181,6 +183,7 @@ int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aic
     rtArgs.argsSize = sizeof(args);
     rtArgs.kernelNameAddrOffset = offsetof(struct AicpuCtxArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct AicpuCtxArgs, soName);
+    HOST_PROF_END_L(mega_launch_aicpu_prepare, 2)
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU, "LOADCB_AICPU", aicpuBlockDim, &rtArgs, NULL,
                                         (rtStream_t)aicpuStream, 0);
     if (ret) {
@@ -192,13 +195,14 @@ int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aic
 
 int mega_launch_aicore(const DevEnv &env, uint32_t blockDim)
 {
+    HOST_PROF_BEGIN_L(mega_launch_aicore_prepare, 2)
     int ret;
 
     rtArgsEx_t rtArgs;
     memset_s(&rtArgs, sizeof(rtArgs), 0, sizeof(rtArgs));
     rtArgs.args = (void *)&env.aicCtx;
     rtArgs.argsSize = sizeof(void *);
-
+    HOST_PROF_END_L(mega_launch_aicore_prepare, 2)
     if ((ret = rtKernelLaunchWithHandleV2(env.aicHdl, 0, blockDim, &rtArgs, NULL, (rtStream_t)env.aicStream, NULL))) {
         mk_err("%s launch error\n", __func__);
         return ret;
@@ -483,9 +487,9 @@ int fill_op_ctx_table(DevEnv &env, OpHandle oh[], size_t opLen, AicCtx *ctx,
     return 0;
 }
 
-int load_and_launch_callback(DevEnv &env, const std::string &cb, const std::string &cbSoName,
-                             aclrtStream aicpuStream)
-{   
+int load_and_launch_callback(DevEnv &env, const std::string &cb, const std::string &cbSoName, aclrtStream aicpuStream)
+{
+    HOST_PROF_BEGIN_L(mega_init_ctx_load_and_launch_prepare, 3)
     int ret = 0;
     char resolvedCbPath[PATH_MAX];
     if (realpath(cb.c_str(), resolvedCbPath) == nullptr) {
@@ -525,14 +529,14 @@ int load_and_launch_callback(DevEnv &env, const std::string &cb, const std::stri
     rtArgs.argsSize = sizeof(CbLoadArgs) + size;
     rtArgs.kernelNameAddrOffset = offsetof(struct CbLoadArgs, kernelName);
     rtArgs.soNameAddrOffset = offsetof(struct CbLoadArgs, soName);
+    HOST_PROF_END_L(mega_init_ctx_load_and_launch_prepare, 3)
     ret = rtAicpuKernelLaunchExWithArgs(rtKernelType_t::KERNEL_TYPE_AICPU_KFC, "LOADCB_AICPU", 1, &rtArgs, nullptr, reinterpret_cast<rtStream_t>(aicpuStream), 0);
-    if(ret){
+    if(ret) {
         mk_err("%s aicpu launch error\n", __func__);
-        return ret;
     }
     free(args);
     env.cbMap.insert(cb);
-    return 0;
+    return ret;
 }
 
 int setup_or_update_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim,
@@ -618,6 +622,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     const std::string cbSoName = cb + std::to_string(env.devId);
     dump_core_info(env, blockDim);
     if (refreshCtx) {
+        HOST_PROF_BEGIN_L(mega_init_ctx_refreshCtx, 2)
         // Non-blocking stream ordering: aicStream's subsequent async ops (memcpy,
         // memset, kernel launch) will wait for the previous launch to complete.
         // The host is NOT blocked here — it continues immediately to queue more
@@ -628,21 +633,27 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         env.cbDataCopied = false;
         env.scoreboardPreCleared = false;
         env.ctxCopied = false;
+        HOST_PROF_END_L(mega_init_ctx_refreshCtx, 2)
     }
+    HOST_PROF_BEGIN_L(mega_init_ctx_setup_cb_data, 2)
     ret = setup_cb_data(env, cbData, cbDataSize);
     if (ret != 0) {
         return ret;
     }
+    HOST_PROF_END_L(mega_init_ctx_setup_cb_data, 2)
+    HOST_PROF_BEGIN_L(mega_init_ctx_setup_or_update_ctx, 2)
     ret = setup_or_update_ctx(env, oh, opLen, blockDim, cbSoName, refreshCtx);
     if (ret != 0) {
         return ret;
     }
+    HOST_PROF_END_L(mega_init_ctx_setup_or_update_ctx, 2)
     size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
     MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
 #endif
+    HOST_PROF_BEGIN_L(mega_init_ctx_load_and_launch_callback, 2)
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, env.aicStream));
     if (env.cbMap.find(cb) == env.cbMap.end()) {
         ret = load_and_launch_callback(env, cb, cbSoName, aicpuStream);
@@ -650,6 +661,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
             return ret;
         }
     }
+    HOST_PROF_END_L(mega_init_ctx_load_and_launch_callback, 2)
     return 0;
 }
 
@@ -657,18 +669,22 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
                               uint32_t aicpuBlockDim, aclrtStream aicpuStream,
                               void *cbData, uint32_t flags)
 {
+    HOST_PROF_BEGIN_L(mega_launch_aicore, 1)
     int ret;
     // launch aicore
     if ((ret = mega_launch_aicore(env, blockDim))) {
         mk_err("mega launch aicore error\n");
         return ret;
     }
-
+    HOST_PROF_END_L(mega_launch_aicore, 1)
+    HOST_PROF_BEGIN_L(mega_launch_aicpu, 1)
     // launch aicpu
     if ((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))) {
         mk_err("mega launch aicpu error\n");
         return ret;
     }
+    HOST_PROF_END_L(mega_launch_aicpu, 1)
+    HOST_PROF_BEGIN_L(mega_launch_post_event_sync, 1)
 #ifdef ENABLE_TENSOR_DUMP
     // not enable LAUNCH_MAGA_SYNC by default
     // wait for aicore and aicpu to finish
@@ -678,13 +694,14 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
-
+    HOST_PROF_END_L(mega_launch_post_event_sync, 1)
     // ── Deferred scoreboard pre-clear for next launch ──
     // After aicore kernel + aicpu both complete, asynchronously zero the scoreboard
     // region on aicStream. Stream ordering guarantees the memset runs after both
     // aicore and aicpu finish, so the current launch's scoreboard writes are safe.
     // The next aclrtLaunchMega will find scoreboardPreCleared==true and skip the
     // synchronous memset that previously blocked the host.
+    HOST_PROF_BEGIN_L(mega_launch_post_clear_scoreboard, 1)
     if (env.cbDependScoreBoardSize > 0) {
         MK_ASSERT(0 == aclrtMemsetAsync(
             reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
@@ -698,7 +715,7 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
     // host with aclrtSynchronizeStream. Must be recorded AFTER all aicStream ops
     // (including the deferred scoreboard memset above) are queued.
     MK_ASSERT(0 == aclrtRecordEvent(env.evPrevLaunch, env.aicStream));
-
+    HOST_PROF_END_L(mega_launch_post_clear_scoreboard, 1)
     mk_info("aclrtLaunchMega OK\n");
     return 0;
 }
@@ -708,19 +725,25 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
                     size_t cbDataSize, uint32_t flags, bool refreshCtx)
     {
+    HOST_PROF_INIT(1000000);
+    HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
     int ret;
     std::lock_guard<std::mutex> lk(g_mutex);
     int32_t devId;
+    HOST_PROF_BEGIN_L(aclrtGetDevice, 1)
     if ((ret = aclrtGetDevice(&devId))) {
         mk_err("mega get devID wrong\n");
         return ret;
     }
-
+    HOST_PROF_END_L(aclrtGetDevice, 1)
+    HOST_PROF_BEGIN_L(mega_init_device, 1)
     // init device
     if ((ret = mega_init_device(devId))) {
         mk_err("mega init device wrong\n");
         return ret;
     }
+    HOST_PROF_END_L(mega_init_device, 1)
+    HOST_PROF_BEGIN_L(mega_init_ctx, 1)
     DevEnv &env = g_devEnv[devId];
 
     // init ctx
@@ -728,7 +751,10 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         mk_err("mega init ctx wrong\n");
         return ret;
     }
-    return launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
+    HOST_PROF_END_L(mega_init_ctx, 1)
+    ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
+    HOST_PROF_END_L(aclrtLaunchMega, 0)
+    return ret;
 }
 
 

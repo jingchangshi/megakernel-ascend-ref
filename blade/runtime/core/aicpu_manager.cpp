@@ -134,10 +134,11 @@ void sigHandler(int signum)
     mk_info("sighandler %d", signum);
     exit(signum);
 }
+
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
     int cpu = sched_getcpu();
-    std::string log_path = "/tmp/zll0622_pk_log_" + std::to_string(cpu) + ".log";
+    std::string log_path = "/tmp/pk_log_" + std::to_string(cpu) + ".log";
     mk_logger_init_with_path(log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
@@ -146,11 +147,6 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
     sa.sa_handler = sigHandler;
     sigemptyset(&sa.sa_mask);  // 清空屏蔽集
     sa.sa_flags = 0;
-
-    /*sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
-    sigaction(SIGABRT, &sa, nullptr);
-    sigaction(SIGKILL, &sa, nullptr);*/
 }
 
 // from megakernel.h
@@ -209,9 +205,9 @@ struct AicpuLocal {
         long threadTileLaunchCnt, threadTileFinishCnt;
         std::vector<PreloadInfo> readyInfo;
     };
-    uint32_t cpuDim, blockDim;
+    int32_t cpuDim, blockDim;
     // aivCnt divide by aicCnt
-    uint32_t vdc;
+    int32_t vdc;
     struct OpCtx* opCtx;
     std::vector<CoreInfo> coreInfo;  // 0-blockDim:cube ;blockDim-blockDim*3:vec
     std::vector<uint32_t> preloadFlags;
@@ -537,28 +533,28 @@ void onceRoutine()
 }
 #endif
 
-uint32_t getCIDToLaunch(int tid, uint32_t type)
+int32_t getCIDToLaunch(int tid, uint32_t type)
 {
     auto& ti = g_lctx.tInfo[tid];
-    uint32_t startId = ti.startBID;
-    uint32_t endId = ti.endBID;
+    int32_t startId = ti.startBID;
+    int32_t endId = ti.endBID;
     if (type == OP_TYPE_VEC) {
         startId = g_lctx.blockDim + ti.startBID * g_lctx.vdc;
         endId = g_lctx.blockDim + ti.endBID * g_lctx.vdc;
     }
 
-    uint32_t range = endId - startId;
+    int32_t range = endId - startId;
 
     // Round-robin: 从上次选中的下一个核开始搜索
-    uint32_t robinOffset = (ti.lastBID >= startId && ti.lastBID < endId)
+    int32_t robinOffset = (ti.lastBID >= startId && ti.lastBID < endId)
                     ? (ti.lastBID - startId + 1) % range
                     : 0;
 
-    uint32_t currId = startId + robinOffset;
+    int32_t currId = startId + robinOffset;
     uint64_t minRunningTaskCnt = g_lctx.coreInfo[currId].runningTaskCnt;
 
     for (int i = 0; i < range; ++i) {
-        int id = startId + (robinOffset + i) % range;
+        int32_t id = startId + (robinOffset + i) % range;
 
         auto& coreinfo = g_lctx.coreInfo[id];
         if (coreinfo.runningTaskCnt < minRunningTaskCnt) {

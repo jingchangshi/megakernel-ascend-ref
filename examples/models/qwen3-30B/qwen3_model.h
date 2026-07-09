@@ -44,6 +44,7 @@ struct TilingCacheKey {
     int32_t vocabSize{0};
     int32_t maxPositionEmbeddings{0};
     int32_t tpSize{0};
+    size_t layersToCaptureHash{0};  // distinguishes models with different capture configs
 
     bool operator==(const TilingCacheKey& o) const {
         return batchSize == o.batchSize && seqLen == o.seqLen &&
@@ -56,7 +57,8 @@ struct TilingCacheKey {
                expertWeightDim == o.expertWeightDim &&
                vocabSize == o.vocabSize &&
                maxPositionEmbeddings == o.maxPositionEmbeddings &&
-               tpSize == o.tpSize;
+               tpSize == o.tpSize &&
+               layersToCaptureHash == o.layersToCaptureHash;
     }
     bool operator!=(const TilingCacheKey& o) const { return !(*this == o); }
 
@@ -64,11 +66,13 @@ struct TilingCacheKey {
     size_t hash() const {
         size_t h = 0;
         auto mix = [&](int32_t v) { h ^= std::hash<int32_t>{}(v) + 0x9e3779b9 + (h << 6) + (h >> 2); };
+        auto mixU64 = [&](size_t v) { h ^= std::hash<size_t>{}(v) + 0x9e3779b9 + (h << 6) + (h >> 2); };
         mix(batchSize); mix(seqLen); mix(numBlocks); mix(maskType);
         mix(numTokens); mix(numLayers); mix(numHeads); mix(numKvHeads);
         mix(headDim); mix(hiddenSize); mix(numExperts); mix(topK);
         mix(intermediateSize); mix(expertWeightDim); mix(vocabSize);
         mix(maxPositionEmbeddings); mix(tpSize);
+        mixU64(layersToCaptureHash);
         return h;
     }
 };
@@ -87,6 +91,7 @@ public:
         uint64_t mask;
         std::vector<uint64_t> kCache;
         std::vector<uint64_t> vCache;
+        std::vector<uint64_t> auxHiddenStates;
     };
 
     struct DumpInfo {
@@ -143,7 +148,7 @@ public:
 
     Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t aicpuDim, int32_t qSeqLens, int32_t deviceId,
                aclrtStream stream, const std::string& libcbPath, const std::string& megaHome,
-               int32_t tpSize, int32_t rankId, int32_t numBlocks, int32_t maskType, mk::GraphCache *planCache);
+               int32_t tpSize, int32_t rankId, int32_t numBlocks, int32_t maskType, std::vector<uint64_t> &layers_to_capture, mk::GraphCache *planCache);
 
     mk::MErrorCode build(const std::map<std::string, int64_t>& weights, const ExternalAddrs& extAddrs);
     mk::MErrorCode forward(const ForwardArgs& args);
@@ -227,6 +232,14 @@ private:
     int64_t intermediateSize_, numExperts_, topK_;
     int64_t numHiddenLayers_;
     int32_t numLayersBuilt_;
+
+    std::vector<uint64_t> layers_to_capture_;
+
+    // Tensor names for captured layer outputs (for updateExternalAddrs)
+    std::vector<std::string> capturedLayerTensorNames_;
+
+    // Index into layers_to_capture_ during buildGraph(); reset in buildGraph()
+    int32_t capturedLayerIdx_{0};
 
     // Framework objects
     std::shared_ptr<mk::GraphBuilder> gb_;
