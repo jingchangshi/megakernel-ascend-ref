@@ -76,8 +76,8 @@ typedef enum {
 } host_prof_level_t;
 
 #ifndef HOST_PROF_FILTER_LEVEL
-    /* Default 3 so existing level-1/2/3 instrumentation is captured. */
-    #define HOST_PROF_FILTER_LEVEL 3
+    /* Default -1 so existing level-1/2/3 instrumentation is not captured. */
+    #define HOST_PROF_FILTER_LEVEL -1
 #endif
 
 /* ------------------------------------------------------------------------- */
