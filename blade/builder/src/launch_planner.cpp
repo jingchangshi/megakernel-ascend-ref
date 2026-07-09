@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "logger.h"
 #include "optimizer/op_graph_optimizer.h"
 #include "optimizer/tile_graph_optimizer.h"
 #include "launch_plan/cb_ctx.h"
@@ -136,26 +137,26 @@ static BuiltCbCtxData buildCbCtxData(
         storage.dependInfosBuf[i].opIsNotFineGrainedOp = g.ops[i].coarse;
         storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp = false; // 依赖该op的算子是否是粗粒度
         storage.dependInfosBuf[i].scoreboardSynCount = g.ops[i].dependOpsId.size();
-        std::cout << "opId = "<< g.ops[i].id << ", 111 coarse = "<< (uint32_t)g.ops[i].coarse<< ", opIsNotFineGrainedOp = " 
-            << (uint32_t)storage.dependInfosBuf[i].opIsNotFineGrainedOp << ", scoreboardSynCount = "
-            << (uint32_t)storage.dependInfosBuf[i].scoreboardSynCount 
-            << "dependedOpsId size = " << g.ops[i].dependedOpsId.size() << std::endl;
+        mk_info("opId:%u, 111 coarse:%u, opIsNotFineGrainedOp:%u, scoreboardSynCount:%u, dependedOpsId size:%zu",
+            g.ops[i].id, (uint32_t)g.ops[i].coarse, (uint32_t)storage.dependInfosBuf[i].opIsNotFineGrainedOp,
+            (uint32_t)storage.dependInfosBuf[i].scoreboardSynCount, g.ops[i].dependedOpsId.size());
         if (g.ops[i].dependedOpsId.size() > 0) {
             storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp = g.ops[g.ops[i].dependedOpsId[0]].coarse;
-            std::cout << "dependedOpsId[0] = " << g.ops[i].dependedOpsId[0] << std::endl;
+            mk_info("dependedOpsId[0]:%zu", g.ops[i].dependedOpsId[0]);
         }
 
         for (size_t j = 0; j < storage.dependInfosBuf[i].scoreboardSynCount; ++j) {
             storage.dependInfosBuf[i].scoreboardDepTileCount[j] = storage.opsBuf[g.ops[i].dependOpsId[j]].totalTiles;
             storage.dependInfosBuf[i].scoreboardDepSynList[j] = storage.opsBuf[g.ops[i].dependOpsId[j]].baseIndex * 64;
-            std::cout << "dependOpsId["<< j << "] = " << g.ops[i].dependOpsId[j]  
-                << ", nextOpIsNotFineGrainedOp = " << (uint32_t)storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp 
-                << ", scoreboardDepTileCount[ "<< j << "] = " << storage.dependInfosBuf[i].scoreboardDepTileCount[j] 
-                << ", scoreboardDepSynList[" << j << "] = "<<  (uint64_t)storage.dependInfosBuf[i].scoreboardDepSynList[j] << std::endl;
+            mk_info("dependOpsId[%zu]:%zu, nextOpIsNotFineGrainedOp:%u, scoreboardDepTileCount[%zu]:%zu,"
+                "scoreboardDepSynList[%zu]:%llu",
+                j, g.ops[i].dependOpsId[j], (uint32_t)storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp,
+                j, storage.dependInfosBuf[i].scoreboardDepTileCount[j], j,
+                (uint64_t)storage.dependInfosBuf[i].scoreboardDepSynList[j]);
 
         }
         storage.dependInfosBuf[i].scoreboardUpdate = storage.opsBuf[g.ops[i].id].baseIndex * 64;
-        std::cout << "dependInfosBuf[" << i << "].scoreboardUpdate = "<< (uint64_t)storage.dependInfosBuf[i].scoreboardUpdate << std::endl;
+        mk_info("dependInfosBuf[%zu].scoreboardUpdate:%llu", i, (uint64_t)storage.dependInfosBuf[i].scoreboardUpdate);
     }
     
     return storage;
