@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include "logger.h"
 
 namespace mk {
 
@@ -55,7 +56,7 @@ std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOp
                                 // continue;
                             } else {
                                 g.ops.at(op.id).dependOpsId.push_back(it->second);
-                                std::cout << "opId = "<< op.id << ", dependId = " << it->second << std::endl;
+                                mk_info("opId = %u, dependId = %u", op.id, it->second);
                             }
                         }
                         isInOps = std::find(g.ops.at(it->second).dependedOpsId.begin(), g.ops.at(it->second).dependedOpsId.end(), op.id);
@@ -63,7 +64,7 @@ std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOp
                             // continue;
                         } else {
                             g.ops.at(it->second).dependedOpsId.push_back(op.id);
-                            std::cout << "opId = "<< it->second << ", dependedOpsId = " << op.id << std::endl;
+                            mk_info("opId = %u, dependedOpsId = %u", it->second, op.id);
                         }
                     }
                 }
@@ -72,14 +73,14 @@ std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOp
     }
 
     for (auto &op : g.ops) {
-        std::cout << "opId = "<< op.id << ", op.dependOpsId size = " << op.dependOpsId.size() 
-            << ", op.dependedOpsId size = " << op.dependedOpsId.size()<< std::endl;
+        mk_info("opId = %u, op.dependOpsId size = %zu, op.dependedOpsId size = %zu",
+            op.id, op.dependOpsId.size(), op.dependedOpsId.size());
         for (int i = 0; i < op.dependOpsId.size(); ++i) {
-            std::cout << "opId = " << op.id << ", op.dependOpsId[" << i << "] = " << op.dependOpsId[i] << std::endl;
+            mk_info("opId = %u, op.dependOpsId[%d] = %u", op.id, i, op.dependOpsId[i]);
         }
 
         for (int i = 0; i < op.dependedOpsId.size(); ++i) {
-            std::cout << "opId = " << op.id << ", op.dependedOpsId[" << i << "] = " << op.dependedOpsId[i] << std::endl;
+            mk_info("opId = %u, op.dependedOpsId[%d] = %u", op.id, i, op.dependedOpsId[i]);
         }
     }
     return edges;

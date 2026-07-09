@@ -35,8 +35,6 @@ Result ShmemInit(uint32_t rank_id, uint32_t n_ranks, uint64_t local_mem_size, st
         return MEGA_ERROR;
     }
     shmemPtr_g = aclshmem_malloc(g_local_mem_block * (BLOCK_MB_SIZE));
-    std::cout << "init shmem success rank_id: " << rank_id;
-    std::cout << " shmemPtr_g: " << shmemPtr_g << std::endl;
     return MEGA_OK;
 }
 
