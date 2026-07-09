@@ -9,12 +9,19 @@ add_library(mk_system_builder
     registry/op_builder.cpp
     registry/op_registry.cpp
     registry/op_schema.cpp
-    launch_plan/cb_ctx.cpp
     tiling/tile_graph_builder.cpp
     tiling/tile_graph_debug.cpp
     tiling/partition.cpp
     fusion/kernel_fusion.cpp
 )
+
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    set(ARCH_PREFIX "aarch64-linux")
+    set(CROSS_COMPILE ON)
+else()
+    set(ARCH_PREFIX "x86_64-linux")
+    set(CROSS_COMPILE OFF)
+endif()
 
 set_target_properties(mk_system_builder PROPERTIES
     POSITION_INDEPENDENT_CODE ON
@@ -23,8 +30,8 @@ set_target_properties(mk_system_builder PROPERTIES
 target_include_directories(mk_system_builder
     PUBLIC
         "${MK_SOURCE_DIR}/blade/builder/include"
-        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime"
-        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
+        "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime"
+        "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
 )
@@ -50,19 +57,20 @@ set_target_properties(mk_system_builder PROPERTIES
 
 set(MK_CALLBACK_COMMON_INCLUDES
     "${MK_SOURCE_DIR}/blade/builder/include"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
     "${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof/toolchain"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn"
     "${ASCEND_TOOLKIT_HOME}/include"
     "${ASCEND_TOOLKIT_HOME}/include/experiment/runtime"
     "${ASCEND_TOOLKIT_HOME}/include/experiment/msprof"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw"
     "${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw"
 )
 
 set(CB_SRC "${CMAKE_CURRENT_SOURCE_DIR}/launch_plan/callback.cpp")

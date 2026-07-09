@@ -63,25 +63,23 @@ STATIC_INLINE uint64_t GetTimeNs()
 }
 
 /********** implement of rdtsc **********/
-/** Read generic counter */
-static __always_inline uint64_t __arm64_cntvct(void) {
+#if defined(__aarch64__)
+static __always_inline uint64_t __arm64_cntvct(void)
+{
     uint64_t tsc;
-
     asm volatile("mrs %0, cntvct_el0" : "=r"(tsc));
     return tsc;
 }
 
-static __always_inline uint64_t rdtsc(void) {
+static __always_inline uint64_t rdtsc(void)
+{
     asm volatile("isb" : : : "memory");
     return __arm64_cntvct();
 }
 
-
-/** Read generic counter frequency */
 static __always_inline uint64_t __arm64_cntfrq(void)
 {
     uint64_t freq;
-
     asm volatile("mrs %0, cntfrq_el0" : "=r"(freq));
     return freq;
 }
@@ -90,6 +88,29 @@ STATIC_INLINE uint64_t rdtsc_get_tsc_freq_arch(void)
 {
     return __arm64_cntfrq();
 }
+
+#elif defined(__x86_64__)
+static __always_inline uint64_t rdtsc(void)
+{
+    uint32_t lo, hi;
+    asm volatile("lfence; rdtsc" : "=a"(lo), "=d"(hi) :: "memory");
+    return ((uint64_t)hi << 32) | lo;
+}
+
+STATIC_INLINE uint64_t rdtsc_get_tsc_freq_arch(void)
+{
+    return 0; // x86 无固定频率寄存器，走校准路径
+}
+#else
+static __always_inline uint64_t rdtsc(void)
+{
+    return GetTimeNs();
+}
+STATIC_INLINE uint64_t rdtsc_get_tsc_freq_arch(void)
+{
+    return 0;
+}
+#endif
 
 STATIC_INLINE uint64_t rdtsc_get_tsc_hz(void)
 {

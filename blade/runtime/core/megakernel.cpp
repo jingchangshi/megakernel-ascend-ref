@@ -22,6 +22,8 @@
 #include "tracer.h"
 #include "utils.h"
 #include "host_prof.h"
+#include <unistd.h>
+
 
 uint64_t rdtsc_resolution_hz = 0;
 
@@ -164,6 +166,55 @@ uint64_t get_register_base_addr(int32_t deviceId)
     return outMapPara.ptr;
 }
 
+int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs)
+{
+    constexpr uint32_t AICORE_PER_DIE = 18;
+    constexpr uint32_t AIV_BASE_OFFSET = 18;
+    constexpr uint32_t SUB_CORE_PER_DIE = AICORE_PER_DIE * SUB_CORE_PER_AICORE; // 18 * 3 = 54
+
+    constexpr unsigned long SUB_CORE_STRIDE = 0x100000ULL;
+    constexpr unsigned long AIV_STRIDE = SUB_CORE_STRIDE; // 0x100000
+    constexpr unsigned long AIV_SECOND_STRIDE = 2 * SUB_CORE_STRIDE; // 0x200000
+    constexpr size_t MAX_INDEX = DAV_3510::MAX_CORE * SUB_CORE_PER_AICORE; // 36 * 3 = 108
+
+    auto halFunc = (int (*)(unsigned int devId, struct res_map_info *res_info, unsigned long *va,
+        unsigned int *len))dlsym(nullptr, "halResMap");
+    unsigned int devId = deviceId; // GetLogDeviceId();
+
+    struct res_map_info mapInfo;
+    mapInfo.target_proc_type = tagProcType::PROCESS_CP1;
+    mapInfo.res_type = res_map_type::RES_AICORE;
+    mapInfo.flag = 0;
+    mapInfo.rsv[0] = 0;
+
+    regs.resize(MAX_INDEX); // 108
+    for (uint32_t coreIndex = 0; coreIndex < DAV_3510::MAX_CORE; coreIndex++) {
+        mapInfo.res_id = coreIndex;
+        unsigned long mapAddr;
+        unsigned int len = 0x300000;
+        halFunc(devId, &mapInfo, &mapAddr, &len);
+        uint32_t dieIdx = coreIndex / AICORE_PER_DIE; // 0-1
+        uint32_t localIdx = coreIndex % AICORE_PER_DIE; // 0-17
+        uint32_t dieBase = dieIdx * SUB_CORE_PER_DIE; // 54
+
+        uint32_t aicoreIndex = dieBase + localIdx;
+        uint32_t aivFirstIndex = dieBase + AIV_BASE_OFFSET + localIdx * 2;
+        uint32_t aivSecondIndex = aivFirstIndex + 1;
+        mk_debug("coreIndex = %d, aicoreIndex = %d, mapAddr = %llx\n", coreIndex,  aicoreIndex, mapAddr);
+        // aic
+        regs[aicoreIndex] = mapAddr;
+        // first aiv
+        mk_debug("coreIndex = %d, aivFirstIndex = %d, mapAddr = %llx\n", coreIndex,  aivFirstIndex, mapAddr + AIV_STRIDE);
+
+        regs[aivFirstIndex] = mapAddr + AIV_STRIDE;
+        // second aiv
+        mk_debug("coreIndex = %d, aivSecondIndex = %d, mapAddr = %llx\n", coreIndex,  aivSecondIndex, mapAddr + AIV_SECOND_STRIDE);
+
+        regs[aivSecondIndex] = mapAddr + AIV_SECOND_STRIDE;
+    }
+    return 0;
+}
+
 int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
 {
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
@@ -176,7 +227,23 @@ int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aic
     args.ctx = (AicCtx *)env.aicCtx;
     args.aicpuDim = aicpuBlockDim;
     args.flags = flags;
+#ifdef ENABLE_PLATFORM_A3
     args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
+#endif
+
+#ifdef ENABLE_PLATFORM_A5
+    mk_info("ENABLE_PLATFORM_A5 \n");
+    std::vector<uint64_t> regs;
+    get_register_base_addr_dav3510((int32_t &)env.devId, regs);
+    mk_info("regs.size() = %d \n", regs.size());
+    if (0 < regs.size() && regs.size() <= DAV_3510::MAX_CORE * 3) {
+        for (int i = 0; i < regs.size() ; ++i) {
+            args.regsAddr[i] = regs[i];
+            mk_debug("regs[%d] = %llx\n", i, regs[i]);
+        }
+    }
+#endif
+
     rtAicpuArgsEx_t rtArgs;
     memset_s(&rtArgs, sizeof(rtArgs), 0, sizeof(rtArgs));
     rtArgs.args = &args;

@@ -10,6 +10,8 @@
 #define DFX_AIV_FLAG (1<<16)
 #define DFX_AIC_FLAG (2<<16)
 #define DFX_STS_MASK 0xffff
+#define AICPU_LOG_MAX_SIZE (2UL<<20)
+
 enum AicDfxSts{
     STAGE_INIT = 0,
     STAGE_START, //1
@@ -182,6 +184,11 @@ struct AicCtx{
 
 #include "logger.h"
 
+constexpr uint32_t SUB_CORE_PER_AICORE = 3;
+namespace DAV_3510 {
+    constexpr uint32_t MAX_CORE = 36;
+}
+
 struct __attribute__((aligned(64))) CbLoadArgs{
     char kernelName[64] = {'\0'};
     char soName[64] = {'\0'};
@@ -197,7 +204,13 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
     uint32_t aicpuDim;
     AicCtx *ctx;
     uint32_t flags;
+#ifdef ENABLE_PLATFORM_A3
     uint64_t regBaseAddr;
+#endif
+
+#ifdef ENABLE_PLATFORM_A5
+    uint64_t regsAddr[DAV_3510::MAX_CORE * 3];
+#endif
 };
 
 struct set_aic_id_arg {

@@ -1,8 +1,16 @@
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    set(ARCH_PREFIX "aarch64-linux")
+    set(CROSS_COMPILE ON)
+else()
+    set(ARCH_PREFIX "x86_64-linux")
+    set(CROSS_COMPILE OFF)
+endif()
+
 set(LIBREGISTRY_INCLUDE_DIR
     -I${MK_SOURCE_DIR}/blade/builder/include
     -I${MK_SOURCE_DIR}/blade/runtime/include
     -I${MK_SOURCE_DIR}/examples/callbacks
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
 )
  
 set(LIBREGISTRY_PATH ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so)
@@ -14,10 +22,18 @@ add_library(registry SHARED
     ${MK_SOURCE_DIR}/blade/builder/src/registry/kernel_operator.cpp
     ${MK_SOURCE_DIR}/examples/operators/matmul/register/register_matmul.cpp
 )
- 
+
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag("-mno-outline-atomics" SUPPORTS_MNO_OUTLINE_ATOMICS)
+
+if (SUPPORTS_MNO_OUTLINE_ATOMICS)
+    target_compile_options(registry PRIVATE -mno-outline-atomics)
+else()
+    message(WARNING "-mno-outline-atomics is not supported by the current compiler")
+endif()
+
 target_compile_options(registry PRIVATE
     -std=c++17
-    -mno-outline-atomics
     -fPIC
     ${LIBMEGA_FLAGS}
     ${LIBMEGA_EXTRA_FLAGS}
@@ -33,7 +49,7 @@ set(LIBBUILDGRAPH_INCLUDE_DIR
     -I${MK_SOURCE_DIR}/blade/builder/include
     -I${MK_SOURCE_DIR}/blade/runtime/include
     -I${MK_SOURCE_DIR}/examples/callbacks
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
 )
  
 set(LIBBUILDGRAPH_PATH ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so)
@@ -46,16 +62,20 @@ add_library(buildGraph SHARED
     ${MK_SOURCE_DIR}/blade/builder/src/optimizer/tile_graph_optimizer.cpp
     ${MK_SOURCE_DIR}/blade/builder/src/tiling/tile_graph_builder.cpp
     ${MK_SOURCE_DIR}/blade/builder/src/tiling/partition.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/launch_plan/cb_ctx.cpp
     ${MK_SOURCE_DIR}/blade/builder/src/graph_cache.cpp
     ${MK_SOURCE_DIR}/blade/builder/src/tiling/tile_graph_debug.cpp
     ${MK_SOURCE_DIR}/blade/builder/src/buffer/buffer_manager.cpp
     ${MK_SOURCE_DIR}/blade/builder/src/fusion/kernel_fusion.cpp
 )
- 
+
+if (SUPPORTS_MNO_OUTLINE_ATOMICS)
+    target_compile_options(buildGraph PRIVATE -mno-outline-atomics)
+else()
+    message(WARNING "-mno-outline-atomics is not supported by the current compiler")
+endif()
+
 target_compile_options(buildGraph PRIVATE
     -std=c++17
-    -mno-outline-atomics
     -fPIC
     ${LIBMEGA_FLAGS}
     ${LIBMEGA_EXTRA_FLAGS}
@@ -92,6 +112,10 @@ execute_process(
     OUTPUT_STRIP_TRAILING_WHITESPACE
     ERROR_QUIET
 )
+
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND $ENV{ENABLE_PLATFORM_A5} STREQUAL "ON")
+    set(PYTHON_SITE_PACKAGES "/usr/local/lib64/python3.11/site-packages")
+endif()
  
 if(TORCH_PYTHON_PATH)
     set(TORCH_PYTHON_INCLUDE_DIR "${TORCH_PYTHON_PATH}/include")
@@ -115,17 +139,18 @@ target_include_directories(ascendmk_rt PRIVATE
     ${MK_SOURCE_DIR}/blade/builder/include
     ${MK_SOURCE_DIR}/blade/runtime/include
     ${MK_SOURCE_DIR}/examples/callbacks
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
     ${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof/toolchain
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn
     ${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
     ${ASCEND_TOOLKIT_HOME}/acllib/include
     ${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
     ${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
     ${PYTHON_SITE_PACKAGES}/torch/include
     ${PYTHON_SITE_PACKAGES}/torch/include/torch/csrc/api/include
     ${TORCH_PYTHON_INCLUDE_DIR}
@@ -140,7 +165,7 @@ target_link_libraries(ascendmk_rt PRIVATE
     ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so
     ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so
     ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64/libascendcl.so
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64/libascendcl.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libc10.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so
@@ -170,7 +195,7 @@ target_link_libraries(ascendmk_dp PRIVATE
     ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so
     ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so
     ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so
-    ${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64/libascendcl.so
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64/libascendcl.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libc10.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so

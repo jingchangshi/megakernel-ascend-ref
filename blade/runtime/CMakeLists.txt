@@ -18,25 +18,53 @@ set(AICORE_FLAGS
     # -DASCENDC_DUMP
 )
 
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    set(ARCH_PREFIX "aarch64-linux")
+    set(CROSS_COMPILE ON)
+else()
+    set(ARCH_PREFIX "x86_64-linux")
+    set(CROSS_COMPILE OFF)
+endif()
+
 set(AICORE_INCLUDE_DIR
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
     -I${ASCEND_TOOLKIT_HOME}/acllib/include
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime
     -I${MK_SOURCE_DIR}/blade/builder/include
     -I${MK_SOURCE_DIR}/blade/runtime/include
 )
 
-set(AICORE_AIC_FLAGS
-    -D__AIC__ 
-    --cce-aicore-arch=dav-c220-cube
-)
+option(AICORE_ARCH "AI Core architecture: c220 or c310" "c310")
 
-set(AICORE_AIV_FLAGS
-    -D__AIV__ 
-    --cce-aicore-arch=dav-c220-vec
-)
+if(AICORE_ARCH STREQUAL "c220")
+    set(AICORE_AIC_FLAGS
+        -D__AIC__
+        --cce-aicore-arch=dav-c220-cube
+        # -D__ENABLE_ASCENDC_PRINTF__
+        # -DASCENDC_DUMP
+    )
+    set(AICORE_AIV_FLAGS
+        -D__AIV__
+        --cce-aicore-arch=dav-c220-vec
+        # -D__ENABLE_ASCENDC_PRINTF__
+        # -DASCENDC_DUMP
+    )
+elseif(AICORE_ARCH STREQUAL "c310")
+    set(AICORE_AIC_FLAGS
+        -D__AIC__
+        --cce-aicore-arch=dav-c310-cube
+        -D__ENABLE_ASCENDC_PRINTF__
+        -DASCENDC_DUMP
+    )
+    set(AICORE_AIV_FLAGS
+        -D__AIV__
+        --cce-aicore-arch=dav-c310-vec
+        -D__ENABLE_ASCENDC_PRINTF__
+        -DASCENDC_DUMP
+    )
+endif()
 
 set(AICORE_KERNEL_SRC ${MK_SOURCE_DIR}/blade/runtime/core/aicore.cpp)
 set(MEGA_KERNEL_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR})
@@ -61,13 +89,14 @@ set(LIBMEGA_INCLUDE_DIR
     -I${MK_SOURCE_DIR}/blade/builder/include
     -I${MK_SOURCE_DIR}/blade/runtime/include
     -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof/toolchain
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
 )
 
 set(LIBMEGA_LINK_DIR
-    -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
+    -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
     -L/home/gcc-10.3.0-home/lib64/
 )
 
@@ -86,10 +115,19 @@ add_dependencies(build_libmega build_kernel_host)
 set(AICPU_MANAGER_SRC ${MK_SOURCE_DIR}/blade/runtime/core/aicpu_manager.cpp)
 set(AICPU_MANAGER_LIB_PATH ${MEGA_KERNEL_BUILD_DIR}/libaicpu_manager.so)
 
-set(AICPU_MANAGER_GXX
-    "/home/gcc-10.3.0-home/bin/g++"
-    CACHE FILEPATH "Path to g++ 10.3.x for aicpu_manager"
-)
+if (DEFINED ENV{ENABLE_PLATFORM_A3} AND $ENV{ENABLE_PLATFORM_A3} STREQUAL "ON")
+    set(AICPU_MANAGER_GXX
+        "/home/gcc-10.3.0-home/bin/g++"
+        CACHE FILEPATH "Path to g++ 10.3.x for aicpu_manager"
+    )
+endif()
+
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND $ENV{ENABLE_PLATFORM_A5} STREQUAL "ON")
+    set(AICPU_MANAGER_GXX
+        "/usr/local/bin/aarch64-linux-gnu-g++"
+        CACHE FILEPATH "Path to aarch64-linux-gnu-g++ for aicpu_manager"
+    )
+endif()
 
 if (NOT EXISTS "${AICPU_MANAGER_GXX}")
     message(FATAL_ERROR
@@ -107,7 +145,7 @@ add_custom_command(
             ${LIBMEGA_EXTRA_FLAGS}
             -I${MK_SOURCE_DIR}/blade/builder/include
             -I${MK_SOURCE_DIR}/blade/runtime/include
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
             ${AICPU_MANAGER_SRC}
             -o ${AICPU_MANAGER_LIB_PATH}
     DEPENDS ${AICPU_MANAGER_SRC}

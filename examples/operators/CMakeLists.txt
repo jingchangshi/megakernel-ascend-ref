@@ -1,3 +1,23 @@
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    set(ARCH_PREFIX "aarch64-linux")
+    set(CROSS_COMPILE ON)
+else()
+    set(ARCH_PREFIX "x86_64-linux")
+    set(CROSS_COMPILE OFF)
+endif()
+
+option(AICORE_ARCH "AI Core architecture: c220 or c310" "c310")
+
+if (AICORE_ARCH STREQUAL "c220")
+    set(MK_CCE_COMMON_DEFINES # todo
+        -DCATLASS_ARCH=2201
+    )
+elseif (AICORE_ARCH STREQUAL "c310")
+    set(MK_CCE_COMMON_DEFINES # todo
+        -DCATLASS_ARCH=3510
+)
+endif()
+
 add_library(mk_operators)
 set_target_properties(mk_operators PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -5,7 +25,7 @@ target_include_directories(mk_operators
     PUBLIC
         "${MK_SOURCE_DIR}/blade/builder/include"
         "${MK_SOURCE_DIR}/blade/runtime/include"
-        "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/"
+        "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/graph/"
 )
 
 target_compile_options(mk_operators
@@ -31,13 +51,13 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/include
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc/runtime/runtime
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
     -I${3RDPARTY_SRC_DIR}/catlass/include
     -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
-    -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/graph/
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/graph/
     -I${SHMEM_INSTALL_DIR}/shmem/include
     -I${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device
     -I${SHMEM_INSTALL_DIR}/shmem/src/device
@@ -56,11 +76,23 @@ set(MK_CCE_COMMON_FLAGS
 
 function(mk_add_operator OP_NAME ARCH_KIND)
     if(ARCH_KIND STREQUAL "cube")
-        set(KERNEL_ARCH "dav-c220-cube")
+        if (AICORE_ARCH STREQUAL "c220")
+            set(KERNEL_ARCH "dav-c220-cube")
+        elseif (AICORE_ARCH STREQUAL "c310")
+            set(KERNEL_ARCH "dav-c310-cube")
+        endif()
     elseif(ARCH_KIND STREQUAL "vec")
-        set(KERNEL_ARCH "dav-c220-vec")
+        if (AICORE_ARCH STREQUAL "c220")
+            set(KERNEL_ARCH "dav-c220-vec")
+        elseif (AICORE_ARCH STREQUAL "c310")
+            set(KERNEL_ARCH "dav-c310-vec")
+        endif()
     elseif(ARCH_KIND STREQUAL "mix")
-        set(KERNEL_ARCH "dav-c220")
+        if (AICORE_ARCH STREQUAL "c220")
+            set(KERNEL_ARCH "dav-c220")
+        elseif (AICORE_ARCH STREQUAL "c310")
+            set(KERNEL_ARCH "dav-c310")
+        endif()
     else()
         message(FATAL_ERROR "Unknown ARCH_KIND=${ARCH_KIND}, expected cube/vec/mix")
     endif()
@@ -133,17 +165,17 @@ function(mk_add_example EXAMPLE_NAME)
         -I${MK_SOURCE_DIR}/examples/callbacks
         -I${CMAKE_CURRENT_SOURCE_DIR}/${EXAMPLE_NAME}/register
         -I${ASCEND_TOOLKIT_HOME}
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
         -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
         -I${ASCEND_TOOLKIT_HOME}/acllib/include
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc
-        -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
     )
 
     set(${EXAMPLE_NAME}_EXE ${EXAMPLE_NAME}_exe)
@@ -157,7 +189,7 @@ function(mk_add_example EXAMPLE_NAME)
         COMMAND ${CCEC} ${${EXAMPLE_NAME}_FLAGS}
             ${${EXAMPLE_NAME}_INCLUDE_DIR}
             ${EXAMPLE_SRC}
-            -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
+            -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
             -L${MK_OUTPUT_DIR}/lib
             -L${CMAKE_BINARY_DIR}/blade/builder/src
             -L${CMAKE_BINARY_DIR}/blade/runtime
@@ -217,22 +249,22 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             -I${MK_SOURCE_DIR}/examples/callbacks
             -I${CMAKE_CURRENT_SOURCE_DIR}/${EXAMPLE_NAME}/register
             -I${ASCEND_TOOLKIT_HOME}
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
             -I${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn
             -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
             -I${ASCEND_TOOLKIT_HOME}/acllib/include
             -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
             -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/tikcpp/tikcfw
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
             -I${MK_INCLUDE_DIR}
             -I${MK_SOURCE_DIR}
             ${SHMEM_INC_FLAGS}
             ${EXAMPLE_SRC}
-            -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
+            -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
             -L${MK_OUTPUT_DIR}/lib
             -L${CMAKE_BINARY_DIR}/blade/builder/src
             -L${CMAKE_BINARY_DIR}/blade/runtime
@@ -257,36 +289,41 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
     )
 endfunction()
 
-mk_add_operator(matmul cube)
-mk_add_operator(grouped_matmul cube)
-mk_add_operator(add_rms_norm vec)
-mk_add_operator(rms_norm vec)
-mk_add_operator(gather_v2 vec)
-mk_add_operator(swiglu_forward vec)
-mk_add_operator(rope vec)
-mk_add_operator(reshape_and_cache_nd vec)
-mk_add_operator(moe_init_routing vec)
-mk_add_operator(moe_finalize_routing_v2 vec)
-mk_add_operator(moe_compute_expert_tokens vec)
-mk_add_operator(moe_gating_topk_softmax vec)
-mk_add_operator(flash_attention_infer mix)
-mk_add_operator(all_reduce vec)
-mk_add_operator(all_gather vec)
-mk_add_operator(rain_fusion_attention mix)
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND $ENV{ENABLE_PLATFORM_A5} STREQUAL "ON")
+    mk_add_operator(gather_v2 vec)
+    mk_add_example(gather_v2)
+else()
+    mk_add_operator(matmul cube)
+    mk_add_operator(grouped_matmul cube)
+    mk_add_operator(add_rms_norm vec)
+    mk_add_operator(rms_norm vec)
+    mk_add_operator(gather_v2 vec)
+    mk_add_operator(swiglu_forward vec)
+    mk_add_operator(rope vec)
+    mk_add_operator(reshape_and_cache_nd vec)
+    mk_add_operator(moe_init_routing vec)
+    mk_add_operator(moe_finalize_routing_v2 vec)
+    mk_add_operator(moe_compute_expert_tokens vec)
+    mk_add_operator(moe_gating_topk_softmax vec)
+    mk_add_operator(flash_attention_infer mix)
+    mk_add_operator(all_reduce vec)
+    mk_add_operator(all_gather vec)
+    mk_add_operator(rain_fusion_attention mix)
 
-mk_add_example(matmul)
-mk_add_example(grouped_matmul)
-mk_add_example(add_rms_norm)
-mk_add_example(rms_norm)
-mk_add_example(gather_v2)
-mk_add_example(swiglu_forward)
-mk_add_example(rope)
-mk_add_example(reshape_and_cache_nd)
-mk_add_example(moe_init_routing)
-mk_add_example(moe_finalize_routing_v2)
-mk_add_example(moe_compute_expert_tokens)
-mk_add_example(moe_gating_topk_softmax)
-mk_add_example(flash_attention_infer)
-mk_add_example(rain_fusion_attention)
-mk_add_example_with_shmem(all_reduce)
-mk_add_example_with_shmem(all_gather)
+    mk_add_example(matmul)
+    mk_add_example(grouped_matmul)
+    mk_add_example(add_rms_norm)
+    mk_add_example(rms_norm)
+    mk_add_example(gather_v2)
+    mk_add_example(swiglu_forward)
+    mk_add_example(rope)
+    mk_add_example(reshape_and_cache_nd)
+    mk_add_example(moe_init_routing)
+    mk_add_example(moe_finalize_routing_v2)
+    mk_add_example(moe_compute_expert_tokens)
+    mk_add_example(moe_gating_topk_softmax)
+    mk_add_example(flash_attention_infer)
+    mk_add_example(rain_fusion_attention)
+    mk_add_example_with_shmem(all_reduce)
+    mk_add_example_with_shmem(all_gather)
+endif()
