@@ -1,0 +1,122 @@
+#!/bin/bash
+# ============================================================================
+# 算子测试 – 执行所有算子单元测试，生成 JSON 汇总报告
+# 用法: bash ci/ops.sh tp=4 deviceid=12,13,14,15
+# 依赖: 已执行 build.sh
+# ============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "${SCRIPT_DIR}/common.sh"
+
+parse_tp_deviceid "$@"
+
+export CANN_DIR="/usr/local/Ascend/cann-8.5.0"
+export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"
+source "${PROJECT_DIR}/set_env.sh" 2>/dev/null || true
+echo "MEGA_KERNEL_HOME=$MEGA_KERNEL_HOME"
+echo "CANN_DIR=$CANN_DIR"
+
+# 设置设备 ID
+if [[ -n "${DEVICE_IDS_STR}" ]]; then
+    IFS=',' read -ra device_ids <<< "$DEVICE_IDS_STR"
+    export DEVICE_ID="${device_ids[0]}"
+else
+    log_warn "未指定 device"
+    export DEVICE_ID=0
+    export DEVICE_IDS_STR="0,1,2,3"
+fi
+log_info "DEVICE_ID=${DEVICE_ID}"
+log_info "DEVICE_IDS_STR=${DEVICE_IDS_STR}"
+
+BIN_DIR="${PROJECT_DIR}/build/examples/operators"
+if [[ ! -d "$BIN_DIR" ]]; then
+    log_error "算子可执行文件目录不存在: $BIN_DIR"
+    log_error "请先执行编译 (build.sh)"
+    exit 1
+fi
+
+# 统一执行函数
+run_operator() {
+    local op_name="$1"
+    local type="$2"
+    local exe="${BIN_DIR}/${op_name}"
+    local status="PASS"
+
+    if [[ "$type" == "multi" ]]; then
+        local -a pids=()
+        local rank_size=${#device_ids[@]}
+
+        for rank in "${!device_ids[@]}"; do
+            log_info "启动 $op_name rank=$rank, device=${device_ids[$rank]}"
+            "${exe}" "${device_ids[$rank]}" "$rank" "$rank_size" &
+            pids+=($!)
+        done
+        local overall_rc=0
+        for idx in "${!pids[@]}"; do
+            wait "${pids[$idx]}" || {
+                overall_rc=$?
+                log_error "$op_name rank $idx 失败 (rc=$overall_rc)"
+            }
+        done
+        if [[ $overall_rc -ne 0 ]]; then
+            status="FAIL"
+            log_error "$op_name 多卡测试失败"
+        else
+            log_info "$op_name 多卡测试通过"
+        fi
+    else
+        log_info "运行 $op_name (单卡, DEVICE_ID=$DEVICE_ID)"
+
+        if ! "${exe}"; then
+            status="FAIL"
+            log_error "$op_name 执行失败"
+        fi
+    fi
+
+    jq -n --arg name "$op_name" --arg status "$status" '{name: $name, status: $status}'
+}
+
+
+# 算子列表
+operators=(
+    "add_rms_norm_exe:single"
+    "all_gather_exe:multi"
+    "all_reduce_exe:multi"
+    "flash_attention_infer_exe:single"
+    "gather_v2_exe:single"
+    "grouped_matmul_exe:single"
+    "matmul_exe:single"
+    "moe_compute_expert_tokens_exe:single"
+    "moe_finalize_routing_v2_exe:single"
+    "moe_gating_topk_softmax_exe:single"
+    "moe_init_routing_exe:single"
+    "rain_fusion_attention_exe:single"
+    "reshape_and_cache_nd_exe:single"
+    "rms_norm_exe:single"
+    "rope_exe:single"
+    "swiglu_forward_exe:single"
+)
+
+mkdir -p "$(dirname "$OPS_RESULTS_JSON")"
+results=()
+for entry in "${operators[@]}"; do
+    results+=("$(run_operator "${entry%:*}" "${entry#*:}")")
+done
+
+# 生成 JSON
+if command -v jq &>/dev/null; then
+    printf '%s\n' "${results[@]}" | jq -s '{ops_results:.}' > "$OPS_RESULTS_JSON"
+    log_info "结果已保存到 $OPS_RESULTS_JSON"
+else
+    log_warn "jq 未安装"
+    printf '%s\n' "${results[@]}"
+fi
+
+if grep -q '"status":"FAIL"' <<< "${results[@]}"; then
+    log_error "部分算子测试失败，请查看 $OPS_RESULTS_JSON"
+    exit 1
+else
+    log_info "所有算子测试通过"
+    exit 0
+fi

@@ -18,7 +18,6 @@ build_project() {
         return 0
     fi
 
-    source set_env.sh
     bash build.sh -j "$(nproc 2>/dev/null || echo 4)" 2>&1 | tee "${OUTPUT_DIR}/build.log"
     local build_ret=${PIPESTATUS[0]}
 
@@ -29,6 +28,7 @@ build_project() {
 
     log_info "编译成功"
     bash install.sh
+    log_info "安装成功"
 }
 
 # ============ 独立运行时 ============

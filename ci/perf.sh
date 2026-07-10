@@ -26,6 +26,7 @@ run_perf_test() {
 
     # 测试组合
     local -a configs=("1000 300" "6000 1500")
+    local mem_fraction="0.7"
 
     for mrr in "${mrr_list[@]}"; do
         mrr=$((mrr))  # 去零
@@ -39,7 +40,7 @@ run_perf_test() {
             # 启停 server
             stop_server 2>/dev/null || true
             sleep 3
-            launch_server "${port}" "${mrr}"
+            launch_server "${port}" "${mrr}" "${mem_fraction}"
             wait_for_server "${port}"
 
             # num-prompts
@@ -61,32 +62,31 @@ run_perf_test() {
 
             # 解析 TPOT
             local mean_tpot median_tpot p99_tpot
-            mean_tpot=$(grep -i "Mean TPOT"   "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || mean_tpot="N/A"
-            median_tpot=$(grep -i "Median TPOT" "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || median_tpot="N/A"
-            p99_tpot=$(grep -i "P99 TPOT"    "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || p99_tpot="N/A"
+            mean_tpot=$(grep -i "Mean TPOT"   "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || mean_tpot="-1"
+            median_tpot=$(grep -i "Median TPOT" "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || median_tpot="-1"
+            p99_tpot=$(grep -i "P99 TPOT"    "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || p99_tpot="-1"
 
-            results+=("$(cat <<EOF
-{
-  "input_len": ${input_len},
-  "output_len": ${output_len},
-  "max_running_requests": ${mrr},
-  "tpot_ms": {
-    "mean": ${mean_tpot},
-    "median": ${median_tpot},
-    "p99": ${p99_tpot}
-  }
-}
-EOF
-)")
+            results+=("$(jq -n \
+                --arg input_len "$input_len" --arg output_len "$output_len" --arg mrr "$mrr" \
+                --arg mean "$mean_tpot" --arg median "$median_tpot" --arg p99 "$p99_tpot" \
+                '{
+                    input_len: ($input_len | tonumber),
+                    output_len: ($output_len | tonumber),
+                    max_running_requests: ($mrr | tonumber),
+                    tpot_ms: {
+                        mean: ($mean | tonumber),
+                        median: ($median | tonumber),
+                        p99: ($p99 | tonumber)
+                    }
+                }'
+            )")
 
             echo "[${input_len}/${output_len} mrr=${mrr}] Mean TPOT: ${mean_tpot}ms, Median: ${median_tpot}ms, P99: ${p99_tpot}ms"
         done
     done
 
-    # 输出 JSON
-    local perf_json
-    perf_json=$(printf "%s," "${results[@]}" | sed 's/,$//')
-    echo "{\"perf_results\": [${perf_json}]}" > "${OUTPUT_DIR}/perf_results.json"
+    log_info "输出 JSON"
+    printf '%s\n' "${results[@]}" | jq -s '{perf_results: .}' > "${OUTPUT_DIR}/perf_results.json"
     log_info "结果已保存到 ${OUTPUT_DIR}/perf_results.json"
 }
 

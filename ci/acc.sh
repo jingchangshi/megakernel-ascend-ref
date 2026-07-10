@@ -42,23 +42,24 @@ run_acc_test() {
 
     # 解析结果
     local accuracy invalid latency output_throughput
-    accuracy=$(grep -i "^Accuracy:"          "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || accuracy="N/A"
-    invalid=$(grep -i "^Invalid:"            "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || invalid="N/A"
-    latency=$(grep -i "^Latency:"            "${ACC_LOG}" 2>/dev/null | awk '{print $3}') || latency="N/A"
-    output_throughput=$(grep -i "^Output throughput:" "${ACC_LOG}" 2>/dev/null | awk '{print $3}') || output_throughput="N/A"
+    accuracy=$(grep -i "^Accuracy:"          "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || accuracy="-1"
+    invalid=$(grep -i "^Invalid:"            "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || invalid="-1"
+    latency=$(grep -i "^Latency:"            "${ACC_LOG}" 2>/dev/null | awk '{print $3}') || latency="-1"
+    output_throughput=$(grep -i "^Output throughput:" "${ACC_LOG}" 2>/dev/null | awk '{print $3}') || output_throughput="-1"
 
-    cat > "${OUTPUT_DIR}/acc_results.json" <<EOF
-{
-  "acc_result": {
-    "accuracy": ${accuracy},
-    "invalid_ratio": ${invalid},
-    "latency_sec": ${latency},
-    "output_throughput_tps": ${output_throughput},
-    "num_questions": ${NUM_QUESTIONS},
-    "dataset": "GSM8K"
-  }
-}
-EOF
+    jq -n \
+        --arg accuracy "$accuracy" --arg invalid "$invalid" --arg latency "$latency" \
+        --arg output_throughput "$output_throughput" --arg num_questions "$NUM_QUESTIONS" \
+        '{
+            acc_result: {
+                accuracy: ($accuracy | tonumber),
+                invalid_ratio: ($invalid | tonumber),
+                latency_sec: ($latency | tonumber),
+                output_throughput_tps: ($output_throughput | tonumber),
+                num_questions: ($num_questions | tonumber),
+                dataset: "GSM8K"
+            }
+        }' > "${OUTPUT_DIR}/acc_results.json"
 
     log_info "精度测试完成: Accuracy=${accuracy}, Invalid=${invalid}"
 }

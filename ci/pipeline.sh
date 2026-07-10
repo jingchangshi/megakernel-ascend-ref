@@ -1,11 +1,12 @@
 #!/bin/bash
 # ============================================================================
-# CI Pipeline 编排器 — 按需调用 build / perf / acc，汇总报告
+# CI Pipeline 编排器 — 按需调用 build / perf / acc / ops，汇总报告
 # 用法:
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15            # 全开
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build      # 仅编译
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 perf       # 仅性能
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 acc        # 仅精度
+#   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 ops        # 仅算子测试
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build perf # 组合
 # ============================================================================
 set -euo pipefail
@@ -17,20 +18,24 @@ source "${SCRIPT_DIR}/common.sh"
 RUN_BUILD=true
 RUN_PERF=true
 RUN_ACC=true
+RUN_OPS=true
 
 parse_steps() {
     local has_build=false
     local has_perf=false
     local has_acc=false
+    local has_ops=false
     for arg in "$@"; do
         [[ "$arg" == "build" ]] && has_build=true
         [[ "$arg" == "perf"  ]] && has_perf=true
         [[ "$arg" == "acc"   ]] && has_acc=true
+        [[ "$arg" == "ops"   ]] && has_ops=true
     done
-    if $has_build || $has_perf || $has_acc; then
+    if $has_build || $has_perf || $has_acc || $has_ops; then
         RUN_BUILD=$has_build
         RUN_PERF=$has_perf
         RUN_ACC=$has_acc
+        RUN_OPS=$has_ops
     fi
 }
 
@@ -41,41 +46,38 @@ generate_report() {
     local mega_str="disabled"
     [[ "$ENABLE_MEGA" == "true" ]] && mega_str="enabled"
 
-    # 写基础信息
-    cat > "${RESULTS_JSON}" <<EOF
-{
-  "pipeline": "megakernel_ci",
-  "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "config": {
-    "model": "${MODEL_PATH}",
-    "tp": ${TP},
-    "device_ids": "${DEVICE_IDS_STR}",
-    "megakernel": "${mega_str}",
-    "host": "${HOST}",
-    "port_perf": ${PORT_PERF},
-    "port_acc": ${PORT_ACC}
-  },
-  "status": "completed"
-}
-EOF
+    # 读取 perf 和 acc 结果
+    local perf_json acc_json ops_json
+    perf_json=$(cat "${OUTPUT_DIR}/perf_results.json" 2>/dev/null || echo '{}')
+    acc_json=$(cat "${OUTPUT_DIR}/acc_results.json" 2>/dev/null || echo '{}')
+    ops_json=$(cat "${OPS_RESULTS_JSON}" 2>/dev/null || echo '{}')
 
-    # 合并 perf / acc 结果
-    python3 -c "
-import json
-
-report = json.load(open('${RESULTS_JSON}'))
-
-for key, fname in [('perf', 'perf_results.json'), ('acc', 'acc_results.json')]:
-    path = '${OUTPUT_DIR}/' + fname
-    try:
-        with open(path) as f:
-            report[key] = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        pass
-
-with open('${RESULTS_JSON}', 'w') as f:
-    json.dump(report, f, indent=2)
-" 2>/dev/null || log_warn "JSON 合并失败"
+    # 生成最终报告
+    jq -n \
+        --arg pipeline "megakernel_ci" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --arg overall_status "$PIPELINE_STATUS" --arg build_status "$BUILD_STATUS" \
+        --arg model "$MODEL_PATH" --arg tp "$TP" --arg device_ids "$DEVICE_IDS_STR" \
+        --arg megakernel "$mega_str" --arg host "$HOST" --arg port_perf "$PORT_PERF" \
+        --arg port_acc "$PORT_ACC" --argjson perf "$perf_json" --argjson acc "$acc_json" \
+        --argjson ops "$ops_json" \
+        '{
+            pipeline: $pipeline,
+            timestamp: $timestamp,
+            status: $overall_status,
+            build_status: $build_status,
+            config: {
+                model: $model,
+                tp: ($tp | tonumber),
+                device_ids: $device_ids,
+                megakernel: $megakernel,
+                host: $host,
+                port_perf: ($port_perf | tonumber),
+                port_acc: ($port_acc | tonumber)
+            },
+            perf: $perf,
+            acc: $acc,
+            ops: $ops
+        }' > "${RESULTS_JSON}" || log_warn "生成报告失败，请检查 jq 是否可用"
 
     # 打印结果
     echo ""
@@ -91,6 +93,10 @@ main() {
 
     mkdir -p "${OUTPUT_DIR}"
 
+    # 定义状态变量
+    BUILD_STATUS="skipped"
+    PIPELINE_STATUS="completed"
+
     echo ""
     echo "============================================"
     echo "  Megakernel CI Pipeline"
@@ -99,31 +105,55 @@ main() {
     echo "  模型:    ${MODEL_PATH}"
     echo "  TP:      ${TP} (device: ${DEVICE_IDS_STR})"
     echo "  Megakernel: ${ENABLE_MEGA}"
-    echo "  步骤:    build=${RUN_BUILD}  perf=${RUN_PERF}  acc=${RUN_ACC}"
+    echo "  步骤:    build=${RUN_BUILD}  perf=${RUN_PERF}  acc=${RUN_ACC}  ops=${RUN_OPS}"
     echo "============================================"
     echo ""
 
     setup_env
 
+    export CANN_DIR="/usr/local/Ascend/cann-8.5.0"
+    export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"
+    source "${PROJECT_DIR}/set_env.sh"
+    echo "MEGA_KERNEL_HOME=$MEGA_KERNEL_HOME"
+    echo "CANN_DIR=$CANN_DIR"
+
     # build
     if [[ "$RUN_BUILD" == "true" ]]; then
-        bash "${SCRIPT_DIR}/build.sh"
+        log_info "开始编译"
+        if bash "${SCRIPT_DIR}/build.sh"; then
+            BUILD_STATUS="success"
+            log_info "编译成功"
+        else
+            BUILD_STATUS="failed"
+            PIPELINE_STATUS="failed"
+            log_error "编译失败，跳过后续测试"
+            RUN_PERF=false
+            RUN_ACC=false
+            RUN_OPS=false
+        fi
     else
         log_info "跳过编译"
     fi
 
     # perf
     if [[ "$RUN_PERF" == "true" ]]; then
-        bash "${SCRIPT_DIR}/perf.sh" "$@"
+        bash "${SCRIPT_DIR}/perf.sh" "$@" || log_warn "性能测试执行失败"
     else
         log_info "跳过性能测试"
     fi
 
     # acc
     if [[ "$RUN_ACC" == "true" ]]; then
-        bash "${SCRIPT_DIR}/acc.sh" "$@"
+        bash "${SCRIPT_DIR}/acc.sh" "$@" || log_warn "精度测试执行失败"
     else
         log_info "跳过精度测试"
+    fi
+
+    # ops
+    if [[ "$RUN_OPS" == "true" ]]; then
+        bash "${SCRIPT_DIR}/ops.sh" "$@" || log_warn "算子测试执行失败"
+    else
+        log_info "跳过算子测试"
     fi
 
     stop_server

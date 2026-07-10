@@ -23,7 +23,7 @@ PROJECT_DIR="$(cd "${CI_DIR}/.." && pwd)"
 # ============ 默认参数 ============
 MODEL_PATH="${MODEL_PATH:-/mnt/nfs_share/weights/Qwen3-30B-A3B}"
 HOST="${HOST:-0.0.0.0}"
-PORT_PERF="${PORT_PERF:-39999}"
+PORT_PERF="${PORT_PERF:-30001}"
 PORT_ACC="${PORT_ACC:-30000}"
 DATASET_PATH="${DATASET_PATH:-/home/l30075062/data/GSM8K-in1000-bs48_qwen3-30b.jsonl}"
 BENCH_DATASET="${BENCH_DATASET:-${DATASET_PATH}}"
@@ -50,6 +50,7 @@ CI_MODE="${CI_MODE:-false}"
 ENABLE_MEGA="${ENABLE_MEGA:-true}"
 
 # 结果文件
+OPS_RESULTS_JSON="${OUTPUT_DIR}/ops_results.json"
 RESULTS_JSON="${OUTPUT_DIR}/ci_report.json"
 PERF_LOG="${OUTPUT_DIR}/perf_results.log"
 ACC_LOG="${OUTPUT_DIR}/acc_results.log"
