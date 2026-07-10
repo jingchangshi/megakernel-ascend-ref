@@ -357,7 +357,7 @@ int load_op_binary(const OpHandle &handle, void *&buf, long &size)
 {
     buf = nullptr;
     size = 0;
-    std::cout << "open op: " << handle.objectPath << std::endl;
+    mk_info("open op:%s",handle.objectPath.c_str());
     char resolvedPath[PATH_MAX];
     if (realpath(handle.objectPath, resolvedPath) == nullptr) {
         std::cerr << "MEGA Error: cannot resolve path " << handle.objectPath << std::endl;

@@ -907,8 +907,6 @@ mk::MErrorCode Qwen3Model::allocateBuffers()
     mk_debug("[allocateBuffers]enter!!");
     try {
         bufferMgr_ = std::make_shared<mk::BufferManager<mk::callbacks::SkipInactiveCtx>>(*plan_);
-        std::cout<<"tpSize_:"<<tpSize_<<std::endl;
-        std::cout<<"shmemPtr_g:"<<shmemPtr_g<<std::endl;
         if ((tpSize_ > 1) && (shmemPtr_g != nullptr)) {
             bufferMgr_->setShmemMemory(shmemPtr_g, g_local_mem_block * (BLOCK_MB_SIZE));
         }
