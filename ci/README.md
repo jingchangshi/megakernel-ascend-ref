@@ -120,6 +120,20 @@ bash ci/stats.sh ci/results/ci_report.json
 
 ## 附录
 
+### CI 异常处理
+
+```bash
+# 进入容器查看进程
+docker exec -it mega_ci bash
+ps aux | grep ci
+ps aux | grep pipeline
+ps aux | grep sglang
+
+# 确认后手动杀
+pkill -f pipeline.sh
+pkill -f sglang
+```
+
 ### CI环境搭建
 
 ```bash
