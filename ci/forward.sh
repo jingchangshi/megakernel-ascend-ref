@@ -19,11 +19,12 @@ run_forward_test() {
     export DEVICE_ID="${device_id}"
     # TODO:
     # export TP_SIZE="${TP}"
-    export TP_SIZE="1"
+    export TP_SIZE=1
+    export BATCH_SIZE=4
 
     export MODEL_PATH="${MODEL_PATH}"
 
-    log_info "DEVICE_ID=${DEVICE_ID}  TP_SIZE=${TP_SIZE}  MODEL_PATH=${MODEL_PATH}"
+    log_info "DEVICE_ID=${DEVICE_ID}  TP_SIZE=${TP_SIZE}  BATCH_SIZE=${BATCH_SIZE}  MODEL_PATH=${MODEL_PATH}"
 
     local test_script="${PROJECT_DIR}/examples/models/qwen3-30B/test_forward.py"
     if [[ ! -f "${test_script}" ]]; then

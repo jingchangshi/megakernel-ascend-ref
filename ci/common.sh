@@ -187,21 +187,33 @@ wait_for_server() {
     return 0
 }
 
+_kill_pg() {
+    local pid=$1
+    [[ -z "$pid" ]] && return 0
+    kill -0 "$pid" 2>/dev/null || return 0
+    kill -TERM -"$pid" 2>/dev/null || true
+    local i
+    for i in {1..5}; do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 2
+    done
+    kill -KILL -"$pid" 2>/dev/null || true
+}
+
 stop_server() {
     log_info "停止服务..."
 
     if [[ -f "${SERVER_PID_FILE}" ]]; then
-        local pid; pid=$(cat "${SERVER_PID_FILE}")
-        kill "${pid}" 2>/dev/null || true
-        sleep 2
-        kill -9 "${pid}" 2>/dev/null || true
+        local pid
+        pid=$(cat "${SERVER_PID_FILE}" 2>/dev/null)
+        _kill_pg "$pid"
         rm -f "${SERVER_PID_FILE}"
     else
-        local pid
-        pid=$(lsof -ti:"${PORT_PERF}" 2>/dev/null) || true
-        [[ -n "${pid}" ]] && kill -9 "${pid}" 2>/dev/null || true
-        pid=$(lsof -ti:"${PORT_ACC}" 2>/dev/null) || true
-        [[ -n "${pid}" ]] && kill -9 "${pid}" 2>/dev/null || true
+        local pids
+        pids=$(lsof -ti:"${PORT_PERF}" 2>/dev/null) || true
+        for pid in $pids; do _kill_pg "$pid"; done
+        pids=$(lsof -ti:"${PORT_ACC}" 2>/dev/null) || true
+        for pid in $pids; do _kill_pg "$pid"; done
     fi
     sleep 2
     log_info "服务已停止"

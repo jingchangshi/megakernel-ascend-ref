@@ -67,7 +67,7 @@ run_ops_test() {
     export DEVICE_ID="${device_ids[0]}"
     log_info "DEVICE_ID=${DEVICE_ID}  device_ids=${device_ids[*]}"
 
-    local BIN_DIR="${PROJECT_DIR}/build/examples/operators"
+    BIN_DIR="${PROJECT_DIR}/build/examples/operators"
     if [[ ! -d "$BIN_DIR" ]]; then
         log_error "算子可执行文件目录不存在: $BIN_DIR"
         log_error "请先执行编译 (build.sh)"
