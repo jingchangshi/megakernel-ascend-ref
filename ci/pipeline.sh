@@ -7,6 +7,7 @@
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 perf       # 仅性能
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 acc        # 仅精度
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 ops        # 仅算子测试
+#   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 forward    # 仅 forward 测试
 #   bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build perf # 组合
 # ============================================================================
 set -euo pipefail
@@ -19,23 +20,27 @@ RUN_BUILD=true
 RUN_PERF=true
 RUN_ACC=true
 RUN_OPS=true
+RUN_FORWARD=true
 
 parse_steps() {
     local has_build=false
     local has_perf=false
     local has_acc=false
     local has_ops=false
+    local has_forward=false
     for arg in "$@"; do
-        [[ "$arg" == "build" ]] && has_build=true
-        [[ "$arg" == "perf"  ]] && has_perf=true
-        [[ "$arg" == "acc"   ]] && has_acc=true
-        [[ "$arg" == "ops"   ]] && has_ops=true
+        [[ "$arg" == "build"   ]] && has_build=true
+        [[ "$arg" == "perf"    ]] && has_perf=true
+        [[ "$arg" == "acc"     ]] && has_acc=true
+        [[ "$arg" == "ops"     ]] && has_ops=true
+        [[ "$arg" == "forward" ]] && has_forward=true
     done
-    if $has_build || $has_perf || $has_acc || $has_ops; then
+    if $has_build || $has_perf || $has_acc || $has_ops || $has_forward; then
         RUN_BUILD=$has_build
         RUN_PERF=$has_perf
         RUN_ACC=$has_acc
         RUN_OPS=$has_ops
+        RUN_FORWARD=$has_forward
     fi
 }
 
@@ -46,15 +51,17 @@ generate_report() {
     local mega_str="disabled"
     [[ "$ENABLE_MEGA" == "true" ]] && mega_str="enabled"
 
-    # 读取 perf 和 acc 结果
-    local perf_json acc_json ops_json
+    # 读取 perf / acc / ops / forward 结果
+    local perf_json acc_json ops_json forward_json
     perf_json=$(cat "${OUTPUT_DIR}/perf_results.json" 2>/dev/null || echo '{}')
     acc_json=$(cat "${OUTPUT_DIR}/acc_results.json" 2>/dev/null || echo '{}')
     ops_json=$(cat "${OPS_RESULTS_JSON}" 2>/dev/null || echo '{}')
+    forward_json=$(cat "${OUTPUT_DIR}/forward_results.json" 2>/dev/null || echo '{}')
 
     echo "perf_json=$perf_json"
     echo "acc_json=$acc_json"
     echo "ops_json=$ops_json"
+    echo "forward_json=$forward_json"
 
     # 生成最终报告
     jq -n \
@@ -63,7 +70,7 @@ generate_report() {
         --arg model "$MODEL_PATH" --arg tp "$TP" --arg device_ids "$DEVICE_IDS_STR" \
         --arg megakernel "$mega_str" --arg host "$HOST" --arg port_perf "$PORT_PERF" \
         --arg port_acc "$PORT_ACC" --argjson perf "$perf_json" --argjson acc "$acc_json" \
-        --argjson ops "$ops_json" \
+        --argjson ops "$ops_json" --argjson forward "$forward_json" \
         '{
             pipeline: $pipeline,
             timestamp: $timestamp,
@@ -80,7 +87,8 @@ generate_report() {
             },
             perf: $perf,
             acc: $acc,
-            ops: $ops
+            ops: $ops,
+            forward: $forward
         }' > "${RESULTS_JSON}" || log_warn "生成报告失败"
 
     # 打印结果
@@ -109,7 +117,7 @@ main() {
     echo "  模型:    ${MODEL_PATH}"
     echo "  TP:      ${TP} (device: ${DEVICE_IDS_STR})"
     echo "  Megakernel: ${ENABLE_MEGA}"
-    echo "  步骤:    build=${RUN_BUILD}  perf=${RUN_PERF}  acc=${RUN_ACC}  ops=${RUN_OPS}"
+    echo "  步骤:    build=${RUN_BUILD}  perf=${RUN_PERF}  acc=${RUN_ACC}  ops=${RUN_OPS}  forward=${RUN_FORWARD}"
     echo "============================================"
     echo ""
 
@@ -134,6 +142,7 @@ main() {
             RUN_PERF=false
             RUN_ACC=false
             RUN_OPS=false
+            RUN_FORWARD=false
         fi
     else
         log_info "跳过编译"

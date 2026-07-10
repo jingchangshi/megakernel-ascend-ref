@@ -51,3 +51,12 @@ if jq -e '.ops.ops_results | length > 0' "$file" >/dev/null 2>&1; then
 else
     echo "无算子数据"
 fi
+
+# ---------- forward 表 ----------
+echo -e "\n==================== forward 测试结果 ===================="
+if jq -e '.forward.forward_results | length > 0' "$file" >/dev/null 2>&1; then
+    jq -r '.forward.forward_results[] | [.status, .duration_ms] | @csv' "$file" \
+        | column -t -s, -N "status,duration_ms"
+else
+    echo "无 forward 数据"
+fi

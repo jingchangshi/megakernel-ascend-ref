@@ -2,7 +2,8 @@
 # 30 01 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/megakernel/ci/job.sh build perf
 # 30 02 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/megakernel/ci/job.sh build acc
 # 30 03 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/megakernel/ci/job.sh build ops
-# 30 04 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/megakernel/ci/job.sh
+# 30 04 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/megakernel/ci/job.sh build forward
+# 30 05 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/megakernel/ci/job.sh
 
 export SGLANG_NPU_DIR="/workspace/sglang_npu-sglang_with_mega_rebuild"
 
