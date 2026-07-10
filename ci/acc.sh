@@ -13,55 +13,66 @@ run_acc_test() {
 
     cd_to_sglang_npu
 
-    local port=${PORT_ACC}
-
-    # 启动精度 server（单请求、高 mem、带 dp-lm-head）
-    stop_server 2>/dev/null || true
-    sleep 3
-    launch_server "${port}" "1" "0.95" "--enable-dp-lm-head" "--max-total-tokens" "120000"
-    wait_for_server "${port}"
-
-    log_info "开始 GSM8K 精度测试 (num_questions=${NUM_QUESTIONS})..."
-
-    # bench_sglang.py 在 sglang_npu 的 benchmark/gsm8k 目录下
     local bench_script="${SGLANG_NPU_DIR}/benchmark/gsm8k/bench_sglang.py"
     if [[ ! -f "${bench_script}" ]]; then
-        log_error "未找到 bench_sglang.py（查找路径: ${SGLANG_NPU_DIR}/benchmark/gsm8k/bench_sglang.py）"
-        echo '{"acc_result":{"error":"bench_sglang.py not found"}}' > "${OUTPUT_DIR}/acc_results.json"
+        log_error "未找到 bench_sglang.py（路径: ${bench_script}）"
+        jq -n '{acc_results: [{error: "bench_sglang.py not found"}]}' > "${OUTPUT_DIR}/acc_results.json"
         return 1
     fi
 
-    cd "${PROJECT_DIR}"
-    python3 "${bench_script}" \
-        --num-questions "${NUM_QUESTIONS}" \
-        --host "${HOST}" \
-        --port "${port}" \
-        --data-path "${ACC_DATASET}" \
-        --max-new-tokens 1500 \
-        2>&1 | tee "${ACC_LOG}"
+    local port=${PORT_ACC}
+    local results=()
 
-    # 解析结果
-    local accuracy invalid latency output_throughput
-    accuracy=$(grep -i "^Accuracy:" "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || accuracy="-1"
-    invalid=$(grep -i "^Invalid:" "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || invalid="-1"
-    latency=$(grep -i "^Latency:" "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || latency="-1"
-    output_throughput=$(grep -i "^Output throughput:" "${ACC_LOG}" 2>/dev/null | awk '{print $3}') || output_throughput="-1"
+    # 测试组合
+    local -a mrr_list=(1 4 8 16)
+    for mrr in "${mrr_list[@]}"; do
+        log_info "启动精度测试: max_running_requests=${mrr}"
 
-    jq -n \
-        --arg accuracy "$accuracy" --arg invalid "$invalid" --arg latency "$latency" \
-        --arg output_throughput "$output_throughput" --arg num_questions "$NUM_QUESTIONS" \
-        '{
-            acc_result: {
+        stop_server 2>/dev/null || true
+        sleep 3
+        launch_server "${port}" "${mrr}" "0.95" "--enable-dp-lm-head" "--max-total-tokens" "120000"
+        wait_for_server "${port}"
+
+        log_info "开始 GSM8K 精度测试 (num_questions=${NUM_QUESTIONS}, mrr=${mrr})..."
+
+        local log_file="${OUTPUT_DIR}/acc_mrr${mrr}.log"
+        cd "${PROJECT_DIR}"
+        python3 "${bench_script}" \
+            --num-questions "${NUM_QUESTIONS}" \
+            --host "${HOST}" \
+            --port "${port}" \
+            --data-path "${ACC_DATASET}" \
+            --max-new-tokens 1500 \
+            > "${log_file}" 2>&1
+
+        # 解析结果
+        local accuracy invalid latency output_throughput
+        accuracy=$(grep -i "^Accuracy:" "${log_file}" 2>/dev/null | awk '{print $2}') || accuracy="-1"
+        invalid=$(grep -i "^Invalid:" "${log_file}" 2>/dev/null | awk '{print $2}') || invalid="-1"
+        latency=$(grep -i "^Latency:" "${log_file}" 2>/dev/null | awk '{print $2}') || latency="-1"
+        output_throughput=$(grep -i "^Output throughput:" "${log_file}" 2>/dev/null | awk '{print $3}') || output_throughput="-1"
+
+        results+=("$(jq -n \
+             --arg mrr "$mrr" --arg accuracy "$accuracy"\
+            --arg invalid "$invalid" --arg latency "$latency" \
+            --arg output_throughput "$output_throughput" --arg num_questions "$NUM_QUESTIONS" \
+            '{
+                max_running_requests: ($mrr | tonumber),
                 accuracy: ($accuracy | tonumber),
                 invalid_ratio: ($invalid | tonumber),
                 latency_sec: ($latency | tonumber),
                 output_throughput_tps: ($output_throughput | tonumber),
                 num_questions: ($num_questions | tonumber),
                 dataset: "GSM8K"
-            }
-        }' > "${OUTPUT_DIR}/acc_results.json"
+            }')")
 
-    log_info "精度测试完成: Accuracy=${accuracy}, Invalid=${invalid}"
+        log_info "mrr=${mrr} 完成: Accuracy=${accuracy}, Invalid=${invalid}"
+    done
+
+    log_info "输出 JSON"
+    printf '%s\n' "${results[@]}" | jq -s '{acc_results: .}' > "${OUTPUT_DIR}/acc_results.json"
+    log_info "结果已保存到 ${OUTPUT_DIR}/acc_results.json"
+
 }
 
 # ============ 独立运行时 ============

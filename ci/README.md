@@ -9,9 +9,9 @@ bash ci/pipeline.sh tp=4 deviceid=12,13,14,15
 # 仅编译
 bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build
 
-# 仅性能测试（可指定 mrr）
+# 仅性能测试
 bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 perf
-bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 perf --mrr=1,4,8,16
+bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 perf
 
 # 仅精度测试
 bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 acc
@@ -24,7 +24,7 @@ bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 ops
 
 ```bash
 bash ci/build.sh
-bash ci/perf.sh tp=4 deviceid=12,13,14,15 --mrr=16
+bash ci/perf.sh tp=4 deviceid=12,13,14,15
 bash ci/acc.sh tp=4 deviceid=12,13,14,15
 bash ci/ops.sh tp=4 deviceid=12,13,14,15
 ```
@@ -41,7 +41,6 @@ bash ci/ops.sh tp=4 deviceid=12,13,14,15
 | `ACC_DATASET` | `/home/l00586294/dataset/process_gsm8k/GSM8K.jsonl` | 精度数据集 |
 | `NUM_QUESTIONS` | `200` | 精度测试题目数 |
 | `OUTPUT_DIR` | `ci/results` | 结果输出目录 |
-| `MRR` | `1` | 性能测试并发数，支持逗号分隔 |
 
 > **注意**：build 在 Megakernel 目录下编译，perf/acc 自动切换到 `SGLANG_NPU_DIR` 下运行。
 

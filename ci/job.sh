@@ -1,7 +1,7 @@
 #!/bin/bash
 # 30 01 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/ci/job.sh build perf
 # 30 02 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/ci/job.sh build acc
-# 30 03 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/ci/job.sh build op
+# 30 03 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/ci/job.sh build ops
 # 30 04 07 07 * /usr/bin/docker exec mega_dev_cl bash /home/c00959233/ci/job.sh
 
 # docker cp megakernel-xxx.zip container_name:/workspace/
