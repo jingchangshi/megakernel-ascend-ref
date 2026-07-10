@@ -33,14 +33,17 @@ run_perf_test() {
             stop_server 2>/dev/null || true
             sleep 3
             launch_server "${port}" "${mrr}" "${mem_fraction}"
-            wait_for_server "${port}"
+            if ! wait_for_server "${port}"; then
+                log_error "服务启动失败 (mrr=${mrr})"
+                continue
+            fi
 
             # num-prompts
             local num_prompts=8
             [[ "$mrr" -ge 4 ]] && num_prompts=48
 
             # bench_serving
-            python -m sglang.bench_serving \
+            if ! python -m sglang.bench_serving \
                 --dataset-name random \
                 --backend sglang-oai-chat \
                 --host "${HOST}" \
@@ -50,7 +53,11 @@ run_perf_test() {
                 --random-range-ratio 1.0 \
                 --random-input-len "${input_len}" \
                 --random-output-len "${output_len}" \
-                --dataset-path "${PERF_DATASET}" 2>&1 | tee "${log_file}"
+                --dataset-path "${PERF_DATASET}" \
+                2>&1 | tee "${log_file}"; then
+                log_error "性能测试失败 (mrr=${mrr})"
+                continue
+            fi
 
             # 解析 TPOT
             local mean_tpot median_tpot p99_tpot

@@ -100,7 +100,6 @@ setup_env() {
     echo "CANN_DIR=$CANN_DIR"
 
     # git submodule update --init
-    unzip -q /workspace/catlass-b50cad688e03281c9281e421edd01369b6dd2144.zip && rm -rf 3rdparty/catlass && mv catlass-b50cad688e03281c9281e421edd01369b6dd2144 3rdparty/catlass
 }
 
 # ============ Server 命令构建 ============
@@ -162,18 +161,29 @@ wait_for_server() {
     while ! (echo > "/dev/tcp/${host}/${port}") 2>/dev/null; do
         sleep 2
         waited=$((waited + 2))
+        if [[ -f "${SERVER_PID_FILE}" ]]; then
+            local pid=$(cat "${SERVER_PID_FILE}" 2>/dev/null)
+            if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+                log_error "服务进程 (PID $pid) 已退出"
+                echo "=== 最后 50 行日志 ==="
+                tail -50 "${SERVER_LOG}" 2>/dev/null || true
+                stop_server
+                return 1
+            fi
+        fi
         if [[ $waited -ge $max_wait ]]; then
             log_error "服务启动超时 (${max_wait}s)"
             echo "=== 最后 50 行日志 ==="
             tail -50 "${SERVER_LOG}" 2>/dev/null || true
             stop_server
-            exit 1
+            return 1
         fi
         if [[ $((waited % 10)) -eq 0 ]]; then
             echo "  等待中... (${waited}s)"
         fi
     done
     log_info "服务已就绪 (耗时 ${waited}s)"
+    return 0
 }
 
 stop_server() {

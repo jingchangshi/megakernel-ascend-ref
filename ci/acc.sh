@@ -31,19 +31,24 @@ run_acc_test() {
         stop_server 2>/dev/null || true
         sleep 3
         launch_server "${port}" "${mrr}" "0.95" "--enable-dp-lm-head" "--max-total-tokens" "120000"
-        wait_for_server "${port}"
+        if ! wait_for_server "${port}"; then
+            log_error "服务启动失败 (mrr=${mrr})"
+            continue
+        fi
 
         log_info "开始 GSM8K 精度测试 (num_questions=${NUM_QUESTIONS}, mrr=${mrr})..."
 
         local log_file="${OUTPUT_DIR}/acc_mrr${mrr}.log"
-        cd "${PROJECT_DIR}"
-        python3 "${bench_script}" \
+        if ! python3 "${bench_script}" \
             --num-questions "${NUM_QUESTIONS}" \
             --host "${HOST}" \
             --port "${port}" \
             --data-path "${ACC_DATASET}" \
             --max-new-tokens 1500 \
-            > "${log_file}" 2>&1
+            2>&1 | tee "${log_file}"; then
+            log_error "精度测试失败 (mrr=${mrr})"
+            continue
+        fi
 
         # 解析结果
         local accuracy invalid latency output_throughput
