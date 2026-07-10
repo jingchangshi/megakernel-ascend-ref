@@ -357,7 +357,7 @@ int load_op_binary(const OpHandle &handle, void *&buf, long &size)
 {
     buf = nullptr;
     size = 0;
-    mk_info("open op:%s",handle.objectPath.c_str());
+    mk_info("open op:%s", handle.objectPath.c_str());
     char resolvedPath[PATH_MAX];
     if (realpath(handle.objectPath, resolvedPath) == nullptr) {
         std::cerr << "MEGA Error: cannot resolve path " << handle.objectPath << std::endl;
@@ -649,35 +649,27 @@ int setup_cb_data(DevEnv &env, void *cbData, size_t cbDataSize)
         mk_info("[mega_init_ctx] cbDependScoreBoardOffset = %llu, cbDependScoreBoardSize = %llu, env.cbData: %llx\n",
             env.cbDependScoreBoardOffset, env.cbDependScoreBoardSize, env.cbData);
         if (cbDataSize > env.cbDataCapacity) { // 对于比当前cbDataCapacity小的场景就不再重新申请了
-            // Host-side aclrtFree requires the device to have finished using the old
-            // cbData buffer. The stream wait above only orders device-side operations;
-            // the host still needs to block before calling aclrtFree. We use
-            // aclrtSynchronizeEvent (lighter than aclrtSynchronizeStream — only waits
-            // for the evPrevLaunch recording point, not all queued ops on the stream).
-            // On first launch evPrevLaunch is unrecorded; aclrtSynchronizeEvent returns
-            // immediately, which is safe since the buffer was just malloc'd, never used.
+            // 重申请场景需要先sync
             MK_ASSERT(0 == aclrtSynchronizeEvent(env.evPrevLaunch));
+            // 每次record会覆盖上一次的Record,无需Reset
             aclrtFree(env.cbData);
             MK_ASSERT(0 == aclrtMalloc(&env.cbData, cbDataSize, ACL_MEM_MALLOC_HUGE_FIRST));
             mk_info("[mega_init_ctx] Reallocated cbData to %zu bytes\n", cbDataSize);
             env.cbDataCapacity = cbDataSize;
         }
-
+        // 不重新申请的场景由aicStream保证前次提前Memset cbDependScoreBoard和这里的Memcpy的顺序，不需要Sync
         MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, cbDataSize, cbData, cbDataSize,
                                         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.cbDataCopied = true;
-    } else if (env.cbDependScoreBoardSize > 0) {
+    }
+    // 切Batch等场景cb重新拷贝，此时仍然需要重置cbDependScoreBoard
+    if (env.cbDependScoreBoardSize > 0) {
         if (!env.scoreboardPreCleared) {
             // First launch: scoreboard not yet pre-cleared by a previous launch's tail work.
             // Use async memset to avoid blocking the host thread.
             MK_ASSERT(0 == aclrtMemsetAsync(reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
                 env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
         }
-        // When scoreboardPreCleared==true, scoreboard was already zeroed at the end
-        // of the previous launch via async memset — nothing to do here.
-    } else {
-        std::cerr << "MEGA Error: env.cbDependScoreBoardSize is: " << env.cbDependScoreBoardSize << std::endl;
-        return -1;
     }
     return 0;
 }
@@ -690,13 +682,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     dump_core_info(env, blockDim);
     if (refreshCtx) {
         HOST_PROF_BEGIN_L(mega_init_ctx_refreshCtx, 2)
-        // Non-blocking stream ordering: aicStream's subsequent async ops (memcpy,
-        // memset, kernel launch) will wait for the previous launch to complete.
-        // The host is NOT blocked here — it continues immediately to queue more
-        // ops. This replaces the old aclrtSynchronizeStream which blocked the host.
-        // On the very first launch evPrevLaunch has never been recorded; stream
-        // wait on an unrecorded event is a no-op (same pattern as env.ev at line 168).
-        MK_ASSERT(0 == aclrtStreamWaitEvent(env.aicStream, env.evPrevLaunch));
+        // 这里aicStream不需要evPrevLaunch同步，aicStream天然有序
         env.cbDataCopied = false;
         env.scoreboardPreCleared = false;
         env.ctxCopied = false;
@@ -761,6 +747,7 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
+    g_mutex.unlock();
     HOST_PROF_END_L(mega_launch_post_event_sync, 1)
     // ── Deferred scoreboard pre-clear for next launch ──
     // After aicore kernel + aicpu both complete, asynchronously zero the scoreboard
@@ -774,14 +761,9 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
             reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
             env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
         env.scoreboardPreCleared = true;
+        // memset和下次cbData的Memcpy等操作都在aicstream上,天然有序,这里仅仅是给切Batchsize或其他重分配buffer场景下保证不会Free掉在做Memset的buffer导致异常
+        MK_ASSERT(0 == aclrtRecordEvent(env.evPrevLaunch, env.aicStream));
     }
-
-    // ── Record event for next launch's refreshCtx ──
-    // Marks the tail of this launch on aicStream. The next aclrtLaunchMega with
-    // refreshCtx=true will aclrtStreamWaitEvent on this instead of blocking the
-    // host with aclrtSynchronizeStream. Must be recorded AFTER all aicStream ops
-    // (including the deferred scoreboard memset above) are queued.
-    MK_ASSERT(0 == aclrtRecordEvent(env.evPrevLaunch, env.aicStream));
     HOST_PROF_END_L(mega_launch_post_clear_scoreboard, 1)
     mk_info("aclrtLaunchMega OK\n");
     return 0;
@@ -791,7 +773,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
                     size_t cbDataSize, uint32_t flags, bool refreshCtx)
-    {
+{
     HOST_PROF_INIT(1000000);
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
     int ret;
@@ -819,7 +801,6 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
     HOST_PROF_END_L(mega_init_ctx, 1)
-    g_mutex.unlock();
     ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
     HOST_PROF_END_L(aclrtLaunchMega, 0)
     return ret;

@@ -1003,7 +1003,6 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 #endif
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
         libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0, args.refreshCtx));
-    
     if(groupList_g_ != 0) {
         aclrtMemsetAsync(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0,
             numExperts_ * sizeof(uint32_t) * numLayersBuilt_, launchStream);
