@@ -91,6 +91,7 @@ setup_env() {
 
     export CANN_DIR="/usr/local/Ascend/cann-8.5.0"
     export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"
+    export ENABLE_PLATFORM_A3=ON
 
     cd "${PROJECT_DIR}"
     sed -i 's#export CANN_DIR="[^"]*"#export CANN_DIR="/usr/local/Ascend/cann-8.5.0"#g' set_env.sh
