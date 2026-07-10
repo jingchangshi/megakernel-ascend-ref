@@ -12,7 +12,7 @@ cd "${WORKSPACE}"
 
 # docker cp megakernel-ea8d78.zip container_name:/workspace/
 # git archive --prefix=megakernel/ --output=/workspace/megakernel-ea8d78.zip ea8d78
-unzip -q /workspace/megakernel-ea8d78.zip
+unzip -q /workspace/megakernel-b9ce0b.zip
 
 cd megakernel
 cp -r /home/c00959233/megakernel/ci . # temp

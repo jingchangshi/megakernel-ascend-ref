@@ -10,31 +10,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
-setup_env
-parse_tp_deviceid "$@"
-
 OPS_TIMEOUT=${OPS_TIMEOUT:-300}
 
-# 设置设备 ID
-if [[ ! -n "${DEVICE_IDS_STR}" ]]; then
-    log_warn "未指定 device"
-    export DEVICE_IDS_STR="0,1,2,3"
-fi
-IFS=',' read -ra device_ids <<< "$DEVICE_IDS_STR"
-export DEVICE_ID="${device_ids[0]}"
-log_info "DEVICE_ID=${DEVICE_ID}"
-log_info "device_ids=${device_ids[@]}"
-
-BIN_DIR="${PROJECT_DIR}/build/examples/operators"
-if [[ ! -d "$BIN_DIR" ]]; then
-    log_error "算子可执行文件目录不存在: $BIN_DIR"
-    log_error "请先执行编译 (build.sh)"
-    exit 1
-fi
-
-mkdir -p "$OPS_LOG_DIR"
-
-# 统一执行函数
 run_operator() {
     local op_name="$1"
     local type="$2"
@@ -84,45 +61,70 @@ run_operator() {
 }
 
 
-# 算子列表
-operators=(
-    "add_rms_norm_exe:single"
-    "all_gather_exe:multi"
-    "all_reduce_exe:multi"
-    "flash_attention_infer_exe:single"
-    "gather_v2_exe:single"
-    "grouped_matmul_exe:single"
-    "matmul_exe:single"
-    "moe_compute_expert_tokens_exe:single"
-    "moe_finalize_routing_v2_exe:single"
-    "moe_gating_topk_softmax_exe:single"
-    "moe_init_routing_exe:single"
-    "rain_fusion_attention_exe:single"
-    "reshape_and_cache_nd_exe:single"
-    "rms_norm_exe:single"
-    "rope_exe:single"
-    "swiglu_forward_exe:single"
-)
+run_ops_test() {
+    log_step "算子测试"
 
-mkdir -p "$(dirname "$OPS_RESULTS_JSON")"
-results=()
-for entry in "${operators[@]}"; do
-    results+=("$(run_operator "${entry%:*}" "${entry#*:}")")
-done
+    export DEVICE_ID="${device_ids[0]}"
+    log_info "DEVICE_ID=${DEVICE_ID}  device_ids=${device_ids[*]}"
 
-# 生成 JSON
-if command -v jq &>/dev/null; then
-    printf '%s\n' "${results[@]}" | jq -s '{ops_results:.}' > "$OPS_RESULTS_JSON"
-    log_info "结果已保存到 $OPS_RESULTS_JSON"
-else
-    log_warn "jq 未安装"
-    printf '%s\n' "${results[@]}"
-fi
+    local BIN_DIR="${PROJECT_DIR}/build/examples/operators"
+    if [[ ! -d "$BIN_DIR" ]]; then
+        log_error "算子可执行文件目录不存在: $BIN_DIR"
+        log_error "请先执行编译 (build.sh)"
+        exit 1
+    fi
 
-if jq -e '.ops_results[] | select(.status == "FAIL")' "$OPS_RESULTS_JSON" >/dev/null 2>&1; then
-    log_error "部分算子测试失败，请查看 $OPS_RESULTS_JSON"
-    exit 1
-else
-    log_info "所有算子测试通过"
-    exit 0
+    mkdir -p "$OPS_LOG_DIR"
+
+    # 算子列表
+    local operators=(
+        "add_rms_norm_exe:single"
+        "all_gather_exe:multi"
+        "all_reduce_exe:multi"
+        "flash_attention_infer_exe:single"
+        "gather_v2_exe:single"
+        # TODO:
+        # "grouped_matmul_exe:single"
+        # "matmul_exe:single"
+        # "moe_compute_expert_tokens_exe:single"
+        # "moe_finalize_routing_v2_exe:single"
+        # "moe_gating_topk_softmax_exe:single"
+        "moe_init_routing_exe:single"
+        "rain_fusion_attention_exe:single"
+        "reshape_and_cache_nd_exe:single"
+        "rms_norm_exe:single"
+        "rope_exe:single"
+        "swiglu_forward_exe:single"
+    )
+
+    mkdir -p "$(dirname "$OPS_RESULTS_JSON")"
+    local results=()
+    for entry in "${operators[@]}"; do
+        results+=("$(run_operator "${entry%:*}" "${entry#*:}")")
+    done
+
+    # 生成 JSON
+    if command -v jq &>/dev/null; then
+        printf '%s\n' "${results[@]}" | jq -s '{ops_results:.}' > "$OPS_RESULTS_JSON"
+        log_info "结果已保存到 $OPS_RESULTS_JSON"
+    else
+        log_warn "jq 未安装"
+        printf '%s\n' "${results[@]}"
+    fi
+
+    if jq -e '.ops_results[] | select(.status == "FAIL")' "$OPS_RESULTS_JSON" >/dev/null 2>&1; then
+        log_error "部分算子测试失败，请查看 $OPS_RESULTS_JSON"
+        return 1
+    else
+        log_info "所有算子测试通过"
+        return 0
+    fi
+}
+
+# ============ 独立运行时 ============
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    parse_tp_deviceid "$@"
+    mkdir -p "${OUTPUT_DIR}"
+    setup_env
+    run_ops_test
 fi

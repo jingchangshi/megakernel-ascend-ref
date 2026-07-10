@@ -141,26 +141,33 @@ main() {
 
     # perf
     if [[ "$RUN_PERF" == "true" ]]; then
-        bash "${SCRIPT_DIR}/perf.sh" "$@" || log_warn "性能测试执行失败"
+        bash "${SCRIPT_DIR}/perf.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "性能测试执行失败"; }
     else
         log_info "跳过性能测试"
     fi
 
     # acc
     if [[ "$RUN_ACC" == "true" ]]; then
-        bash "${SCRIPT_DIR}/acc.sh" "$@" || log_warn "精度测试执行失败"
+        bash "${SCRIPT_DIR}/acc.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "精度测试执行失败"; }
     else
         log_info "跳过精度测试"
     fi
 
+    stop_server
+
     # ops
     if [[ "$RUN_OPS" == "true" ]]; then
-        bash "${SCRIPT_DIR}/ops.sh" "$@" || log_warn "算子测试执行失败"
+        bash "${SCRIPT_DIR}/ops.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "算子测试执行失败"; }
     else
         log_info "跳过算子测试"
     fi
 
-    stop_server
+    # forward
+    if [[ "$RUN_FORWARD" == "true" ]]; then
+        bash "${SCRIPT_DIR}/forward.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "forward 测试执行失败"; }
+    else
+        log_info "跳过 forward 测试"
+    fi
 
     generate_report
     log_info "CI Pipeline 完成！"
