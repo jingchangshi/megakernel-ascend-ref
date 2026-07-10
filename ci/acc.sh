@@ -36,7 +36,7 @@ run_acc_test() {
         --num-questions "${NUM_QUESTIONS}" \
         --host "${HOST}" \
         --port "${port}" \
-        --data-path "${DATASET_PATH}" \
+        --data-path "${ACC_DATASET}" \
         --max-new-tokens 1500 \
         2>&1 | tee "${ACC_LOG}"
 

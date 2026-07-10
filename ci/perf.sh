@@ -58,7 +58,7 @@ run_perf_test() {
                 --random-range-ratio 1.0 \
                 --random-input-len "${input_len}" \
                 --random-output-len "${output_len}" \
-                --dataset-path "${BENCH_DATASET}" 2>&1 | tee "${log_file}"
+                --dataset-path "${PERF_DATASET}" 2>&1 | tee "${log_file}"
 
             # 解析 TPOT
             local mean_tpot median_tpot p99_tpot
