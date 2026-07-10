@@ -1,0 +1,108 @@
+#!/bin/bash
+# ============================================================================
+# 性能测试 — 启 server → bench_serving → 停 server → JSON 结果
+# 独立使用: bash ci/perf.sh tp=4 deviceid=12,13,14,15
+# ============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "${SCRIPT_DIR}/common.sh"
+
+run_perf_test() {
+    log_step "性能测试"
+
+    cd_to_sglang_npu
+
+    local port=${PORT_PERF}
+    local results=()
+    local -a mrr_list=()
+
+    # 解析 MRR 列表（支持逗号分隔和多个 --mrr）
+    if [[ -n "${MRR:-}" ]]; then
+        IFS=',' read -ra mrr_list <<< "$MRR"
+    else
+        mrr_list=(1)
+    fi
+
+    # 测试组合
+    local -a configs=("1000 300" "6000 1500")
+
+    for mrr in "${mrr_list[@]}"; do
+        mrr=$((mrr))  # 去零
+        for config in "${configs[@]}"; do
+            read -r input_len output_len <<< "$config"
+            local label="perf_${input_len}_${output_len}_mrr${mrr}"
+            local log_file="${OUTPUT_DIR}/${label}.log"
+
+            log_info "input=${input_len}, output=${output_len}, mrr=${mrr}"
+
+            # 启停 server
+            stop_server 2>/dev/null || true
+            sleep 3
+            launch_server "${port}" "${mrr}"
+            wait_for_server "${port}"
+
+            # num-prompts
+            local num_prompts=8
+            [[ "$mrr" -ge 4 ]] && num_prompts=48
+
+            # bench_serving
+            python -m sglang.bench_serving \
+                --dataset-name random \
+                --backend sglang-oai-chat \
+                --host "${HOST}" \
+                --port "${port}" \
+                --num-prompts "${num_prompts}" \
+                --max-concurrency "${MAX_CONCURRENCY}" \
+                --random-range-ratio 1.0 \
+                --random-input-len "${input_len}" \
+                --random-output-len "${output_len}" \
+                --dataset-path "${BENCH_DATASET}" 2>&1 | tee "${log_file}"
+
+            # 解析 TPOT
+            local mean_tpot median_tpot p99_tpot
+            mean_tpot=$(grep -i "Mean TPOT"   "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || mean_tpot="N/A"
+            median_tpot=$(grep -i "Median TPOT" "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || median_tpot="N/A"
+            p99_tpot=$(grep -i "P99 TPOT"    "${log_file}" 2>/dev/null | grep -oP '\d+\.\d+' | head -1) || p99_tpot="N/A"
+
+            results+=("$(cat <<EOF
+{
+  "input_len": ${input_len},
+  "output_len": ${output_len},
+  "max_running_requests": ${mrr},
+  "tpot_ms": {
+    "mean": ${mean_tpot},
+    "median": ${median_tpot},
+    "p99": ${p99_tpot}
+  }
+}
+EOF
+)")
+
+            echo "[${input_len}/${output_len} mrr=${mrr}] Mean TPOT: ${mean_tpot}ms, Median: ${median_tpot}ms, P99: ${p99_tpot}ms"
+        done
+    done
+
+    # 输出 JSON
+    local perf_json
+    perf_json=$(printf "%s," "${results[@]}" | sed 's/,$//')
+    echo "{\"perf_results\": [${perf_json}]}" > "${OUTPUT_DIR}/perf_results.json"
+    log_info "结果已保存到 ${OUTPUT_DIR}/perf_results.json"
+}
+
+# ============ 独立运行时 ============
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    # 解析 --mrr 参数
+    for arg in "$@"; do
+        if [[ "$arg" =~ ^--mrr=([0-9]+)$ ]]; then
+            MRR="${BASH_REMATCH[1]}"
+        fi
+    done
+    MRR="${MRR:-1}"
+
+    parse_tp_deviceid "$@"
+    mkdir -p "${OUTPUT_DIR}"
+    setup_env
+    run_perf_test
+    stop_server
+fi
