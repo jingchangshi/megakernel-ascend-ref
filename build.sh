@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 BUILD_DIR="${SCRIPT_DIR}/build"
 BUILD_TYPE="${BUILD_TYPE:-Release}"
-JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+JOBS="${JOBS:-32}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -25,6 +25,7 @@ Options:
   -c, --clean        Clean build directory before building
   -j, --jobs N       Number of parallel jobs (default: ${JOBS})
   -t, --type TYPE    Build type: Release|Debug|Dump (default: ${BUILD_TYPE})
+  -p, --platform P   Platform: A3 or A5 (default: A3)
   -h, --help         Show this help message
 
 Environment variables:
@@ -51,12 +52,19 @@ EOF
 }
 
 CLEAN=0
+PLATFORM="${PLATFORM:-A3}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -c|--clean)  CLEAN=1; shift ;;
         -j|--jobs)   JOBS="$2"; shift 2 ;;
         -t|--type)   BUILD_TYPE="$2"; shift 2 ;;
+        -p|--platform)
+            case "$2" in
+                A3|A5) PLATFORM="$2" ;;
+                *)     log_error "Invalid platform: $2 (use A3 or A5)"; usage ;;
+            esac
+            shift 2 ;;
         -h|--help)   usage ;;
         *)           log_error "Unknown option: $1"; usage ;;
     esac
@@ -66,8 +74,13 @@ done
 # WARNING: ENABLE_PROFILE must stay OFF to avoid 507018 aicpu exception
 export ENABLE_PROFILE="${ENABLE_PROFILE:-OFF}"
 export ENABLE_PROFILE_AICORE="${ENABLE_PROFILE_AICORE:-OFF}"
-export ENABLE_PLATFORM_A5="${ENABLE_PLATFORM_A5:-OFF}"   # 默认关闭
-export ENABLE_PLATFORM_A3="${ENABLE_PLATFORM_A3:-OFF}"   # 默认关闭
+if [ "${PLATFORM}" = "A3" ]; then
+    export ENABLE_PLATFORM_A3=ON
+    export ENABLE_PLATFORM_A5=OFF
+elif [ "${PLATFORM}" = "A5" ]; then
+    export ENABLE_PLATFORM_A3=OFF
+    export ENABLE_PLATFORM_A5=ON
+fi
 
 # ── 互斥检查 ───────────────────────────────────────────────────────────
 if [[ "${ENABLE_PLATFORM_A5}" == "ON" && "${ENABLE_PLATFORM_A3}" == "ON" ]]; then
