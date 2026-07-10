@@ -47,9 +47,11 @@ fi
 rm -rf 3rdparty/catlass
 cp -r /data2/mega_ci/_deps/catlass-b50cad688e03281c9281e421edd01369b6dd2144 3rdparty/catlass
 
+docker exec \
+    -e SGLANG_NPU_DIR="/data2/mega_ci/_deps/sglang_npu-sglang_with_mega_rebuild" \
     mega_ci bash -c '
-        cd "$1/megakernel" && bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build ops forward 2>&1 | tee "$1/run.log"
-    ' bash "$WORKSPACE"
+    cd "$1/megakernel" && bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build ops forward 2>&1 | tee "$1/run.log"
+' bash "$WORKSPACE"
 
 if [[ -f ci/results/ci_report.json ]]; then
     echo -e "\n==================== 统计报告 ===================="
@@ -60,4 +62,3 @@ fi
 echo "$(date +"%F-%H-%M-%S") 完成，工作目录: ${WORKSPACE}"
 
 jq -e '.status == "completed"' ci/results/ci_report.json >/dev/null || exit 1
-
