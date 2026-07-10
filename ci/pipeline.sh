@@ -52,6 +52,10 @@ generate_report() {
     acc_json=$(cat "${OUTPUT_DIR}/acc_results.json" 2>/dev/null || echo '{}')
     ops_json=$(cat "${OPS_RESULTS_JSON}" 2>/dev/null || echo '{}')
 
+    echo "perf_json=$perf_json"
+    echo "acc_json=$acc_json"
+    echo "ops_json=$ops_json"
+
     # 生成最终报告
     jq -n \
         --arg pipeline "megakernel_ci" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -77,7 +81,7 @@ generate_report() {
             perf: $perf,
             acc: $acc,
             ops: $ops
-        }' > "${RESULTS_JSON}" || log_warn "生成报告失败，请检查 jq 是否可用"
+        }' > "${RESULTS_JSON}" || log_warn "生成报告失败"
 
     # 打印结果
     echo ""

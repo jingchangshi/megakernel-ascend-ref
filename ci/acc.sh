@@ -42,9 +42,9 @@ run_acc_test() {
 
     # 解析结果
     local accuracy invalid latency output_throughput
-    accuracy=$(grep -i "^Accuracy:"          "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || accuracy="-1"
-    invalid=$(grep -i "^Invalid:"            "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || invalid="-1"
-    latency=$(grep -i "^Latency:"            "${ACC_LOG}" 2>/dev/null | awk '{print $3}') || latency="-1"
+    accuracy=$(grep -i "^Accuracy:" "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || accuracy="-1"
+    invalid=$(grep -i "^Invalid:" "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || invalid="-1"
+    latency=$(grep -i "^Latency:" "${ACC_LOG}" 2>/dev/null | awk '{print $2}') || latency="-1"
     output_throughput=$(grep -i "^Output throughput:" "${ACC_LOG}" 2>/dev/null | awk '{print $3}') || output_throughput="-1"
 
     jq -n \

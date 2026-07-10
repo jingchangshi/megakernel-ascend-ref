@@ -11,10 +11,10 @@ _CI_COMMON_LOADED=true
 RED='\033[0;31m';    GREEN='\033[0;32m'
 YELLOW='\033[1;33m'; CYAN='\033[0;36m'; NC='\033[0m'
 
-log_info()  { echo -e "${GREEN}[INFO]${NC} $*"; }
-log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
-log_error() { echo -e "${RED}[ERROR]${NC} $*"; }
-log_step()  { echo -e "${CYAN}[STEP]${NC} $*"; }
+log_info()  { echo -e "${GREEN}[INFO]${NC} $*" >&2; }
+log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*" >&2; }
+log_error() { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+log_step()  { echo -e "${CYAN}[STEP]${NC} $*" >&2; }
 
 # ============ CI 根目录 ============
 CI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,7 +25,7 @@ MODEL_PATH="${MODEL_PATH:-/mnt/nfs_share/weights/Qwen3-30B-A3B}"
 HOST="${HOST:-0.0.0.0}"
 PORT_PERF="${PORT_PERF:-30001}"
 PORT_ACC="${PORT_ACC:-30000}"
-DATASET_PATH="${DATASET_PATH:-/home/l30075062/data/GSM8K-in1000-bs48_qwen3-30b.jsonl}"
+DATASET_PATH="${DATASET_PATH:-/home/l00586294/dataset/process_gsm8k/GSM8K.jsonl}"
 BENCH_DATASET="${BENCH_DATASET:-${DATASET_PATH}}"
 OUTPUT_DIR="${OUTPUT_DIR:-${CI_DIR}/results}"
 
@@ -50,12 +50,13 @@ CI_MODE="${CI_MODE:-false}"
 ENABLE_MEGA="${ENABLE_MEGA:-true}"
 
 # 结果文件
-OPS_RESULTS_JSON="${OUTPUT_DIR}/ops_results.json"
 RESULTS_JSON="${OUTPUT_DIR}/ci_report.json"
 PERF_LOG="${OUTPUT_DIR}/perf_results.log"
 ACC_LOG="${OUTPUT_DIR}/acc_results.log"
 SERVER_LOG="${OUTPUT_DIR}/server.log"
 SERVER_PID_FILE="${OUTPUT_DIR}/server_pid.txt"
+OPS_RESULTS_JSON="${OUTPUT_DIR}/ops_results.json"
+OPS_LOG_DIR="${OUTPUT_DIR}/ops"
 
 # ============ 环境准备 ============
 setup_env() {
@@ -87,6 +88,19 @@ setup_env() {
         unset ENABLE_MEGAKERNEL
         log_info "Megakernel: 禁用"
     fi
+
+    export CANN_DIR="/usr/local/Ascend/cann-8.5.0"
+    export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"
+
+    cd "${PROJECT_DIR}"
+    sed -i 's#export CANN_DIR="[^"]*"#export CANN_DIR="/usr/local/Ascend/cann-8.5.0"#g' set_env.sh
+    sed -i 's#export SHMEM_HOME_PATH="[^"]*"#export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"#g' set_env.sh
+    source set_env.sh
+    echo "MEGA_KERNEL_HOME=$MEGA_KERNEL_HOME"
+    echo "CANN_DIR=$CANN_DIR"
+
+    # git submodule update --init
+    unzip -q /workspace/catlass-b50cad688e03281c9281e421edd01369b6dd2144.zip && rm -rf 3rdparty/catlass && mv catlass-b50cad688e03281c9281e421edd01369b6dd2144 3rdparty/catlass
 }
 
 # ============ Server 命令构建 ============

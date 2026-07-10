@@ -37,7 +37,7 @@ bash ci/ops.sh tp=4 deviceid=12,13,14,15
 | `MODEL_PATH` | `/mnt/nfs_share/weights/Qwen3-30B-A3B` | 模型路径 |
 | `HOST` | `0.0.0.0` | 服务监听地址 |
 | `PORT_PERF` / `PORT_ACC` | `30001` / `30000` | 性能/精度测试端口 |
-| `DATASET_PATH` | `/home/l30075062/data/GSM8K-in1000-bs48_qwen3-30b.jsonl` | GSM8K 数据集 |
+| `DATASET_PATH` | `/home/l00586294/dataset/process_gsm8k/GSM8K.jsonl` | GSM8K 数据集 |
 | `NUM_QUESTIONS` | `200` | 精度测试题目数 |
 | `OUTPUT_DIR` | `ci/results` | 结果输出目录 |
 | `MRR` | `1` | 性能测试并发数，支持逗号分隔 |
