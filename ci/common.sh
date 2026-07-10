@@ -192,12 +192,14 @@ _kill_pg() {
     [[ -z "$pid" ]] && return 0
     kill -0 "$pid" 2>/dev/null || return 0
     kill -TERM -"$pid" 2>/dev/null || true
+    kill -TERM "$pid" 2>/dev/null || true
     local i
     for i in {1..5}; do
         kill -0 "$pid" 2>/dev/null || return 0
         sleep 2
     done
     kill -KILL -"$pid" 2>/dev/null || true
+    kill -KILL "$pid" 2>/dev/null || true
 }
 
 stop_server() {
@@ -208,15 +210,25 @@ stop_server() {
         pid=$(cat "${SERVER_PID_FILE}" 2>/dev/null)
         _kill_pg "$pid"
         rm -f "${SERVER_PID_FILE}"
-    else
-        local pids
-        pids=$(lsof -ti:"${PORT_PERF}" 2>/dev/null) || true
-        for pid in $pids; do _kill_pg "$pid"; done
-        pids=$(lsof -ti:"${PORT_ACC}" 2>/dev/null) || true
-        for pid in $pids; do _kill_pg "$pid"; done
     fi
-    sleep 2
+
+    local pids
+    pids=$(lsof -ti:"${PORT_PERF}" 2>/dev/null) || true
+    for pid in $pids; do _kill_pg "$pid"; done
+    pids=$(lsof -ti:"${PORT_ACC}" 2>/dev/null) || true
+    for pid in $pids; do _kill_pg "$pid"; done
+    pids=$(pgrep -f 'sglang\.launch_server|sglang\.bench' 2>/dev/null) || true
+    for pid in $pids; do _kill_pg "$pid"; done
+
+    if pgrep -f 'sglang\.launch_server|sglang\.bench' 2>/dev/null | grep -q . \
+        || lsof -ti:"${PORT_PERF}" 2>/dev/null | grep -q . \
+        || lsof -ti:"${PORT_ACC}" 2>/dev/null | grep -q .; then
+        log_error "停止服务失败"
+        return 1
+    fi
+
     log_info "服务已停止"
+    return 0
 }
 
 # ============ 切换到 sglang 目录 ============

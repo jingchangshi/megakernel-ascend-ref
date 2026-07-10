@@ -32,7 +32,7 @@ run_perf_test() {
             # 启停 server
             local ok=false
         for attempt in 1 2 3; do
-            stop_server 2>/dev/null || true
+            stop_server || continue
             sleep 3
             launch_server "${port}" "${mrr}" "${mem_fraction}"
             if ! wait_for_server "${port}"; then

@@ -30,7 +30,7 @@ run_acc_test() {
 
         local ok=false
     for attempt in 1 2 3; do
-        stop_server 2>/dev/null || true
+        stop_server || continue
         sleep 3
         launch_server "${port}" "${mrr}" "0.95" "--enable-dp-lm-head" "--max-total-tokens" "120000"
         if ! wait_for_server "${port}"; then
