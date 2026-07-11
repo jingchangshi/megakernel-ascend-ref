@@ -12,6 +12,8 @@ enum class DType : uint8_t {
     F32 = 2,
     I32 = 3,
     I64 = 4,
+    FP8_E4M3 = 5,
+    FP8_E8M0 = 6,
     UNKNOWN,
 };
 
@@ -34,6 +36,9 @@ inline size_t dtype_size(DType dt) {
         return 4;
     case DType::I64:
         return 8;
+    case DType::FP8_E4M3:
+    case DType::FP8_E8M0:
+        return 1;
     default:
         return 0;
     }
@@ -51,6 +56,10 @@ inline std::string dtype_name(DType dt) {
         return "i32";
     case DType::I64:
         return "i64";
+    case DType::FP8_E4M3:
+        return "fp8_e4m3";
+    case DType::FP8_E8M0:
+        return "fp8_e8m0";
     default:
         return "unknown";
     }
