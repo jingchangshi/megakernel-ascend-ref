@@ -114,23 +114,44 @@ install_cann() {
         else
             # Ensure file ends with newline before appending
             [ -n "$(tail -c1 "${ini_file}")" ] && echo >> "${ini_file}"
-            cat >> "${ini_file}" << 'EOF'
+            # Confirm whether the "load_as_per_soc:false" text content is present in the "ascend_package_load.ini" file.
+            if grep -q "load_as_per_soc:false" "$ini_file"; then
+                cat >> "${ini_file}" << 'EOF'
+name:Ascend-aicpu_pk.tar.gz
+install_path:2
+optional:true
+package_path:compat
+load_as_per_soc:false
+EOF
+    else
+        cat >> "$ini_file" << 'EOF'
 name:Ascend-aicpu_pk.tar.gz
 install_path:2
 optional:true
 package_path:compat
 EOF
+            fi
             log_info "[CANN mode] Registered in ${ini_file}"
         fi
     else
         log_warn "[CANN mode] ${ini_file} not found, skipping package registration"
     fi
 
-    # npu-smi: enable custom-op, disable secverify
-    # NOTE: npu-smi cannot run inside Docker, run on host instead
-    log_info "[CANN mode] Configuring npu-smi secverify ..."
-    npu-smi set -t custom-op-secverify-enable -i "${NPU_ID}" -d 1 || log_warn "[CANN mode] npu-smi failed (expected inside Docker, run on host)"
-    npu-smi set -t custom-op-secverify-mode -i "${NPU_ID}" -d 0 || true
+    secverify_enable=$(npu-smi info -t custom-op-secverify-enable -i $NPU_ID | awk '/Custom-op-secverify-enable/ {print $3}' | tr -s ' ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    secverify_mode=$(npu-smi info -t custom-op-secverify-mode -i $NPU_ID | awk '/Custom-op-secverify-mode/ {print $3}' | tr -s ' ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+    # check result
+    if [ -z "$secverify_enable" ] || [ -z "$secverify_mode" ]; then
+      log_info "[CANN mode] It is impossible to obtain valid values from the command. This might be due to an invalid NPU_ID or a failed command execution."
+      exit 1
+    fi
+
+    if [[ "$secverify_enable" == *False* ]] || [[ "$secverify_mode" != *0* ]]; then
+      # npu-smi: enable custom-op, disable secverify
+      log_info "[CANN mode] Configuring npu-smi secverify ..."
+      npu-smi set -t custom-op-secverify-enable -i $NPU_ID -d 1 || log_warn "[CANN mode] npu-smi failed (expected inside Docker, run on host)"
+      npu-smi set -t custom-op-secverify-mode -i $NPU_ID -d 0 || true
+    fi
     log_info "[CANN mode] Done"
 }
 
