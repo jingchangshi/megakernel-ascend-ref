@@ -25,6 +25,14 @@
 #ifndef TRDPARTY_SRC_DIR
 #define TRDPARTY_SRC_DIR "/"
 #endif
+#ifdef __x86_64__
+#define MACHINE_PLATFORM "x86_64-linux"
+#else
+#ifdef __aarch64__
+#define MACHINE_PLATFORM "aarch64-linux"
+#endif
+#endif
+
 namespace mk {
 
 GraphBuilder::GraphBuilder() = default;
@@ -570,6 +578,7 @@ OpGraph GraphBuilder::buildOpGraph()
             // Compile.
             const std::string projectDir = MK_PROJECT_SOURCE_DIR;
             const std::string toolkits = ASCEND_TOOLKIT_HOME;
+            const std::string machinePlatform = MACHINE_PLATFORM;
             std::string includes = "-I" + projectDir + " "
                 "-I" + toolkits + "/compiler/tikcpp/tikcfw "
                 "-I" + toolkits + "/acllib/include "
@@ -577,9 +586,9 @@ OpGraph GraphBuilder::buildOpGraph()
                 "-I" + toolkits + "/include "
                 "-I" + toolkits + "/compiler/tikcpp/tikcfw/impl "
                 "-I" + toolkits + "/compiler/tikcpp/tikcfw/interface "
-                "-I" + toolkits + "/aarch64-linux/pkg_inc/runtime/runtime "
-                "-I" + toolkits + "/aarch64-linux/include "
-                "-I" + toolkits + "/aarch64-linux/tikcpp/tikcfw "
+                "-I" + toolkits + "/" + machinePlatform + "/pkg_inc/runtime/runtime "
+                "-I" + toolkits + "/" + machinePlatform + "/include "
+                "-I" + toolkits + "/" + machinePlatform + "/tikcpp/tikcfw "
                 "-I" + std::string(TRDPARTY_SRC_DIR) + "/catlass/include";
             std::unordered_set<std::string> addedDirs;
             for (const auto &sp : fusionResult.sourcePaths) {
