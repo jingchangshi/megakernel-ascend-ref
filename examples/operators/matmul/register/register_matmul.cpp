@@ -1,5 +1,7 @@
 #include "register_matmul.h"
 
+#include <algorithm>
+
 extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 namespace mk::operators {
@@ -8,37 +10,47 @@ mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("Matmul").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
-    op.coarse();
-    // op.outputTile("C")
-    //     .tileDims("m", "n")
-    //     .reads("A", {axismap::dim("m"), axismap::all()})
-    //     .reads("B", {axismap::all(), axismap::dim("n")});
+    // op.coarse();
+    op.outputTile("C")
+        .tileDims("m", "n")
+        .reads("A", {axismap::dim("m"), axismap::all()})
+        .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 
 void DefaultTilingStrategy(int m, int n, int k, int l1m_block, int l1n_block, int l1k_block, uint64_t& tm, uint64_t& tn) {
-    tm = l1m_block;
+    // Cap initial tile sizes to dimension sizes to avoid tile > dim
+    tm = std::min(l1m_block, m);
     if ((n / l1n_block) > 24) {
         tn = (n / 24 + 128 - 1) / 128 * 128;
     } else {
-        tn = l1n_block;
+        tn = std::min(l1n_block, n);
     }
-    int tilesN = n / tn;
-    if (tilesN <= 12) {
+    tn = std::min((int)tn, n);
+    // Ceiling division ensures tilesN >= 1 (since tn <= n after capping)
+    int tilesN = (n + (int)tn - 1) / (int)tn;
+    if (tilesN > 0 && tilesN <= 12) {
         int tilesM = 24 / tilesN;
-        tm  = (m + tilesM - 1) / tilesM; // 低时延场景BS很小，优先切N再切M
+        // Cap tilesM so that TM >= l1m_block, avoiding tiles too small for hardware MMAD
+        int maxTilesM = (m + l1m_block - 1) / l1m_block;
+        tilesM = std::min(tilesM, maxTilesM);
+        if (tilesM > 0) {
+            tm = (m + tilesM - 1) / tilesM; // 低时延场景BS很小，优先切N再切M
+            tm = std::min((int)tm, m);
+        }
     }
     return;
 }
 
 void TilingStrategyLmHead(int m, int n, int k, int l1m_block, int l1n_block, int l1k_block, uint64_t& tm, uint64_t& tn) {
     // lmhead的N较大，可以只切N
-    tm = l1m_block;
+    tm = std::min(l1m_block, m);
     if ((n / l1n_block) > 22) {
         tn = (n / 22 + 128 - 1) / 128 * 128;
     } else {
-        tn = l1n_block;
+        tn = std::min(l1n_block, n);
     }
+    tn = std::min((int)tn, n);
     return;
 }
 
