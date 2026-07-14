@@ -907,8 +907,6 @@ mk::MErrorCode Qwen3Model::allocateBuffers()
     mk_debug("[allocateBuffers]enter!!");
     try {
         bufferMgr_ = std::make_shared<mk::BufferManager<mk::callbacks::SkipInactiveCtx>>(*plan_);
-        std::cout<<"tpSize_:"<<tpSize_<<std::endl;
-        std::cout<<"shmemPtr_g:"<<shmemPtr_g<<std::endl;
         if ((tpSize_ > 1) && (shmemPtr_g != nullptr)) {
             bufferMgr_->setShmemMemory(shmemPtr_g, g_local_mem_block * (BLOCK_MB_SIZE));
         }
@@ -988,14 +986,10 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
 
 mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 {
-    // Bind op handles (addresses are stable from build time)
-    try {
-        bufferMgr_->bindOpHandles();
-    } catch (const std::exception& e) {
-        mk_err("bindOpHandles failed: %s", e.what());
-        return mk::MErrorCode::ERR_INVALID_PARAM;
-    }
-
+    // bindOpHandles() is already called by build() or updateExternalAddrs()
+    // before forward() in all code paths (service.cpp megaForward), so the
+    // per-step rebind here was redundant — ~720 ops × 3-5 tensors of
+    // resolveDevicePtr() calls every forward.
     aclrtStream launchStream = stream_;
 
 #ifdef ENABLE_PLATFORM_A3
@@ -1005,7 +999,6 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 #endif
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
         libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0, args.refreshCtx));
-    
     if(groupList_g_ != 0) {
         aclrtMemsetAsync(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0,
             numExperts_ * sizeof(uint32_t) * numLayersBuilt_, launchStream);
@@ -1626,34 +1619,43 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
     extAddrs_ = extAddrs;
 
     try {
-        // ── Model-level dynamic tensors ──
+        // ── Dynamic tensors (address changes every decode step) ──
+        // Only these 4 tensors have per-step address changes from the Python
+        // scheduler: inputIds (new tensor), position (new tensor), slotMapping
+        // (from out_cache_loc, allocator-issued each step), blockTables (new
+        // indexed slice [:, ::page_size] // page_size each step).
         if (!inputIdsName_.empty()) {
             bufferMgr_->updateTensorAddress(inputIdsName_, (void*)extAddrs_.inputIdsPtr);
         }
 
-        // ── Per-layer dynamic tensors ──
         for (int32_t i = 0; i < numHiddenLayers_; i++) {
             if (i < static_cast<int32_t>(positionNames_.size())) {
                 bufferMgr_->updateTensorAddress(positionNames_[i], (void*)extAddrs_.positionPtr);
             }
-            if (i < static_cast<int32_t>(sinCosNames_.size())) {
-                bufferMgr_->updateTensorAddress(sinCosNames_[i], (void*)extAddrs_.sinCosPtr);
-            }
+            // 组图后不变，无需更新
+            // if (i < static_cast<int32_t>(sinCosNames_.size())) {
+            //     bufferMgr_->updateTensorAddress(sinCosNames_[i], (void*)extAddrs_.sinCosPtr);
+            // }
             if (i < static_cast<int32_t>(slotMappingNames_.size())) {
                 bufferMgr_->updateTensorAddress(slotMappingNames_[i], (void*)extAddrs_.slotMapping);
             }
             if (i < static_cast<int32_t>(blockTablesNames_.size())) {
                 bufferMgr_->updateTensorAddress(blockTablesNames_[i], (void*)extAddrs_.blockTables);
             }
-            if (i < static_cast<int32_t>(qSeqLenNames_.size())) {
-                bufferMgr_->updateTensorAddress(qSeqLenNames_[i], (void*)extAddrs_.qSeqLen);
-            }
-            if (i < static_cast<int32_t>(kvSeqLenNames_.size())) {
-                bufferMgr_->updateTensorAddress(kvSeqLenNames_[i], (void*)extAddrs_.kvSeqLen);
-            }
-            if (i < static_cast<int32_t>(maskNames_.size())) {
-                bufferMgr_->updateTensorAddress(maskNames_[i], (void*)extAddrs_.mask);
-            }
+
+            // cached per batch_size
+            // if (i < static_cast<int32_t>(qSeqLenNames_.size())) {
+            //     bufferMgr_->updateTensorAddress(qSeqLenNames_[i], (void*)extAddrs_.qSeqLen);
+            // }
+            // if (i < static_cast<int32_t>(kvSeqLenNames_.size())) {
+            //     bufferMgr_->updateTensorAddress(kvSeqLenNames_[i], (void*)extAddrs_.kvSeqLen);
+            // }
+        
+            // 组图后不变，无需更新
+            // if (i < static_cast<int32_t>(maskNames_.size())) {
+            //     bufferMgr_->updateTensorAddress(maskNames_[i], (void*)extAddrs_.mask);
+            // }
+
             if (i < static_cast<int32_t>(kCacheNames_.size())) {
                 bufferMgr_->updateTensorAddress(kCacheNames_[i], (void*)extAddrs_.kCache[i]);
             }
@@ -1668,13 +1670,13 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
                 bufferMgr_->updateTensorAddress(vCacheOutNames_[i], (void*)extAddrs_.vCache[i]);
             }
         }
-
-        // ── Captured layer residual outputs (auxHiddenStates) ──
-        for (size_t i = 0; i < capturedLayerTensorNames_.size(); i++) {
-            if (i < extAddrs_.auxHiddenStates.size()) {
-                bufferMgr_->updateTensorAddress(capturedLayerTensorNames_[i], (void*)extAddrs_.auxHiddenStates[i]);
-            }
-        }
+        // 只在切BatchSize时改变，不需要每次更新
+        // // ── Captured layer residual outputs (auxHiddenStates) ──
+        // for (size_t i = 0; i < capturedLayerTensorNames_.size(); i++) {
+        //     if (i < extAddrs_.auxHiddenStates.size()) {
+        //         bufferMgr_->updateTensorAddress(capturedLayerTensorNames_[i], (void*)extAddrs_.auxHiddenStates[i]);
+        //     }
+        // }
 
         // Re-bind all OpHandle IO pointers with the updated addresses
         bufferMgr_->bindOpHandles();

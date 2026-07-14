@@ -66,8 +66,6 @@ public:
     {
         memoryState_.shmemBasePtr = shmemBase;
         memoryState_.shmemSize = shmemSize;
-        printf("[setShmemMemory]shmemBasePtr:%p, shmemSize:%d\n", shmemBase, shmemSize);
-        fflush(stdout);
     }
 
     void updateTensorAddress(std::string_view tensorName, void *devicePtr)
