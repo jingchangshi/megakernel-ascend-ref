@@ -31,14 +31,14 @@ from typing import List, Dict, Optional, Tuple
 
 INTER_RUN_GAP = 1e6
 CORRUPT_DUR_THRESHOLD = 1e10
-MAX_INTRA_BATCH_GAP_US = 1000
+MAX_INTRA_BATCH_GAP_US = 10
 
 CONCEPTS = [
     ("Launch", "一次 prepare→quitLoop 循环，对应 AICPU 调度器的一次完整调度周期"),
     ("Batch",
      "AI CPU 一次性向 AI Core 分发的一组 tile。"
-     "firstCB 提前分发首个 batch；后续 batch 由 checkComplete 事件分隔，"
-     "以 checkComplete 开始时间对齐最近的 tile 开始时间作为新 batch 的首 tile"),
+     "同一 batch 内相邻 tile 启动间隔 < 10us；"
+     "间隔超过 10us 视为新 batch 的开始"),
 ]
 
 METRICS = [
@@ -133,19 +133,23 @@ def detect_batches(tiles, checkcompletes):
         return []
 
     n = len(tiles)
-    tile_ts = [t["ts"] for t in tiles]
 
-    if not checkcompletes:
-        return [tiles]
-
-    batch_starts = [0]
-    for cc in sorted(checkcompletes, key=lambda e: e["ts"]):
-        idx = bisect_left(tile_ts, cc["ts"])
-        if 0 < idx < n and idx not in batch_starts:
-            batch_starts.append(idx)
-
-    batch_starts.sort()
-    batch_starts.append(n)
+    if checkcompletes:
+        tile_ts = [t["ts"] for t in tiles]
+        batch_starts = [0]
+        for cc in sorted(checkcompletes, key=lambda e: e["ts"]):
+            idx = bisect_left(tile_ts, cc["ts"])
+            if 0 < idx < n and idx not in batch_starts:
+                batch_starts.append(idx)
+        batch_starts.sort()
+        batch_starts.append(n)
+    else:
+        batch_starts = [0]
+        for i in range(1, n):
+            gap = tiles[i]["ts"] - tiles[i - 1]["ts"]
+            if gap > MAX_INTRA_BATCH_GAP_US:
+                batch_starts.append(i)
+        batch_starts.append(n)
 
     batches = []
     for i in range(len(batch_starts) - 1):
