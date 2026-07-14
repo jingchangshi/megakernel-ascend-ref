@@ -115,14 +115,12 @@ add_dependencies(build_libmega build_kernel_host)
 set(AICPU_MANAGER_SRC ${MK_SOURCE_DIR}/blade/runtime/core/aicpu_manager.cpp)
 set(AICPU_MANAGER_LIB_PATH ${MEGA_KERNEL_BUILD_DIR}/libaicpu_manager.so)
 
-if (DEFINED ENV{ENABLE_PLATFORM_A3} AND $ENV{ENABLE_PLATFORM_A3} STREQUAL "ON")
-    set(AICPU_MANAGER_GXX
-        "/home/gcc-10.3.0-home/bin/g++"
-        CACHE FILEPATH "Path to g++ 10.3.x for aicpu_manager"
-    )
-endif()
+set(AICPU_MANAGER_GXX
+    "/home/gcc-10.3.0-home/bin/g++"
+    CACHE FILEPATH "Path to g++ 10.3.x for aicpu_manager"
+)
 
-if (DEFINED ENV{ENABLE_PLATFORM_A5} AND $ENV{ENABLE_PLATFORM_A5} STREQUAL "ON")
+if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
     set(AICPU_MANAGER_GXX
         "/usr/local/bin/aarch64-linux-gnu-g++"
         CACHE FILEPATH "Path to aarch64-linux-gnu-g++ for aicpu_manager"
