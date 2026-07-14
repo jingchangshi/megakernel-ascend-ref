@@ -407,7 +407,8 @@ int register_op_kernel(const OpHandle &handle, void *buf, long size)
                   << " type=" << handle.type << " ret=" << rtRet << std::endl;
         return rtRet;
     }
-    auto ret = rtFunctionRegister(binHdl, handle.kernelName, handle.kernelName, handle.kernelName, 0);
+    static int64_t kernelStub = 1;
+    auto ret = rtFunctionRegister(binHdl, reinterpret_cast<void*>(kernelStub++), handle.kernelName, handle.kernelName, 0);
     if (ret != ACL_ERROR_NONE) {
         if (ret != ACL_ERROR_RT_KERNEL_DUPLICATE) {
             mk_err("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernelName, ret);

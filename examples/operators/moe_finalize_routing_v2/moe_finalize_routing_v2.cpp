@@ -42,7 +42,7 @@ int main() {
     GraphTensor skip2 = gb.tensor("skip2", {numTokens, hiddenSize}, DType::BF16).pool(MemoryPool::Recyclable);
     GraphTensor bias = gb.tensor("bias", {numExperts, hiddenSize}, DType::BF16).pool(MemoryPool::Recyclable);
     GraphTensor scales = gb.tensor("scales", {expandedLen}, DType::BF16).pool(MemoryPool::Recyclable);
-    GraphTensor expertx = gb.tensor("expert_idx", {expandedLen}, DType::I32).pool(MemoryPool::Recyclable);
+    GraphTensor expertx = gb.tensor("expert_idx", {numTokens, k}, DType::I32).pool(MemoryPool::Recyclable);
     GraphTensor userWS = gb.tensor("userWS", {WORKSPACE_SIZE_V2 / 4}, DType::I32).pool(MemoryPool::Recyclable);
 
     OpAttributes mfrv2Attrs;
