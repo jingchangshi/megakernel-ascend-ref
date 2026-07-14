@@ -35,6 +35,7 @@ Result ShmemInit(uint32_t rank_id, uint32_t n_ranks, uint64_t local_mem_size, st
         return MEGA_ERROR;
     }
     shmemPtr_g = aclshmem_malloc(g_local_mem_block * (BLOCK_MB_SIZE));
+    mk_info("[ShmemInit] rank_id=%d shmemPtr_g=%llx", rank_id, shmemPtr_g);
     return MEGA_OK;
 }
 
