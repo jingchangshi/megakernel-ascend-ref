@@ -237,8 +237,11 @@ inline void finalizeCompletedTiles(Runtime &runtime) {
 }
 
 template <class Policy, class Ctx>
-inline bool DispatchReadyTile(Runtime &runtime, int threadId) {
+inline bool DispatchReadyTile(Runtime &runtime, int opId, int threadId) {
     bool dispatchReadyTile = false;
+    if (unlikely(opId == -1)) {
+        return dispatchReadyTile;
+    }
     if constexpr (hasTileReady<Policy, Ctx>::value) {
         if (unlikely(runtime.readyTiles.size() >= (1 << 5))) {
             auto expected = static_cast<uint8_t>(OpPrepareStatus::Waiting);
@@ -350,11 +353,11 @@ inline void handleDispatchedCompleteTiles(Runtime &runtime, int threadId, int to
 }
 
 template <class Policy, class Ctx>
-inline void drainReadyBatches(Runtime &runtime, int threadId, int totalThread) {
+inline void drainReadyBatches(Runtime &runtime, int opId, int threadId, int totalThread) {
     if (runtime.readyTiles.empty()) {
         return;
     }
-    auto dispatch = DispatchReadyTile<Policy, Ctx>(runtime, threadId);
+    auto dispatch = DispatchReadyTile<Policy, Ctx>(runtime, opId, threadId);
     if (unlikely(dispatch)) {
         handleDispatchedReadyTiles<Policy, Ctx>(threadId, totalThread);
         handleDispatchedLaunchTiles<Policy, Ctx>(threadId, totalThread);
@@ -384,7 +387,7 @@ int runPolicyCallback(
 
     if (opId != -2) {
         detail::seedReadyGlobals<Policy, Ctx>(runtime, opId, tileIds);
-        detail::drainReadyBatches<Policy, Ctx>(runtime, threadId, totalThread);
+        detail::drainReadyBatches<Policy, Ctx>(runtime, opId, threadId, totalThread);
     } else {
         // process dispatched tasks.
         detail::handleDispatchedReadyTiles<Policy, Ctx>(threadId, totalThread);
