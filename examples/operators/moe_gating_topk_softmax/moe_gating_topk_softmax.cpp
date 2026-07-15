@@ -116,7 +116,7 @@ int main() {
         {
             bool operator()(std::pair<float, int> a, std::pair<float, int> b) const { 
                 return (bfloat16(a.first) > bfloat16(b.first)) ? true: 
-                    (bfloat16(a.first) == bfloat16(b.first) ? a.second : b.second); 
+                    (bfloat16(a.first) == bfloat16(b.first) ? a.second < b.second: false); 
             }
         }
         compareSoftmaxValWithIdx;
