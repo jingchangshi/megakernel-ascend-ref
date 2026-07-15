@@ -37,17 +37,16 @@ std::vector<mk::TileSize> MoeComputeExpertTokensTilingFunc(
         return {mk::TileSize{"out", std::vector<int64_t>{256}}};
     }
     opArgs.tilingData = fullTiling;
+
+    // The kernel partitions the INPUT (sortedExpertNum) using tileIdx as a core
+    // index. We must create at least usedCoreNumBefore tiles so every input
+    // chunk gets processed. Since the kernel writes to the same output buffer
+    // from all tiles (via atomic_max for SS, or via workspace+WholeReduceMax
+    // for M/L), the correct tile partition is to give all tiles the full
+    // output range.  We use RepeatedTile: one physical tile covering the
+    // entire output, repeated usedCoreNumBefore times.
     int64_t coreNum = fullTiling.usedCoreNumBefore;
-
-    std::vector<std::vector<int64_t>> splitsByDim;
-    std::vector<int64_t> mSplits;
-    for (int64_t i = 0; i < coreNum - 1; i++) {
-        mSplits.push_back(fullTiling.normalCoreHandleNumBefore);
-    }
-    mSplits.push_back(fullTiling.tailCoreHandleNumBefore);
-    splitsByDim.push_back(mSplits);
-
-    return {mk::TileSize{"out", splitsByDim}};
+    return {mk::repeatedTile("out", {static_cast<int64_t>(numOfExpert)}, coreNum)};
 }
 
 } // namespace mk::operators
