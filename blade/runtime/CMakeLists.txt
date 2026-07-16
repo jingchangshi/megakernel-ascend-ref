@@ -124,6 +124,7 @@ if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" 
     set(AICPU_MANAGER_GXX
         "/usr/local/bin/aarch64-linux-gnu-g++"
         CACHE FILEPATH "Path to aarch64-linux-gnu-g++ for aicpu_manager"
+        FORCE
     )
 endif()
 
