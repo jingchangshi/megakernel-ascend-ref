@@ -26,7 +26,7 @@ using CType = Gemm::GemmType<bfloat16_t, LayoutC>;
 using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 1>;
 
 #define DEFINE_TILED_GROUPEDMATMUL(NAME, \
-    L1M, L1N, L1K, \
+    L1M, L1N, L1K, L0K, \
     UNIT_FLAG) \
 extern "C" __attribute__((noinline)) __aicore__ \
 void tiled_grouped_matmul_##NAME##_impl(__gm__ uint8_t* ios, \
@@ -44,7 +44,7 @@ void tiled_grouped_matmul_##NAME##_impl(__gm__ uint8_t* ios, \
     unsigned int ldn = (unsigned int)(args_ptr[4]); /* full N for NZ layout stride (like BLAS ldb) */ \
     using DispatchPolicy = Gemm::MmadAtlasA2FullLoadA<UNIT_FLAG>; \
     using L1TileShape = GemmShape<L1M, L1N, L1K>; \
-    using L0TileShape = GemmShape<L1M, L1N, (L1K / 4)>; \
+    using L0TileShape = GemmShape<L1M, L1N, L0K>; \
     using BlockMmad = Gemm::Block::BlockMmad<DispatchPolicy, L1TileShape, L0TileShape, AType, BType, CType>; \
     using BlockEpilogue = void; \
     using MatmulKernel = Gemm::Kernel::GroupedMatmulSliceM<BlockMmad, BlockEpilogue, BlockScheduler, int32_t>; \
@@ -60,9 +60,24 @@ extern "C" __global__ __aicore__ \
 void tiled_grouped_matmul_##NAME() { \
     tiled_grouped_matmul_##NAME##_impl(nullptr, nullptr, 0, 0); \
 }
-
-DEFINE_TILED_GROUPEDMATMUL(up_gate, 64, 384, 128, true)
-DEFINE_TILED_GROUPEDMATMUL(down, 64, 256, 128, true)
+// BS16 1k/0.3k 6k/1.5k
+// 修改前16.42 19.46
+// 6K/1.5K场景L0K 32优于64
+// 1K/0.5K场景L0K 64优于32
+// 16.00 18.85
+DEFINE_TILED_GROUPEDMATMUL(up_gate, 64, 512, 128, 32, false)
+DEFINE_TILED_GROUPEDMATMUL(down, 64, 256, 256, 32, false)
+// 15.96 18.96
+// DEFINE_TILED_GROUPEDMATMUL(up_gate, 64, 512, 128, 32, false)
+// DEFINE_TILED_GROUPEDMATMUL(down, 64, 256, 256, 64, false)
+// 6K/1.5K场景 UNIT FLAG不开效果更好
+// 1K/0.5K场景 启用UNIT FLAG略好，但不明显
+// 15.98 18.92
+// DEFINE_TILED_GROUPEDMATMUL(up_gate, 64, 512, 128, 32, true)
+// DEFINE_TILED_GROUPEDMATMUL(down, 64, 256, 256, 32, true)
+// 15.98 18.87
+// DEFINE_TILED_GROUPEDMATMUL(up_gate, 64, 384, 128, 32, false)
+// DEFINE_TILED_GROUPEDMATMUL(down, 64, 256, 256, 32, false)
 
 #define DEFINE_TILED_GROUPEDMATMUL_MK(NAME) \
 extern "C" __attribute__((noinline)) __aicore__ \
