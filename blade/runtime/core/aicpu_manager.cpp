@@ -921,7 +921,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
     g_tasks[index].tileCnt = tileCnt;
     g_tasks[index].scoreboradPtr = nullptr;
     g_tasks[index].data = data;
-    g_tasks[index].dependInfo = (struct DependInfo *)dependInfo;
+    g_tasks[index].dependInfo = (struct CounterSyncInfo *)dependInfo;
     if (g_lctx.opCtx[opCode].type == OP_TYPE_VEC) {
         g_lazyTileInfo[*innerId].indexAiv.push_back(&(g_tasks[index]));
     } else {
@@ -950,7 +950,7 @@ extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, voi
     task.tileCnt = tileCnt;
     task.scoreboradPtr = nullptr;
     task.data = data;
-    task.dependInfo = (struct DependInfo *)dependInfo;
+    task.dependInfo = (struct CounterSyncInfo *)dependInfo;
     auto opType = g_lctx.opCtx[opCode].type;
     if (opType == OP_TYPE_VEC) {
         g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);

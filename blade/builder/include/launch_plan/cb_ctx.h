@@ -7,6 +7,7 @@
 #include <vector>
 #include "logger.h"
 #include <cstring>
+#include <string>
 
 namespace mk {
 
@@ -24,15 +25,19 @@ struct Tile {
     int32_t tileReadyImplIndex{-1};    // -1 represents tileReadyFunc is nullptr
 };
 
-// 该结构体不可以随便修改，需要和utils.h中的保持一致
-#define DEP_MAX_OP_NUM 5
-struct __attribute__((aligned(64))) HostDependInfo {
-    uint8_t opIsNotFineGrainedOp; // 当前算子是粗粒度依赖算子 true是细粒度
-    uint8_t nextOpIsNotFineGrainedOp; // 依赖算子是否是粗粒度依赖算子(可能是多个算子, 只要有一个是粗粒度就提前下发setcond合理吗？,目前看依赖的算子都是相同类型，都是粗粒度或者都是细粒度)
-    uint8_t scoreboardSynCount; // 当前算子依赖的op数量
-    uint32_t scoreboardDepTileCount[DEP_MAX_OP_NUM]; // 每个依赖op的tile数量
-    uint64_t scoreboardDepSynList[DEP_MAX_OP_NUM]; // 当前算子需要进行同步检查的scoreboard链表
-    uint64_t scoreboardUpdate; // 保存 完整updateTotalScoreboard中当前op对应的位置，updateScoreboard + offset
+// 与 runtime/utils.h 中的 CounterSyncInfo 布局一致
+// 注意: 序列化时 myCounter/depList 存的是相对偏移(byte offset),
+// 在 AI CPU 侧 SetCounterSyncInfo 中修正为绝对地址
+#define COUNTER_DEP_MAX_NUM 128
+#define MY_COUNTER_MAX_NUM 5
+
+struct __attribute__((aligned(64))) HostCounterSyncInfo {
+    uint16_t myCount;
+    uint64_t myCounter[MY_COUNTER_MAX_NUM];      // 相对偏移: tileGlobal * sizeof(int32_t), 自身节点+虚拟节点
+    uint16_t depCount;                           // 出边数
+    uint16_t skipPreDispatch;
+    uint16_t nextTileSkipPreDispatch;
+    uint64_t depList[COUNTER_DEP_MAX_NUM];        // 相对偏移: dstTileGlobal * sizeof(int32_t)
 };
 
 // Stable callback ABI. This struct is intentionally POD-like so it can be copied
@@ -45,8 +50,9 @@ struct CbCtxBase {
     int32_t *scoreboard{nullptr};                     // const indegree size: totalTileCount
     int32_t *scoreboardProgress{nullptr};             // runtime stisfied count size: totalTileCount 
     const char *opTypesData{nullptr};                 // size: opCount * opTypeStride
-    uint8_t *dependInfosScoreboard{nullptr};
-    const HostDependInfo *dependInfos{nullptr};              // size: 先设置为opCount，后续考虑是否需要优化
+    int32_t *counters{nullptr};                       // size: totalTileCount (indegree counter)
+    int32_t *countersCopy{nullptr};                       // size: totalTileCount (indegree counter)
+    const HostCounterSyncInfo *counterSyncInfo{nullptr}; // size: totalTileCount (per-tile sync info)
     uint32_t opTypeStride{0};
     uint32_t opCount{0};
     uint32_t edgeCount{0};
@@ -74,7 +80,7 @@ struct CbCtxBase {
     size_t serializedSize() const;
     std::vector<uint8_t> serialize() const;
     bool deserialize(const void *blob);
-    void SetDependsInfoScoreboard();
+    void SetCounterSyncInfo();
 };
 
 struct SerializedCbCtx {
@@ -200,8 +206,10 @@ inline size_t CbCtxBase::serializedSize() const {
     reserveSegment<int32_t>(cursor, totalTileCount); // scoreboard
     reserveSegment<int32_t>(cursor, totalTileCount); // scoreboardProgress
     reserveSegment<char>(cursor, opTypesBytes(*this)); // opTypesData
-    reserveSegment<HostDependInfo>(cursor, opCount);
-    reserveSegment<uint8_t>(cursor, totalTileCount * 64);
+    cursor = alignUp(cursor, 64); // 确保counters的起始位置是64位对齐, aicore.cpp dcci接口刷新1个完整cacheline
+    reserveSegment<int32_t>(cursor, totalTileCount * 16);                           // counters
+    reserveSegment<int32_t>(cursor, totalTileCount * 16);                           // countersCopy
+    reserveSegment<HostCounterSyncInfo>(cursor, totalTileCount);               // per-tile sync info
     return cursor;
 }
 
@@ -221,38 +229,83 @@ inline std::vector<uint8_t> CbCtxBase::serialize() const {
     writeSegment<int32_t>(blob.data(), cursor, scoreboard, totalTileCount);
     writeZeroSegment<int32_t>(blob.data(), cursor, totalTileCount);
     writeSegment<char>(blob.data(), cursor, opTypesData, opTypesBytes(*this));
-    mk_debug("serialize cursor %llu, totalTileCount %u, dependInfosScoreboard = %llx \n", cursor, totalTileCount, dependInfosScoreboard);
-    writeScalarConst<uint64_t>(blob.data(), 0, cursor); // dependScoreBoardOffset
-    writeSegment<uint8_t>(blob.data(), cursor, dependInfosScoreboard, totalTileCount * 64);
-    // printf("serialize cursor %llu, totalTileCount %u, dependInfosScoreboard = %llx \n", cursor, totalTileCount, dependInfosScoreboard);
-    writeSegment<HostDependInfo>(blob.data(), cursor, dependInfos, opCount);
-    mk_debug("serialize opCount %u dependInfos = %llx, opIsNotFineGrainedOp %u, nextOpIsNotFineGrainedOp %u, scoreboardSynCount %u, scoreboardUpdate %llx\n", 
-        opCount, dependInfos, dependInfos->opIsNotFineGrainedOp, dependInfos->nextOpIsNotFineGrainedOp, dependInfos->scoreboardSynCount, dependInfos->scoreboardUpdate);
-     
+    cursor = alignUp(cursor, 64); // 确保counters的起始位置是64位对齐, aicore.cpp dcci接口刷新1个完整cacheline
+    writeScalarConst<uint64_t>(blob.data(), 0, cursor); // countersSegmentOffset
+    writeSegment<int32_t>(blob.data(), cursor, counters, totalTileCount * 16);
+    writeSegment<int32_t>(blob.data(), cursor, countersCopy, totalTileCount * 16);
+    writeSegment<HostCounterSyncInfo>(blob.data(), cursor, counterSyncInfo, totalTileCount);
+
     return blob;
 }
 
-inline void CbCtxBase::SetDependsInfoScoreboard()
+inline void CbCtxBase::SetCounterSyncInfo()
 {
-    for (int i = 0; i < opCount; ++i) {
-        if ((uint64_t)(((HostDependInfo *)(dependInfos + i))->scoreboardUpdate) >= (uint64_t)dependInfosScoreboard) {
-            return;
+    std::memcpy(counters, countersCopy, totalTileCount * 64);
+    const uint64_t offset = reinterpret_cast<uint64_t>(counters);
+    for (int i = 0; i < totalTileCount; ++i) {
+        auto &info = const_cast<HostCounterSyncInfo &>(counterSyncInfo[i]);
+        if (info.myCount > 0 && reinterpret_cast<uint64_t>(info.myCounter[0]) >= offset) {
+            break;  // 已重定位, 跳过后续tile
         }
-        mk_debug("deserialize %d opCount %u opIsNotFineGrainedOp %u, nextOpIsNotFineGrainedOp %u, scoreboardSynCount%u scoreboardUpdate %llx\n", 
-            i, opCount, ((HostDependInfo *)(dependInfos + i))->opIsNotFineGrainedOp, ((HostDependInfo *)(dependInfos + i))->nextOpIsNotFineGrainedOp, 
-            ((HostDependInfo *)(dependInfos + i))->scoreboardSynCount, ((HostDependInfo *)(dependInfos + i))->scoreboardUpdate);
-        ((HostDependInfo *)(dependInfos + i))->scoreboardUpdate = ((HostDependInfo *)(dependInfos + i))->scoreboardUpdate + (uint64_t)dependInfosScoreboard; // 修改指针内容
-        mk_debug("deserialize, scoreboardUpdate %llx\n", ((HostDependInfo *)(dependInfos + i))->scoreboardUpdate);
-        for (int j = 0; j < ((HostDependInfo *)(dependInfos + i))->scoreboardSynCount; ++j) {
-            mk_debug("deserialize, before scoreboardDepTileCount[%d]: %d, scoreboardDepSynList[%d] %llx\n", 
-                j, ((HostDependInfo *)(dependInfos + i))->scoreboardDepTileCount[j], 
-                j, ((HostDependInfo *)(dependInfos + i))->scoreboardDepSynList[j]);
-            ((HostDependInfo *)(dependInfos + i))->scoreboardDepSynList[j] = ((HostDependInfo *)(dependInfos + i))->scoreboardDepSynList[j] + (uint64_t)dependInfosScoreboard; // 修复指针内容
-            mk_debug("deserialize, after scoreboardDepTileCount[%d]: %d, scoreboardDepSynList[%d] %llx\n", 
-                j, ((HostDependInfo *)(dependInfos + i))->scoreboardDepTileCount[j], 
-                j, ((HostDependInfo *)(dependInfos + i))->scoreboardDepSynList[j]);
+        for (int j = 0; j < info.myCount; ++j) {
+            info.myCounter[j] = info.myCounter[j] + offset;
+        }
+
+        if (info.depCount > 0 && reinterpret_cast<uint64_t>(info.depList[0]) >= offset) {
+            break;  // 已重定位, 跳过后续tile
+        }
+        for (int j = 0; j < info.depCount; ++j) {
+            info.depList[j] = info.depList[j] + offset;
         }
     }
+#ifndef NDEBUG
+    for (int i = 0; i < totalTileCount && i < 500; ++i) {
+        auto &info = const_cast<HostCounterSyncInfo &>(counterSyncInfo[i]);
+        const auto &tile = tiles[i];
+        std::string depStr = "SetCounterSyncInfo, opId: " + std::to_string(tile.opId)
+            + ", tileId: " + std::to_string(tile.tileId) + ", globalTileId: " + std::to_string(i)
+            + ", skipPreDispatch: " + std::to_string(info.skipPreDispatch) + ", nextTileSkipPreDispatch: " + std::to_string(info.nextTileSkipPreDispatch)
+            + ", myCounter=[";
+        for (uint32_t j = 0; j < info.myCount; ++j) {
+            if (j > 0) depStr += ", ";
+            if (reinterpret_cast<uint64_t>(info.myCounter[j]) >= offset) {
+                depStr += std::to_string((info.myCounter[j] - offset) / 64);
+            } else {
+                depStr += std::to_string(info.myCounter[j] / 64);
+            }
+        };
+        depStr += "], depList=[";
+        for (uint32_t j = 0; j < info.depCount; ++j) {
+            if (j > 0) depStr += ", ";
+            if (reinterpret_cast<uint64_t>(info.depList[j]) >= offset) {
+                depStr += std::to_string((info.depList[j] - offset) / 64);
+            } else {
+                depStr += std::to_string(info.depList[j] / 64);
+            }
+        }
+        depStr += "], myCounterValue=[";
+        for (uint32_t j = 0; j < info.myCount; ++j) {
+            if (j > 0) depStr += ", ";
+            if (reinterpret_cast<uint64_t>(info.myCounter[j]) >= offset) {
+                depStr += std::to_string(counters[(info.myCounter[j] - offset) / 64 * 16]);
+            } else {
+                depStr += std::to_string(counters[info.myCounter[j] / 64 * 16]);
+            }
+        };
+        depStr += "], depListValue=[";
+        for (uint32_t j = 0; j < info.depCount; ++j) {
+            if (j > 0) depStr += ", ";
+            if (reinterpret_cast<uint64_t>(info.depList[j]) >= offset) {
+                depStr += std::to_string(counters[(info.depList[j] - offset) / 64 * 16]);
+            } else {
+                depStr += std::to_string(counters[info.depList[j] / 64 * 16]);
+            }
+        };
+        depStr += "]";
+
+        mk_debug("%s", depStr.c_str());
+    }
+#endif
 }
 
 inline bool CbCtxBase::deserialize(const void *blob) {
@@ -275,17 +328,10 @@ inline bool CbCtxBase::deserialize(const void *blob) {
     scoreboard = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount)));
     scoreboardProgress = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount)));
     opTypesData = readSegment<char>(src, cursor, static_cast<size_t>(opCount) * opTypeStride);
-    dependInfosScoreboard = const_cast<uint8_t *>(readSegment<uint8_t>(src, cursor, static_cast<size_t>(totalTileCount * 64)));
-    mk_debug("06181111 deserialize totalTileCount = %u dependInfosScoreboard = %llx \n", totalTileCount, dependInfosScoreboard);
-    dependInfos = readSegment<HostDependInfo>(src, cursor, static_cast<size_t>(opCount));
-    mk_debug("deserialize opCount %u dependInfos = %llx\n", opCount, dependInfos);
-    // for (int i = 0; i < 10; ++i) {
-    //     mk_debug("opIsNotFineGrainedOp %d, nextOpIsNotFineGrainedOp %d, scoreboardSynCount %d scoreboardUpdate %llx\n", dependInfos[i].opIsNotFineGrainedOp, 
-    //         dependInfos[i].nextOpIsNotFineGrainedOp, dependInfos[i].scoreboardSynCount, dependInfos[i].scoreboardUpdate);
-    //     for (int j = 0; j < dependInfos[i].scoreboardSynCount; ++j) {
-    //         mk_debug(" tileCnt %d scoreboard %llx\n", dependInfos[i].scoreboardDepTileCount[j], dependInfos[i].scoreboardDepSynList[j]);
-    //     }
-    // }
+    cursor = alignUp(cursor, 64); // 确保counters的起始位置是64位对齐, aicore.cpp dcci接口刷新1个完整cacheline
+    counters = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount) * 16));
+    countersCopy = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount) * 16));
+    counterSyncInfo = readSegment<HostCounterSyncInfo>(src, cursor, static_cast<size_t>(totalTileCount));
     return true;
 }
 

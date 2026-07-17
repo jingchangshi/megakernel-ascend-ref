@@ -16,6 +16,7 @@
 #include "registry/op_schema_private.h"
 #include "tiling/tile_graph_builder_private.h"
 
+
 namespace mk {
 
 namespace {
@@ -44,8 +45,8 @@ struct BuiltCbCtxData {
     std::vector<int32_t> scoreboardBuf;
     std::vector<char> opTypesBuf;
     uint32_t opTypeStride{0};
-    std::vector<HostDependInfo> dependInfosBuf;
-    std::vector<uint8_t> dependInfosScoreboardBuf;
+    std::vector<int32_t> countersBuf;
+    std::vector<HostCounterSyncInfo> counterSyncInfoBuf;
 };
 
 struct ResolvedOpInfo {
@@ -92,8 +93,9 @@ static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
     view.readyTiles = storage.readyTilesBuf.empty() ? nullptr : storage.readyTilesBuf.data();
     view.scoreboard = storage.scoreboardBuf.empty() ? nullptr : storage.scoreboardBuf.data();
     view.opTypesData = storage.opTypesBuf.empty() ? nullptr : storage.opTypesBuf.data();
-    view.dependInfosScoreboard = storage.dependInfosScoreboardBuf.empty() ? nullptr : storage.dependInfosScoreboardBuf.data();
-    view.dependInfos = storage.dependInfosBuf.empty() ? nullptr : storage.dependInfosBuf.data();
+    view.counters = storage.countersBuf.empty() ? nullptr : storage.countersBuf.data();
+    view.countersCopy = storage.countersBuf.empty() ? nullptr : storage.countersBuf.data();
+    view.counterSyncInfo = storage.counterSyncInfoBuf.empty() ? nullptr : storage.counterSyncInfoBuf.data();
     view.opTypeStride = storage.opTypeStride;
     view.opCount = static_cast<uint32_t>(storage.opsBuf.size());
     view.edgeCount = static_cast<uint32_t>(storage.edgesBuf.size());
@@ -107,6 +109,7 @@ static BuiltCbCtxData buildCbCtxData(
     const TileGraph &tg,
     const std::vector<std::pair<uint32_t, uint32_t>> &ops,
     const std::vector<OpTileMeta> &opTileMetaByOp) {
+    pid_t pid = getpid();
     BuiltCbCtxData storage;
     storage.opsBuf.resize(ops.size());
     for (size_t i = 0; i < ops.size(); ++i) {
@@ -117,17 +120,20 @@ static BuiltCbCtxData buildCbCtxData(
     storage.edgesBuf.reserve(tg.edges.size());
     storage.scoreboardBuf.assign(nodeCount, 0);
     // tileGlobal->postTiles
-    std::unordered_map<uint32_t, std::vector<uint32_t>> tileToPostTiles;
+    std::vector<std::vector<uint32_t>> tileToPostTiles(nodeCount);
+    // Build per-tile incoming edge map (dst -> [src, ...])
+    std::vector<std::vector<uint32_t>> tileToPrevTiles(nodeCount);
     for (const auto &e : tg.edges) {
         if(e.origin == EdgeOrigin::Hidden) {  // filter hidden edge
             continue;
         }
         tileToPostTiles[e.src].push_back(e.dst);
+        tileToPrevTiles[e.dst].push_back(e.src);
         storage.scoreboardBuf[e.dst] += 1;
     }
     uint32_t offset = 0;
     for (const auto &n : tg.nodes) {
-        uint32_t postTilesCount = tileToPostTiles.count(n.id) ? static_cast<uint32_t>(tileToPostTiles[n.id].size()) : 0;
+        uint32_t postTilesCount = static_cast<uint32_t>(tileToPostTiles[n.id].size());
         storage.tilesBuf[n.id] = Tile{n.opId, n.tileId, offset, postTilesCount};
         if (postTilesCount == 0) {
             storage.tilesBuf[n.id].offset = UINT32_MAX;
@@ -163,23 +169,159 @@ static BuiltCbCtxData buildCbCtxData(
         }
     }
 
-    storage.dependInfosScoreboardBuf.assign(nodeCount * 64, 0);
-    storage.dependInfosBuf.resize(ops.size());
-    for (size_t i = 0; i < ops.size(); ++i) {
-        storage.dependInfosBuf[i].opIsNotFineGrainedOp = g.ops[i].coarse;
-        storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp = false; // 依赖该op的算子是否是粗粒度
-        storage.dependInfosBuf[i].scoreboardSynCount = g.ops[i].dependOpsId.size();
-        if (g.ops[i].dependedOpsId.size() > 0) {
-            storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp = g.ops[g.ops[i].dependedOpsId[0]].coarse;
+    // 构建 counters 数组: counters[tile] = tileGlobal 的入度
+    // 预计算每个 opId 是否为 Mix 类型，避免边循环中重复哈希查找
+    const uint32_t opCount = static_cast<uint32_t>(g.ops.size());
+    std::vector<uint8_t> opIsMix(opCount, 0);
+    for (uint32_t opIdx = 0; opIdx < opCount; ++opIdx) {
+        const auto *entry = globalOpRegistry().find(g.ops[opIdx].type);
+        if (entry && entry->tileOpType == TileOpTypeMix) {
+            opIsMix[opIdx] = 1;
         }
-
-        for (size_t j = 0; j < storage.dependInfosBuf[i].scoreboardSynCount; ++j) {
-            storage.dependInfosBuf[i].scoreboardDepTileCount[j] = storage.opsBuf[g.ops[i].dependOpsId[j]].totalTiles;
-            storage.dependInfosBuf[i].scoreboardDepSynList[j] = storage.opsBuf[g.ops[i].dependOpsId[j]].baseIndex * 64;
-        }
-        storage.dependInfosBuf[i].scoreboardUpdate = storage.opsBuf[g.ops[i].id].baseIndex * 64;
     }
-    
+    // 构建阶段使用紧凑格式 (nodeCount)，末尾展开为 nodeCount*16
+    storage.countersBuf.assign(nodeCount, 0);
+    for (const auto &e : tg.edges) {
+        if (e.origin == EdgeOrigin::Hidden) {
+            continue;
+        }
+        uint32_t srcOpId = storage.tilesBuf[e.src].opId;
+        if (srcOpId == UINT16_MAX) {
+            continue;
+        }
+        if (opIsMix[srcOpId]) {
+            storage.countersBuf[e.dst] += 3;
+        } else {
+            storage.countersBuf[e.dst]++;
+        }
+    }
+
+    storage.counterSyncInfoBuf.resize(nodeCount);
+    for (uint32_t i = 0; i < nodeCount; ++i) {
+        const auto &tile = storage.tilesBuf[i];
+        if (tile.opId == UINT16_MAX) {
+            continue;
+        }
+        auto &info = storage.counterSyncInfoBuf[i];
+        info.depCount = 0;
+        info.skipPreDispatch = g.ops[tile.opId].skipPreDispatch;
+        info.nextTileSkipPreDispatch = 0;
+        info.myCount = 0;
+
+        bool hasMySelf = false;
+        const auto &prevTiles = tileToPrevTiles[i];
+        for (const uint32_t prevTileId : prevTiles) {
+            uint32_t prevOpId = storage.tilesBuf[prevTileId].opId;
+            if (prevOpId == UINT16_MAX) {
+                info.myCounter[info.myCount++] = static_cast<uint64_t>(prevTileId * 64);
+            } else {
+                if (!hasMySelf) {
+                    info.myCounter[info.myCount++] = static_cast<uint64_t>(i * 64);
+                    hasMySelf = true;
+                }
+            }
+        }
+        const auto &postTiles = tileToPostTiles[i];
+        for (const uint32_t postTileId : postTiles) {
+            if (info.nextTileSkipPreDispatch == 0) {
+                uint32_t dstOpId = storage.tilesBuf[postTileId].opId;
+                const bool isDstVirtualNode = dstOpId == UINT16_MAX;
+                if (isDstVirtualNode) {
+                    const auto &postTiles = tileToPostTiles[postTileId];
+                    for (const uint32_t postTileId : postTiles) {
+                        dstOpId = storage.tilesBuf[postTileId].opId;
+                        if (g.ops[dstOpId].skipPreDispatch) {
+                            info.nextTileSkipPreDispatch = 1;
+                            break;
+                        }
+                    }
+                } else{
+                    if (g.ops[dstOpId].skipPreDispatch) {
+                        info.nextTileSkipPreDispatch = 1;
+                    }
+                }
+            }
+            info.depList[info.depCount++] = static_cast<uint64_t>(postTileId * 64);
+        }
+    }
+
+#ifndef NDEBUG
+    for (uint32_t i = 0; i < nodeCount; ++i) {
+        auto &info = storage.counterSyncInfoBuf[i];
+        const auto &tile = storage.tilesBuf[i];
+        std::string depStr = "[PID " + std::to_string(pid) + "] buildCbCtxData, opId: " + std::to_string(tile.opId)
+            + ", tileId: " + std::to_string(tile.tileId) + ", globalTileId: " + std::to_string(i)
+            + ", skipPreDispatch: " + std::to_string(info.skipPreDispatch) + ", nextTileSkipPreDispatch: " + std::to_string(info.nextTileSkipPreDispatch)
+            + ", myCounter=[";
+        for (uint32_t j = 0; j < info.myCount; ++j) {
+            if (j > 0) depStr += ", ";
+            depStr += std::to_string(info.myCounter[j] / 64);
+        };
+        depStr += "], depList=[";
+        for (uint32_t j = 0; j < info.depCount; ++j) {
+            if (j > 0) depStr += ", ";
+            depStr += std::to_string(info.depList[j] / 64);
+        }
+        depStr += "], myCounterValue=[";
+        for (uint32_t j = 0; j < info.myCount; ++j) {
+            if (j > 0) depStr += ", ";
+            depStr += std::to_string(storage.countersBuf[info.myCounter[j] / 64]);
+        };
+        depStr += "], depListValue=[";
+        for (uint32_t j = 0; j < info.depCount; ++j) {
+            if (j > 0) depStr += ", ";
+            depStr += std::to_string(storage.countersBuf[info.depList[j] / 64]);
+        };
+        depStr += "]";
+
+        mk_debug("%s", depStr.c_str());
+    }
+
+    {
+        // 拷贝一份 countersBuf 用于模拟
+        std::vector<int32_t> remainCounters = storage.countersBuf;
+        // 遍历每个 tile 的 depList 模拟减 counter
+        for (uint32_t i = 0; i < nodeCount; ++i) {
+            const auto &info = storage.counterSyncInfoBuf[i];
+            if (info.depCount == 0) continue;
+            uint32_t srcOpId = storage.tilesBuf[i].opId;
+            uint32_t decrement = (srcOpId != UINT16_MAX && opIsMix[srcOpId]) ? 3 : 1;
+            for (uint32_t j = 0; j < info.depCount; ++j) {
+                uint32_t dst = static_cast<uint32_t>(info.depList[j] / 64);
+                remainCounters[dst] -= decrement;
+            }
+        }
+        // 检查每个 tile 的 remainCounters 是否归零
+        bool allZero = true;
+        std::vector<bool> checked(nodeCount, false);
+        for (uint32_t i = 0; i < nodeCount; ++i) {
+            for (int idx = 0; idx < storage.counterSyncInfoBuf[i].myCount; idx++) {
+                uint32_t counterSlot = static_cast<uint32_t>(storage.counterSyncInfoBuf[i].myCounter[idx] / 64);
+                if (counterSlot >= nodeCount || checked[counterSlot]) continue;
+                checked[counterSlot] = true;
+                int32_t val = remainCounters[counterSlot];
+                if (val != 0) {
+                    const auto &tile = storage.tilesBuf[counterSlot];
+                    mk_err("[PID %d] VALIDATION FAILED: myCounter/64=%d (opId=%d, tileId=%d, globalTileId=%d), remainCounters=%d (expected 0)",
+                           pid, counterSlot, tile.opId, tile.tileId, counterSlot, val);
+                    allZero = false;
+                }
+            }
+        }
+        if (allZero) {
+            mk_info("[PID %d] VALIDATION PASSED: all counters depleted to 0", pid);
+        }
+    }
+#endif
+
+    // 展开 countersBuf 为 nodeCount*16 格式，满足运行时 cacheline 对齐要求
+    {
+        std::vector<int32_t> expanded(nodeCount * 16, 0);
+        for (uint32_t i = 0; i < nodeCount; ++i) {
+            expanded[i * 16] = storage.countersBuf[i];
+        }
+        storage.countersBuf = std::move(expanded);
+    }
     return storage;
 }
 

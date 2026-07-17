@@ -58,7 +58,6 @@ struct DevEnv {
     std::unordered_map<std::string, OpInfo> opMap;
 
     aclrtEvent ev;
-    aclrtEvent evPrevLaunch;  // recorded at the end of each aclrtLaunchMega; next refreshCtx waits on this (non-blocking) instead of aclrtSynchronizeStream
 
     void *aicHdl = nullptr;
     DevPtr aicCtx = nullptr;
@@ -127,7 +126,6 @@ int mega_init_device(uint32_t devId)
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
-    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.evPrevLaunch, ACL_EVENT_SYNC));
     env.inited = true;
     return 0;
 }
@@ -679,8 +677,6 @@ int setup_cb_data(DevEnv &env, void *cbData, size_t cbDataSize)
         mk_info("[mega_init_ctx] cbDependScoreBoardOffset = %llu, cbDependScoreBoardSize = %llu, env.cbData: %llx\n",
             env.cbDependScoreBoardOffset, env.cbDependScoreBoardSize, env.cbData);
         if (cbDataSize > env.cbDataCapacity) { // 对于比当前cbDataCapacity小的场景就不再重新申请了
-            // 重申请场景需要先sync
-            MK_ASSERT(0 == aclrtSynchronizeEvent(env.evPrevLaunch));
             // 每次record会覆盖上一次的Record,无需Reset
             aclrtFree(env.cbData);
             MK_ASSERT(0 == aclrtMalloc(&env.cbData, cbDataSize, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -692,15 +688,7 @@ int setup_cb_data(DevEnv &env, void *cbData, size_t cbDataSize)
                                         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.cbDataCopied = true;
     }
-    // 切Batch等场景cb重新拷贝，此时仍然需要重置cbDependScoreBoard
-    if (env.cbDependScoreBoardSize > 0) {
-        if (!env.scoreboardPreCleared) {
-            // First launch: scoreboard not yet pre-cleared by a previous launch's tail work.
-            // Use async memset to avoid blocking the host thread.
-            MK_ASSERT(0 == aclrtMemsetAsync(reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
-                env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
-        }
-    }
+
     return 0;
 }
 
@@ -712,7 +700,6 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     dump_core_info(env, blockDim);
     if (refreshCtx) {
         HOST_PROF_BEGIN_L(mega_init_ctx_refreshCtx, 2)
-        // 这里aicStream不需要evPrevLaunch同步，aicStream天然有序
         env.cbDataCopied = false;
         env.scoreboardPreCleared = false;
         env.ctxCopied = false;
@@ -779,22 +766,6 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
 #endif
     g_mutex.unlock();
     HOST_PROF_END_L(mega_launch_post_event_sync, 1)
-    // ── Deferred scoreboard pre-clear for next launch ──
-    // After aicore kernel + aicpu both complete, asynchronously zero the scoreboard
-    // region on aicStream. Stream ordering guarantees the memset runs after both
-    // aicore and aicpu finish, so the current launch's scoreboard writes are safe.
-    // The next aclrtLaunchMega will find scoreboardPreCleared==true and skip the
-    // synchronous memset that previously blocked the host.
-    HOST_PROF_BEGIN_L(mega_launch_post_clear_scoreboard, 1)
-    if (env.cbDependScoreBoardSize > 0) {
-        MK_ASSERT(0 == aclrtMemsetAsync(
-            reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
-            env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
-        env.scoreboardPreCleared = true;
-        // memset和下次cbData的Memcpy等操作都在aicstream上,天然有序,这里仅仅是给切Batchsize或其他重分配buffer场景下保证不会Free掉在做Memset的buffer导致异常
-        MK_ASSERT(0 == aclrtRecordEvent(env.evPrevLaunch, env.aicStream));
-    }
-    HOST_PROF_END_L(mega_launch_post_clear_scoreboard, 1)
     mk_info("aclrtLaunchMega OK\n");
     return 0;
 }

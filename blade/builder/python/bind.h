@@ -59,6 +59,12 @@ public:
         return *this;
     }
 
+    SchemaBuilderBind& skipPreDispatch()
+    {
+        builder_.skipPreDispatch();
+        return *this;
+    }
+
     mk::TensorHandle input(std::string_view name)
     {
         return builder_.input(name);

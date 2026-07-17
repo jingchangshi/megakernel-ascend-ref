@@ -9,18 +9,17 @@ mk::SchemaBuilder defineRopeSchema() {
     auto op = schemaBuilder("rope").inputs("position", "query", "key", "cosSinCache").outputs("queryOut", "keyOut");
     op.output("queryOut").shapeLike(op.input("query"));
     op.output("keyOut").shapeLike(op.input("key"));
-    op.coarse();
-    // op.outputTile("queryOut")
-    //     .tileDims("s", "hd")
-    //     .reads("query", {axismap::dim("s"), axismap::all()})
-    //     .reads("key", {axismap::dim("s"), axismap::all()})
-    //     .reads("position", {axismap::dim("s")})
-    //     .reads("cosSinCache", {axismap::all(), axismap::all()});
-    // op.outputTile("keyOut")
-    //     .tileDims("s", "hd")
-    //     .reads("key", {axismap::dim("s"), axismap::all()})
-    //     .reads("position", {axismap::dim("s")})
-    //     .reads("cosSinCache", {axismap::all(), axismap::all()});
+    op.outputTile("queryOut")
+        .tileDims("s", "hd")
+        .reads("query", {axismap::dim("s"), axismap::all()})
+        .reads("key", {axismap::dim("s"), axismap::all()})
+        .reads("position", {axismap::dim("s")})
+        .reads("cosSinCache", {axismap::all(), axismap::all()});
+    op.outputTile("keyOut")
+        .tileDims("s", "hd")
+        .reads("key", {axismap::dim("s"), axismap::all()})
+        .reads("position", {axismap::dim("s")})
+        .reads("cosSinCache", {axismap::all(), axismap::all()});
     return op;
 }
 

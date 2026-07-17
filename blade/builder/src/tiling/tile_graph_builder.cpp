@@ -13,13 +13,6 @@
 
 namespace mk {
 
-// namespace {
-
-// struct OpEdge {
-//     int src;
-//     int dst;
-// };
-
 struct Interval {
     int64_t lo{0};
     int64_t hi{0};
@@ -458,7 +451,7 @@ void buildTileGraphEdges(OpGraph &g,
             opts.max_full_edges,
             "conservative tile dependency for producer type=" + prod_op.type +
                 " -> consumer type=" + cons_op.type);
-	coarseBinding.emplace_back(oe.src, oe.dst);
+        coarseBinding.emplace_back(oe.src, oe.dst);
     }
 }
 
