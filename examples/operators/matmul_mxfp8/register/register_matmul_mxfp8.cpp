@@ -35,7 +35,7 @@ MK_DEFINE_OP(matmul_mxfp8,
     {
         "matmul_mxfp8",
         "matmul_mxfp8",
-        "./operators/matmul_quant/kernel/matmul_mxfp8.cpp",
+        "./operators/matmul_mxfp8/kernel/matmul_mxfp8.cpp",
         mk::TileOpTypeCube,
     }
 );
