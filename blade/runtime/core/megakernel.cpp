@@ -344,9 +344,36 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAi
     if (is_aiv_op_type(handle.type) || is_aic_op_type(handle.type)) { // 0:aic 1:aiv
         ret = parse_nm_result(result, name, name + impl_suffix, addrOffset);
         mixAivOffset = 0;
-    } else if (is_mix_op_type(handle.type)) {  // 2:mix
-        ret = parse_nm_result(result, name + "_mix_aic", name + impl_suffix + "_mix_aic", addrOffset);
-        ret = ret && parse_nm_result(result, name + impl_suffix + "_mix_aic", name + impl_suffix + "_mix_aiv", mixAivOffset);
+    } else if (is_mix_op_type(handle.type)) {
+        const std::string kernelAic = name + "_mix_aic";
+
+        // A5/new compiler symbols:
+        //   op_mix_aic
+        //   op_impl.cube
+        //   op_impl.vector
+        const std::string cubeImpl = name + impl_suffix + ".cube";
+        const std::string vectorImpl = name + impl_suffix + ".vector";
+
+        // A3/old compiler symbols:
+        //   op_mix_aic
+        //   op_impl_mix_aic
+        //   op_impl_mix_aiv
+        const std::string oldAicImpl = name + impl_suffix + "_mix_aic";
+        const std::string oldAivImpl = name + impl_suffix + "_mix_aiv";
+
+        const bool hasCubeImpl = result.find(cubeImpl) != std::string::npos;
+        const bool hasVectorImpl = result.find(vectorImpl) != std::string::npos;
+        if (hasCubeImpl && hasVectorImpl) {
+            // A5/new toolchain.
+            ret = parse_nm_result(result, kernelAic, cubeImpl, addrOffset);
+
+            ret = ret && parse_nm_result(result, cubeImpl, vectorImpl, mixAivOffset);
+        } else {
+            // A3/old toolchain.
+            ret = parse_nm_result(result, kernelAic, oldAicImpl, addrOffset);
+
+            ret = ret && parse_nm_result(result, oldAicImpl, oldAivImpl, mixAivOffset);
+        }
     } else {
         ret = false;
     }
