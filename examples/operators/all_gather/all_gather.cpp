@@ -193,14 +193,16 @@ int main(int argc, char* argv[]) {
         std::cout << "    [" << i << "] = " << static_cast<float>(hostY[i]) << std::endl;
     }
 
-    // ── 验证: all gather → [rank0_data, rank1_data] ──
+    // ── 验证: all gather → [m, n*rankSize] token-major (concat along dim 1) ──
     // rank0: all 1.0, rank1: all 3.0
-    // output: [1.0 * elem_count, 3.0 * elem_count]
+    // output[t][r*n + j] = rank r's value (matches kernel all_gather_shmem)
     std::vector<bfloat16> expected(outElemCount);
-    for (int r = 0; r < rankSize; r++) {
-        float rVal = (r == 0) ? 1.0f : 3.0f;
-        for (size_t i = 0; i < elem_count; i++) {
-            expected[r * elem_count + i] = bfloat16(rVal);
+    for (int64_t t = 0; t < m; ++t) {
+        for (int r = 0; r < rankSize; r++) {
+            float rVal = (r == 0) ? 1.0f : 3.0f;
+            for (int64_t j = 0; j < n; ++j) {
+                expected[t * n * rankSize + r * n + j] = bfloat16(rVal);
+            }
         }
     }
     int err = verify_result(hostY, expected, "shmem_allgather");
@@ -212,5 +214,5 @@ int main(int argc, char* argv[]) {
     simple_shmem_fini();
     aclFinalize();
 
-    return err;
+    return (err != 0) ? 1 : 0;
 }
