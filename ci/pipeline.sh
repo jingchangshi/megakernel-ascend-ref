@@ -148,13 +148,6 @@ main() {
         log_info "跳过编译"
     fi
 
-    # perf
-    if [[ "$RUN_PERF" == "true" ]]; then
-        bash "${SCRIPT_DIR}/perf.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "性能测试执行失败"; }
-    else
-        log_info "跳过性能测试"
-    fi
-
     # acc
     if [[ "$RUN_ACC" == "true" ]]; then
         bash "${SCRIPT_DIR}/acc.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "精度测试执行失败"; }
@@ -176,6 +169,13 @@ main() {
         bash "${SCRIPT_DIR}/forward.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "forward 测试执行失败"; }
     else
         log_info "跳过 forward 测试"
+    fi
+
+    # perf
+    if [[ "$RUN_PERF" == "true" ]]; then
+        bash "${SCRIPT_DIR}/perf.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "性能测试执行失败"; }
+    else
+        log_info "跳过性能测试"
     fi
 
     generate_report

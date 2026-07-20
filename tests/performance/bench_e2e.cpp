@@ -614,8 +614,7 @@ static int test_tc_e3(const BenchArgs& args, aclrtStream stm, int deviceId,
     printf("  Note: g_mutex serializes launches, diminishing returns expected above 2-4 threads\n\n");
 
     const int M = 1024, N = 1024, K = 256;
-    //XXX: aicpuDims = {2, 4, 6} 运行失败
-    std::vector<int> aicpuDims = {1};
+    std::vector<int> aicpuDims = {1, 2, 4, 6};
     int failures = 0;
 
     for (int ad : aicpuDims) {

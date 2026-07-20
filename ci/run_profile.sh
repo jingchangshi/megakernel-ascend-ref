@@ -135,7 +135,7 @@ npu-smi info -t custom-op-secverify-mode -i ${NPU_ID}
 
 secverify_modes=$(npu-smi info -t custom-op-secverify-mode -i ${NPU_ID} | grep "Custom-op-secverify-mode" | awk -F: '{print $2}' | tr -d '[:space:]')
 
-if [echo "$secverify_modes" | grep -q "1"] || [ "${INSTALL}" -eq 1 ]; then
+if [[ "$secverify_modes" == "1" || "${INSTALL}" == "1" ]]; then
     echo "WARN: 需要在远程服务器手工运行 DEVICE=${NPU_ID} bash run_profile.sh"
     bash install.sh
 else
@@ -171,6 +171,8 @@ case "${WORKLOAD}" in
         ;;
 esac
 
+# ── Step 4: Dump Device Profile 数据 ──────────────────────────────────────────
+step 4 5 "Dump Device Profile 数据"
 # 等待 AICPU 线程完成 profile dump (retry up to 10s)
 PROFILE_DATA_DIR="${PROJECT_DIR}/tools/profile/data"
 bash ${PROJECT_DIR}/tools/profile/mega_profile.sh
@@ -185,11 +187,21 @@ for _ in $(seq 1 10); do
     sleep 1
 done
 
-# ── Step 4: 检查 Profile 数据 ──────────────────────────────────────────
-step 4 5 "检查 Profile 数据文件"
-
 info "AICPU profile 文件: ${AICPU_FILES}"
 info "AICore profile 文件: ${AICORE_FILES}"
+
+# 获取设备侧日志
+LOG_DIR="logs"
+mkdir ${LOG_DIR} 2>/dev/null || true
+LATEST_LOG=$(sshpass -p "${MK_DEVICE_OS_PASS}" ssh "HwHiAiUser@${DEVICE_IP}" "ls -t /var/log/npu/hisi_logs/mega_pk_*log.log 2>/dev/null | head -n 1")
+if [ -n "$LATEST_LOG" ]; then
+    echo "找到最新的日志文件: $LATEST_LOG，正在下载..."
+    sshpass -p "${MK_DEVICE_OS_PASS}" scp -O -o StrictHostKeyChecking=no HwHiAiUser@${DEVICE_IP}:${LATEST_LOG} ${LOG_DIR}
+    ls $LOG_DIR
+else
+    echo "未在远程服务器${DEVICE_IP}的 /var/log/npu/hisi_logs/ 目录下找到符合 'mega_pk_*log.log' 的文件。"
+fi
+
 
 # ── Step 5: 解析 Profile 并输出 Chrome Trace ─────────────────────────
 step 5 5 "解析 Profile 数据并输出 Chrome Trace"

@@ -25,8 +25,8 @@ for cmd in jq column; do
     fi
 done
 
-# ---------- 性能表 ----------
-echo "==================== 性能测试结果 (perf) ===================="
+# ---------- 端到端性能表 ----------
+echo "==================== 端到端性能测试结果 (perf) ===================="
 if jq -e '.perf.perf_results | length > 0' "$file" >/dev/null 2>&1; then
     jq -r '.perf.perf_results[] | [.input_len, .output_len, .max_running_requests, .tpot_ms.mean, .tpot_ms.median, .tpot_ms.p99] | @csv' "$file" \
         | column -t -s, -N "input_len,output_len,mrr,mean,median,p99"
