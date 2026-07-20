@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,6 +15,8 @@ enum class DType : uint8_t {
     I64 = 4,
     FP8_E4M3 = 5,
     FP8_E8M0 = 6,
+    I8 = 7,
+    U8 = 8,
     UNKNOWN,
 };
 
@@ -38,6 +41,8 @@ inline size_t dtype_size(DType dt) {
         return 8;
     case DType::FP8_E4M3:
     case DType::FP8_E8M0:
+    case DType::I8:
+    case DType::U8:
         return 1;
     default:
         return 0;
@@ -60,6 +65,10 @@ inline std::string dtype_name(DType dt) {
         return "fp8_e4m3";
     case DType::FP8_E8M0:
         return "fp8_e8m0";
+    case DType::I8:
+        return "i8";
+    case DType::U8:
+        return "u8";
     default:
         return "unknown";
     }
