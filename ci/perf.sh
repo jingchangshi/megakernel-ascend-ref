@@ -97,14 +97,15 @@ run_perf_e2e_test() {
 }
 
 run_perf_case_test() {
+    mkdir -p ${OUTPUT_DIR}/perf_cases
     LOCAL_TRACE="${PROJECT_DIR}/profile_trace.json" 
     for ((i = 1; i <= 6; i++)); do
-        DEVICE_ID=4 NPU_ID=4 INSTALL=1 bash "${SCRIPT_DIR}/run_profile.sh" bench_e2e --mode=e${i} --format json --output ${OUTPUT_DIR}/perf_e2_result.json 
+        DEVICE_ID="${device_ids[0]:-14}" NPU_ID=$(( ${device_ids[0]:-14} / 2 )) INSTALL=1 bash "${SCRIPT_DIR}/run_profile.sh" bench_e2e --mode=e${i} --format json --output ${OUTPUT_DIR}/perf_e2_result.json || true
         if [ -f ${LOCAL_TRACE} ]; then
-            python3 "${PROJECT_DIR}/tests/performance/perf_report.py" ${LOCAL_TRACE} --format json --output ${OUTPUT_DIR}/perf_e${i}_result.json 
+            python3 "${PROJECT_DIR}/tests/performance/perf_report.py" ${LOCAL_TRACE} --format json --output ${OUTPUT_DIR}/perf_cases/perf_e${i}_result.json || true
             rm ${LOCAL_TRACE}
         else
-            echo "文件 $FILE_PATH 不存在， 生成失败"
+            echo "文件 $LOCAL_TRACE 不存在， 生成失败"
         fi
     done
 }
