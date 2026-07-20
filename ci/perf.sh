@@ -8,7 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
-run_perf_test() {
+run_perf_e2e_test() {
     log_step "性能测试"
 
     cd_to_sglang_npu
@@ -96,11 +96,25 @@ run_perf_test() {
     log_info "结果已保存到 ${OUTPUT_DIR}/perf_results.json"
 }
 
+run_perf_case_test() {
+    LOCAL_TRACE="${PROJECT_DIR}/profile_trace.json" 
+    for ((i = 1; i <= 6; i++)); do
+        DEVICE_ID=4 NPU_ID=4 INSTALL=1 bash "${SCRIPT_DIR}/run_profile.sh" bench_e2e --mode=e${i} --format json --output ${OUTPUT_DIR}/perf_e2_result.json 
+        if [ -f ${LOCAL_TRACE} ]; then
+            python3 "${PROJECT_DIR}/tests/performance/perf_report.py" ${LOCAL_TRACE} --format json --output ${OUTPUT_DIR}/perf_e${i}_result.json 
+            rm ${LOCAL_TRACE}
+        else
+            echo "文件 $FILE_PATH 不存在， 生成失败"
+        fi
+    done
+}
+
 # ============ 独立运行时 ============
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     parse_tp_deviceid "$@"
     mkdir -p "${OUTPUT_DIR}"
     setup_env
-    run_perf_test
+    run_perf_e2e_test
     stop_server
+    run_perf_case_test
 fi

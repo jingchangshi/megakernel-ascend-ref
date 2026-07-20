@@ -78,5 +78,7 @@ EXEC_SCRIPT
 ssh ${SSH_OPTS} "${USER}@${IP}" "docker exec -i ${DOCKER_CONTAINER_NAME} /bin/bash -c '${EXEC_CMD}'"
 #ssh ${SSH_OPTS} "${USER}@${IP}" "${EXEC_CMD}"
 scp ${USER}@${IP}:${REMOTE_HOME}/${PROJECT_DIR}/*_trace.json profile 2>/dev/null || true
+rm profile/pk_log_*.log 2>/dev/null || true
+scp ${USER}@${IP}:${REMOTE_HOME}/${PROJECT_DIR}/logs/mega_pk_*log.log profile 2>/dev/null || true
 echo ""
 info "全部完成"
