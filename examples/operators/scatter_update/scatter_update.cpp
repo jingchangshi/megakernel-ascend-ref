@@ -10,10 +10,26 @@ using bfloat16 = op::bfloat16;
 #include <cmath>
 #include <random>
 #include <cstring>
+#include <chrono>
+#include <algorithm>
 
-#define TEST_N     1
+// ===== 测试配置 =====
+#define TEST_DTYPE 2 // 0=float32, 1=bf16, 2=FP8_E4M3FN
+#define TEST_N     128
 #define TEST_K     189
-#define USE_FLOAT  1  // 1=使用 float, 0=使用 bfloat16
+#define NUM_CORES  24
+
+// FP8 辅助函数
+inline uint8_t float_to_fp8(float val) {
+    int32_t intVal = static_cast<int32_t>(std::round(val));
+    intVal = std::max(-128, std::min(127, intVal));
+    return static_cast<uint8_t>(intVal & 0xFF);
+}
+
+inline float fp8_to_float(uint8_t val) {
+    int8_t signedVal = static_cast<int8_t>(val);
+    return static_cast<float>(signedVal);
+}
 
 int main() {
     using namespace mk;
@@ -32,36 +48,83 @@ int main() {
     std::mt19937 rng(12345);
     std::uniform_real_distribution<float> dist(-10.0f, 10.0f);
 
-#if USE_FLOAT
-    std::cout << "=== ScatterUpdate FLOAT32 INPLACE (update-row split) M=" << M << " N=" << N << " K=" << K << " ===" << std::endl;
+    // ===== 确定数据类型 =====
+    DType dtype;
+    std::string typeName;
+    size_t elemSize;
+    bool isFp8 = false;
+    float tol;
+    
+#if TEST_DTYPE == 0
+    dtype = DType::F32;
+    typeName = "FLOAT32";
+    elemSize = sizeof(float);
+    tol = 1e-5f;
     using DataType = float;
-    DType dtype = DType::F32;
-#else
-    std::cout << "=== ScatterUpdate BF16 INPLACE (update-row split) M=" << M << " N=" << N << " K=" << K << " ===" << std::endl;
+#elif TEST_DTYPE == 1
+    dtype = DType::BF16;
+    typeName = "BF16";
+    elemSize = sizeof(bfloat16);
+    tol = 1e-5f; // 已排除精度变换损耗，阈值可收紧
     using DataType = bfloat16;
-    DType dtype = DType::BF16;
+#else
+    dtype = DType::FP8_E4M3FN;  // 使用 FP8_E4M3FN
+    typeName = "FP8_E4M3FN";
+    elemSize = sizeof(uint8_t);
+    tol = 1e-5f; // 已排除量化转换损耗，阈值可收紧
+    isFp8 = true;
+    using DataType = uint8_t;
 #endif
+
+    std::cout << "=== ScatterUpdate INPLACE " << typeName << " M=" << M << " N=" << N << " K=" << K << " ===" << std::endl;
+    std::cout << "Tolerance: " << tol << std::endl;
 
     // ========== 1. 准备 Host 数据 ==========
     std::vector<DataType> hostX(M * N), hostUpdates(K * N);
-    for (int64_t i = 0; i < M * N; i++) hostX[i] = static_cast<DataType>(dist(rng));
-    for (int64_t i = 0; i < K * N; i++) hostUpdates[i] = static_cast<DataType>(dist(rng));
+    std::vector<float> hostXFloat(M * N), hostUpdatesFloat(K * N);
+    
+    for (int64_t i = 0; i < M * N; i++) {
+        float val = dist(rng);
+        hostXFloat[i] = val;
+        if (isFp8) {
+            hostX[i] = float_to_fp8(val);
+        } else {
+            hostX[i] = static_cast<DataType>(val);
+        }
+    }
+    
+    for (int64_t i = 0; i < K * N; i++) {
+        float val = dist(rng);
+        hostUpdatesFloat[i] = val;
+        if (isFp8) {
+            hostUpdates[i] = float_to_fp8(val);
+        } else {
+            hostUpdates[i] = static_cast<DataType>(val);
+        }
+    }
 
     std::vector<int32_t> hostIndices(K);
     for (int64_t i = 0; i < K; i++) hostIndices[i] = (i * 2777 + 12345) % M;
 
-    // 保存 Golden 值（用 float 存储）
+    // ===== 修复后的 Golden 值生成逻辑 =====
+    // 100% 还原送入硬件存储的真实数据，以此作为真值基础消除转换误差
     std::vector<float> hostGolden(M * N);
-    for (int64_t i = 0; i < M * N; i++) hostGolden[i] = static_cast<float>(hostX[i]);
+    for (int64_t i = 0; i < M * N; i++) {
+        hostGolden[i] = isFp8 ? fp8_to_float(static_cast<uint8_t>(hostX[i])) 
+                             : static_cast<float>(hostX[i]);
+    }
     for (int64_t i = 0; i < K; i++) {
         for (int64_t j = 0; j < N; j++) {
-            hostGolden[hostIndices[i] * N + j] = static_cast<float>(hostUpdates[i * N + j]);
+            int64_t updateIdx = i * N + j;
+            float realUpdateVal = isFp8 ? fp8_to_float(static_cast<uint8_t>(hostUpdates[updateIdx])) 
+                                       : static_cast<float>(hostUpdates[updateIdx]);
+            hostGolden[hostIndices[i] * N + j] = realUpdateVal;
         }
     }
 
     // ========== 2. 分配设备内存 ==========
-    size_t dataSize = M * N * sizeof(DataType);
-    size_t updatesSize = K * N * sizeof(DataType);
+    size_t dataSize = M * N * elemSize;
+    size_t updatesSize = K * N * elemSize;
     size_t indicesSize = K * sizeof(int32_t);
 
     void *dataDevice = nullptr, *indicesDevice = nullptr, *updatesDevice = nullptr;
@@ -73,10 +136,6 @@ int main() {
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(indicesDevice, indicesSize, hostIndices.data(), indicesSize, ACL_MEMCPY_HOST_TO_DEVICE));
     MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(updatesDevice, updatesSize, hostUpdates.data(), updatesSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
-    // 打印地址信息
-    std::cout << "dataDevice: " << dataDevice << std::endl;
-    std::cout << "indicesDevice: " << indicesDevice << std::endl;
-    std::cout << "updatesDevice: " << updatesDevice << std::endl;
     std::cout << "dataSize: " << dataSize << " bytes" << std::endl;
 
     // ========== 3. 构建图 ==========
@@ -88,7 +147,7 @@ int main() {
     
     GraphTensor dataOut = gb.tensor("data_out", {M, N}, dtype)
         .pool(MemoryPool::External)
-        .addr(dataDevice);  // 共享内存（原地更新）
+        .addr(dataDevice);
     
     GraphTensor indices = gb.tensor("indices", {K, 1}, DType::I32)
         .pool(MemoryPool::External)
@@ -98,8 +157,7 @@ int main() {
         .pool(MemoryPool::External)
         .addr(updatesDevice);
 
-    OpAttributes attrs;
-    auto result = ops::scatter_update(attrs, data, indices, updates);
+    auto result = ops::scatter_update(data, indices, updates);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner compiler;
@@ -107,15 +165,7 @@ int main() {
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
     auto plan = compiler.buildLaunchPlan(graph, compileOpts);
 
-    // 打印计划信息
-    std::cout << "Plan has " << plan.opHandles.size() << " ops" << std::endl;
-    for (size_t i = 0; i < plan.opHandles.size(); ++i) {
-        const auto &h = plan.opHandles[i];
-        std::cout << "  op[" << i << "] kernel=" << h.kernelName
-                  << " tilingDataSize=" << h.tilingDataSize << std::endl;
-    }
-
-    // ========== 4. BufferManager 绑定 ==========
+    // ========== 4. BufferManager ==========
     BufferManager<> bufferManager(plan);
     bufferManager.allocate();
     
@@ -127,62 +177,37 @@ int main() {
     bufferManager.bindOpHandles();
 
     // ========== 5. 执行 ==========
-    std::cout << "Calling aclrtLaunchMega with 24 cores..." << std::endl;
+    std::cout << "Calling aclrtLaunchMega with " << NUM_CORES << " cores..." << std::endl;
     int mega_ret = aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),
-                    24, 1, stm,
+                    NUM_CORES, 1, stm,
                     compileOpts.mega_kernel_home + "/libprint_callback.so",
                     plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
+    aclrtSynchronizeStream(stm);
+    
     std::cout << "aclrtLaunchMega returned " << mega_ret << std::endl;
-
-    aclError sync_ret = aclrtSynchronizeStream(stm);
-    std::cout << "aclrtSynchronizeStream returned " << sync_ret << std::endl;
 
     // ========== 6. 读取结果 ==========
     std::vector<DataType> hostResult(M * N);
     bufferManager.copyFromTensor(hostResult.data(), dataOut.id());
 
-    // 也直接从 dataDevice 读取验证
-    std::vector<DataType> hostResultDirect(M * N);
-    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(hostResultDirect.data(), dataSize, dataDevice, dataSize, ACL_MEMCPY_DEVICE_TO_HOST));
-
     // ========== 7. 验证 ==========
     int err = 0;
     float maxErr = 0.0f;
-    float tol = 1e-5f;  // float 精度更高
 
     for (int64_t i = 0; i < M * N; i++) {
-        float actual = static_cast<float>(hostResult[i]);
+        float actual = isFp8 ? fp8_to_float(static_cast<uint8_t>(hostResult[i])) 
+                             : static_cast<float>(hostResult[i]);
         float expected = hostGolden[i];
         float absErr = std::abs(actual - expected);
         maxErr = std::max(maxErr, absErr);
         
         if (absErr > tol) {
-            if (err < 10) {
-                std::cout << "[" << i/N << "," << i%N << "] exp=" << expected << " got=" << actual << " err=" << absErr << std::endl;
-            }
             err++;
         }
     }
 
     std::cout << "Max error: " << maxErr << std::endl;
     std::cout << (err == 0 ? "PASS!" : "FAILED!") << " errors=" << err << std::endl;
-
-    // 打印一些样本值
-    std::cout << "Sample output (first 20): ";
-    for (int i = 0; i < 20 && i < static_cast<int>(hostResult.size()); i++) {
-        std::cout << static_cast<float>(hostResult[i]) << " ";
-    }
-    std::cout << std::endl;
-
-    // 验证 dataOut 和 dataDevice 是否一致
-    bool same = true;
-    for (int64_t i = 0; i < M * N; i++) {
-        if (static_cast<float>(hostResult[i]) != static_cast<float>(hostResultDirect[i])) {
-            same = false;
-            break;
-        }
-    }
-    std::cout << "dataOut and dataDevice are " << (same ? "identical" : "different") << std::endl;
 
     // ========== 8. 清理 ==========
     aclrtFree(dataDevice);

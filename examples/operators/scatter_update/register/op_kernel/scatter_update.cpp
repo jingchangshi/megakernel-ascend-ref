@@ -18,6 +18,7 @@ public:
         indicesDim      = tiling->indicesDim;
         updateBlockRows = tiling->updateBlockRows;
         numCores        = tiling->numCores;
+        isFp8           = tiling->isFp8;
 
         // 原地更新：data 和 y 指向同一地址
         dataGm.SetGlobalBuffer((__gm__ T*)data, totalRows * rowSize);
@@ -42,13 +43,11 @@ public:
         if (maxChunkBytes > 65535) multipleRows = 65535 / rowBytes;
         if (multipleRows < 1) multipleRows = 1;
 
-        // ===== 缓冲区大小只需要 updateWork 行，而不是全部 updateRows =====
-        // 但为了简单，保持原大小，或者可以动态调整
         pipe.InitBuffer(inQueueX, 1, rowBytes * multipleRows);
 
-        // ===== indices 缓冲区：只需要 updateWork * indicesDim 大小 =====
+        // ===== indices 缓冲区 =====
         uint32_t indicesBytes = updateWork * indicesDim * sizeof(int32_t);
-        if (indicesBytes == 0) indicesBytes = 1;  // 防止 0
+        if (indicesBytes == 0) indicesBytes = 1;
         uint32_t alignedIndicesBytes = (indicesBytes + 31) / 32 * 32;
         pipe.InitBuffer(indexBuf, alignedIndicesBytes);
 
@@ -81,13 +80,11 @@ public:
 
     __aicore__ inline void Process()
     {
-        // ===== 如果没有工作，直接返回 =====
         if (updateWork == 0) {
             return;
         }
 
         // ===== 第一步：只读取当前核负责的 indices 部分 =====
-        // 每个核只读取 [updateStart, updateStart + updateWork) 范围的 indices
         LocalTensor<int32_t> idxLocal = indexBuf.Get<int32_t>();
         uint32_t indicesBytes = updateWork * indicesDim * sizeof(int32_t);
         DataCopyParams idxParams;
@@ -95,17 +92,12 @@ public:
         idxParams.blockLen = static_cast<uint16_t>(indicesBytes);
         idxParams.srcStride = 0;
         idxParams.dstStride = 0;
-        // 关键：从 updateStart * indicesDim 开始读取
         DataCopyPad(idxLocal, indicesGm[updateStart * indicesDim], idxParams, padParams);
         PipeBarrier<PIPE_ALL>();
 
         // ===== 第二步：处理当前核负责的更新行 =====
-        // 使用本地索引 i 从 0 到 updateWork
         for (uint32_t i = 0; i < updateWork; i++) {
-            // 获取要更新的目标行（从本地 idxLocal 读取）
             uint32_t dstRow = static_cast<uint32_t>(idxLocal.GetValue(i * indicesDim));
-            // 直接从 updates 拷贝到 data 对应行
-            // updates 的全局索引是 updateStart + i
             CopyRow(dataGm, dstRow, updatesGm, updateStart + i);
         }
         PipeBarrier<PIPE_ALL>();
@@ -128,13 +120,16 @@ private:
     uint32_t updateWork;
     uint32_t rowBytes;
     uint32_t multipleRows;
+    uint32_t isFp8;
     DataCopyPadParams padParams;
 };
 
+// ===== 模板实例化 =====
 template class KernelScatterUpdate<float>;
 template class KernelScatterUpdate<bfloat16_t>;
 template class KernelScatterUpdate<int8_t>;
 
+// ===== 外部接口 =====
 extern "C" __attribute__((noinline)) __aicore__ void scatter_update_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args,
     uint16_t tId, uint16_t tCnt)
@@ -149,14 +144,17 @@ extern "C" __attribute__((noinline)) __aicore__ void scatter_update_impl(
     uint32_t dtypeKey = tiling->dtypeKey;
 
     if (dtypeKey == 1) {
+        // FP8 / int8 / uint8
         KernelScatterUpdate<int8_t> op;
         op.Init(data, indices, updates, y, tiling, tId, tCnt);
         op.Process();
     } else if (dtypeKey == 2) {
+        // bf16 / fp16
         KernelScatterUpdate<bfloat16_t> op;
         op.Init(data, indices, updates, y, tiling, tId, tCnt);
         op.Process();
     } else {
+        // float32
         KernelScatterUpdate<float> op;
         op.Init(data, indices, updates, y, tiling, tId, tCnt);
         op.Process();
