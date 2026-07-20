@@ -30,8 +30,8 @@ int main() {
 
     // Test parameters
     int64_t seqLen = 8;        // indices 数量
-    int64_t vocabSize = 16;    // gather dimension (embedding table size)
-    int64_t hiddenSize = 128;  // inner size (embedding dimension)
+    int64_t vocabSize = 154880;    // gather dimension (embedding table size)
+    int64_t hiddenSize = 6144;  // inner size (embedding dimension)
 
 
     GraphTensor index = gb.tensor("index", {seqLen}, DType::I32).pool(MemoryPool::Recyclable);

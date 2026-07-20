@@ -27,8 +27,8 @@ int main() {
     GraphBuilder gb;
 
     // Test parameters
-    int64_t M = 64;   // num_token
-    int64_t N = 2048; // hidden_size
+    int64_t M = 189;   // num_token
+    int64_t N = 6144; // hidden_size
 
     // rms_norm: y = x * gamma / sqrt(mean(x^2) + epsilon)
 
