@@ -13,7 +13,7 @@ using bfloat16 = op::bfloat16;
 #include <algorithm>
 
 #define TEST_DTYPE 3
-#define TEST_SCENARIO 3  // 3=测试一维 x2 广播
+#define TEST_SCENARIO 2  // 3=测试一维 x2 广播
 
 #if TEST_DTYPE == 1
     using TestType = half;

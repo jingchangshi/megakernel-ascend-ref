@@ -18,7 +18,7 @@ int main() {
 
     // ==================== 一维测试 ====================
     {
-        int64_t N = 1512;
+        int64_t N = 2048;
         std::cout << "=== Abs INT32 1D N=" << N << " ===" << std::endl;
 
         GraphBuilder gb;

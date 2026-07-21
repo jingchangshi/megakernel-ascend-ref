@@ -9,8 +9,8 @@ namespace Cumsum {
 constexpr uint32_t MAX_REPEAT = 0xfff;
 constexpr uint32_t MAX_STRIDE = 0xffffffff;
 constexpr uint32_t regBlock = 8;
-constexpr uint32_t bufferNum = 1;
-constexpr uint32_t queDepth = 1;
+constexpr uint32_t bufferNum = 2;
+constexpr uint32_t queDepth = 2;
 
 
 /**

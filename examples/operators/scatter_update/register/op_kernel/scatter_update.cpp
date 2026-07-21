@@ -43,7 +43,7 @@ public:
         if (maxChunkBytes > 65535) multipleRows = 65535 / rowBytes;
         if (multipleRows < 1) multipleRows = 1;
 
-        pipe.InitBuffer(inQueueX, 1, rowBytes * multipleRows);
+        pipe.InitBuffer(inQueueX, 2, rowBytes * multipleRows);
 
         // ===== indices 缓冲区 =====
         uint32_t indicesBytes = updateWork * indicesDim * sizeof(int32_t);
@@ -105,7 +105,7 @@ public:
 
 private:
     TPipe pipe;
-    TQue<QuePosition::VECIN, 1> inQueueX;
+    TQue<QuePosition::VECIN, 2> inQueueX;
     TBuf<QuePosition::VECIN> indexBuf;
     GlobalTensor<T> dataGm, yGm, updatesGm;
     GlobalTensor<int32_t> indicesGm;

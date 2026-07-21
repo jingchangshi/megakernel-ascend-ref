@@ -32,8 +32,8 @@ public:
 
         uint32_t chunkSize = (rowSize < MAX_CHUNK) ? rowSize : MAX_CHUNK;
         uint32_t alignedBytes = (chunkSize * sizeof(T) + 31) / 32 * 32;
-        pipe.InitBuffer(inQueueX, 1, alignedBytes);
-        pipe.InitBuffer(outQueueY, 1, alignedBytes);
+        pipe.InitBuffer(inQueueX, 2, alignedBytes);
+        pipe.InitBuffer(outQueueY, 2, alignedBytes);
     }
 
     __aicore__ inline void Process()
@@ -73,8 +73,8 @@ public:
 
 private:
     TPipe pipe;
-    TQue<QuePosition::VECIN, 1> inQueueX;
-    TQue<QuePosition::VECOUT, 1> outQueueY;
+    TQue<QuePosition::VECIN, 2> inQueueX;
+    TQue<QuePosition::VECOUT, 2> outQueueY;
     GlobalTensor<T> xGm, yGm;
     uint32_t totalRows, rowSize, blockRows;
     uint32_t rowStart, rowWork;

@@ -40,9 +40,9 @@ public:
         // 自动按32字节向上对齐
         uint32_t alignedBytes = (ubFactor * sizeof(T) + 31) / 32 * 32;
 
-        pipe.InitBuffer(inQueueX1, 1, alignedBytes);
-        pipe.InitBuffer(inQueueX2, 1, alignedBytes);
-        pipe.InitBuffer(outQueueY, 1, alignedBytes);
+        pipe.InitBuffer(inQueueX1, 2, alignedBytes);
+        pipe.InitBuffer(inQueueX2, 2, alignedBytes);
+        pipe.InitBuffer(outQueueY, 2, alignedBytes);
     }
 
     __aicore__ inline void Process()
@@ -90,8 +90,8 @@ public:
 
 private:
     TPipe pipe;
-    TQue<QuePosition::VECIN, 1> inQueueX1, inQueueX2;
-    TQue<QuePosition::VECOUT, 1> outQueueY;
+    TQue<QuePosition::VECIN, 2> inQueueX1, inQueueX2;
+    TQue<QuePosition::VECOUT, 2> outQueueY;
 
     GlobalTensor<T> x1Gm, x2Gm, yGm;
     uint32_t numRow, numCol, blockRows, x2Broadcast, rowWork, rowStart;

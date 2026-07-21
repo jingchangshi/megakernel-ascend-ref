@@ -44,7 +44,7 @@ public:
             rowWork * sliceColWidth);
 
         uint32_t alignedBytes = (ubFactor * sizeof(T) + 31) / 32 * 32;
-        pipe.InitBuffer(inQueueX, 1, alignedBytes);
+        pipe.InitBuffer(inQueueX, 2, alignedBytes);
     }
 
     __aicore__ inline void Process()
@@ -80,7 +80,7 @@ public:
 
 private:
     TPipe pipe;
-    TQue<QuePosition::VECIN, 1> inQueueX;
+    TQue<QuePosition::VECIN, 2> inQueueX;
 
     GlobalTensor<T> xGm, yGm;
     uint32_t totalRows, xColStride, sliceStartCol, sliceColWidth;

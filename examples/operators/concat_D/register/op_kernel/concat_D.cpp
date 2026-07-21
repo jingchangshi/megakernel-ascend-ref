@@ -31,7 +31,7 @@ public:
         yGm.SetGlobalBuffer((__gm__ T*)y + rowStart * yCol, rowWork * yCol);
 
         uint32_t alignedBytes = (ubFactor * sizeof(T) + 31) / 32 * 32;
-        pipe.InitBuffer(inQueueX, 1, alignedBytes);
+        pipe.InitBuffer(inQueueX, 2, alignedBytes);
     }
 
     __aicore__ inline void Process()
@@ -82,7 +82,7 @@ public:
 
 private:
     TPipe pipe;
-    TQue<QuePosition::VECIN, 1> inQueueX;
+    TQue<QuePosition::VECIN, 2> inQueueX;
 
     GlobalTensor<T> x1Gm, x2Gm, yGm;
     uint32_t totalRows, x1Col, x2Col, yCol, blockRows, rowWork, rowStart;
