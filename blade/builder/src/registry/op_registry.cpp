@@ -77,6 +77,18 @@ std::string OpRegistry::getOpType()
     return opType_;
 }
 
+std::optional<InternalOpTilingResult> OpRegistry::getOpTiling(const std::string &opType) const {
+    auto it = opTilingMap_.find(opType);
+    if (it == opTilingMap_.end())
+        return std::nullopt;
+    return it->second;
+}
+
+void OpRegistry::registerOpTiling(std::string opType, InternalOpTilingResult tilingResult)
+{
+    opTilingMap_[std::move(opType)] = std::move(tilingResult);
+}
+
 OpRegistry &globalOpRegistry()
 {
     static OpRegistry reg;

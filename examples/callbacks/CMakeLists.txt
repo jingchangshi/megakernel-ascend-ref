@@ -56,7 +56,9 @@ function(mk_add_callback CB_NAME)
         message(FATAL_ERROR "Callback source not found: ${CB_SRC}")
     endif()
 
-    add_library(${CB_TARGET} SHARED ${CB_SRC})
+    add_library(${CB_TARGET} SHARED
+        ${CB_SRC}
+    )
 
     target_compile_options(${CB_TARGET}
         PRIVATE
@@ -66,11 +68,6 @@ function(mk_add_callback CB_NAME)
     target_include_directories(${CB_TARGET}
         PRIVATE
             ${MK_CALLBACK_COMMON_INCLUDES}
-    )
-
-    target_link_libraries(${CB_TARGET}
-        PRIVATE
-            mk_system_builder
     )
 
     install(TARGETS ${CB_TARGET}

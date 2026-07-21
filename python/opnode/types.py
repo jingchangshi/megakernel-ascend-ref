@@ -1,0 +1,41 @@
+"""Supporting types for ``OpNode`` — kernel configs, block regions, enums."""
+
+from __future__ import annotations
+from enum import IntEnum
+
+TRITON_FLAG = 0x0100
+
+
+class KernelType(IntEnum):
+    CUBE = 0
+    VEC = 1
+    MIX = 2
+    AscendC_CUBE = CUBE
+    AscendC_VEC = VEC
+    AscendC_MIX = MIX
+    TRITON_CUBE = TRITON_FLAG | CUBE
+    TRITON_VEC = TRITON_FLAG | VEC
+    TRITON_MIX = TRITON_FLAG | MIX
+
+
+def is_ascendc_kernel(kernel_type):
+    return not (kernel_type & TRITON_FLAG)
+
+
+def is_triton_kernel(kernel_type):
+    return kernel_type & TRITON_FLAG
+
+
+class OpType(IntEnum):
+    MATMUL = 0
+    ELEMENTWISE = 1
+    SWIGLU = 2
+    MoeInitRouting = 3
+    GROUPEDMATMUL = 4
+    RMSNorm = 5
+    Rope = 6
+    Reshape = 7
+    FlashAttention = 8
+    AddRMSNorm = 9
+    FAKE = 10
+    UNKNOWN = 11

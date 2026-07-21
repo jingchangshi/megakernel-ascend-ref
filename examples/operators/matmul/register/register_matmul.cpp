@@ -145,7 +145,7 @@ MK_DEFINE_OP(Matmul,
         "tiled_matmul",
         "matmul",
         "./operators/matmul/kernel/matmul.cpp",
-        mk::TileOpTypeCube,
+        MK_KernelType::CUBE,
     }
 );
 
@@ -159,7 +159,7 @@ MK_DEFINE_OP(matmul_qkv,
         "tiled_matmul_qkv_mk",
         "matmul",
         "./operators/matmul/kernel/matmul.cpp",
-        mk::TileOpTypeCube,
+        MK_KernelType::CUBE,
     }
 );
 
@@ -173,7 +173,7 @@ MK_DEFINE_OP(matmul_gate,
         "tiled_matmul_gate_mk",
         "matmul",
         "./operators/matmul/kernel/matmul.cpp",
-        mk::TileOpTypeCube,
+        MK_KernelType::CUBE,
     }
 );
 
@@ -185,6 +185,6 @@ MK_DEFINE_OP(matmul_lmhead,
         "tiled_matmul_columnmajor",
         "matmul",
         "./operators/matmul/kernel/matmul.cpp",
-        mk::TileOpTypeCube,
+        MK_KernelType::CUBE,
     }
 );

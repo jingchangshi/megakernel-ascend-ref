@@ -1,0 +1,115 @@
+"""AscendC ops — NPU kernels compiled via ccec.
+
+The shared library (``blockrt_ops.so``) is built by CMake (ccec for kernel .o,
+GCC for host code).  We load it via ``importlib`` as a pybind11 module to
+expose the C++ functions directly (e.g. ``blockrt_ops.matmul``).
+
+The ``torch.ops.mk_ascendc.*`` namespace is registered here by a Python
+``Library("mk_ascendc", "DEF")`` wrapping the eager-mode pybind11 calls and the
+DAG-capture-aware ``OpNode`` recording.
+"""
+
+import importlib.machinery
+import importlib.util
+import os
+
+import torch
+# import torch_npu
+_PKG_DIR = os.path.dirname(os.path.abspath(__file__))
+
+_PROJECT_ROOT = os.path.normpath(os.path.join(_PKG_DIR, "..", "..", ".."))
+_MEGA_HOME = os.environ.get("MEGA_KERNEL_HOME", os.path.join(_PROJECT_ROOT, "output"))
+
+# Locate the .so: prefer the copy placed by setup.py (installed), fall back to
+# the CMake output directory (dev / editable install).
+_candidates = [
+    os.path.join(_PKG_DIR, "blockrt_ops.so"),                                            # installed
+    os.path.join(_MEGA_HOME, "lib", "blockrt_ops.so"),  # dev
+]
+_so_path = None
+for _p in _candidates:
+    if os.path.exists(_p):
+        _so_path = _p
+        break
+if _so_path is None:
+    raise FileNotFoundError(
+        "blockrt_ops.so not found.  Run 'python setup.py build_ext' first."
+    )
+# Load the pybind11 module (calls PyInit_blockrt_ops)
+_loader = importlib.machinery.ExtensionFileLoader("blockrt_ops", _so_path)
+_spec = importlib.util.spec_from_loader("blockrt_ops", _loader)
+blockrt_ops = importlib.util.module_from_spec(_spec)
+_loader.exec_module(blockrt_ops)
+
+# ── Define ``torch.ops.mk_ascendc.*`` op signatures ───────────────────────────
+from torch.library import Library  # noqa: E402
+
+ascendc_lib = Library("mk_ascendc", "DEF")
+ascendc_lib.define("allreduce(Tensor x) -> Tensor")
+ascendc_lib.define("add_rms_norm(Tensor x1, Tensor x2, Tensor gamma, float epsilon=1e-5) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("all_gather(Tensor x, int dim=0) -> Tensor")
+ascendc_lib.define("all_reduce_v2(Tensor x) -> Tensor")
+ascendc_lib.define("embedding(Tensor weight, Tensor indices) -> Tensor")
+ascendc_lib.define("fai(Tensor q, Tensor k, Tensor v, Tensor block_tables, Tensor q_seqlen, Tensor kv_seqlen, Tensor? mask=None, int block_size=128, int num_heads_in_tile=16) -> Tensor")
+ascendc_lib.define("grouped_matmul(Tensor x, Tensor weights, Tensor group_list) -> Tensor")
+ascendc_lib.define("matmul(Tensor x, Tensor y) -> Tensor")
+ascendc_lib.define("moe_compute_expert_tokens(Tensor sorted_experts, int num_experts) -> Tensor")
+ascendc_lib.define("moe_finalize_routing_v2(Tensor expanded_x, Tensor expanded_row_idx, Tensor skip1, Tensor skip2, Tensor bias, Tensor scales, Tensor expert_idx, Tensor user_ws) -> Tensor")
+ascendc_lib.define("moe_gating_topk_softmax(Tensor gating, int k=8) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("moe_init_routing(Tensor x, Tensor row_idx, Tensor expert_idx) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor keyCache, Tensor valueCache, Tensor slotMapping, int kv_heads, int head_dim) -> (Tensor, Tensor)")
+ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
+ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache) -> (Tensor, Tensor)")
+ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
+
+# ── Import per-op impls and register them ──────────────────────────────────
+from .allreduce import _impl_allreduce  # noqa: E402
+from .add_rms_norm import _impl_add_rms_norm  # noqa: E402
+from .all_gather import _impl_all_gather  # noqa: E402
+from .embedding import _impl_embedding  # noqa: E402
+from .fai import _impl_fai  # noqa: E402
+from .grouped_matmul import _impl_grouped_matmul  # noqa: E402
+from .matmul import _impl_matmul  # noqa: E402
+from .moe_compute_expert_tokens import _impl_moe_compute_expert_tokens  # noqa: E402
+from .moe_finalize_routing_v2 import _impl_moe_finalize_routing_v2  # noqa: E402
+from .moe_gating_topk_softmax import _impl_moe_gating_topk_softmax  # noqa: E402
+from .moe_init_routing import _impl_moe_init_routing  # noqa: E402
+from .reshape_and_cache_nd import _impl_reshape_and_cache_nd  # noqa: E402
+from .rms_norm import _impl_rms_norm  # noqa: E402
+from .rope import _impl_rope  # noqa: E402
+from .swiglu import _impl_swiglu  # noqa: E402
+
+ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
+ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
+ascendc_lib.impl("all_gather", _impl_all_gather, "PrivateUse1")
+ascendc_lib.impl("embedding", _impl_embedding, "PrivateUse1")
+ascendc_lib.impl("fai", _impl_fai, "PrivateUse1")
+ascendc_lib.impl("grouped_matmul", _impl_grouped_matmul, "PrivateUse1")
+ascendc_lib.impl("matmul", _impl_matmul, "PrivateUse1")
+ascendc_lib.impl("moe_compute_expert_tokens", _impl_moe_compute_expert_tokens, "PrivateUse1")
+ascendc_lib.impl("moe_finalize_routing_v2", _impl_moe_finalize_routing_v2, "PrivateUse1")
+ascendc_lib.impl("moe_gating_topk_softmax", _impl_moe_gating_topk_softmax, "PrivateUse1")
+ascendc_lib.impl("moe_init_routing", _impl_moe_init_routing, "PrivateUse1")
+ascendc_lib.impl("reshape_and_cache_nd", _impl_reshape_and_cache_nd, "PrivateUse1")
+ascendc_lib.impl("rms_norm", _impl_rms_norm, "PrivateUse1")
+ascendc_lib.impl("rope", _impl_rope, "PrivateUse1")
+ascendc_lib.impl("swiglu", _impl_swiglu, "PrivateUse1")
+
+__all__ = [
+    "blockrt_ops",
+    "add_rms_norm",
+    "all_gather",
+    "allreduce",
+    "embedding",
+    "fai",
+    "grouped_matmul",
+    "matmul",
+    "moe_compute_expert_tokens",
+    "moe_finalize_routing_v2",
+    "moe_gating_topk_softmax",
+    "moe_init_routing",
+    "reshape_and_cache_nd",
+    "rms_norm",
+    "rope",
+    "swiglu",
+]
