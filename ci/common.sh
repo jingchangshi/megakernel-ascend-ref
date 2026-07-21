@@ -112,6 +112,7 @@ build_server_cmd() {
 
     cmd=(
         python3 -m sglang.launch_server
+        --weight-loader-disable-mmap
         --device npu
         --trust-remote-code
         --attention-backend ascend
