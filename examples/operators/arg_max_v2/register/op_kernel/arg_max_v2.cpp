@@ -34,7 +34,7 @@ union HalfUint16 {
     uint16_t u;
 };
 
-// 模板化 Kernel - FP16/FP32
+
 template <typename T>
 class KernelArgMaxV2 {
 public:
@@ -73,7 +73,7 @@ private:
     TBuf<TPosition::VECIN> ubWriteBuffer_;
 };
 
-// BF16 特化 - Cast + ReduceMax<float> + Double Buffer
+
 template <>
 class KernelArgMaxV2<bfloat16_t> {
 public:
@@ -100,7 +100,7 @@ private:
     TBuf<TPosition::VECIN> ubWriteBuffer_;
 };
 
-// ============ FP16/FP32 实现 ============
+
 
 template <typename T>
 __aicore__ inline bool KernelArgMaxV2<T>::IsGreater(T a, T b) {
@@ -209,13 +209,13 @@ __aicore__ inline void KernelArgMaxV2<T>::Process() {
         inQueue_.FreeTensor(inBuf0);
         inQueue_.FreeTensor(inBuf1);
         
-        // 使用 DataCopyParams 写入4字节
+        
         LocalTensor<int32_t> writeBuf = ubWriteBuffer_.Get<int32_t>();
         writeBuf.SetValue(0, static_cast<int32_t>(globalMaxIdx));
         pipe_barrier(PIPE_ALL);
         DataCopyParams copyParams;
         copyParams.blockCount = 1;
-        copyParams.blockLen = sizeof(int32_t);  // 4字节
+        copyParams.blockLen = sizeof(int32_t); 
         copyParams.srcStride = 0;
         copyParams.dstStride = 0;
         DataCopyPad(tokenIdsGm_[row], writeBuf, copyParams);
@@ -286,20 +286,19 @@ __aicore__ inline void KernelArgMaxV2<T>::Process() {
     inQueue_.FreeTensor(inBuf0);
     inQueue_.FreeTensor(inBuf1);
     
-    // 使用 DataCopyParams 写入4字节
+
     LocalTensor<int32_t> writeBuf = ubWriteBuffer_.Get<int32_t>();
     writeBuf.SetValue(0, static_cast<int32_t>(globalMaxIdx));
     pipe_barrier(PIPE_ALL);
     DataCopyParams copyParams;
     copyParams.blockCount = 1;
-    copyParams.blockLen = sizeof(int32_t);  // 4字节
+    copyParams.blockLen = sizeof(int32_t); 
     copyParams.srcStride = 0;
     copyParams.dstStride = 0;
     DataCopyPad(tokenIdsGm_[row], writeBuf, copyParams);
     pipe_barrier(PIPE_ALL);
 }
 
-// ============ BF16 特化实现 ============
 
 __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Init(__gm__ const bfloat16_t* logits, 
                                                          __gm__ int32_t* tokenIds, 
@@ -339,7 +338,6 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
     LocalTensor<float> sharedWorkBuf = ubWorkBuffer_.Get<float>();
     LocalTensor<float> staticOutBuf = ubOutBuffer_.Get<float>();
 
-    // 第一个 block
     uint64_t offset0 = baseOffset;
     uint32_t len0 = static_cast<uint32_t>(vocabSize_ > BLOCK_ELEMENTS ? BLOCK_ELEMENTS : vocabSize_);
     uint32_t alignedLen0 = (len0 + ALIGN_ELEMS - 1) & ~(ALIGN_ELEMS - 1);
@@ -347,10 +345,8 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
     DataCopy(bf16Buf0, logitsGm_[offset0], alignedLen0);
     pipe_barrier(PIPE_ALL);
     
-    // Cast API: BF16 → FP32
     Cast(fp32Buf0, bf16Buf0, RoundMode::CAST_NONE, len0);
     pipe_barrier(PIPE_ALL);
-    // 填充负无穷
     for (uint32_t j = len0; j < alignedLen0; j++) {
         fp32Buf0.SetValue(j, -3.402823466e+38F);
     }
@@ -383,7 +379,7 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
         return;
     }
     
-    // 第二个 block
+
     uint64_t offset1 = baseOffset + BLOCK_ELEMENTS;
     uint32_t len1 = static_cast<uint32_t>(vocabSize_ - BLOCK_ELEMENTS > BLOCK_ELEMENTS ? BLOCK_ELEMENTS : vocabSize_ - BLOCK_ELEMENTS);
     uint32_t alignedLen1 = (len1 + ALIGN_ELEMS - 1) & ~(ALIGN_ELEMS - 1);
@@ -391,14 +387,12 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
     DataCopy(bf16Buf1, logitsGm_[offset1], alignedLen1);
     pipe_barrier(PIPE_ALL);
     
-    // Cast API: BF16 → FP32
     Cast(fp32Buf1, bf16Buf1, RoundMode::CAST_NONE, len1);
     pipe_barrier(PIPE_ALL);
     for (uint32_t j = len1; j < alignedLen1; j++) {
         fp32Buf1.SetValue(j, -3.402823466e+38F);
     }
     
-    // 处理第一个 block
     pipe_barrier(PIPE_ALL);
     {
         ReduceMax<float>(staticOutBuf, fp32Buf0, sharedWorkBuf, len0, true);
@@ -413,7 +407,6 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
         }
     }
     
-    // 剩余 blocks - double buffer 流水线
     uint64_t runningBlockBaseIdx = BLOCK_ELEMENTS;
     for (uint64_t i = 1; i < loopCount - 1; i++) {
         uint64_t nextOffset = baseOffset + (i + 1) * BLOCK_ELEMENTS;
@@ -423,14 +416,12 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
         DataCopy(bf16Buf0, logitsGm_[nextOffset], nextAlignedLen);
         pipe_barrier(PIPE_ALL);
         
-        // Cast API: BF16 → FP32
         Cast(fp32Buf0, bf16Buf0, RoundMode::CAST_NONE, nextLen);
         pipe_barrier(PIPE_ALL);
         for (uint32_t j = nextLen; j < nextAlignedLen; j++) {
             fp32Buf0.SetValue(j, -3.402823466e+38F);
         }
         
-        // 处理当前 block
         pipe_barrier(PIPE_ALL);
         {
             ReduceMax<float>(staticOutBuf, fp32Buf1, sharedWorkBuf, len1, true);
@@ -456,7 +447,6 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
         len1 = nextLen;
     }
     
-    // 最后一个 block
     pipe_barrier(PIPE_ALL);
     {
         ReduceMax<float>(staticOutBuf, fp32Buf1, sharedWorkBuf, len1, true);
@@ -488,7 +478,6 @@ __aicore__ inline void KernelArgMaxV2<bfloat16_t>::Process() {
     pipe_barrier(PIPE_ALL);
 }
 
-// ============ 入口函数 ============
 
 extern "C" __attribute__((noinline)) __aicore__
 void tiled_arg_max_v2_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt) {
