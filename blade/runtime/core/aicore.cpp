@@ -203,10 +203,12 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
 #else
         uintptr_t func = (uintptr_t)oc->addr;
 #endif
-
+#if __ENABLE_ASCENDC_PRINTF__
+        AscendC::printf("enter aicore oc->addr=%p func=%p \n", oc->addr, func);
+#endif
         __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
         __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->tiling_offset;
-        if (oc->type & TRITON_FLAG) {
+        if (static_cast<uint32_t>(oc->kernel_type) & TRITON_FLAG) {
             TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(func);
             GM_ADDR usrWorkspace = (GM_ADDR)(ctx->workspace);
             tritonFunc(ctx->fftsAddr, (GM_ADDR)0, (GM_ADDR)usrWorkspace, args_ptr, tileid, tilecnt);

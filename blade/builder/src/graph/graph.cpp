@@ -507,7 +507,7 @@ OpGraph GraphBuilder::buildOpGraph()
             "",  // libraryPath
             fusedType,
             "",  // sourcePath
-            TileOpTypeCube,
+            MK_KernelType::CUBE,
             [fusedTileCount, origOps = std::move(origOps)](const OpTilingContext &ctx)
                 -> InternalOpTilingResult {
                 std::vector<TileSize> tileSizes;
@@ -606,11 +606,11 @@ OpGraph GraphBuilder::buildOpGraph()
                 "-D__ENABLE_ASCENDC_PRINTF__ "
                 "-DASCENDC_DUMP";
             std::string arch;
-            switch (fusionResult.ioLayout.fusedOpType) {
-                case 0:
+            switch (static_cast<uint32_t>(fusionResult.ioLayout.fusedOpType) & OP_TYPE_MASK) {
+                case static_cast<uint32_t>(MK_KernelType::CUBE):
                     arch = "dav-c220-cube";
                     break;
-                case 1:
+                case static_cast<uint32_t>(MK_KernelType::VEC):
                     arch = "dav-c220-vec";
                     break;
                 default:

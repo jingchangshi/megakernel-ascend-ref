@@ -14,7 +14,7 @@
 #include <vector>
 #include <iostream>
 
-
+#include "utils.h"
 #include "graph/affine.h"
 #include "graph/op_public.h"
 #include "graph/shape_expr.h"
@@ -23,11 +23,9 @@
 
 namespace mk {
 
-enum TileOpType : int {
-    TileOpTypeCube = 0,
-    TileOpTypeVector = 1,
-    TileOpTypeMix = 2,
-};
+inline constexpr MK_KernelType TileOpTypeCube = MK_KernelType::CUBE;
+inline constexpr MK_KernelType TileOpTypeVector = MK_KernelType::VEC;
+inline constexpr MK_KernelType TileOpTypeMix = MK_KernelType::MIX;
 
 struct OpTilingContext {
     const std::string &type;
@@ -179,10 +177,12 @@ using TilingFunc = std::function<std::vector<TileSize>(const OpTilingContext &, 
 template <class TilingData>
 struct OpDefinition {
     SchemaBuilder schema;
+    std::string opRegName;
     std::string kernelName;
     std::string objectName;
     std::string sourcePath;
-    int tileOpType{TileOpTypeCube};
+    // int tileOpType{TileOpTypeCube};
+    MK_KernelType tileOpType{MK_KernelType::CUBE};
     TilingFunc<TilingData> tilingFunc;
     size_t expectedOutputCount{0};
 };
@@ -191,10 +191,12 @@ namespace detail {
 
 struct SerializedOpDefinition {
     SchemaBuilder schema;
+    std::string opRegName;
     std::string kernelName;
     std::string objectName;
     std::string sourcePath;
-    int tileOpType{TileOpTypeCube};
+    // int tileOpType{TileOpTypeCube};
+    MK_KernelType tileOpType{MK_KernelType::CUBE};
     std::function<SerializedTilingPayload(const OpTilingContext &)> tilingFunc;
     size_t expectedOutputCount{0};
 };
@@ -208,6 +210,7 @@ void registerOp(OpDefinition<TilingData> def) {
 
     detail::SerializedOpDefinition erased{
         .schema = std::move(def.schema),
+        .opRegName = std::move(def.opRegName),
         .kernelName = std::move(def.kernelName),
         .objectName = std::move(def.objectName),
         .sourcePath = std::move(def.sourcePath),

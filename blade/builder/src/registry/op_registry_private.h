@@ -6,6 +6,7 @@
 #include <utility>
 #include <optional>
 
+#include "utils.h"
 #include "registry/op_builder.h"
 #include "launch_plan/launch_plan.h"
 #include "../tiling/tile_partition_private.h"
@@ -24,7 +25,8 @@ struct OpRegistryEntry {
     std::string tileOpFunction;
     std::string tileOpObjectName;
     std::string tileOpSourcePath;
-    int tileOpType{TileOpTypeCube};
+    // int tileOpType{TileOpTypeCube};
+    MK_KernelType tileOpType{MK_KernelType::CUBE};
     InternalOpTilingFn tilingFunc;
 };
 
@@ -37,6 +39,10 @@ public:
     std::optional<InternalOpTilingResult> getTilingRsult();
     std::vector<std::vector<TileSpan>> getTileSpan();
     mk::GraphBuilder &getGrappBuilder();
+
+    std::optional<InternalOpTilingResult> getOpTiling(const std::string &opType) const;
+    void registerOpTiling(std::string opType, InternalOpTilingResult tilingResult);
+    
     void setTritonFlag(bool flag);
     bool isTritonFlag();
     void setOpType(std::string opType);
@@ -51,6 +57,9 @@ private:
     bool isTritonFlag_ = false;
     std::string opType_;
     uint64_t version_{0};
+
+    std::unordered_map<std::string, InternalOpTilingResult> opTilingMap_;
+
 };
 
 OpRegistry &globalOpRegistry();

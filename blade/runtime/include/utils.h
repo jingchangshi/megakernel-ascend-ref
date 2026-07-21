@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <ostream>
+
 #ifndef __CCE_AICORE__
 #define __gm__
 #endif
@@ -112,21 +115,54 @@ enum class MK_KernelType: uint32_t {
     TRITON_MIX  = TRITON_FLAG | MIX
 };
 
-inline bool is_mix_op_type(uint32_t type)
+inline std::string to_string(MK_KernelType type)
 {
-    return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::MIX);
+    auto opType = static_cast<uint32_t>(type);
+    if (opType & TRITON_FLAG) {
+        switch (opType & OP_TYPE_MASK) {
+            case static_cast<uint32_t>(MK_KernelType::CUBE):
+                return "TRITON_CUBE";
+            case static_cast<uint32_t>(MK_KernelType::VEC):
+                return "TRITON_VEC";
+            case static_cast<uint32_t>(MK_KernelType::MIX):
+                return "TRITON_MIX";
+        }
+    }
+    switch (opType & OP_TYPE_MASK) {
+        case static_cast<uint32_t>(MK_KernelType::CUBE):
+            return "AscendC_CUBE";
+        case static_cast<uint32_t>(MK_KernelType::VEC):
+            return "AscendC_VEC";
+        case static_cast<uint32_t>(MK_KernelType::MIX):
+            return "AscendC_MIX";
+    }
+    return "UNKNOWN";
 }
 
-inline bool is_aic_op_type(uint32_t type)
+inline std::ostream& operator<<(std::ostream& os, MK_KernelType type)
 {
-    // AIC = AscendC_CUBE → op type == CUBE
-    return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::CUBE);
+    os << to_string(type);
+    return os;
 }
 
-inline bool is_aiv_op_type(uint32_t type)
+inline bool is_triton_op_type(MK_KernelType type)
 {
-    // AIV = AscendC_VEC → op type == VEC
-    return (type & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::VEC);
+    return (static_cast<uint32_t>(type) & TRITON_FLAG) != 0;
+}
+
+inline bool is_mix_op_type(MK_KernelType type)
+{
+    return (static_cast<uint32_t>(type) & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::MIX);
+}
+
+inline bool is_aic_op_type(MK_KernelType type)
+{
+    return (static_cast<uint32_t>(type) & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::CUBE);
+}
+
+inline bool is_aiv_op_type(MK_KernelType type)
+{
+    return (static_cast<uint32_t>(type) & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::VEC);
 }
 
 enum{
@@ -142,6 +178,7 @@ struct __attribute__((aligned(64))) OpCtx{
     uint32_t args_offset;
     uint32_t tiling_offset;
     uint32_t type;
+    MK_KernelType kernel_type;
     char _end_pos[0];
 };
 
@@ -157,8 +194,8 @@ struct AicCtx{
     uint16_t devId;
     uint64_t fftsAddr;
     uint16_t ioCapacity;
-    struct OpCtx opCtx[0];
     uintptr_t workspace;
+    struct OpCtx opCtx[0];
 };
 
 

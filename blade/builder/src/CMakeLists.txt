@@ -1,5 +1,5 @@
 file(GLOB GRAPH_OPT_SRC optimizer/*.cpp)
-add_library(mk_system_builder
+add_library(mk_system_builder SHARED
     buffer/buffer_manager.cpp
     launch_planner.cpp
     graph/graph.cpp
@@ -9,6 +9,7 @@ add_library(mk_system_builder
     registry/op_builder.cpp
     registry/op_registry.cpp
     registry/op_schema.cpp
+    registry/kernel_operator.cpp
     tiling/tile_graph_builder.cpp
     tiling/tile_graph_debug.cpp
     tiling/partition.cpp
@@ -30,6 +31,7 @@ set_target_properties(mk_system_builder PROPERTIES
 target_include_directories(mk_system_builder
     PUBLIC
         "${MK_SOURCE_DIR}/blade/builder/include"
+        "${MK_SOURCE_DIR}/blade/runtime/include"
         "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime"
         "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
     PRIVATE
@@ -44,6 +46,16 @@ target_compile_definitions(mk_system_builder
         TRDPARTY_SRC_DIR="${3RDPARTY_SRC_DIR}"
 )
 
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(
+    "-mno-outline-atomics"
+    SUPPORTS_MNO_OUTLINE_ATOMICS
+)
+
+if(SUPPORTS_MNO_OUTLINE_ATOMICS)
+    target_compile_options(mk_system_builder PRIVATE -mno-outline-atomics)
+endif()
+
 target_compile_options(mk_system_builder PRIVATE
     -O2
     -std=c++17
@@ -53,6 +65,10 @@ target_compile_options(mk_system_builder PRIVATE
 set_target_properties(mk_system_builder PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     LIBRARY_OUTPUT_DIRECTORY "${MK_OUTPUT_DIR}/lib"
+)
+
+install(TARGETS mk_system_builder
+    LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib
 )
 
 set(MK_CALLBACK_COMMON_INCLUDES

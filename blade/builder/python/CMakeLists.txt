@@ -5,46 +5,7 @@ else()
     set(ARCH_PREFIX "x86_64-linux")
     set(CROSS_COMPILE OFF)
 endif()
-
-set(LIBREGISTRY_INCLUDE_DIR
-    -I${MK_SOURCE_DIR}/blade/builder/include
-    -I${MK_SOURCE_DIR}/blade/runtime/include
-    -I${MK_SOURCE_DIR}/examples/callbacks
-    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
-)
-
-set(LIBREGISTRY_PATH ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so)
-
-add_library(registry SHARED
-    ${MK_SOURCE_DIR}/blade/builder/src/registry/op_registry.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/registry/op_builder.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/registry/op_schema.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/registry/kernel_operator.cpp
-    ${MK_SOURCE_DIR}/examples/operators/matmul/register/register_matmul.cpp
-)
-
-include(CheckCXXCompilerFlag)
-check_cxx_compiler_flag("-mno-outline-atomics" SUPPORTS_MNO_OUTLINE_ATOMICS)
-
-if (SUPPORTS_MNO_OUTLINE_ATOMICS)
-    target_compile_options(registry PRIVATE -mno-outline-atomics)
-else()
-    message(WARNING "-mno-outline-atomics is not supported by the current compiler")
-endif()
-
-target_compile_options(registry PRIVATE
-    -std=c++17
-    -fPIC
-    ${LIBMEGA_FLAGS}
-    ${LIBMEGA_EXTRA_FLAGS}
-    ${LIBREGISTRY_INCLUDE_DIR}
-)
-
-set_target_properties(registry PROPERTIES
-    OUTPUT_NAME registry
-    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-)
-
+  
 set(LIBBUILDGRAPH_INCLUDE_DIR
     -I${MK_SOURCE_DIR}/blade/builder/include
     -I${MK_SOURCE_DIR}/blade/runtime/include
@@ -55,17 +16,7 @@ set(LIBBUILDGRAPH_INCLUDE_DIR
 set(LIBBUILDGRAPH_PATH ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so)
 
 add_library(buildGraph SHARED
-    ${MK_SOURCE_DIR}/blade/builder/src/graph/graph.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/launch_planner.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/memory_planner.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/optimizer/op_graph_optimizer.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/optimizer/tile_graph_optimizer.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/tiling/tile_graph_builder.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/tiling/partition.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/graph_cache.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/tiling/tile_graph_debug.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/buffer/buffer_manager.cpp
-    ${MK_SOURCE_DIR}/blade/builder/src/fusion/kernel_fusion.cpp
+    ${MK_SOURCE_DIR}/blade/builder/src/launch_plan/session.cpp
 )
 
 if (SUPPORTS_MNO_OUTLINE_ATOMICS)
@@ -87,6 +38,8 @@ set_target_properties(buildGraph PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
 )
 
+target_link_libraries(buildGraph PRIVATE mk_system_builder)
+ 
 # ==========================================
 # Python Binding 编译 (新增部分)
 # ==========================================
@@ -113,7 +66,7 @@ execute_process(
     ERROR_QUIET
 )
 
-if (DEFINED ENV{ENABLE_PLATFORM_A5} AND $ENV{ENABLE_PLATFORM_A5} STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
     set(PYTHON_SITE_PACKAGES "/usr/local/lib64/python3.11/site-packages")
 endif()
 
@@ -159,13 +112,13 @@ target_include_directories(ascendmk_rt PRIVATE
 
 # 链接 libmega.so 和 ACL 库
 # 注意：ascendmk_rt 必须依赖 build_libmega，否则链接时找不到 libmega.so
-add_dependencies(ascendmk_rt build_libmega registry buildGraph)
+add_dependencies(ascendmk_rt build_libmega mk_system_builder buildGraph)
  
 target_link_libraries(ascendmk_rt PRIVATE
     ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so
-    ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so
-    ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so
-    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64/libascendcl.so
+    mk_system_builder
+    buildGraph
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}//lib64/libascendcl.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libc10.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so
@@ -189,13 +142,12 @@ target_include_directories(ascendmk_dp PRIVATE
     ${TORCH_PYTHON_INCLUDE_DIR}
     ${TORCH_PYTHON_INCLUDE_DIR}/torch/csrc/api/include
 )
-add_dependencies(ascendmk_dp build_libmega registry buildGraph)
-
+add_dependencies(ascendmk_dp build_libmega mk_system_builder buildGraph)
+ 
 target_link_libraries(ascendmk_dp PRIVATE
     ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so
-    ${CMAKE_CURRENT_BINARY_DIR}/libregistry.so
-    ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so
-    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64/libascendcl.so
+    mk_system_builder
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}//lib64/libascendcl.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libc10.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
     ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so
@@ -205,5 +157,4 @@ target_link_libraries(ascendmk_dp PRIVATE
 # 安装 Python 模块
 install(TARGETS ascendmk_rt LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib)
 install(TARGETS ascendmk_dp LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib)
-install(TARGETS registry DESTINATION ${MK_OUTPUT_DIR}/lib)
 install(TARGETS buildGraph DESTINATION ${MK_OUTPUT_DIR}/lib)

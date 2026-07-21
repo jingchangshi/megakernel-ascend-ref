@@ -794,6 +794,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
 
     OpSchema schema;
     schema.category = state->opType;
+    // schema.category = def.opRegName;
     schema.workspaceNames = state->workspaceNames;
     schema.inferOutputs = [state](const std::vector<TensorDesc> &inputs, const OpAttributes &) {
         return inferOutputsFromBuilder(*state, inputs);
@@ -876,9 +877,11 @@ void registerOpSerialized(SerializedOpDefinition def) {
 
     defaultOpSchemaRegistry().registerSchema(schema);
     globalOpRegistry().registerEntry(
-        state->opType,
+        // state->opType,
+        def.opRegName,
         OpRegistryEntry{
             state->opType,
+            // def.opRegName,
             std::move(def.kernelName),
             std::move(def.objectName),
             std::move(def.sourcePath),

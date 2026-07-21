@@ -1,0 +1,238 @@
+"""Megakernel runtime — compiles captured DAGs into megakernel sessions."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Any
+import os
+
+import torch
+
+from blockrt.constants import PROJECT_ROOT
+from blockrt.opnode import OpNode, _resolve_tensor_id
+
+__all__ = [
+    "BaseRuntime",
+    "MegakernelRuntime",
+]
+
+_DTYPE_MAP = {
+    torch.bfloat16: 1,
+    torch.float16: 0,
+    torch.float32: 2,
+    torch.int32: 3,
+    torch.int64: 4,
+}
+
+
+class BaseRuntime(ABC):
+
+    @abstractmethod
+    def build(self, dag) -> None: ...
+
+    @abstractmethod
+    def run(self): ...
+
+
+class MegakernelRuntime(BaseRuntime):
+    """Megakernel runtime — converts DAG → session → megakernel launch.
+
+    Flow:
+    1. ``build(dag)`` — compile kernels, register schemas/tiling, build session.
+    2. ``run()`` — launch megakernel on device.
+    """
+
+    def __init__(
+        self,
+        cache_root: Path | str | None = None,
+        device_id: int = 0,
+        callback: str | None = "libdefault_callback.so",
+    ) -> None:
+        from blockrt.runtime.compiler.cache import GlobalKernelCache
+
+        self._cache_root = Path(cache_root) if cache_root else Path("./kernel_cache")
+        self.device_id = device_id
+
+        self._kernel_cache = GlobalKernelCache(self._cache_root)
+        self._mega_home = os.environ.get("MEGA_KERNEL_HOME", str(PROJECT_ROOT / "output"))
+        self._compiled = False
+        self._nodes: list[OpNode] = []
+        self._lib_so_path = self._find_so(callback)
+        self._registered_schemas: set[str] = set()
+        self._tensor_name_map: dict[int, str] = {}
+        self._session = None
+
+    # ── callback .so resolution ───────────────────────────────────────────
+
+    @staticmethod
+    def _find_so(so_name: str) -> str:
+        pkg_dir = Path(__file__).parent.parent / "callback"
+        if pkg_dir.is_dir():
+            full = pkg_dir / so_name
+            if full.is_file():
+                return str(full.resolve())
+        return MegakernelRuntime._find_so_in_ld_path(so_name)
+
+    @staticmethod
+    def _find_so_in_ld_path(so_name: str) -> str:
+        ld_lib_path = os.environ.get("LD_LIBRARY_PATH", "")
+        for path in ld_lib_path.split(":"):
+            full = os.path.join(path.strip(), so_name)
+            if os.path.isfile(full):
+                return os.path.abspath(full)
+        raise FileNotFoundError(f"Callback shared library not found: {so_name}")
+
+    # ── kernel compilation & registration ─────────────────────────────────
+
+    def _compile_and_register_kernels(self) -> None:
+        if self._compiled:
+            return
+        for op in self._nodes:
+            self._register_single_kernel(op)
+        self._compiled = True
+
+    def _register_single_kernel(self, op: OpNode) -> None:
+        kernel_hash = op.to_kernel_hash()
+        binary_path = self._kernel_cache.get_or_create(
+            op.kernel_bundle.kernel_fn, kernel_hash,
+        )
+
+        if not op.is_triton or not op.schema_builder:
+            return
+        if op.op_reg_name not in self._registered_schemas:
+            self._register_triton_schema(op, binary_path)
+        self._register_triton_tiling(op)
+
+    def _register_triton_schema(self, op: OpNode, binary_path: Path) -> None:
+        from ascendmk_rt import aclrt_registry_triton_op
+        aclrt_registry_triton_op(
+            op.op_reg_name,
+            op.kernel_name,
+            op.kernel_name,
+            str(binary_path),
+            op.schema_builder,
+            int(op.kernel_bundle.kernel_type),
+            len(op.outputs),
+        )
+        self._registered_schemas.add(op.op_reg_name)
+
+    def _register_triton_tiling(self, op: OpNode) -> None:
+        from ascendmk_rt import aclrt_registry_op_tiling
+
+        if not op.tile_sizes:
+            return
+        tile_sizes_list = [(ts["outputName"], ts["sizes"]) for ts in op.tile_sizes]
+        aclrt_registry_op_tiling(
+            op.op_reg_name, tile_sizes_list, int(op.kernel_bundle.kernel_type),
+        )
+
+    # ── session descriptor construction ───────────────────────────────────
+
+    def _extract_session_desc(self) -> Any:
+        from ascendmk_rt import TensorDesc
+
+        self._tensor_map: dict[int, int] = {}
+        tensors: list[TensorDesc] = []
+        tensor_names: list[str] = []
+        tensor_addrs: list[int] = []
+        op_counts: dict[str, int] = {}
+        output_ids = self._collect_output_ids()
+
+        for node in self._nodes:
+            count = op_counts.get(node.op_name, 0)
+            op_counts[node.op_name] = count + 1
+            self._register_op_tensors(
+                node, count, output_ids, tensors, tensor_names, tensor_addrs,
+            )
+        return self._assemble_session_desc(tensors, tensor_names, tensor_addrs)
+
+    def _collect_output_ids(self) -> set[int]:
+        ids: set[int] = set()
+        for node in self._nodes:
+            for t in node.outputs:
+                ids.add(_resolve_tensor_id(t))
+        return ids
+
+    def _register_op_tensors(
+        self, node, count, output_ids, tensors, tensor_names, tensor_addrs,
+    ) -> None:
+        for j, t in enumerate(node.outputs):
+            if _resolve_tensor_id(t) in self._tensor_map:
+                continue
+            name = f"{node.op_name}_{count}_output"
+            if len(node.outputs) > 1:
+                name += str(j)
+            self._add_tensor(t, name, t.data_ptr(), tensors, tensor_names, tensor_addrs)
+        for j, t in enumerate(node.inputs):
+            tid = _resolve_tensor_id(t)
+            if tid in self._tensor_map:
+                continue
+            name = f"{node.op_name}_{count}_input{j}"
+            addr = 0 if tid in output_ids else t.data_ptr()
+            self._add_tensor(t, name, addr, tensors, tensor_names, tensor_addrs)
+
+    def _add_tensor(
+        self, t, name, addr, tensors, tensor_names, tensor_addrs,
+    ) -> None:
+        from ascendmk_rt import DType, TensorDesc
+
+        idx = len(tensors)
+        td = TensorDesc()
+        # todo: 这个地方需要跟schema对齐...
+        td.shape = [int(x) for x in t.shape]
+        td.dtype = DType(_DTYPE_MAP.get(t.dtype, 2))
+        tensors.append(td)
+        tensor_names.append(name)
+        tensor_addrs.append(addr)
+        self._tensor_map[_resolve_tensor_id(t)] = idx
+        self._tensor_name_map[idx] = name
+
+    def _assemble_session_desc(self, tensors, tensor_names, tensor_addrs) -> Any:
+        from ascendmk_rt import SessionDesc
+
+        ops = [node.make_session_op_desc(self._tensor_map) for node in self._nodes]
+        desc = SessionDesc()
+        desc.tensors = tensors
+        desc.tensorNames = tensor_names
+        desc.tensorAddrs = tensor_addrs
+        desc.ops = ops
+        desc.megaKernelHome = self._mega_home
+        desc.callbackLibPath = self._lib_so_path
+        desc.aicoreBlockDim = 24
+
+        return desc
+
+    # ── build / run ───────────────────────────────────────────────────────
+
+    def build(self, dag) -> None:
+        self._nodes = list(dag._nodes) if hasattr(dag, "_nodes") else list(dag)
+        self._compile_and_register_kernels()
+        from ascendmk_rt import create_session
+
+        desc = self._extract_session_desc()
+        self._session = create_session(desc)
+        self._session.build()
+
+    def run(self) -> None:
+        if self._session is None:
+            raise RuntimeError("Session not built. Call build() first.")
+        self._session.run(self._get_current_stream())
+
+    def get_output_ptr(self, tensor_name: str) -> int:
+        if self._session is None:
+            raise RuntimeError("Session not built. Call build() first.")
+        return self._session.get_device_ptr(tensor_name)
+
+    @property
+    def nodes(self) -> list[OpNode]:
+        return self._nodes
+
+    @property
+    def tensor_name_map(self) -> dict[int, str]:
+        return self._tensor_name_map
+
+    def _get_current_stream(self) -> int:
+        # According to torch_npu, the content of a torch.npu.Stream is essentilly an rtStream_t
+        from torch_npu._C import _npu_getCurrentRawStream
+        return _npu_getCurrentRawStream(self.device_id)

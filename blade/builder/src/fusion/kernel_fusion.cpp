@@ -15,7 +15,7 @@ struct PhaseInfo {
     std::string opType;
     std::string sourcePath;
     std::string implName;        // kernelName + "_impl"
-    int tileOpType;              // TileOpTypeCube / Vector / Mix
+    MK_KernelType tileOpType;    // Cube / Vector / Mix
     uint32_t globalTileStart;    // in the original plan's tile id space
     uint32_t tileCount;
     uint32_t innerTileStart;     // offset in the fused inner tile id space
@@ -147,21 +147,23 @@ KernelFusionResult generateFusedKernel(
     // ── Derive fused op type (Cube / Vector / Mix) ──
     bool hasCube = false, hasVector = false;
     for (const auto &p : phases) {
-        if (p.tileOpType == TileOpTypeCube) hasCube = true;
-        else if (p.tileOpType == TileOpTypeVector) hasVector = true;
+        if (is_aic_op_type(p.tileOpType)) hasCube = true;
+        else if (is_aiv_op_type(p.tileOpType)) hasVector = true;
         else { hasCube = true; hasVector = true; } // Mix
     }
     const bool isMix = hasCube && hasVector;
-    const int fusedOpType = isMix ? TileOpTypeMix
-                          : hasCube ? TileOpTypeCube
-                          : TileOpTypeVector;
+    const MK_KernelType fusedOpType = isMix ? MK_KernelType::MIX
+                          : hasCube ? MK_KernelType::CUBE
+                          : MK_KernelType::VEC;
 
-    auto typeLabel = [](int t) -> const char * {
-        switch (t) {
-        case TileOpTypeCube: return "Cube";
-        case TileOpTypeVector: return "Vector";
-        default: return "Mix";
+    auto typeLabel = [](MK_KernelType t) -> const char * {
+        if (is_aic_op_type(t)) {
+            return "Cube";
         }
+        if (is_aiv_op_type(t)) {
+            return "Vector";
+        }
+        return "Mix";
     };
 
     // ── Generate source ──
@@ -234,8 +236,8 @@ KernelFusionResult generateFusedKernel(
 
         const char *guardMacro = nullptr;
         if (isMix) {
-            if (p.tileOpType == TileOpTypeCube) guardMacro = "__AIC__";
-            else if (p.tileOpType == TileOpTypeVector) guardMacro = "__AIV__";
+            if (is_aic_op_type(p.tileOpType)) guardMacro = "__AIC__";
+            else if (is_aiv_op_type(p.tileOpType)) guardMacro = "__AIV__";
         }
 
         os << "    // ── Phase " << pi << ": " << p.opType

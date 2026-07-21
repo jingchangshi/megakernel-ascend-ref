@@ -23,7 +23,7 @@ struct FusedIoLayout {
     std::vector<int32_t> scoreboardInit;
     std::vector<uint32_t> rowPtrData;
     std::vector<uint32_t> colIdxData;
-    int fusedOpType{0};
+    MK_KernelType fusedOpType{MK_KernelType::CUBE};
 };
 
 struct KernelFusionResult {

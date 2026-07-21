@@ -13,6 +13,7 @@
 #include <vector>
 #include <iostream>
 
+#include "utils.h"
 #include "memory_planner.h"
 #include "launch_plan/cb_ctx.h"
 #include "tiling/tile_graph.h"
@@ -34,13 +35,13 @@ struct OpHandle {
     void *io[kIoCapacity]{};
     void *tilingData{nullptr};
     size_t tilingDataSize{0};
-    int type{0}; // 0:cube, 1:vec, 2:mix
+    MK_KernelType kernel_type{MK_KernelType::CUBE};
 
     OpHandle() = default;
 
     OpHandle(const OpHandle &other)
         : tilingDataSize(other.tilingDataSize),
-          type(other.type),
+          kernel_type(other.kernel_type),
           tilingDataAlign_(other.tilingDataAlign_)
     {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
@@ -58,7 +59,7 @@ struct OpHandle {
             std::memcpy(io, other.io, sizeof(io));
             tilingData = nullptr;
             tilingDataSize = other.tilingDataSize;
-            type = other.type;
+            kernel_type = other.kernel_type;
             tilingDataAlign_ = other.tilingDataAlign_;
             cloneTilingDataFrom(other);
         }
@@ -68,7 +69,7 @@ struct OpHandle {
     OpHandle(OpHandle &&other) noexcept
         : tilingData(other.tilingData),
           tilingDataSize(other.tilingDataSize),
-          type(other.type),
+          kernel_type(other.kernel_type),
           tilingDataAlign_(other.tilingDataAlign_)
     {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
@@ -89,7 +90,7 @@ struct OpHandle {
             std::memcpy(io, other.io, sizeof(io));
             tilingData = other.tilingData;
             tilingDataSize = other.tilingDataSize;
-            type = other.type;
+            kernel_type = other.kernel_type;
             tilingDataAlign_ = other.tilingDataAlign_;
             other.tilingData = nullptr;
             other.tilingDataSize = 0;
@@ -141,11 +142,11 @@ struct OpHandle {
         tilingDataSize = size;
     }
 
-    void setKernelInfo(const std::string &kernel, const std::string &object, int typeIn)
+    void setKernelInfo(const std::string &kernel, const std::string &object, MK_KernelType typeIn)
     {
         assignName(kernelName, kernel, "kernelName");
         assignName(objectPath, object, "objectName");
-        type = typeIn;
+        kernel_type = typeIn;
     }
 
     void clearIo() {

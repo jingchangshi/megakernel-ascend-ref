@@ -340,11 +340,11 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAi
 
     auto ret = true;
     auto name = std::string(handle.kernelName);
-    std::string impl_suffix = (static_cast<uint32_t>(handle.type) & TRITON_FLAG) ? "" : "_impl";
-    if (is_aiv_op_type(handle.type) || is_aic_op_type(handle.type)) { // 0:aic 1:aiv
+    std::string impl_suffix = is_triton_op_type(handle.kernel_type) ? "" : "_impl";
+    if (is_aiv_op_type(handle.kernel_type) || is_aic_op_type(handle.kernel_type)) { // 0:aic 1:aiv
         ret = parse_nm_result(result, name, name + impl_suffix, addrOffset);
         mixAivOffset = 0;
-    } else if (is_mix_op_type(handle.type)) {
+    } else if (is_mix_op_type(handle.kernel_type)) {
         const std::string kernelAic = name + "_mix_aic";
 
         // A5/new compiler symbols:
@@ -418,7 +418,7 @@ int load_op_binary(const OpHandle &handle, void *&buf, long &size)
 int register_op_kernel(const OpHandle &handle, void *buf, long size)
 {
     uint32_t magic = RT_DEV_BINARY_MAGIC_ELF;
-    if (handle.type == 1) {
+    if (is_aiv_op_type(handle.kernel_type)) {
         magic = RT_DEV_BINARY_MAGIC_ELF_AIVEC;
     }
     rtDevBinary_t binary{
@@ -431,7 +431,8 @@ int register_op_kernel(const OpHandle &handle, void *buf, long size)
     aclError rtRet = rtDevBinaryRegister(&binary, &binHdl);
     if (rtRet != ACL_ERROR_NONE) {
         std::cerr << "MEGA Error: rtDevBinaryRegister failed for " << handle.kernelName
-                  << " type=" << handle.type << " ret=" << rtRet << std::endl;
+                  << " type=" << handle.kernel_type << " ret=" << rtRet << std::endl;
+        free(buf);
         return rtRet;
     }
     static int64_t kernelStub = 1;
@@ -570,7 +571,8 @@ int fill_op_ctx_table(DevEnv &env, OpHandle oh[], size_t opLen, AicCtx *ctx,
         memcpy_s(io_ptr, ioBytes, x.io, ioBytes);
         y.args_offset = static_cast<uint32_t>(io_ptr - ctx_base);
         y.tiling_offset = static_cast<uint32_t>(args_start - ctx_base);
-        y.type = OP_TYPE_CUBE + x.type;
+        y.type = OP_TYPE_CUBE + (static_cast<uint32_t>(x.kernel_type) & OP_TYPE_MASK);
+        y.kernel_type = x.kernel_type;
         if (y.args_offset + x.tilingDataSize > MEGA_MAX_AIC_CTX_SIZE) {
             std::cerr << "MEGA Error: args_offset+tilingSize exceed MAX:" << MEGA_MAX_AIC_CTX_SIZE << std::endl;
             return -1;

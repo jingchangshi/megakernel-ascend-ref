@@ -86,7 +86,7 @@ int main()
 
     for (size_t i = 0; i < plan.opHandles.size(); i++) {
         const auto& h = plan.opHandles[i];
-        std::cout << "OpHandle[" << i << "] kernel=" << h.kernelName << " object=" << h.objectPath << " type=" << h.type
+        std::cout << "OpHandle[" << i << "] kernel=" << h.kernelName << " object=" << h.objectPath << " type=" << h.kernel_type
                   << " tilingDataSize=" << h.tilingDataSize << std::endl;
     }
 

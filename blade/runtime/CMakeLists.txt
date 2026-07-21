@@ -13,7 +13,7 @@ set(AICORE_FLAGS
     -mllvm -cce-aicore-addr-transform
     -mllvm -cce-aicore-dcci-insert-for-scalar=false
     -D__MIX__
-    #--cce-enable-print
+    # --cce-enable-print
     # -D__ENABLE_ASCENDC_PRINTF__
     # -DASCENDC_DUMP
 )
@@ -55,14 +55,14 @@ elseif(AICORE_ARCH STREQUAL "c310")
     set(AICORE_AIC_FLAGS
         -D__AIC__
         --cce-aicore-arch=dav-c310-cube
-        -D__ENABLE_ASCENDC_PRINTF__
-        -DASCENDC_DUMP
+        # -D__ENABLE_ASCENDC_PRINTF__
+        # -DASCENDC_DUMP
     )
     set(AICORE_AIV_FLAGS
         -D__AIV__
         --cce-aicore-arch=dav-c310-vec
-        -D__ENABLE_ASCENDC_PRINTF__
-        -DASCENDC_DUMP
+        # -D__ENABLE_ASCENDC_PRINTF__
+        # -DASCENDC_DUMP
     )
 endif()
 
