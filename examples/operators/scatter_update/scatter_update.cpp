@@ -15,8 +15,8 @@ using bfloat16 = op::bfloat16;
 
 // ===== 测试配置 =====
 #define TEST_DTYPE 2 // 0=float32, 1=bf16, 2=FP8_E4M3FN
-#define TEST_N     128
-#define TEST_K     189
+#define TEST_N     1
+#define TEST_K     8
 #define NUM_CORES  24
 
 // FP8 辅助函数
@@ -41,7 +41,7 @@ int main() {
     aclrtStream stm = nullptr;
     aclrtCreateStream(&stm);
 
-    const int64_t M = 526592;
+    const int64_t M = 543104;
     const int64_t N = TEST_N;
     const int64_t K = TEST_K;
 

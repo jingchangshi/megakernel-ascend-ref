@@ -13,9 +13,8 @@ public:
         numRow = tiling->numRow;
         numCol = tiling->numCol;
         blockRows = tiling->blockRows;
-        x2Broadcast = tiling->x2Broadcast;
+        x2Broadcast = tiling->x2Broadcast;  // 0=普通, 1=[1,N]广播, 2=[N]一维广播
 
-        // 计算当前核的任务起始行
         rowStart = tId * blockRows;
 
         if (rowStart >= numRow) {
@@ -25,19 +24,20 @@ public:
             rowWork = (rowStart + blockRows > numRow) ? (numRow - rowStart) : blockRows;
         }
 
-        // 每次处理一整行，ubFactor 直接等于整行的列数
         ubFactor = numCol;
 
         x1Gm.SetGlobalBuffer((__gm__ T*)x1 + rowStart * numCol, rowWork * numCol);
         yGm.SetGlobalBuffer((__gm__ T*)y + rowStart * numCol, rowWork * numCol);
         
-        if (x2Broadcast) {
-            x2Gm.SetGlobalBuffer((__gm__ T*)x2, numCol); 
-        } else {
+        if (x2Broadcast == 0) {
+            // 普通模式: x2 是 [M, N]
             x2Gm.SetGlobalBuffer((__gm__ T*)x2 + rowStart * numCol, rowWork * numCol);
+        } else {
+            // 广播模式: x2 是 [1, N] 或 [N]，只读一行或一维
+            x2Gm.SetGlobalBuffer((__gm__ T*)x2, numCol);
         }
 
-        // 【自适应对齐】：根据具体实例化类型（int32_t为4，int64_t为8）自动按32字节向上对齐
+        // 自动按32字节向上对齐
         uint32_t alignedBytes = (ubFactor * sizeof(T) + 31) / 32 * 32;
 
         pipe.InitBuffer(inQueueX1, 1, alignedBytes);
@@ -52,7 +52,6 @@ public:
             return;
         }
 
-        // 逐行大循环
         for (uint32_t r = 0; r < rowWork; r++) {
             
             uint32_t currChunkElements = numCol;
@@ -62,20 +61,22 @@ public:
             LocalTensor<T> x2Local = inQueueX2.AllocTensor<T>();
             LocalTensor<T> yLocal = outQueueY.AllocTensor<T>();
 
-            // 1. 数据整行无缝搬入
+            // 搬入 x1 数据
             DataCopy(x1Local, x1Gm[gmOffset], currChunkElements);
-            if (!x2Broadcast) {
+            
+            // 搬入 x2 数据（根据广播模式）
+            if (x2Broadcast == 0) {
+                // 普通模式: 从 x2 的对应行读取
                 DataCopy(x2Local, x2Gm[gmOffset], currChunkElements);
             } else {
+                // 广播模式: [1, N] 或 [N]，每次都从第 0 行读取
                 DataCopy(x2Local, x2Gm, currChunkElements);
             }
 
-            // 2. 向量直接相加（编译期自动匹配对应的整型或浮点硬件指令）
             PipeBarrier<PIPE_ALL>();
             Add(yLocal, x1Local, x2Local, currChunkElements);
             PipeBarrier<PIPE_ALL>();
 
-            // 3. 将计算结果整行拷出
             DataCopy(yGm[gmOffset], yLocal, currChunkElements);
             
             inQueueX1.FreeTensor(x1Local);
@@ -108,7 +109,6 @@ extern "C" __attribute__((noinline)) __aicore__ void add_impl(
 
     __gm__ AddOpTilingData* tilingData = (__gm__ AddOpTilingData*)args;
 
-    // 【新增路由分支】：根据 dtypeKey 实例化对应的类和类型
     if (tilingData->dtypeKey == 1) {
         KernelAdd<half> op;
         op.Init(x1, x2, y, tilingData, tId, tCnt);
@@ -117,11 +117,11 @@ extern "C" __attribute__((noinline)) __aicore__ void add_impl(
         KernelAdd<float> op;
         op.Init(x1, x2, y, tilingData, tId, tCnt);
         op.Process();
-    } else if (tilingData->dtypeKey == 4) { // 【分支 4：Int32】
+    } else if (tilingData->dtypeKey == 4) {
         KernelAdd<int32_t> op;
         op.Init(x1, x2, y, tilingData, tId, tCnt);
         op.Process();
-    } else if (tilingData->dtypeKey == 5) { // 【分支 5：Int64】
+    } else if (tilingData->dtypeKey == 5) {
         KernelAdd<int64_t> op;
         op.Init(x1, x2, y, tilingData, tId, tCnt);
         op.Process();
