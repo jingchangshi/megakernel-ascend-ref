@@ -199,5 +199,5 @@ int main(int argc, char* argv[]) {
     simple_shmem_fini();
     aclFinalize();
 
-    return err;
+    return (err != 0) ? 1 : 0;
 }
