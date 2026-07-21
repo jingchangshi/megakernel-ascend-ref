@@ -17,14 +17,14 @@ export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
 # CANN_DIR="${CANN_DIR:-/home/l00842523/megakernel/cann-8.5.0/}"
-CANN_DIR="${CANN_DIR:-/home/h00932613/Ascend/cann/}"
+CANN_DIR="${CANN_DIR:-/home/l00586294/Ascend/cann/}"
 export CANN_DIR
 
 if [ -f "${CANN_DIR}/set_env.sh" ]; then
     source "${CANN_DIR}/set_env.sh"
 fi
 export ASCEND_TOOLKIT_HOME="${CANN_DIR}"
-export PATH="/home/w30065384/packages/examples/bin:${PATH}"
+export PATH="/home/w30065384/packages/examples/bin:/home/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/:${PATH}"
 
 # ── Shmem ────────────────────────────────────────────────────────────────
 SHMEM_HOME_PATH="${SHMEM_HOME_PATH:-/home/l00586294/shmem/install}"
@@ -33,8 +33,10 @@ if [ -f "${SHMEM_HOME_PATH}/set_env.sh" ]; then
 fi
 
 # ── NPU / Device (runtime: C++ tests read DEVICE_ID, profile uses DEVICE_IP) ──
-export NPU_ID="${NPU_ID:-7}"
-export DEVICE_ID="${DEVICE_ID:-14}"
+export NPU_ID=3
+#"${NPU_ID:-7}"
+export DEVICE_ID=3
+#"${DEVICE_ID:-14}"
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 
 # ── Device OS SSH password (shared by install.sh + mega_profile.sh) ──────

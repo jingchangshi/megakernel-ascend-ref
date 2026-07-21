@@ -123,8 +123,8 @@ set(AICPU_MANAGER_GXX
 
 if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
     set(AICPU_MANAGER_GXX
-        "/usr/local/bin/aarch64-linux-gnu-g++"
-        CACHE FILEPATH "Path to aarch64-linux-gnu-g++ for aicpu_manager"
+        "/home/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-g++"
+        CACHE FILEPATH "Path to aarch64-none-linux-gnu-g++ for aicpu_manager"
         FORCE
     )
 endif()

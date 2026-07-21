@@ -104,7 +104,7 @@ if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" 
 
     add_custom_command(
         OUTPUT ${CB_SO_PATH}
-        COMMAND aarch64-linux-gnu-g++
+        COMMAND aarch64-none-linux-gnu-g++
                 -O2 -fPIC -shared -std=c++17
                 ${LIBMEGA_EXTRA_FLAGS}
                 ${CB_INC_FLAGS}
