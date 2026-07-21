@@ -1,5 +1,5 @@
 """Model arguments and hyperparameters."""
-
+import torch
 from dataclasses import dataclass
 from typing import Literal
 
@@ -61,8 +61,8 @@ class ModelArgsGLM5(ModelArgs):
     dim: int = 6144
     inter_dim: int = 12288
     moe_inter_dim: int = 2048
-    n_layers: int = 78
-    n_dense_layers: int = 3
+    n_layers: int = 2
+    n_dense_layers: int = 1
     n_heads: int = 64
 
     # moe
@@ -98,3 +98,23 @@ class ModelArgsGLM5(ModelArgs):
     block_size: int = 128
 
     eps: float = 1e-5
+
+@dataclass
+class ForwardBatchInfo:
+    sin_cos_cache:torch.Tensor
+    k_cache:list[torch.Tensor]
+    v_cache:list[torch.Tensor]
+    num_blocks:int
+    block_tables:torch.Tensor
+    slot_mapping:torch.Tensor
+    kv_seq_len:torch.Tensor
+    q_seq_len:torch.Tensor
+    num_tokens:int
+    mask:torch.Tensor
+    mask_type:int = 1
+
+@dataclass
+class DistConfig:
+    tp_size = 1
+    device_id = 0
+    rank_id = 0

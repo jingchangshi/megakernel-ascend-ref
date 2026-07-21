@@ -33,10 +33,8 @@ if [ -f "${SHMEM_HOME_PATH}/set_env.sh" ]; then
 fi
 
 # ── NPU / Device (runtime: C++ tests read DEVICE_ID, profile uses DEVICE_IP) ──
-export NPU_ID=3
-#"${NPU_ID:-7}"
-export DEVICE_ID=3
-#"${DEVICE_ID:-14}"
+export NPU_ID="${NPU_ID:-3}"
+export DEVICE_ID="${DEVICE_ID:-3}"
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 
 # ── Device OS SSH password (shared by install.sh + mega_profile.sh) ──────

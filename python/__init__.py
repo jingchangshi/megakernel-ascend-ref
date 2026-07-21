@@ -105,7 +105,7 @@ _load_pybind_module("ascendmk_rt")
 
 # _load_library("libblockrt.so")
 
-from . import models  # noqa: E402
+from . import models # noqa: E402
 
 __all__ = [
     "logger",
