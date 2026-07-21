@@ -27,7 +27,7 @@ PORT_PERF="${PORT_PERF:-30001}"
 PORT_ACC="${PORT_ACC:-30000}"
 PERF_DATASET="${PERF_DATASET:-/home/l30075062/data/GSM8K-in1000-bs48_qwen3-30b.jsonl}"
 ACC_DATASET="${ACC_DATASET:-/home/l00586294/dataset/process_gsm8k/GSM8K.jsonl}"
-OUTPUT_DIR="${OUTPUT_DIR:-${CI_DIR}/results}"
+OUTPUT_DIR="${OUTPUT_DIR:-${PROJECT_DIR}/../results}"
 
 # sglang_npu 目录（测试需在此目录下运行）
 SGLANG_NPU_DIR="${SGLANG_NPU_DIR:-}"

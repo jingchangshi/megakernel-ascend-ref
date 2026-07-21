@@ -1,25 +1,18 @@
 #!/bin/bash
 # ============================================================================
 # usage:
-#   cp to /data2/mega_ci/megakernel-daily.tar.gz
-#   - git archive --prefix=megakernel/ --output=/data2/mega_ci/megakernel-daily.tar.gz COMMIT_HASH
-#   bash ci/job.sh
+#   bash ci/job.sh [build perf|acc|ops|forward|profile]
 #
 # crontab trigger
 # 30 01 07 07 * bash /data2/mega_ci/job.sh build perf
 # 30 02 07 07 * bash /data2/mega_ci/job.sh build acc
 # 30 03 07 07 * bash /data2/mega_ci/job.sh build ops
 # 30 04 07 07 * bash /data2/mega_ci/job.sh build forward
-# 30 05 07 07 * bash /data2/mega_ci/job.sh
+# 30 05 07 07 * bash /data2/mega_ci/job.sh profile
+# 30 06 07 07 * bash /data2/mega_ci/job.sh
 # ============================================================================
 
 set -euo pipefail
-
-DAILY_ARCHIVE=/data2/mega_ci/megakernel-daily.tar.gz
-if [[ ! -f "${DAILY_ARCHIVE}" ]]; then
-    echo "缺少 ${DAILY_ARCHIVE}"
-    exit 0
-fi
 
 LOCK_TIMEOUT=1000
 LOCKFILE="/data2/mega_ci/ci.lock"
@@ -31,17 +24,41 @@ if ! flock -w "$LOCK_TIMEOUT" 200; then
 fi
 
 echo "清理旧 workspace..."
-ls -d /data2/mega_ci/job-* 2>/dev/null | sort -r | tail -n +20 | xargs -r rm -rf
+for d in $(ls -d /data2/mega_ci/job-* 2>/dev/null | sort -r | tail -n +5); do
+    rm -rf "$d/megakernel" "$d"/*.tar.gz 2>/dev/null || true
+done
 
-export WORKSPACE="/data2/mega_ci/job-$(date +"%F-%H-%M-%S-%N")"
+WORKSPACE="/data2/mega_ci/job-$(date +"%F-%H-%M-%S-%N")"
 echo "WORKSPACE=${WORKSPACE}"
 mkdir -p "${WORKSPACE}"
 cd "${WORKSPACE}"
 
-cp "${DAILY_ARCHIVE}" .
-tar -xzmf megakernel-daily.tar.gz
+SGLANG_REPO="https://szv-open.codehub.huawei.com/innersource/Computing_Technology_Innovation_Hub_G/AI_Infra/sglang_npu.git"
+SGLANG_BRANCH="sglang_with_mega_rebuild"
+SGLANG_DIR="/data2/mega_ci/_deps/sglang"
+echo "更新 sglang 代码 (branch: ${SGLANG_BRANCH})..."
+if [[ ! -d "${SGLANG_DIR}" ]]; then
+    git clone --depth 1 --single-branch --branch "${SGLANG_BRANCH}" "${SGLANG_REPO}" "${SGLANG_DIR}"
+fi
+cd "${SGLANG_DIR}"
+git fetch --depth 1 origin "${SGLANG_BRANCH}"
+git reset --hard FETCH_HEAD
+git clean -fd
 
-cd megakernel*/
+MEGAKERNEL_REPO="https://szv-open.codehub.huawei.com/innersource/Computing_Technology_Innovation_Hub_G/AI_Infra/megakernel.git"
+MEGAKERNEL_BRANCH="mega_rebuild"
+MEGAKERNEL_CACHE="/data2/mega_ci/_deps/megakernel"
+echo "更新 megakernel 代码 (branch: ${MEGAKERNEL_BRANCH})..."
+if [[ ! -d "${MEGAKERNEL_CACHE}" ]]; then
+    mkdir -p "${MEGAKERNEL_CACHE}"
+    git clone --bare --depth 1 --single-branch --branch "${MEGAKERNEL_BRANCH}" "${MEGAKERNEL_REPO}" "${MEGAKERNEL_CACHE}"
+fi
+cd "${MEGAKERNEL_CACHE}"
+git fetch --depth 1 origin "${MEGAKERNEL_BRANCH}"
+git branch -f "${MEGAKERNEL_BRANCH}" FETCH_HEAD
+git archive --prefix=megakernel/ "${MEGAKERNEL_BRANCH}" | tar -xf - -C "${WORKSPACE}"
+
+cd "${WORKSPACE}/megakernel"
 ls -l
 
 if [[ ! -d ci ]]; then
@@ -52,18 +69,20 @@ fi
 rm -rf 3rdparty/catlass
 cp -r /data2/mega_ci/_deps/catlass-b50cad688e03281c9281e421edd01369b6dd2144 3rdparty/catlass
 
+mkdir -p "${WORKSPACE}/results"
+
 docker exec \
-    -e SGLANG_NPU_DIR="/data2/mega_ci/_deps/sglang_npu-sglang_with_mega_rebuild" \
+    -e SGLANG_NPU_DIR="${SGLANG_DIR}" \
     mega_ci bash -c '
-        cd "$1/megakernel" && bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 "${@:2}" 2>&1 | tee "$1/run.log"
+        cd "$1/megakernel" && bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 "${@:2}" 2>&1 | tee "$1/results/run.log"
     ' bash "$WORKSPACE" "$@"
 
-if [[ -f ci/results/ci_report.json ]]; then
+if [[ -f "${WORKSPACE}/results/ci_report.json" ]]; then
     echo -e "\n==================== 统计报告 ===================="
-    bash ci/stats.sh ci/results/ci_report.json | tee ci/results/stats.txt
-    echo "统计表格已保存到 ci/results/stats.txt"
+    bash ci/stats.sh "${WORKSPACE}/results/ci_report.json" | tee "${WORKSPACE}/results/stats.txt"
+    echo "统计表格已保存到 ${WORKSPACE}/results/stats.txt"
 fi
 
 echo "$(date +"%F-%H-%M-%S") 完成，工作目录: ${WORKSPACE}"
 
-jq -e '.status == "completed"' ci/results/ci_report.json >/dev/null || exit 1
+jq -e '.status == "completed"' "${WORKSPACE}/results/ci_report.json" >/dev/null || exit 1

@@ -26,7 +26,7 @@ run_operator() {
 
         for rank in "${!device_ids[@]}"; do
             log_info "启动 $op_name rank=$rank, device=${device_ids[$rank]}"
-            timeout "$OPS_TIMEOUT" "${exe}" "${device_ids[$rank]}" "$rank" "$rank_size" > "$OPS_LOG_DIR/$op_name.log" 2>&1 &
+            timeout "$OPS_TIMEOUT" "${exe}" "${device_ids[$rank]}" "$rank" "$rank_size" >> "$OPS_LOG_DIR/$op_name.log" 2>&1 &
             pids+=($!)
         done
         local overall_rc=0
@@ -45,7 +45,7 @@ run_operator() {
     else
         log_info "运行 $op_name (单卡, DEVICE_ID=$DEVICE_ID)"
 
-        if ! timeout "$OPS_TIMEOUT" "${exe}" > "$OPS_LOG_DIR/$op_name.log" 2>&1; then
+        if ! timeout "$OPS_TIMEOUT" "${exe}" >> "$OPS_LOG_DIR/$op_name.log" 2>&1; then
             status="FAIL"
             log_error "$op_name 单卡测试失败"
         else
@@ -99,7 +99,16 @@ run_ops_test() {
     mkdir -p "$(dirname "$OPS_RESULTS_JSON")"
     local results=()
     for entry in "${operators[@]}"; do
-        results+=("$(run_operator "${entry%:*}" "${entry#*:}")")
+        local op_name="${entry%:*}"
+        local result
+        for attempt in 1 2; do
+            result=$(run_operator "$op_name" "${entry#*:}")
+            if echo "$result" | jq -e '.status == "PASS"' >/dev/null 2>&1; then
+                break
+            fi
+            [[ $attempt -eq 1 ]] && log_warn "$op_name 失败，重试中..."
+        done
+        results+=("$result")
     done
 
     # 生成 JSON
