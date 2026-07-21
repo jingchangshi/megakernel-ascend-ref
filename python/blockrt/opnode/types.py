@@ -38,4 +38,8 @@ class OpType(IntEnum):
     FlashAttention = 8
     ADDRMSNORM = 9
     FAKE = 10
-    UNKNOWN = 11
+    MATMULMXFP8 = 11
+    MATMULROPE = 12
+    RMSNORMDYNAMICMXFP8 = 13
+    RMSNORMROPESCATTER = 14
+    UNKNOWN = 15
