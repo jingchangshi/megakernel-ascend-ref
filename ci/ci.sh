@@ -6,7 +6,7 @@
 #
 # PR trigger
 #   -> tar -czf megakernel_inside.tar.gz megakernel
-#   -> tar -czf megakernel_inside.tar.gz megakernel.tar.gz
+#   -> tar -czf megakernel.tar.gz megakernel_inside.tar.gz
 #   -> scp -r megakernel.tar.gz root@61.47.17.186:/data2/mega_ci/
 #   -> ssh root@61.47.17.186 'sh -x /data2/mega_ci/ci.sh'
 # ============================================================================
@@ -23,9 +23,11 @@ if ! flock -w "$LOCK_TIMEOUT" 200; then
 fi
 
 echo "清理旧 workspace..."
-ls -d /data2/mega_ci/job-* 2>/dev/null | sort -r | tail -n +20 | xargs -r rm -rf
+for d in $(ls -d /data2/mega_ci/ci-* 2>/dev/null | sort -r | tail -n +5); do
+    rm -rf "$d/megakernel" "$d"/*.tar.gz 2>/dev/null || true
+done
 
-export WORKSPACE="/data2/mega_ci/job-$(date +"%F-%H-%M-%S-%N")"
+WORKSPACE="/data2/mega_ci/ci-$(date +"%F-%H-%M-%S-%N")"
 echo "WORKSPACE=${WORKSPACE}"
 mkdir -p "${WORKSPACE}"
 cd "${WORKSPACE}"
@@ -44,21 +46,38 @@ if [[ ! -d ci ]]; then
     exit 0
 fi
 
+select_devices() {
+    local -a d
+    for i in 4 3 7 6 5 2 1 0; do
+        for c in 0 1; do
+            npu-smi info -t proc-mem -i $i -c $c 2>/dev/null | grep -q "Process id" || {
+                d+=($((i*2+c)))
+                ((${#d[@]}==2)) && echo "${d[0]},${d[1]}" && return 0
+            }
+        done
+    done
+    echo "无卡可用" >&2; return 1
+}
+
+DEVICE_IDS=$(select_devices) || exit 1
+echo "DEVICE_IDS=${DEVICE_IDS}"
+
 rm -rf 3rdparty/catlass
 cp -r /data2/mega_ci/_deps/catlass-b50cad688e03281c9281e421edd01369b6dd2144 3rdparty/catlass
 
-docker exec \
-    -e SGLANG_NPU_DIR="/data2/mega_ci/_deps/sglang_npu-sglang_with_mega_rebuild" \
-    mega_ci bash -c '
-    cd "$1/megakernel" && bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build ops forward 2>&1 | tee "$1/run.log"
-' bash "$WORKSPACE"
+mkdir -p "${WORKSPACE}/results"
 
-if [[ -f ci/results/ci_report.json ]]; then
+docker exec \
+    mega_ci bash -c '
+        cd "$1/megakernel" && bash ci/pipeline.sh tp=2 deviceid="$2" build ops forward 2>&1 | tee "$1/results/run.log"
+    ' bash "$WORKSPACE" "${DEVICE_IDS}"
+
+if [[ -f "${WORKSPACE}/results/ci_report.json" ]]; then
     echo -e "\n==================== 统计报告 ===================="
-    bash ci/stats.sh ci/results/ci_report.json | tee ci/results/stats.txt
-    echo "统计表格已保存到 ci/results/stats.txt"
+    bash ci/stats.sh "${WORKSPACE}/results/ci_report.json" | tee "${WORKSPACE}/results/stats.txt"
+    echo "统计表格已保存到 ${WORKSPACE}/results/stats.txt"
 fi
 
 echo "$(date +"%F-%H-%M-%S") 完成，工作目录: ${WORKSPACE}"
 
-jq -e '.status == "completed"' ci/results/ci_report.json >/dev/null || exit 1
+jq -e '.status == "completed"' "${WORKSPACE}/results/ci_report.json" >/dev/null || exit 1

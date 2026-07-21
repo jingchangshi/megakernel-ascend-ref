@@ -21,6 +21,7 @@ RUN_PERF=true
 RUN_ACC=true
 RUN_OPS=true
 RUN_FORWARD=true
+RUN_PROFILE=false
 
 parse_steps() {
     local has_build=false
@@ -28,19 +29,22 @@ parse_steps() {
     local has_acc=false
     local has_ops=false
     local has_forward=false
+    local has_profile=false
     for arg in "$@"; do
         [[ "$arg" == "build"   ]] && has_build=true
         [[ "$arg" == "perf"    ]] && has_perf=true
         [[ "$arg" == "acc"     ]] && has_acc=true
         [[ "$arg" == "ops"     ]] && has_ops=true
         [[ "$arg" == "forward" ]] && has_forward=true
+        [[ "$arg" == "profile" ]] && has_profile=true
     done
-    if $has_build || $has_perf || $has_acc || $has_ops || $has_forward; then
+    if $has_build || $has_perf || $has_acc || $has_ops || $has_forward || $has_profile; then
         RUN_BUILD=$has_build
         RUN_PERF=$has_perf
         RUN_ACC=$has_acc
         RUN_OPS=$has_ops
         RUN_FORWARD=$has_forward
+        RUN_PROFILE=$has_profile
     fi
 }
 
@@ -52,16 +56,18 @@ generate_report() {
     [[ "$ENABLE_MEGA" == "true" ]] && mega_str="enabled"
 
     # 读取 perf / acc / ops / forward 结果
-    local perf_json acc_json ops_json forward_json
+    local perf_json acc_json ops_json forward_json profile_json
     perf_json=$(cat "${OUTPUT_DIR}/perf_results.json" 2>/dev/null || echo '{}')
     acc_json=$(cat "${OUTPUT_DIR}/acc_results.json" 2>/dev/null || echo '{}')
     ops_json=$(cat "${OPS_RESULTS_JSON}" 2>/dev/null || echo '{}')
     forward_json=$(cat "${OUTPUT_DIR}/forward_results.json" 2>/dev/null || echo '{}')
+    profile_json=$(cat "${OUTPUT_DIR}/profile_results.json" 2>/dev/null || echo '{}')
 
     echo "perf_json=$perf_json"
     echo "acc_json=$acc_json"
     echo "ops_json=$ops_json"
     echo "forward_json=$forward_json"
+    echo "profile_json=$profile_json"
 
     # 生成最终报告
     jq -n \
@@ -71,6 +77,7 @@ generate_report() {
         --arg megakernel "$mega_str" --arg host "$HOST" --arg port_perf "$PORT_PERF" \
         --arg port_acc "$PORT_ACC" --argjson perf "$perf_json" --argjson acc "$acc_json" \
         --argjson ops "$ops_json" --argjson forward "$forward_json" \
+        --argjson profile "$profile_json" \
         '{
             pipeline: $pipeline,
             timestamp: $timestamp,
@@ -88,7 +95,8 @@ generate_report() {
             perf: $perf,
             acc: $acc,
             ops: $ops,
-            forward: $forward
+            forward: $forward,
+            profile: $profile
         }' > "${RESULTS_JSON}" || log_warn "生成报告失败"
 
     # 打印结果
@@ -117,7 +125,7 @@ main() {
     echo "  模型:    ${MODEL_PATH}"
     echo "  TP:      ${TP} (device: ${DEVICE_IDS_STR})"
     echo "  Megakernel: ${ENABLE_MEGA}"
-    echo "  步骤:    build=${RUN_BUILD}  perf=${RUN_PERF}  acc=${RUN_ACC}  ops=${RUN_OPS}  forward=${RUN_FORWARD}"
+    echo "  步骤:    build=${RUN_BUILD}  perf=${RUN_PERF}  acc=${RUN_ACC}  ops=${RUN_OPS}  forward=${RUN_FORWARD}  profile=${RUN_PROFILE}"
     echo "============================================"
     echo ""
 
@@ -148,14 +156,28 @@ main() {
         log_info "跳过编译"
     fi
 
+    local server_started=false
+    # perf
+    if [[ "$RUN_PERF" == "true" ]]; then
+        server_started=true
+        bash "${SCRIPT_DIR}/perf.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "性能测试执行失败"; }
+    else
+        log_info "跳过性能测试"
+    fi
+
     # acc
     if [[ "$RUN_ACC" == "true" ]]; then
+        server_started=true
         bash "${SCRIPT_DIR}/acc.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "精度测试执行失败"; }
     else
         log_info "跳过精度测试"
     fi
 
     stop_server
+    if $server_started; then
+        log_info "等待资源释放..."
+        sleep 10
+    fi
 
     # ops
     if [[ "$RUN_OPS" == "true" ]]; then
@@ -171,11 +193,11 @@ main() {
         log_info "跳过 forward 测试"
     fi
 
-    # perf
-    if [[ "$RUN_PERF" == "true" ]]; then
-        bash "${SCRIPT_DIR}/perf.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "性能测试执行失败"; }
+    # profile
+    if [[ "$RUN_PROFILE" == "true" ]]; then
+        bash "${SCRIPT_DIR}/run_profile.sh" "$@" || { PIPELINE_STATUS="failed"; log_warn "profile 测试执行失败"; }
     else
-        log_info "跳过性能测试"
+        log_info "跳过 profile 测试"
     fi
 
     generate_report

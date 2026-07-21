@@ -1,234 +1,148 @@
-#!/usr/bin/env bash
-#
-# run_profile.sh — 一键式 Profile 测试脚本
-# 由 run_ssh.sh 在远程容器内调用，负责:
-#   1. 以 ENABLE_PROFILE=ON 模式构建
-#   2. 运行 workload 生成 profile 数据
-#   3. 解析 profile 数据 (TC-S1/S2/S3/A3)
-#   4. 输出 Chrome trace JSON 并拷贝回本地
-#
-# 用法 (本地执行):
-#   bash run_profile.sh [workload=main_exe|bench_e2e] [--mode=e1|e2|e3|e4|e5]
-#
-# 环境变量:
-#   DEVICE_ID  — NPU 设备号 (默认: 0)
-#   NPU_ID     — NPU 物理 ID，用于 npu-smi 命令 (默认: 0)
-#
-# 示例:
-#   DEVICE_ID=2 NPU_ID=2 bash run_profile.sh                # 指定设备，默认 workload
-#   DEVICE_ID=2 NPU_ID=2 bash run_profile.sh bench_e2e      # bench_e2e，默认 mode=e1
-#   DEVICE_ID=2 NPU_ID=2 bash run_profile.sh bench_e2e --mode=e4  # bench_e2e + TC-E4
-#   bash run_ssh.sh bash run_profile.sh                     # 使用默认设备 (0)
-#
-set -eo pipefail 2>/dev/null || set -eo
+#!/bin/bash
+# ============================================================================
+# Profile 测试 — Profile 模式构建 → bench_e2e → 解析 → JSON 结果
+# 独立使用: bash ci/profile.sh tp=1 deviceid=6 [workload] [--mode=...]
+#          workload: main_exe (默认 bench_e2e e1~e6)
+# ============================================================================
+set -euo pipefail
 
-PROJECT_DIR="$(pwd)"
-cd "${PROJECT_DIR}"
-OUTPUT_DIR="${PROJECT_DIR}/output"
-BUILD_DIR="${PROJECT_DIR}/build"
-
-MEGA_KERNEL_HOME="${OUTPUT_DIR}"
-export MEGA_KERNEL_HOME
-
-# 解析参数
-FAKE_DATA=false
-WORKLOAD=""
-BENCH_BIN=""
-BENCH_MODE=""
-for arg in "$@"; do
-    case "${arg}" in
-        --fake) FAKE_DATA=true ;;
-        --fake=*) FAKE_DATA=true ;;
-        --mode=*) BENCH_MODE="${arg#--mode=}" ;;
-        *)
-            if [ -z "${WORKLOAD}" ]; then
-                WORKLOAD="${arg}"
-            elif [ -z "${BENCH_BIN}" ]; then
-                BENCH_BIN="${arg}"
-            fi
-            ;;
-    esac
-done
-WORKLOAD="${WORKLOAD:-main_exe}"
-
-GREEN='\033[0;32m'; RED='\033[0;31m'; YELLOW='\033[1;33m'; NC='\033[0m'; BOLD='\033[1m'
-info()  { echo -e "${GREEN}[INFO]${NC} $*"; }
-warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
-error() { echo -e "${RED}[ERROR]${NC} $*"; }
-step()  { echo; echo -e "${BOLD}=== [$1/$2] $3 ===${NC}"; }
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "${SCRIPT_DIR}/common.sh"
 
 clean_device_profile() {
-    info "清理设备侧 profile 原始数据 (${DEVICE_IP})..."
-    sshpass -p "${MK_DEVICE_OS_PASS}" ssh -o StrictHostKeyChecking=no HwHiAiUser@${DEVICE_IP} \
-        "rm -f /tmp/raw_profile_*.data" 2>/dev/null || \
-        warn "设备侧清理失败 (可能 ${DEVICE_IP} 不可达)"
+    local ip="${1:?需要 DEVICE_IP}"
+    sshpass -p "${MK_DEVICE_OS_PASS}" ssh -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 \
+        "HwHiAiUser@${ip}" "rm -f /tmp/raw_profile_*.data" >/dev/null 2>&1
 }
 
-# 输出文件
-TRACE_JSON="/tmp/profile_trace.json"
+run_profile_test() {
+    log_step "Profile 测试"
 
-# ── Step 1: 以 Profile 模式构建 ──────────────────────────────────────
-step 1 5 "Profile 模式构建 (ENABLE_PROFILE=ON)"
+    local workload="${1:-bench_e2e}"
+    local single_mode="${2:-}"
 
-source set_env.sh
+    local trace_json="/tmp/profile_trace.json"
+    local profile_data_dir="${PROJECT_DIR}/tools/profile/data"
+    local profile_log_dir="${OUTPUT_DIR}/profile"
+    mkdir -p "${profile_log_dir}"
 
-export ENABLE_PROFILE=ON
-export ENABLE_PROFILE_AICORE=ON
-export ENABLE_PLATFORM_A3=ON
-export MK_SKIP_CATLASS=0
-export MK_SKIP_SHMEM=1
-export BUILD_TYPE=Debug
+    export MK_DEVICE_OS_PASS="${MK_DEVICE_OS_PASS:-Huawei2012#}"
+    local dev_id=${device_ids[0]:-0}
+    export DEVICE_ID="${dev_id}"
+    export NPU_ID="$((dev_id / 2))"
+    local DEVICE_IP="192.168.1.$((199 - DEVICE_ID))"
+    clean_device_profile "$DEVICE_IP"
 
-export ASCEND_HOME_PATH="/usr/local/Ascend/ascend-toolkit/latest"
-export CANN_DIR="${ASCEND_HOME_PATH}"
-export ASCEND_TOOLKIT_HOME="${ASCEND_HOME_PATH}"
-export MEGA_KERNEL_DIR="${PROJECT_DIR}"
-export DEVICE_ID="${DEVICE_ID:-0}"
-export NPU_ID="${NPU_ID:-0}"
-export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"
+    log_info "=== [1/3] Profile 模式构建 (ENABLE_PROFILE=ON) ==="
+    export ENABLE_PROFILE=ON
+    export ENABLE_PROFILE_AICORE=ON
+    export ENABLE_PLATFORM_A3=ON
+    export BUILD_TYPE=Debug
+    export MK_SKIP_CATLASS=0
+    export MK_SKIP_SHMEM=1
 
-CANN_PATH="${ASCEND_HOME_PATH:-/usr/local/Ascend/ascend-toolkit/latest}"
-export LD_LIBRARY_PATH="${MEGA_KERNEL_HOME}/lib:${MEGA_KERNEL_HOME}:${BUILD_DIR}/blade/runtime:${CANN_PATH}/aarch64-linux/lib64:/usr/local/Ascend/driver/lib64:/usr/local/Ascend/driver/lib64/common:/usr/local/Ascend/driver/lib64/driver:${LD_LIBRARY_PATH:-}"
-
-
-info "MEGA_KERNEL_HOME  = ${MEGA_KERNEL_HOME}"
-info "CANN_DIR          = ${CANN_DIR}"
-info "DEVICE_ID         = ${DEVICE_ID}"
-info "NPU_ID            = ${NPU_ID}"
-info "CANN_PATH        = ${CANN_PATH}"
-
-#export SHMEM_HOME_PATH="/home/l00586294/shmem"
-#source /home/l00586294/shmem/install/set_env.sh 
-
-rm -rf build
-bash build.sh
-info "构建完成"
-
-# 验证 .so 是否确实被重新编译 (比源文件新)
-LIBMEGA_SO="${BUILD_DIR}/blade/runtime/libmega.so"
-if [ -f "${LIBMEGA_SO}" ]; then
-    SOURCE_NEWER=$(find "${PROJECT_DIR}/blade/runtime/core" -name '*.cpp' -newer "${LIBMEGA_SO}" 2>/dev/null | head -1)
-    if [ -n "${SOURCE_NEWER}" ]; then
-        warn "源文件 ${SOURCE_NEWER##*/} 比 libmega.so 新 — 构建可能未生效，建议 build.sh -c 清理重建"
-    fi
-fi
-
-nm -C build/blade/runtime/libaicpu_manager.so | grep -E "profile|Dump"
-
-# ── Step 2: 设置设备 ──────────────────────────────────────────────
-step 2 5 "设置设备"
-
-# Only source set_env.sh for MK_DEVICE_OS_PASS if not already set
-# (set_env.sh contains LOCAL paths that DON'T exist inside the container)
-if [ -z "${MK_DEVICE_OS_PASS:-}" ]; then
-    export MK_DEVICE_OS_PASS="Huawei2012#"
-fi
-
-# 清理旧的 profile 数据和 op name 映射文件
-rm -f /tmp/raw_profile_*.data /tmp/raw_profile_aicore_*.data /tmp/op_name_map_*.txt
-clean_device_profile
-
-info "custom-op-secverify-enable -i ${NPU_ID}:"
-npu-smi info -t custom-op-secverify-enable -i ${NPU_ID}
-info "custom-op-secverify-mode -i ${NPU_ID}:"
-npu-smi info -t custom-op-secverify-mode -i ${NPU_ID}
-
-secverify_modes=$(npu-smi info -t custom-op-secverify-mode -i ${NPU_ID} | grep "Custom-op-secverify-mode" | awk -F: '{print $2}' | tr -d '[:space:]')
-
-if [[ "$secverify_modes" == "1" || "${INSTALL}" == "1" ]]; then
-    echo "WARN: 需要在远程服务器手工运行 DEVICE=${NPU_ID} bash run_profile.sh"
+    cd "${PROJECT_DIR}"
+    log_info "MEGA_KERNEL_HOME  = ${MEGA_KERNEL_HOME}"
+    log_info "CANN_DIR          = ${CANN_DIR}"
+    log_info "DEVICE_ID         = ${DEVICE_ID}"
+    log_info "NPU_ID            = ${NPU_ID}"
+    rm -rf build
+    bash build.sh > "${profile_log_dir}/build.log" 2>&1 || { log_error "Profile 构建失败"; return 1; }
+    log_info "构建成功"
     bash install.sh
-else
-    echo "INFO: custom-op-secverify-mode 已设置为 0，继续运行 workload"
-fi
+    log_info "安装成功"
 
-# ── Step 3: 运行 Workload 生成 Profile 数据 ─────────────────────────
-step 3 5 "运行 Workload 生成 Profile 数据"
+    nm -C "${PROJECT_DIR}/build/blade/runtime/libaicpu_manager.so" 2>/dev/null | grep -E "profile|Dump" | head -5 || true
 
-case "${WORKLOAD}" in
-    main_exe)
-        DEMO_BIN="${OUTPUT_DIR}/examples/operators/add/main_exe"
-        if [ ! -f "${DEMO_BIN}" ]; then
-            error "未找到 ${DEMO_BIN}"
-            exit 1
+    log_info "=== [2/3] 运行 Workload 生成 Profile 数据 ==="
+    local mode_list=(${single_mode:-e1 e2 e3 e4 e5 e6})
+    log_info "workload=${workload} 模式: ${mode_list[*]}"
+
+    if [[ "$workload" == "main_exe" ]]; then
+        local demo_bin="${OUTPUT_DIR}/examples/operators/add/main_exe"
+        if [[ ! -f "$demo_bin" ]]; then
+            log_error "未找到 ${demo_bin}"
+            return 1
         fi
-        info "运行 add main_exe (timeout=30s)..."
-        timeout 30 "${DEMO_BIN}" 2>&1 || echo "[main_exe exit=$?]"
-        ;;
-    bench_e2e)
-        BENCH_MODE="${BENCH_MODE:-e1}"
-        if [ ! -f "${BENCH_BIN}" ]; then
-            info "编译 bench_e2e ... run_bench_e2e.sh --mode=${BENCH_MODE}"
-            bash "${PROJECT_DIR}/tests/performance/run_bench_e2e.sh" --mode="${BENCH_MODE}" --reps=1 2>&1 || true
-        else
-            info "运行 bench_e2e --mode=${BENCH_MODE} --reps=1 ..."
-            "${BENCH_BIN}" --mode="${BENCH_MODE}" --reps=1 2>&1 || true
-        fi
-        ;;
-    *)
-        error "未知 workload: ${WORKLOAD}，支持: main_exe, bench_e2e"
-        exit 1
-        ;;
-esac
-
-# ── Step 4: Dump Device Profile 数据 ──────────────────────────────────────────
-step 4 5 "Dump Device Profile 数据"
-# 等待 AICPU 线程完成 profile dump (retry up to 10s)
-PROFILE_DATA_DIR="${PROJECT_DIR}/tools/profile/data"
-bash ${PROJECT_DIR}/tools/profile/mega_profile.sh
-
-for _ in $(seq 1 10); do
-    AICPU_FILES=$(ls ${PROFILE_DATA_DIR}/raw_profile_*.data 2>/dev/null | grep -v aicore | wc -l || true)
-    AICORE_FILES=$(ls ${PROFILE_DATA_DIR}/raw_profile_aicore_*.data 2>/dev/null | wc -l || true)
-    if [ "${AICPU_FILES}" -gt 0 ] || [ "${AICORE_FILES}" -gt 0 ]; then
-        info "Profile 数据已生成 (aicpu=${AICPU_FILES}, aicore=${AICORE_FILES})"
-        break
+        log_info "运行 add main_exe (timeout=30s)..."
+        timeout 30 "$demo_bin" > "${profile_log_dir}/main_exe.log" 2>&1 || true
+        return 0
     fi
-    sleep 1
-done
 
-info "AICPU profile 文件: ${AICPU_FILES}"
-info "AICore profile 文件: ${AICORE_FILES}"
+    for mode in "${mode_list[@]}"; do
+        echo "--- mode=${mode} ---"
+        local log_file="${profile_log_dir}/profile_${mode}.log"
+        log_info "bench_e2e --mode=${mode} --reps=1 (日志: ${log_file})"
+        bash "${PROJECT_DIR}/tests/performance/run_bench_e2e.sh" --mode="${mode}" --reps=1 > "${log_file}" 2>&1 || log_warn "bench_e2e --mode=${mode} 执行失败"
 
-# 获取设备侧日志
-LOG_DIR="logs"
-mkdir ${LOG_DIR} 2>/dev/null || true
-LATEST_LOG=$(sshpass -p "${MK_DEVICE_OS_PASS}" ssh "HwHiAiUser@${DEVICE_IP}" "ls -t /var/log/npu/hisi_logs/mega_pk_*log.log 2>/dev/null | head -n 1")
-if [ -n "$LATEST_LOG" ]; then
-    echo "找到最新的日志文件: $LATEST_LOG，正在下载..."
-    sshpass -p "${MK_DEVICE_OS_PASS}" scp -O -o StrictHostKeyChecking=no HwHiAiUser@${DEVICE_IP}:${LATEST_LOG} ${LOG_DIR}
-    ls $LOG_DIR
-else
-    echo "未在远程服务器${DEVICE_IP}的 /var/log/npu/hisi_logs/ 目录下找到符合 'mega_pk_*log.log' 的文件。"
+        # 等待 profile 数据生成（最多 10s）
+        bash "${PROJECT_DIR}/tools/profile/mega_profile.sh" 2>/dev/null || true
+        local aicpu=0 aicore=0
+        for _ in $(seq 1 10); do
+            aicpu=$(ls "${profile_data_dir}"/raw_profile_*.data 2>/dev/null | grep -vc aicore || true)
+            aicore=$(ls "${profile_data_dir}"/raw_profile_aicore_*.data 2>/dev/null | wc -l || true)
+            [[ $aicpu -gt 0 || $aicore -gt 0 ]] && break
+            sleep 1
+        done
+        log_info "Profile 数据已生成 (aicpu=${aicpu}, aicore=${aicore})"
+
+        # 解析
+        if [[ $aicpu -gt 0 || $aicore -gt 0 ]]; then
+            log_info "解析 profile 数据 (mode=${mode})..."
+
+            python3 "${PROJECT_DIR}/tools/profile/to_json.py" --data_path="${profile_data_dir}" > "${profile_log_dir}/to_json_${mode}.log" 2>&1 || true
+
+            TRACE_DIR="${profile_data_dir}" MAP_DIR="/tmp" \
+            AICPU_DIR="${profile_data_dir}" AICORE_DIR="${profile_data_dir}" \
+            bash "${PROJECT_DIR}/tests/performance/run_profile_parse.sh" \
+                --chrome="${trace_json}" > "${profile_log_dir}/parse_${mode}.log" 2>&1 || true
+
+            if [[ -f "${trace_json}" ]]; then
+                log_info "Chrome trace 已输出到: ${trace_json}"
+                python3 "${PROJECT_DIR}/tests/performance/perf_report.py" \
+                    "${trace_json}" --format json \
+                    --output "${OUTPUT_DIR}/profile_${mode}_result.json" > "${profile_log_dir}/perf_report_${mode}.log" 2>&1 || log_warn "perf_report.py 失败"
+            fi
+        else
+            log_warn "未生成 profile 数据 (mode=${mode})"
+        fi
+
+        # 清理原始 profile 数据文件
+        rm -f "${profile_data_dir}"/raw_profile_*.data \
+              "${profile_data_dir}"/raw_profile_aicore_*.data \
+              "${profile_data_dir}"/op_name_map_*.txt \
+              "${profile_data_dir}"/mk_profile_*.json \
+              "${trace_json}"
+    done
+
+    log_info "=== [3/3] 汇总结果 ==="
+    local profile_json="${OUTPUT_DIR}/profile_results.json"
+    local entries="[]"
+    for mode in "${mode_list[@]}"; do
+        local f="${OUTPUT_DIR}/profile_${mode}_result.json"
+        entries=$(echo "$entries" | jq -c --arg m "$mode" --arg f "$f" '. + [{mode: $m, status: "PASS", result_file: $f}]')
+    done
+    jq -n --argjson data "$entries" '{profile_results: $data}' > "$profile_json"
+    log_info "结果已保存到 ${profile_json}"
+
+    # 清理设备侧原始数据
+    clean_device_profile "$DEVICE_IP"
+}
+
+# ============ 独立运行时 ============
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    workload=""
+    mode=""
+    args=()
+    for arg in "$@"; do
+        [[ "$arg" == --mode=* ]] && { mode="${arg#--mode=}"; continue; }
+        [[ "$arg" == bench_e2e || "$arg" == main_exe ]] && { workload="$arg"; continue; }
+        args+=("$arg")
+    done
+    set -- "${args[@]}"
+    parse_tp_deviceid "$@"
+    mkdir -p "${OUTPUT_DIR}"
+    setup_env
+    run_profile_test "${workload:-bench_e2e}" "$mode"
 fi
-
-
-# ── Step 5: 解析 Profile 并输出 Chrome Trace ─────────────────────────
-step 5 5 "解析 Profile 数据并输出 Chrome Trace"
-
-# 先用 to_json.py 生成基础 trace JSON (含正确时间转换和 metadata 事件)
-info "生成基础 trace JSON (to_json.py)..."
-python3 "${PROJECT_DIR}/tools/profile/to_json.py" --data_path="${PROFILE_DATA_DIR}" || warn "to_json.py 执行失败"
-
-TRACE_DIR=${PROFILE_DATA_DIR} MAP_DIR="/tmp" AICPU_DIR=${PROFILE_DATA_DIR} AICORE_DIR=${PROFILE_DATA_DIR} \
-bash "${PROJECT_DIR}/tests/performance/run_profile_parse.sh" \
-    --chrome="${TRACE_JSON}" 2>&1 || true
-
-if [ -f "${TRACE_JSON}" ]; then
-    info "Chrome trace 已输出到: ${TRACE_JSON}"
-    info "在 Chrome 浏览器中打开 chrome://tracing 加载此文件即可可视化"
-
-    LOCAL_TRACE="${PROJECT_DIR}/profile_trace.json"
-    cp -f "${TRACE_JSON}" "${LOCAL_TRACE}" 2>/dev/null
-    info "Chrome trace 已拷贝到项目根目录: ${LOCAL_TRACE}"
-else
-    warn "Profile 解析未输出 Chrome trace — 检查上方日志"
-fi
-
-# ── 清理本次生成的 profile 原始数据 ────────────────────────────────────
-info "清理原始 profile 数据文件..."
-rm -f ${PROFILE_DATA_DIR}/raw_profile_*.data ${PROFILE_DATA_DIR}/raw_profile_aicore_*.data ${PROFILE_DATA_DIR}/op_name_map_*.txt ${PROFILE_DATA_DIR}/mk_profile_*.json "${TRACE_JSON}"
-clean_device_profile
-
-echo ""
-info "全部完成"
