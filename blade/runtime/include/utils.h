@@ -214,10 +214,14 @@ struct AicCtx{
 #define unlikely(x) __builtin_expect(!!(x), 0)
 #endif
 #define UNUSED(x) ((void)(x))
-#define ALIGN_DOWN(val, align)                                                 \
-  (decltype(val))((val) & (~((decltype(val))((align)-1))))
-#define ALIGN_UP(val, align)                                                   \
-  ALIGN_DOWN(((val) + ((decltype(val))(align)-1)), align)
+
+#ifndef ALIGN_DOWN
+#define ALIGN_DOWN(val, align) (decltype(val))((val) & (~((decltype(val))((align)-1))))
+#endif
+
+#ifndef ALIGN_UP
+#define ALIGN_UP(val, align) ALIGN_DOWN(((val) + ((decltype(val))(align)-1)), align)
+#endif
 
 #include "logger.h"
 

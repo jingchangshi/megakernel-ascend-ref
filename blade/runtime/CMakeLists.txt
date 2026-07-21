@@ -93,6 +93,7 @@ set(LIBMEGA_INCLUDE_DIR
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof/toolchain
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/profiling
 )
 
 set(LIBMEGA_LINK_DIR

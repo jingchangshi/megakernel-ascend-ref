@@ -1,5 +1,5 @@
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-    set(ARCH_PREFIX "aarch64-linux")
+    set(ARCH_PREFIX "${ARCH_PREFIX}")
     set(CROSS_COMPILE ON)
 else()
     set(ARCH_PREFIX "x86_64-linux")
@@ -264,30 +264,6 @@ set(MK_CCE_COMMON_FLAGS
     -Wno-macro-redefined
 )
 
-# Collect operator sources and Python-binding metadata before configuring
-# mk_operators and blockrt_ops.
-if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON")
-    mk_add_operator(gather_v2 vec)
-    mk_add_operator(matmul_mxfp8 cube)
-else()
-    mk_add_operator(matmul cube)
-    mk_add_operator(grouped_matmul cube)
-    mk_add_operator(add_rms_norm vec)
-    mk_add_operator(rms_norm vec)
-    mk_add_operator(gather_v2 vec)
-    mk_add_operator(swiglu_forward vec)
-    mk_add_operator(rope vec)
-    mk_add_operator(reshape_and_cache_nd vec)
-    mk_add_operator(moe_init_routing vec)
-    mk_add_operator(moe_finalize_routing_v2 vec)
-    mk_add_operator(moe_compute_expert_tokens vec)
-    mk_add_operator(moe_gating_topk_softmax vec)
-    mk_add_operator(flash_attention_infer mix)
-    mk_add_operator(all_reduce vec)
-    mk_add_operator(all_gather vec)
-    mk_add_operator(rain_fusion_attention mix)
-endif()
-
 # ── 构建 libmk_operators.a 静态库（给 C++ exe 用）──────────────────
 # 包含 C++ 注册代码和 host tiling 实现，不含 Python 绑定代码
 
@@ -472,6 +448,7 @@ function(mk_add_example EXAMPLE_NAME)
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
         -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/profiling
         -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
     )
 
@@ -546,7 +523,7 @@ function(mk_add_example EXAMPLE_NAME)
             ${EXAMPLE_OBJ}
             ${REGISTER_OBJ}
             -L${TORCH_LIB_DIR}
-            -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
+            -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
             -L${MK_OUTPUT_DIR}/lib
             -L${CMAKE_BINARY_DIR}/blade/builder/src
             -L${CMAKE_BINARY_DIR}/blade/runtime
@@ -622,7 +599,7 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             -I${MK_SOURCE_DIR}/examples/callbacks
             -I${CMAKE_CURRENT_SOURCE_DIR}/${EXAMPLE_NAME}/register
             -I${ASCEND_TOOLKIT_HOME}
-            -I${ASCEND_TOOLKIT_HOME}/aarch64-linux/include
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
             -I${MK_INCLUDE_DIR}
             -I${MK_SOURCE_DIR}
             ${_EXAMPLE_REG_INC_DIRS}
@@ -660,6 +637,7 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
             -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
             -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
+            -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/profiling
             -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
             -I${MK_INCLUDE_DIR}
             -I${MK_SOURCE_DIR}
@@ -683,7 +661,7 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             ${EXAMPLE_OBJ}
             ${REGISTER_OBJ}
             -L${TORCH_LIB_DIR}
-            -L${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64
+            -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
             -L${MK_OUTPUT_DIR}/lib
             -L${CMAKE_BINARY_DIR}/blade/builder/src
             -L${CMAKE_BINARY_DIR}/blade/runtime
@@ -722,6 +700,22 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(quant_lightning_indexer)
     mk_add_example(moe_gating_topk)
 else()
+    mk_add_operator(matmul cube)
+    mk_add_operator(grouped_matmul cube)
+    mk_add_operator(add_rms_norm vec)
+    mk_add_operator(rms_norm vec)
+    mk_add_operator(gather_v2 vec)
+    mk_add_operator(swiglu_forward vec)
+    mk_add_operator(rope vec)
+    mk_add_operator(reshape_and_cache_nd vec)
+    mk_add_operator(moe_init_routing vec)
+    mk_add_operator(moe_finalize_routing_v2 vec)
+    mk_add_operator(moe_compute_expert_tokens vec)
+    mk_add_operator(moe_gating_topk_softmax vec)
+    mk_add_operator(flash_attention_infer mix)
+    mk_add_operator(all_reduce vec)
+    mk_add_operator(all_gather vec)
+    mk_add_operator(rain_fusion_attention mix)
     mk_add_example(matmul)
     mk_add_example(grouped_matmul)
     mk_add_example(add_rms_norm)
