@@ -147,6 +147,7 @@ function(mk_add_example EXAMPLE_NAME)
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
         -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
         -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
+        -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/profiling
         -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
     )
 

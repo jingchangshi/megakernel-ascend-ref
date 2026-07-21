@@ -33,12 +33,12 @@ target_include_directories(${TARGET_NAME} PRIVATE
     "${MK_SOURCE_DIR}/blade/runtime/include"
     "${MK_SOURCE_DIR}/examples/models/qwen3-30B/common"
     "${MK_SOURCE_DIR}/examples/operators"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
     "${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/pkg_inc"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc"
     "${SHMEM_INSTALL_DIR}/shmem/include"
     "${SHMEM_INSTALL_DIR}/shmem/include/host"
     "${SHMEM_INSTALL_DIR}/shmem/include/host_device"
@@ -63,7 +63,7 @@ target_link_directories(${TARGET_NAME} PRIVATE
     "${CMAKE_BINARY_DIR}/blade/runtime"
     "${CMAKE_BINARY_DIR}/blade/builder/src"
     "${CMAKE_BINARY_DIR}/examples/operators"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64"
     "${SHMEM_INSTALL_DIR}/shmem/lib"
     "${SHMEM_INSTALL_DIR}/memfabric_hybrid/lib"
     "/usr/local/Ascend/driver/lib64/common/"
@@ -96,8 +96,8 @@ add_dependencies(${TARGET_NAME} build_libmega)
 
 set_target_properties(${TARGET_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${QWEN3_BUILD_DIR}"
-    BUILD_RPATH "${CMAKE_BINARY_DIR}/blade/runtime/core;${CMAKE_BINARY_DIR}/blade/builder/src;${CMAKE_BINARY_DIR}/examples/operators;${MK_OUTPUT_DIR}/lib;${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
-    INSTALL_RPATH "$ORIGIN;$ORIGIN/../../../lib;${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
+    BUILD_RPATH "${CMAKE_BINARY_DIR}/blade/runtime/core;${CMAKE_BINARY_DIR}/blade/builder/src;${CMAKE_BINARY_DIR}/examples/operators;${MK_OUTPUT_DIR}/lib;${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64"
+    INSTALL_RPATH "$ORIGIN;$ORIGIN/../../../lib;${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64"
 )
 
 install(TARGETS ${TARGET_NAME}
@@ -117,11 +117,11 @@ target_include_directories(mega_pybind PRIVATE
     "${MK_SOURCE_DIR}/examples/callbacks"
     "${MK_SOURCE_DIR}/examples/models/qwen3-30B/common"
     "${MK_SOURCE_DIR}/examples/operators"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
     "${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/experiment/msprof"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn/opdev"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/include/aclnn"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn"
     "${SHMEM_INSTALL_DIR}/shmem/include"
     "${SHMEM_INSTALL_DIR}/shmem/include/host"
     "${SHMEM_INSTALL_DIR}/shmem/include/host_device"
@@ -145,7 +145,7 @@ target_link_directories(mega_pybind PRIVATE
     "${CMAKE_BINARY_DIR}/blade/runtime"
     "${CMAKE_BINARY_DIR}/blade/builder/src"
     "${CMAKE_BINARY_DIR}/examples/operators"
-    "${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
+    "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64"
     "${SHMEM_INSTALL_DIR}/shmem/lib"
     "${SHMEM_INSTALL_DIR}/memfabric_hybrid/lib"
     "/usr/local/Ascend/driver/lib64/common/"
@@ -185,8 +185,8 @@ add_dependencies(mega_pybind build_libmega)
 
 set_target_properties(mega_pybind PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${QWEN3_BUILD_DIR}"
-    BUILD_RPATH "${CMAKE_BINARY_DIR}/blade/runtime/core;${CMAKE_BINARY_DIR}/blade/builder/src;${CMAKE_BINARY_DIR}/examples/operators;${MK_OUTPUT_DIR}/lib;${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
-    INSTALL_RPATH "$ORIGIN;$ORIGIN/../../../lib;${ASCEND_TOOLKIT_HOME}/aarch64-linux/lib64"
+    BUILD_RPATH "${CMAKE_BINARY_DIR}/blade/runtime/core;${CMAKE_BINARY_DIR}/blade/builder/src;${CMAKE_BINARY_DIR}/examples/operators;${MK_OUTPUT_DIR}/lib;${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64"
+    INSTALL_RPATH "$ORIGIN;$ORIGIN/../../../lib;${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64"
 )
 
 install(TARGETS mega_pybind LIBRARY DESTINATION ${QWEN3_OUTPUT_DIR})
