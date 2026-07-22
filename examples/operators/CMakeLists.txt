@@ -697,6 +697,7 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_operator(swiglu_group_quant vec)
     mk_add_operator(rms_norm_rope_scatter vec)
     mk_add_operator(dynamic_quant_v2 vec)
+    mk_add_operator(kv_quant_sparse_flash_attention mix)
 
     mk_add_example(gather_v2)
     mk_add_example(matmul_mxfp8)
@@ -710,6 +711,7 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(swiglu_group_quant)
     mk_add_example(rms_norm_rope_scatter)
     mk_add_example(dynamic_quant_v2)
+    mk_add_example(kv_quant_sparse_flash_attention)
 else()
     mk_add_operator(matmul cube)
     mk_add_operator(grouped_matmul cube)
