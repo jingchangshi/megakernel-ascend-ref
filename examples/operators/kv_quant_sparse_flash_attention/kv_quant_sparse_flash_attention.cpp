@@ -537,7 +537,7 @@ std::vector<TestCase> GetTestCases()
          2, 1, 128, 384, 256, 0},
         // Target verification: S1 tiles have distinct Q/sparse addresses and causal limits.
         {"fp16_int8_s1_16", Mega::QSFA_DTYPE_FLOAT16, Mega::QSFA_DTYPE_INT8,
-         1, 25, 128, 256, 256, 3},
+         1, 16, 128, 256, 256, 3},
         // Small cases cover the remaining runtime dtype dispatch branches.
         {"bf16_int8", Mega::QSFA_DTYPE_BFLOAT16, Mega::QSFA_DTYPE_INT8,
          1, 1, 1, 256, 256, 0},
@@ -558,7 +558,8 @@ std::vector<TestCase> GetTestCases()
 int main(int argc, char *argv[])
 {
     const std::vector<TestCase> testCases = GetTestCases();
-    size_t caseIndex = 1;
+    // caseIndex可选0-6，分别对应GetTestCases中的7中测试情况
+    size_t caseIndex = 0;
     const char *deviceIdEnv = std::getenv("DEVICE_ID");
     const int32_t deviceId = deviceIdEnv == nullptr ? 0 : std::stoi(deviceIdEnv);
 
