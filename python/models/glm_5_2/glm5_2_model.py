@@ -22,9 +22,10 @@ from python.models.glm_5_2.glm5_2_layer import Glm52DecoderLayer
 class Glm52Embedding:
     def __init__(self, weights_dict):
         self.weight = weights_dict["model.embed_tokens.weight"]
-        print(self.weight)
+        print(f"{self.weight.shape=}")
+
     def forward(self, indices):
-        return torch.ops.mk_ascendc.embedding(self.weight, indices)
+        return torch.ops.mk_ascendc.gather_v2(self.weight, indices)
 
 class Glm52EmbeddingFake:
     def __init__(self, weights_dict):
@@ -51,7 +52,7 @@ class Glm52MegaModel:
     def __init__(self, model_args : ModelArgsGLM5, weights_dict):
         self.model_args = model_args
         self.weights_dict = weights_dict
-        self.embedding = Glm52EmbeddingFake(self.weights_dict)
+        self.embedding = Glm52Embedding(self.weights_dict)
         self.lmhead = Glm52LmHead(model_args, self.weights_dict)
 
         self.layers = []

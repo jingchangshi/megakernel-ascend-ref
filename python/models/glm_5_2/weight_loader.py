@@ -133,8 +133,23 @@ class WeightLoader:
                 f"Expected `model.safetensors` or `model-*.safetensors` shards."
             )
 
-        if device != "cpu":
-            weight_dict = {k: v.to(device) for k, v in weight_dict.items()}
+        final_weight_dict = {}
+        n_layers = self.model_args.n_layers
+        n_dense_layers = self.model_args.n_dense_layers
+    
+        # Non-layer tensors (embedding, norm, lm_head)
+        for k, v in weight_dict.items():
+            if k.find("model.layers.") == -1:
+                final_weight_dict[k] = v.to(device)
+
+        # Per-layer tensors
+        for layer_idx in range(n_layers):
+            prefix = f"model.layers.{layer_idx}."
+            for k, v in weight_dict.items():
+                if k.find(prefix) != -1:
+                    final_weight_dict[k] = v.to(device)
+
+        weight_dict = final_weight_dict
 
         return weight_dict
 

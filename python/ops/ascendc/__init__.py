@@ -49,7 +49,7 @@ ascendc_lib.define("allreduce(Tensor x) -> Tensor")
 ascendc_lib.define("add_rms_norm(Tensor x1, Tensor x2, Tensor gamma, float epsilon=1e-5) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("all_gather(Tensor x, int dim=0) -> Tensor")
 ascendc_lib.define("all_reduce_v2(Tensor x) -> Tensor")
-ascendc_lib.define("embedding(Tensor weight, Tensor indices) -> Tensor")
+ascendc_lib.define("gather_v2(Tensor weight, Tensor indices) -> Tensor")
 ascendc_lib.define("fai(Tensor q, Tensor k, Tensor v, Tensor block_tables, Tensor q_seqlen, Tensor kv_seqlen, Tensor? mask=None, int block_size=128, int num_heads_in_tile=16) -> Tensor")
 ascendc_lib.define("grouped_matmul(Tensor x, Tensor weights, Tensor group_list) -> Tensor")
 ascendc_lib.define("matmul(Tensor x, Tensor y) -> Tensor")
@@ -66,7 +66,7 @@ ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
 from .allreduce import _impl_allreduce  # noqa: E402
 from .add_rms_norm import _impl_add_rms_norm  # noqa: E402
 from .all_gather import _impl_all_gather  # noqa: E402
-from .embedding import _impl_embedding  # noqa: E402
+from .gather_v2 import _impl_gather_v2  # noqa: E402
 from .fai import _impl_fai  # noqa: E402
 from .grouped_matmul import _impl_grouped_matmul  # noqa: E402
 from .matmul import _impl_matmul  # noqa: E402
@@ -82,7 +82,7 @@ from .swiglu import _impl_swiglu  # noqa: E402
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
 ascendc_lib.impl("all_gather", _impl_all_gather, "PrivateUse1")
-ascendc_lib.impl("embedding", _impl_embedding, "PrivateUse1")
+ascendc_lib.impl("gather_v2", _impl_gather_v2, "PrivateUse1")
 ascendc_lib.impl("fai", _impl_fai, "PrivateUse1")
 ascendc_lib.impl("grouped_matmul", _impl_grouped_matmul, "PrivateUse1")
 ascendc_lib.impl("matmul", _impl_matmul, "PrivateUse1")
@@ -100,7 +100,7 @@ __all__ = [
     "add_rms_norm",
     "all_gather",
     "allreduce",
-    "embedding",
+    "gather_v2",
     "fai",
     "grouped_matmul",
     "matmul",

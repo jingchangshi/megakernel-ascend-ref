@@ -12,12 +12,13 @@ class Glm52MegaKernel:
         self.model = Glm52MegaModel(model_args, weight_dict)
         self.weight_dict = weight_dict
         self.outs = None
+        self.device_id = torch.npu.current_device()
 
     def __capture(self, forward_batch_info:ForwardBatchInfo, input_ids:torch.Tensor, positions, intermediate_tensors, inputs_embeds = None):
         with DAGCapture() as cap:
             self.outs = self.model.forward(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
         #print(f"{cap._nodes=}")
-        graph = cap.build()
+        graph = cap.build(device_id=self.device_id)
         return graph
 
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):
