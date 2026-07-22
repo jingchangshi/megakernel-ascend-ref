@@ -3,6 +3,7 @@
 #include "blade.h"
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -23,7 +24,7 @@ mk::SchemaBuilder defineQuantLightningIndexerSchema()
                           "actual_seq_lengths_key",
                           "block_table",
                           "workspace",
-                           "sparse_count_shape")
+                          "sparse_count_shape")
                   .outputs("sparse_indices");
 
     // 按 BSND 输出定义:
@@ -31,13 +32,15 @@ mk::SchemaBuilder defineQuantLightningIndexerSchema()
     // key:   [B, K_S, K_N, D] or PA [block_num, block_size, K_N, D]
     // out:   [B, Q_S, K_N, sparse_count]
     //
-    // 当前 schema 先固定 sparse_count用sparse_count_shape的维度表示
+    // sparse_count_shape carries the dynamic TopK extent required by this MK schema API.
+    // Fixed-S1 output domain: [B, S1, N2=1, sparseCount].
     op.output("sparse_indices")
         .dtype(DType::I32)
         .shape({dim("query", 0), dim("query", 1), dim("key", 2), dim("sparse_count_shape", 0)})
         .poolHint(MemoryPool::Recyclable);
 
-    // MK owns the outer decode tile scheduling; S2 remains an inner kernel loop.
+    // MK owns the Cartesian-product scheduling over B/S1/N2/K. S2 remains an
+    // inner kernel loop of the original arch35 implementation.
     op.outputTile("sparse_indices")
         .tileDims("b", "s1", "n2", "k")
         .reads("query", {axismap::dim("b"), axismap::dim("s1"), axismap::all(), axismap::all()})
@@ -49,7 +52,7 @@ mk::SchemaBuilder defineQuantLightningIndexerSchema()
         .reads("actual_seq_lengths_key", {axismap::all()})
         .reads("block_table", {axismap::all(), axismap::all()})
         .reads("workspace", {axismap::all()})
-        .reads("sparse_count_shape",{axismap::all()});
+        .reads("sparse_count_shape", {axismap::all()});
 
     return op;
 }
@@ -176,7 +179,6 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     const auto &blockTableShape = ctx.inputs[IDX_BLOCK_TABLE].shape;
     const auto &sparseCountShape = ctx.inputs[IDX_SPARSE_COUNT_SHAPE].shape;
 
-
     std::string queryLayoutStr = ctx.attrs.get<std::string>("layout_query", "BSND");
     std::string keyLayoutStr = ctx.attrs.get<std::string>("layout_key", "BSND");
 
@@ -219,11 +221,11 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     if (queryQuantMode != 0 || keyQuantMode != 0) {
         throw std::runtime_error("QuantLightningIndexer: query_quant_mode/key_quant_mode only support 0.");
     }
-    if (sparseCount ==0 || sparseCount > SPARSE_LIMIT) {
+    if (sparseCount == 0 || sparseCount > SPARSE_LIMIT) {
         throw std::runtime_error("QuantLightningIndexer: sparse_count must be in [1, 2048].");
     }
-    if (qkDtype == Mega::QLI_DTYPE_HIFLOAT8 && sparseCount != SPARSE_LIMIT){
-        throw std::runtime_error("HIFLOAT8 requires sparse_count == 2048.");
+    if (qkDtype == Mega::QLI_DTYPE_HIFLOAT8 && sparseCount != SPARSE_LIMIT) {
+        throw std::runtime_error("QuantLightningIndexer: HIFLOAT8 requires sparse_count == 2048.");
     }
     if (sparseCountShape.size() != 1 || sparseCountShape[0] != static_cast<int64_t>(sparseCount)) {
         throw std::runtime_error(
@@ -269,12 +271,12 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
         headDim = static_cast<uint32_t>(queryShape[2]);
     }
 
-    if (s1Size != 1) {
-        throw std::runtime_error("QuantLightningIndexer MK decode-only path requires query S1 == 1.");
+    if (s1Size == 0) {
+        throw std::runtime_error("QuantLightningIndexer MK fixed-S1 path requires query S1 > 0.");
     }
     if (actualSeqQShape.size() != 1 || static_cast<uint32_t>(actualSeqQShape[0]) != bSize) {
         throw std::runtime_error(
-            "QuantLightningIndexer MK decode-only path requires actual_seq_lengths_query shape [B].");
+            "QuantLightningIndexer MK fixed-S1 path requires actual_seq_lengths_query shape [B].");
     }
 
     if (headDim != HEAD_DIM_LIMIT) {
@@ -330,7 +332,7 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     }
     if (actualSeqKShape.size() != 1 || static_cast<uint32_t>(actualSeqKShape[0]) != bSize) {
         throw std::runtime_error(
-            "QuantLightningIndexer MK decode-only path requires actual_seq_lengths_key shape [B].");
+            "QuantLightningIndexer MK fixed-S1 path requires actual_seq_lengths_key shape [B].");
     }
     if (n1Size % n2Size != 0) {
         throw std::runtime_error("QuantLightningIndexer: Q_N must be divisible by K_N.");
@@ -347,8 +349,20 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
         }
     }
 
-    if (weightsShape.empty() || queryScaleShape.empty() || keyScaleShape.empty()) {
-        throw std::runtime_error("QuantLightningIndexer: weights/query_dequant_scale/key_dequant_scale shape is invalid.");
+    if (weightsShape.size() != 3 || queryScaleShape.size() != 3 ||
+        weightsShape[0] != static_cast<int64_t>(bSize) ||
+        weightsShape[1] != static_cast<int64_t>(s1Size) ||
+        weightsShape[2] != static_cast<int64_t>(n1Size) ||
+        queryScaleShape != weightsShape) {
+        throw std::runtime_error(
+            "QuantLightningIndexer: weights/query_dequant_scale must be [B, Q_S, Q_N].");
+    }
+    if (keyScaleShape.size() != 3 ||
+        keyScaleShape[0] != static_cast<int64_t>(bSize) ||
+        keyScaleShape[1] != static_cast<int64_t>(s2Size) ||
+        keyScaleShape[2] != static_cast<int64_t>(n2Size)) {
+        throw std::runtime_error(
+            "QuantLightningIndexer: key_dequant_scale must be [B, K_S, K_N] for BSND.");
     }
 
     tilingData.bSize = bSize;
@@ -373,7 +387,7 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
         s1BaseSize /= 2;
         mBaseSize /= 2;
     }
-    tilingData.mkTileMode = Mega::QLI_MK_TILE_DECODE_FIXED;
+    tilingData.mkTileMode = Mega::QLI_MK_TILE_B_GS1;
     tilingData.s1BaseSize = s1BaseSize;
     tilingData.s2BaseSize = S2_BASE_SIZE;
     tilingData.mBaseSize = mBaseSize;
@@ -385,12 +399,18 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
                   actualSeqKAttr, bSize, s2Size, "actual_seq_lengths_key");
 
     for (uint32_t bIdx = 0; bIdx < bSize; ++bIdx) {
-        if (tilingData.actualSeqQ[bIdx] != 1) {
+        if (tilingData.actualSeqQ[bIdx] != s1Size) {
             throw std::runtime_error(
-                "QuantLightningIndexer MK decode-only path requires every actual_seq_lengths_query value to be 1.");
+                "QuantLightningIndexer MK fixed-S1 path requires every actual_seq_lengths_query value to equal Q_S.");
         }
     }
-    tilingData.totalTileNum = bSize * n2Size;
+    uint32_t s1TileNum = (s1Size + s1BaseSize - 1) / s1BaseSize;
+    uint64_t totalTileNum = static_cast<uint64_t>(bSize) * s1TileNum * n2Size;
+    if (totalTileNum > std::numeric_limits<uint16_t>::max()) {
+        throw std::runtime_error(
+            "QuantLightningIndexer MK tile count exceeds the uint16_t tileNum interface limit.");
+    }
+    tilingData.totalTileNum = static_cast<uint32_t>(totalTileNum);
 
     tilingData.queryDtype = qkDtype;
     tilingData.keyDtype = qkDtype;
@@ -401,7 +421,7 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
 
     return {mk::TileSize{"sparse_indices", std::vector<int64_t>{
         1,
-        1,
+        static_cast<int64_t>(s1BaseSize),
         1,
         static_cast<int64_t>(sparseCount)}}};
 }

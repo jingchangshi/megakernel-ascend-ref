@@ -52,9 +52,22 @@ public:
         InitTileRange(tiling, tileId);
         InitKernel(params, &pipe);
         Base::Process();
+        DrainSecondaryVectorFlags();
     }
 
 private:
+    __aicore__ inline void DrainSecondaryVectorFlags()
+    {
+        if ASCEND_IS_AIC {
+            // The original one-shot kernel leaves AIV1's two ping-pong credits pending.
+            // MK workers must drain them before the same AIC starts another tile.
+            AscendC::CrossCoreWaitFlag<QLICommon::ConstInfo::QLI_SYNC_MODE4, PIPE_FIX>(
+                QLICommon::ConstInfo::CROSS_VC_EVENT + QLICommon::ConstInfo::AIV0_AIV1_OFFSET);
+            AscendC::CrossCoreWaitFlag<QLICommon::ConstInfo::QLI_SYNC_MODE4, PIPE_FIX>(
+                QLICommon::ConstInfo::CROSS_VC_EVENT + QLICommon::ConstInfo::AIV0_AIV1_OFFSET + 1);
+        }
+    }
+
     __aicore__ inline bool IsValidTile(
         __gm__ QLITilingData *tiling,
         uint32_t tileId,
@@ -63,11 +76,11 @@ private:
         if (tileNum == 0 || tileId >= tileNum || tileId >= tiling->totalTileNum) {
             return false;
         }
-        if (tiling->mkTileMode != QLI_MK_TILE_DECODE_FIXED ||
-            tiling->s1Size != 1 || tiling->n2Size != 1) {
+        if (tiling->mkTileMode != QLI_MK_TILE_B_GS1 ||
+            tiling->s1Size == 0 || tiling->s1BaseSize == 0 || tiling->n2Size != 1) {
             return false;
         }
-        return tileId < tiling->bSize;
+        return tileId < tiling->totalTileNum;
     }
 
     __aicore__ inline void InitConstInfo(__gm__ QLITilingData *tiling)
@@ -79,7 +92,7 @@ private:
         this->constInfo.gSize = tiling->gSize;
         this->constInfo.kHeadNum = 1;
         this->constInfo.headDim = Base::HEAD_DIM;
-        this->constInfo.qSeqSize = 1;
+        this->constInfo.qSeqSize = tiling->s1Size;
         this->constInfo.kSeqSize = tiling->s2Size;
         this->constInfo.sparseCount = tiling->sparseCount;
         this->constInfo.keyStride0 = tiling->keyStride0;
@@ -115,19 +128,40 @@ private:
 
     __aicore__ inline void InitTileRange(__gm__ QLITilingData *tiling, uint32_t tileId)
     {
-        uint32_t bIdx = tileId;
+        uint32_t s1TileNum = QLICommon::CeilDiv(tiling->s1Size, tiling->s1BaseSize);
+        uint32_t tilesPerBatch = s1TileNum * tiling->n2Size;
+        uint32_t bIdx = tileId / tilesPerBatch;
+        uint32_t localTileId = tileId % tilesPerBatch;
+        uint32_t gS1Idx = localTileId / tiling->n2Size;
+        uint32_t n2Idx = localTileId % tiling->n2Size;
+        uint32_t bN2Idx = bIdx * tiling->n2Size + n2Idx;
+        uint32_t actualSeqQ = tiling->actualSeqQ[bIdx];
         uint32_t actualSeqK = tiling->actualSeqK[bIdx];
 
-        this->splitCoreInfo.isCoreEnable = true;
+        this->splitCoreInfo.isCoreEnable =
+            gS1Idx * this->constInfo.s1BaseSize < actualSeqQ;
         this->splitCoreInfo.isLD = false;
-        this->splitCoreInfo.bN2Start = bIdx;
-        this->splitCoreInfo.bN2End = bIdx;
-        this->splitCoreInfo.gS1Start = 0;
-        this->splitCoreInfo.gS1End = 0;
+        this->splitCoreInfo.bN2Start = bN2Idx;
+        this->splitCoreInfo.bN2End = bN2Idx;
+        this->splitCoreInfo.gS1Start = gS1Idx;
+        this->splitCoreInfo.gS1End = gS1Idx;
         this->splitCoreInfo.s2Start = 0;
-        this->splitCoreInfo.s2End = actualSeqK == 0
+
+        uint32_t validS2Len = actualSeqK;
+        if (this->constInfo.attenMaskFlag && actualSeqK > 0) {
+            int32_t validS2LenBase = static_cast<int32_t>(actualSeqK) -
+                                     static_cast<int32_t>(actualSeqQ);
+            int32_t blockEnd = static_cast<int32_t>(
+                (gS1Idx + 1) * this->constInfo.s1BaseSize);
+            int32_t causalValidS2Len = validS2LenBase + blockEnd;
+            causalValidS2Len = QLICommon::Min(causalValidS2Len,
+                                              static_cast<int32_t>(actualSeqK));
+            causalValidS2Len = QLICommon::Max(causalValidS2Len, 1);
+            validS2Len = static_cast<uint32_t>(causalValidS2Len);
+        }
+        this->splitCoreInfo.s2End = validS2Len == 0
             ? 0
-            : QLICommon::CeilDiv(actualSeqK, this->constInfo.s2BaseSize) - 1;
+            : QLICommon::CeilDiv(validS2Len, this->constInfo.s2BaseSize) - 1;
     }
 
     __aicore__ inline void InitKernel(

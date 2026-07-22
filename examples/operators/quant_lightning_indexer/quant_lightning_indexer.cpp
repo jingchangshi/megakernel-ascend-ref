@@ -29,7 +29,7 @@ constexpr uint32_t DEFAULT_AICORE_NUM = 24;
 constexpr uint32_t S2_BASE_SIZE = 128;
 constexpr uint32_t MAX_S1_BASE_SIZE = 4;
 constexpr int64_t BATCH_SIZE = 2;
-constexpr int64_t S1_SIZE = 1;
+constexpr int64_t S1_SIZE = 4;
 constexpr int64_t N1_SIZE = 64;
 constexpr int64_t N2_SIZE = 1;
 constexpr int64_t HEAD_DIM = 128;
@@ -49,6 +49,7 @@ struct TestCase {
     int64_t s2Size;
     int64_t actualSeqK0;
     int64_t sparseCount;
+    uint32_t sparseMode;
 };
 
 struct HostInputs {
@@ -277,14 +278,18 @@ HostInputs BuildHostInputs(const TestCase &testCase)
     inputs.keyValues.resize(keyElements);
 
     for (int64_t bIdx = 0; bIdx < BATCH_SIZE; ++bIdx) {
+        for (int64_t s1Idx = 0; s1Idx < S1_SIZE; ++s1Idx) {
         for (int64_t gIdx = 0; gIdx < N1_SIZE; ++gIdx) {
             for (int64_t dIdx = 0; dIdx < HEAD_DIM; ++dIdx) {
-                size_t offset = static_cast<size_t>(((bIdx * N1_SIZE + gIdx) * HEAD_DIM) + dIdx);
-                uint32_t seed = static_cast<uint32_t>(bIdx * 0x9E37 + gIdx * 0x85EB + dIdx * 0xC2B2 + 17);
+                size_t offset = static_cast<size_t>(
+                    ((((bIdx * S1_SIZE) + s1Idx) * N1_SIZE + gIdx) * HEAD_DIM) + dIdx);
+                uint32_t seed = static_cast<uint32_t>(
+                    bIdx * 0x9E37 + s1Idx * 0x27D4 + gIdx * 0x85EB + dIdx * 0xC2B2 + 17);
                 int8_t value = MakeSignedUnit(seed);
                 inputs.queryValues[offset] = value;
                 inputs.query[offset] = EncodeQkValue(testCase.qkDtype, value);
             }
+        }
         }
 
         for (int64_t s2Idx = 0; s2Idx < testCase.s2Size; ++s2Idx) {
@@ -320,8 +325,21 @@ HostInputs BuildHostInputs(const TestCase &testCase)
     return inputs;
 }
 
+int64_t GetVisibleS2Len(const TestCase &testCase,
+                        int64_t s1Idx,
+                        int32_t actualSeqQ,
+                        int32_t actualSeqK)
+{
+    if (testCase.sparseMode != 3) {
+        return actualSeqK;
+    }
+    int64_t visible = static_cast<int64_t>(actualSeqK) - actualSeqQ + s1Idx + 1;
+    return std::max<int64_t>(0, std::min<int64_t>(visible, actualSeqK));
+}
+
 CpuGolden BuildCpuGolden(const TestCase &testCase,
                          const HostInputs &inputs,
+                         const std::vector<int32_t> &actualSeqQ,
                          const std::vector<int32_t> &actualSeqK)
 {
     struct ScoredIndex {
@@ -330,58 +348,68 @@ CpuGolden BuildCpuGolden(const TestCase &testCase,
     };
 
     CpuGolden golden;
-    golden.indices.assign(static_cast<size_t>(BATCH_SIZE * testCase.sparseCount), -1);
-    golden.scores.assign(static_cast<size_t>(BATCH_SIZE * testCase.s2Size),
+    golden.indices.assign(static_cast<size_t>(BATCH_SIZE * S1_SIZE * testCase.sparseCount), -1);
+    golden.scores.assign(static_cast<size_t>(BATCH_SIZE * S1_SIZE * testCase.s2Size),
                          -std::numeric_limits<float>::infinity());
-    golden.thresholds.assign(static_cast<size_t>(BATCH_SIZE),
+    golden.thresholds.assign(static_cast<size_t>(BATCH_SIZE * S1_SIZE),
                              -std::numeric_limits<float>::infinity());
     for (int64_t bIdx = 0; bIdx < BATCH_SIZE; ++bIdx) {
-        int64_t validS2 = actualSeqK[static_cast<size_t>(bIdx)];
-        std::vector<ScoredIndex> scores;
-        scores.reserve(static_cast<size_t>(validS2));
-        for (int64_t s2Idx = 0; s2Idx < validS2; ++s2Idx) {
-            float reduced = 0.0f;
-            for (int64_t gIdx = 0; gIdx < N1_SIZE; ++gIdx) {
-                int32_t dot = 0;
-                for (int64_t dIdx = 0; dIdx < HEAD_DIM; ++dIdx) {
-                    size_t qOffset = static_cast<size_t>(((bIdx * N1_SIZE + gIdx) * HEAD_DIM) + dIdx);
-                    size_t kOffset = static_cast<size_t>(((bIdx * testCase.s2Size + s2Idx) * HEAD_DIM) + dIdx);
-                    dot += static_cast<int32_t>(inputs.queryValues[qOffset]) *
-                           static_cast<int32_t>(inputs.keyValues[kOffset]);
+        for (int64_t s1Idx = 0; s1Idx < S1_SIZE; ++s1Idx) {
+            int64_t validS2 = GetVisibleS2Len(
+                testCase, s1Idx, actualSeqQ[static_cast<size_t>(bIdx)],
+                actualSeqK[static_cast<size_t>(bIdx)]);
+            std::vector<ScoredIndex> scores;
+            scores.reserve(static_cast<size_t>(validS2));
+            for (int64_t s2Idx = 0; s2Idx < validS2; ++s2Idx) {
+                float reduced = 0.0f;
+                for (int64_t gIdx = 0; gIdx < N1_SIZE; ++gIdx) {
+                    int32_t dot = 0;
+                    for (int64_t dIdx = 0; dIdx < HEAD_DIM; ++dIdx) {
+                        size_t qOffset = static_cast<size_t>(
+                            ((((bIdx * S1_SIZE) + s1Idx) * N1_SIZE + gIdx) * HEAD_DIM) + dIdx);
+                        size_t kOffset = static_cast<size_t>(
+                            (((bIdx * testCase.s2Size + s2Idx) * HEAD_DIM) + dIdx));
+                        dot += static_cast<int32_t>(inputs.queryValues[qOffset]) *
+                               static_cast<int32_t>(inputs.keyValues[kOffset]);
+                    }
+                    float qk = static_cast<float>(dot);
+                    if (testCase.qkDtype == Mega::QLI_DTYPE_INT8) {
+                        qk = RoundToFp16(std::max(qk / 1024.0f, 0.0f));
+                    } else {
+                        qk = std::max(qk, 0.0f);
+                    }
+                    size_t groupOffset = static_cast<size_t>(
+                        ((bIdx * S1_SIZE + s1Idx) * N1_SIZE) + gIdx);
+                    float weightedScale = inputs.weightValues[groupOffset] *
+                                          inputs.queryScaleValues[groupOffset];
+                    if (testCase.qkDtype == Mega::QLI_DTYPE_INT8) {
+                        weightedScale = RoundToFp16(weightedScale);
+                    }
+                    reduced += weightedScale * qk;
                 }
-                float qk = static_cast<float>(dot);
-                if (testCase.qkDtype == Mega::QLI_DTYPE_INT8) {
-                    qk = RoundToFp16(std::max(qk / 1024.0f, 0.0f));
-                } else {
-                    qk = std::max(qk, 0.0f);
+                size_t scaleOffset = static_cast<size_t>(bIdx * testCase.s2Size + s2Idx);
+                float score = reduced * inputs.keyScaleValues[scaleOffset];
+                if (testCase.qkDtype != Mega::QLI_DTYPE_INT8) {
+                    score = Bf16BitsToFloat(FloatToBf16Bits(score));
                 }
-                size_t groupOffset = static_cast<size_t>(bIdx * N1_SIZE + gIdx);
-                float weightedScale = inputs.weightValues[groupOffset] *
-                                      inputs.queryScaleValues[groupOffset];
-                if (testCase.qkDtype == Mega::QLI_DTYPE_INT8) {
-                    weightedScale = RoundToFp16(weightedScale);
-                }
-                reduced += weightedScale * qk;
+                size_t scoreOffset = static_cast<size_t>(
+                    (bIdx * S1_SIZE + s1Idx) * testCase.s2Size + s2Idx);
+                golden.scores[scoreOffset] = score;
+                scores.push_back({score, static_cast<int32_t>(s2Idx)});
             }
-            size_t scaleOffset = static_cast<size_t>(bIdx * testCase.s2Size + s2Idx);
-            float score = reduced * inputs.keyScaleValues[scaleOffset];
-            if (testCase.qkDtype != Mega::QLI_DTYPE_INT8) {
-                score = Bf16BitsToFloat(FloatToBf16Bits(score));
-            }
-            golden.scores[static_cast<size_t>(bIdx * testCase.s2Size + s2Idx)] = score;
-            scores.push_back({score, static_cast<int32_t>(s2Idx)});
-        }
 
-        std::stable_sort(scores.begin(), scores.end(), [](const ScoredIndex &lhs, const ScoredIndex &rhs) {
-            return lhs.score > rhs.score;
-        });
-        size_t selected = std::min(scores.size(), static_cast<size_t>(testCase.sparseCount));
-        if (selected > 0) {
-            golden.thresholds[static_cast<size_t>(bIdx)] = scores[selected - 1].score;
-        }
-        size_t outputBase = static_cast<size_t>(bIdx * testCase.sparseCount);
-        for (size_t rank = 0; rank < selected; ++rank) {
-            golden.indices[outputBase + rank] = scores[rank].index;
+            std::stable_sort(scores.begin(), scores.end(), [](const ScoredIndex &lhs, const ScoredIndex &rhs) {
+                return lhs.score > rhs.score;
+            });
+            size_t selected = std::min(scores.size(), static_cast<size_t>(testCase.sparseCount));
+            size_t rowIdx = static_cast<size_t>(bIdx * S1_SIZE + s1Idx);
+            if (selected > 0) {
+                golden.thresholds[rowIdx] = scores[selected - 1].score;
+            }
+            size_t outputBase = rowIdx * static_cast<size_t>(testCase.sparseCount);
+            for (size_t rank = 0; rank < selected; ++rank) {
+                golden.indices[outputBase + rank] = scores[rank].index;
+            }
         }
     }
     return golden;
@@ -396,6 +424,7 @@ bool IsNearThreshold(float value, float threshold)
 }
 
 bool CheckTopK(const TestCase &testCase,
+               const std::vector<int32_t> &actualSeqQ,
                const std::vector<int32_t> &actualSeqK,
                const CpuGolden &golden,
                const std::vector<int32_t> &output)
@@ -405,7 +434,9 @@ bool CheckTopK(const TestCase &testCase,
     size_t orderMismatchCount = 0;
 
     for (int64_t bIdx = 0; bIdx < BATCH_SIZE; ++bIdx) {
-        size_t outputBase = static_cast<size_t>(bIdx * testCase.sparseCount);
+        for (int64_t s1Idx = 0; s1Idx < S1_SIZE; ++s1Idx) {
+        size_t rowIdx = static_cast<size_t>(bIdx * S1_SIZE + s1Idx);
+        size_t outputBase = rowIdx * static_cast<size_t>(testCase.sparseCount);
         std::vector<int32_t> expectedRow(
             golden.indices.begin() + outputBase,
             golden.indices.begin() + outputBase + static_cast<size_t>(testCase.sparseCount));
@@ -418,16 +449,19 @@ bool CheckTopK(const TestCase &testCase,
             }
         }
 
-        int64_t validCount = std::min<int64_t>(actualSeqK[static_cast<size_t>(bIdx)], testCase.sparseCount);
+        int64_t visibleS2 = GetVisibleS2Len(
+            testCase, s1Idx, actualSeqQ[static_cast<size_t>(bIdx)],
+            actualSeqK[static_cast<size_t>(bIdx)]);
+        int64_t validCount = std::min<int64_t>(visibleS2, testCase.sparseCount);
         std::vector<int32_t> expectedValid(expectedRow.begin(), expectedRow.begin() + validCount);
         std::vector<int32_t> actualValid;
         size_t invalidCount = 0;
         for (int32_t index : actualRow) {
             if (index == -1) {
                 ++invalidCount;
-            } else if (index < 0 || index >= actualSeqK[static_cast<size_t>(bIdx)]) {
+            } else if (index < 0 || index >= visibleS2) {
                 std::cerr << "[" << testCase.name << "] invalid output index: batch=" << bIdx
-                          << ", index=" << index << std::endl;
+                          << ", s1=" << s1Idx << ", index=" << index << std::endl;
                 pass = false;
             } else {
                 actualValid.push_back(index);
@@ -436,6 +470,7 @@ bool CheckTopK(const TestCase &testCase,
         if (actualValid.size() != static_cast<size_t>(validCount) ||
             invalidCount != static_cast<size_t>(testCase.sparseCount - validCount)) {
             std::cerr << "[" << testCase.name << "] valid/-1 count mismatch: batch=" << bIdx
+                      << ", s1=" << s1Idx
                       << ", expected_valid=" << validCount
                       << ", actual_valid=" << actualValid.size()
                       << ", actual_minus_one=" << invalidCount << std::endl;
@@ -445,7 +480,8 @@ bool CheckTopK(const TestCase &testCase,
         std::sort(expectedValid.begin(), expectedValid.end());
         std::sort(actualValid.begin(), actualValid.end());
         if (std::adjacent_find(actualValid.begin(), actualValid.end()) != actualValid.end()) {
-            std::cerr << "[" << testCase.name << "] duplicate TopK index: batch=" << bIdx << std::endl;
+            std::cerr << "[" << testCase.name << "] duplicate TopK index: batch=" << bIdx
+                      << ", s1=" << s1Idx << std::endl;
             pass = false;
         }
 
@@ -455,32 +491,35 @@ bool CheckTopK(const TestCase &testCase,
                             actualValid.begin(), actualValid.end(), std::back_inserter(onlyExpected));
         std::set_difference(actualValid.begin(), actualValid.end(),
                             expectedValid.begin(), expectedValid.end(), std::back_inserter(onlyActual));
-        float threshold = golden.thresholds[static_cast<size_t>(bIdx)];
+        float threshold = golden.thresholds[rowIdx];
         bool equivalentAtBoundary = onlyExpected.size() == onlyActual.size();
+        //检查onlyExpected和onlyActual是否是边界元素，如果是，可以接受
         for (int32_t index : onlyExpected) {
-            float score = golden.scores[static_cast<size_t>(bIdx * testCase.s2Size + index)];
+            float score = golden.scores[rowIdx * static_cast<size_t>(testCase.s2Size) + index];
             equivalentAtBoundary = equivalentAtBoundary && IsNearThreshold(score, threshold);
         }
         for (int32_t index : onlyActual) {
-            float score = golden.scores[static_cast<size_t>(bIdx * testCase.s2Size + index)];
+            float score = golden.scores[rowIdx * static_cast<size_t>(testCase.s2Size) + index];
             equivalentAtBoundary = equivalentAtBoundary && IsNearThreshold(score, threshold);
         }
+        //差异元素不在边界附近
         if (!equivalentAtBoundary) {
             setMismatchCount += std::max(onlyExpected.size(), onlyActual.size());
             pass = false;
             size_t shown = std::min<size_t>(16, std::max(onlyExpected.size(), onlyActual.size()));
             for (size_t i = 0; i < shown; ++i) {
                 std::cerr << "[" << testCase.name << "] TopK set mismatch: batch=" << bIdx
+                          << ", s1=" << s1Idx
                           << ", expected=" << (i < onlyExpected.size() ? onlyExpected[i] : -1)
                           << ", actual=" << (i < onlyActual.size() ? onlyActual[i] : -1)
                           << ", threshold=" << threshold << std::endl;
             }
         } else if (!onlyExpected.empty()) {
-            std::cout << "[" << testCase.name << "] batch " << bIdx << " accepted "
+            std::cout << "[" << testCase.name << "] batch " << bIdx << ", s1 " << s1Idx << " accepted "
                       << onlyExpected.size() << " boundary-equivalent TopK replacement(s)." << std::endl;
         }
+        }
     }
-
     std::cout << std::endl;
     std::cout << "[" << testCase.name << "] TopK index set: "
               << (pass ? "PASS" : "FAIL")
@@ -539,11 +578,17 @@ void DumpScoreWorkspaceTyped(const TestCase &testCase,
 }
 
 void DumpOutputStats(const TestCase &testCase,
+                     const std::vector<int32_t> &actualSeqQ,
                      const std::vector<int32_t> &actualSeqK,
                      const std::vector<int32_t> &output)
 {
     for (int64_t bIdx = 0; bIdx < BATCH_SIZE; ++bIdx) {
-        size_t base = static_cast<size_t>(bIdx * testCase.sparseCount);
+        for (int64_t s1Idx = 0; s1Idx < S1_SIZE; ++s1Idx) {
+        int64_t visibleS2 = GetVisibleS2Len(
+            testCase, s1Idx, actualSeqQ[static_cast<size_t>(bIdx)],
+            actualSeqK[static_cast<size_t>(bIdx)]);
+        size_t base = static_cast<size_t>(
+            (bIdx * S1_SIZE + s1Idx) * testCase.sparseCount);
         std::vector<int32_t> row(output.begin() + base,
                                  output.begin() + base + static_cast<size_t>(testCase.sparseCount));
         size_t negative = 0;
@@ -557,7 +602,7 @@ void DumpOutputStats(const TestCase &testCase,
                 ++negative;
                 continue;
             }
-            if (index >= actualSeqK[static_cast<size_t>(bIdx)]) {
+            if (index >= visibleS2) {
                 ++outOfRange;
             }
             minIndex = std::min(minIndex, index);
@@ -567,6 +612,8 @@ void DumpOutputStats(const TestCase &testCase,
         std::sort(row.begin(), row.end());
         size_t unique = static_cast<size_t>(std::unique(row.begin(), row.end()) - row.begin());
         std::cout << "[" << testCase.name << "] output stats: batch=" << bIdx
+                  << ", s1=" << s1Idx
+                  << ", visible_s2=" << visibleS2
                   << ", min=" << (minIndex == std::numeric_limits<int32_t>::max() ? -1 : minIndex)
                   << ", max=" << (maxIndex == std::numeric_limits<int32_t>::min() ? -1 : maxIndex)
                   << ", unique=" << unique
@@ -575,6 +622,7 @@ void DumpOutputStats(const TestCase &testCase,
                   << ", even=" << even
                   << ", odd=" << odd
                   << std::endl;
+        }
     }
 }
 
@@ -599,11 +647,12 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     ValidateA5DtypeCombination(testCase);
     std::cout << "\n========== Running " << testCase.name << " ==========" << std::endl;
 
-    const std::vector<int32_t> actualSeqQ = {1, 1};
+    const std::vector<int32_t> actualSeqQ = {
+        static_cast<int32_t>(S1_SIZE), static_cast<int32_t>(S1_SIZE)};
     const std::vector<int32_t> actualSeqK = {
         static_cast<int32_t>(testCase.actualSeqK0),
         static_cast<int32_t>(std::min<int64_t>(1536, testCase.s2Size))};
-    const std::vector<int64_t> actualSeqQAttr = {1, 1};
+    const std::vector<int64_t> actualSeqQAttr = {S1_SIZE, S1_SIZE};
     const std::vector<int64_t> actualSeqKAttr = {
         testCase.actualSeqK0,
         std::min<int64_t>(1536, testCase.s2Size)};
@@ -654,7 +703,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     MallocDevice(&sparseCountShapeDevice, sparseCountShapeBytes);
 
     HostInputs hostInputs = BuildHostInputs(testCase);
-    CpuGolden golden = BuildCpuGolden(testCase, hostInputs, actualSeqK);
+    CpuGolden golden = BuildCpuGolden(testCase, hostInputs, actualSeqQ, actualSeqK);
     std::vector<int32_t> hostBlockTable(blockTableElements, 0);
 
     CopyToDevice(queryDevice, hostInputs.query.data(), queryBytes);
@@ -716,7 +765,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     attrs.items["layout_query"] = std::string("BSND");
     attrs.items["layout_key"] = std::string("BSND");
     attrs.items["sparse_count"] = testCase.sparseCount;
-    attrs.items["sparse_mode"] = static_cast<int64_t>(0);
+    attrs.items["sparse_mode"] = static_cast<int64_t>(testCase.sparseMode);
     attrs.items["query_quant_mode"] = static_cast<int64_t>(0);
     attrs.items["key_quant_mode"] = static_cast<int64_t>(0);
     attrs.items["is_ascend_950"] = static_cast<int64_t>(1);
@@ -775,8 +824,9 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
 
     std::vector<int32_t> hostOutput(outputElements, -2);
     bufferManager.copyFromTensor(hostOutput.data(), result.id());
-    DumpOutputStats(testCase, actualSeqK, hostOutput);
-    bool pass = CheckTopK(testCase, actualSeqK, golden, hostOutput);
+    // DumpScoreWorkspace(testCase, workspaceDevice, workspaceBytes, aiCoreNum);
+    DumpOutputStats(testCase, actualSeqQ, actualSeqK, hostOutput);
+    bool pass = CheckTopK(testCase, actualSeqQ, actualSeqK, golden, hostOutput);
 
     aclrtFree(queryDevice);
     aclrtFree(keyDevice);
@@ -803,6 +853,7 @@ int main()
         2304,
         2304,
         2048,
+        3,
     };
      /* 
         query/key , weights , query_dequant_scale/key_dequant_scale 分别支持下面的输入类型 
@@ -821,6 +872,7 @@ int main()
             2304, // S2 size
             2304, // batch 0 actualSeqK
             2048, // sparseCount
+            3,//sparse_mode
         };
         const TestCase testCase = {
             "fp8_bf16_fp32",
@@ -830,6 +882,7 @@ int main()
             2304,
             2304,
             2048,
+            3,
         };
         const TestCase testCase = {
             "hifloat8_bf16_fp32",
@@ -839,8 +892,10 @@ int main()
             2304,
             2304,
             2048,
+            3,
         };
     */
+
     const char *deviceIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = deviceIdEnv == nullptr ? 0 : std::stoi(deviceIdEnv);
 
