@@ -1,5 +1,5 @@
 file(GLOB GRAPH_OPT_SRC optimizer/*.cpp)
-add_library(mk_system_builder
+add_library(mk_system_builder SHARED
     buffer/buffer_manager.cpp
     launch_planner.cpp
     graph/graph.cpp
@@ -9,6 +9,7 @@ add_library(mk_system_builder
     registry/op_builder.cpp
     registry/op_registry.cpp
     registry/op_schema.cpp
+    registry/kernel_operator.cpp
     tiling/tile_graph_builder.cpp
     tiling/tile_graph_debug.cpp
     tiling/partition.cpp
@@ -30,6 +31,7 @@ set_target_properties(mk_system_builder PROPERTIES
 target_include_directories(mk_system_builder
     PUBLIC
         "${MK_SOURCE_DIR}/blade/builder/include"
+        "${MK_SOURCE_DIR}/blade/runtime/include"
         "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime"
         "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
     PRIVATE
@@ -44,6 +46,16 @@ target_compile_definitions(mk_system_builder
         TRDPARTY_SRC_DIR="${3RDPARTY_SRC_DIR}"
 )
 
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(
+    "-mno-outline-atomics"
+    SUPPORTS_MNO_OUTLINE_ATOMICS
+)
+
+if(SUPPORTS_MNO_OUTLINE_ATOMICS)
+    target_compile_options(mk_system_builder PRIVATE -mno-outline-atomics)
+endif()
+
 target_compile_options(mk_system_builder PRIVATE
     -O2
     -std=c++17
@@ -53,6 +65,10 @@ target_compile_options(mk_system_builder PRIVATE
 set_target_properties(mk_system_builder PROPERTIES
     POSITION_INDEPENDENT_CODE ON
     LIBRARY_OUTPUT_DIRECTORY "${MK_OUTPUT_DIR}/lib"
+)
+
+install(TARGETS mk_system_builder
+    LIBRARY DESTINATION ${MK_OUTPUT_DIR}/lib
 )
 
 set(MK_CALLBACK_COMMON_INCLUDES
@@ -76,27 +92,51 @@ set(MK_CALLBACK_COMMON_INCLUDES
 set(CB_SRC "${CMAKE_CURRENT_SOURCE_DIR}/launch_plan/callback.cpp")
 set(CB_TARGET "default_callback")
 
-if(NOT EXISTS "${CB_SRC}")
-    message(FATAL_ERROR "Callback source not found: ${CB_SRC}")
+if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    message(STATUS "Cross-compiling ${CB_TARGET} for aarch64 (A5 x86 host)")
+
+    get_filename_component(CB_SRC_ABS "${CB_SRC}" ABSOLUTE)
+    set(CB_SO_PATH "${CMAKE_CURRENT_BINARY_DIR}/lib${CB_TARGET}.so")
+
+    foreach(inc ${MK_CALLBACK_COMMON_INCLUDES})
+        list(APPEND CB_INC_FLAGS "-I${inc}")
+    endforeach()
+
+    add_custom_command(
+        OUTPUT ${CB_SO_PATH}
+        COMMAND aarch64-linux-gnu-g++
+                -O2 -fPIC -shared -std=c++17
+                ${LIBMEGA_EXTRA_FLAGS}
+                ${CB_INC_FLAGS}
+                ${CB_SRC_ABS}
+                -o ${CB_SO_PATH}
+        DEPENDS ${CB_SRC_ABS}
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+        COMMENT "Cross-compiling ${CB_TARGET} for aarch64 (A5 x86 host)"
+        VERBATIM
+    )
+
+    add_custom_target(build_${CB_TARGET} ALL
+        DEPENDS ${CB_SO_PATH}
+    )
+
+    install(FILES ${CB_SO_PATH}
+        DESTINATION ${MK_OUTPUT_DIR}
+    )
+else()
+    add_library(${CB_TARGET} SHARED ${CB_SRC})
+
+    target_compile_options(${CB_TARGET}
+        PRIVATE
+            -O2
+    )
+
+    target_include_directories(${CB_TARGET}
+        PRIVATE
+            ${MK_CALLBACK_COMMON_INCLUDES}
+    )
+
+    install(TARGETS ${CB_TARGET}
+        LIBRARY DESTINATION ${MK_OUTPUT_DIR}
+    )
 endif()
-
-add_library(${CB_TARGET} SHARED ${CB_SRC})
-
-target_compile_options(${CB_TARGET}
-    PRIVATE
-        -O2
-)
-
-target_include_directories(${CB_TARGET}
-    PRIVATE
-        ${MK_CALLBACK_COMMON_INCLUDES}
-)
-
-target_link_libraries(${CB_TARGET}
-    PRIVATE
-        mk_system_builder
-)
-
-install(TARGETS ${CB_TARGET}
-    LIBRARY DESTINATION ${MK_OUTPUT_DIR}
-)

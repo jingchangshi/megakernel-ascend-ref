@@ -39,7 +39,7 @@ MODEL_PATH = os.environ.get("MODEL_PATH", "/home/l30075062/Qwen3-30B-A3B")
 DEVICE_ID = int(os.environ.get("DEVICE_ID", "14"))
 TP_SIZE = int(os.environ.get("TP_SIZE", "1"))
 RANK_ID = int(os.environ.get("RANK_ID", "0"))
-BATCH_SIZE = 1
+BATCH_SIZE = int(os.environ.get("BATCH_SIZE", "1"))
 SEQ_LEN = 1
 KV_BLOCK_SIZE = 128
 NUM_BLOCKS = 2  # minimal blocks for single-token test (1 needed, 1 spare)
@@ -128,14 +128,16 @@ def main():
     # ── 3. Load weights ────────────────────────────────────────────────────
     import time
     t0 = time.time()
-    from safetensors.torch import load_file
+    from safetensors.torch import load
     from glob import glob
 
     weights = {}
     shard_files = sorted(glob(os.path.join(MODEL_PATH, "model-*.safetensors")))
     print(f"[4] Loading {len(shard_files)} weight shards ...")
+    # Bypass mmap to avoid kernel COW/THP deadlock (kernel patch: "mm: do not install PMD mappings when handling a COW fault")
     for path in shard_files:
-        weights.update(load_file(path))
+        with open(path, "rb") as f:
+            weights.update(load(f.read()))
     print(f"    Loaded {len(weights)} tensors ({time.time()-t0:.1f}s)")
 
     device_weights = {}

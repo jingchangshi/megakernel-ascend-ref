@@ -29,6 +29,7 @@
 #include "registry/kernel_operator.h"
 #include "../src/registry/op_registry_private.h"
 #include "../src/tiling/tile_partition_private.h"
+#include "launch_plan/session.h"
 #include "launch_plan/launch_plan.h"
 #include "common/types.h"
 #include "graph/tensor.h"
@@ -65,7 +66,7 @@ mk::InternalOpTilingResult handleTilingResult(const std::string &output_name,
     mk::OpHandle handle;
     if (!payload.tilingData.empty()) {
         handle.assignTilingDataBytes(payload.tilingData.data(), payload.tilingData.size(), payload.tilingDataAlign);
-        handle.type = kernel_type;
+        handle.kernel_type = static_cast<MK_KernelType>(kernel_type);
     }
     return {std::move(payload.tileSizes), std::move(handle)};
 }
@@ -102,6 +103,70 @@ std::vector<bfloat16> run(int &outPut, mk::LaunchPlan<mk::callbacks::PrintCtx> &
     return hostResult;
 }
 
+// Generic Triton op registration — uses SerializedOpDefinition directly,
+// no dependency on a specific TilingData type.
+// For Triton ops, tiling is pre-computed on the Python side and registered
+// separately via pyAclrtRegistryOpTiling. The tiling func here is a
+// placeholder that should never be called (tiling comes from per-op storage).
+//! note: for triton: op_type = op_reg_name
+void pyAclrtRegistryTritonOp(const std::string op_type,
+    const std::string kernel_name, const std::string object_name,
+    const std::string binary_file_path, SchemaBuilderBind schema_builder,
+    int kernel_type, size_t output_count)
+{
+    MK_KernelType kernel_type_val = static_cast<MK_KernelType>(kernel_type);
+    mk::detail::SerializedOpDefinition erased{
+        .schema = std::move(schema_builder.builder_),
+        .opRegName = op_type,
+        .kernelName = kernel_name,
+        .objectName = object_name,
+        .sourcePath = binary_file_path,
+        .tileOpType = kernel_type_val,
+        .tilingFunc =
+            [op_type](const mk::OpTilingContext &ctx) -> mk::detail::SerializedTilingPayload {
+                auto tilingResult = mk::globalOpRegistry().getOpTiling(op_type);
+                if (tilingResult.has_value()) {
+                    mk::detail::SerializedTilingPayload payload;
+                    payload.tileSizes = std::move(tilingResult->tileSizes);
+                    if (tilingResult->opHandle.tilingDataSize > 0) {
+                        payload.tilingData.resize(tilingResult->opHandle.tilingDataSize);
+                        std::memcpy(payload.tilingData.data(),
+                            tilingResult->opHandle.tilingData,
+                            tilingResult->opHandle.tilingDataSize);
+                    }
+                    payload.tilingDataAlign = alignof(std::max_align_t);
+                    return payload;
+                }
+                throw std::runtime_error("Triton op tiling not registered for: " + op_type);
+            },
+        .expectedOutputCount = output_count,
+    };
+    std::cout << "registerTritonOp:" << erased.kernelName << " type:" << op_type << std::endl;
+    mk::detail::registerOpSerialized(std::move(erased));
+}
+
+
+// Register pre-computed tiling for a specific Triton op.
+// tile_sizes_list: list of (output_name, [size_dim0, size_dim1, ...])
+void pyAclrtRegistryOpTiling(const std::string op_type,
+    std::vector<std::pair<std::string, std::vector<int64_t>>> tile_sizes_list,
+    int kernel_type)
+{
+    mk::OpHandle handle;
+    handle.kernel_type = static_cast<MK_KernelType>(kernel_type);
+
+    std::vector<mk::TileSize> tileSizes;
+    for (const auto &[name, sizes] : tile_sizes_list) {
+        tileSizes.push_back(mk::TileSize{name, sizes});
+    }
+
+    mk::InternalOpTilingResult tilingResult{std::move(tileSizes), std::move(handle)};
+    mk::globalOpRegistry().registerOpTiling(op_type, std::move(tilingResult));
+
+    // std::cout << format_tiling_log(op_type, static_cast<MK_KernelType>(kernel_type), tile_sizes_list) << std::endl;
+}
+
+
 int pyAclrtAddTensor(std::string name, const at::Tensor& py_tensor)
 {
     at::Tensor cTensor = py_tensor.contiguous();
@@ -136,11 +201,12 @@ void pyAclrtRegistryBinary(const std::string kernel_name, const std::string obje
     const std::string binary_file_path, SchemaBuilderBind schema_builder, int kernel_type)
 {
     mk::OpDefinition<mk::operators::MatmulOpArgs> def{
-        schema_builder.builder_,
+        std::move(schema_builder.builder_),
+        kernel_name,
         kernel_name,
         object_name,
         binary_file_path,
-        kernel_type
+        static_cast<MK_KernelType>(kernel_type)
     };
     mk::registerOp<mk::operators::MatmulOpArgs>(std::move(def));
 }
@@ -176,11 +242,89 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         py::arg("kernel_name"), py::arg("tensorAId"), py::arg("tensorBId"), py::arg("numel"));
 
     m.def("aclrt_registry_tile", &pyAclrtRegistryTile, py::arg("tiling_data"),
-        py::arg("tiling_info"), py::arg("op_type"));
+        py::arg("tiling_info"), py::arg("kernel_type"));
 
     m.def("aclrt_registry_binary", &pyAclrtRegistryBinary, py::arg("kernel_name"), py::arg("object_name"),
-        py::arg("binary_file_path"), py::arg("schema_builder"), py::arg("op_type"));
+        py::arg("binary_file_path"), py::arg("schema_builder"), py::arg("kernel_type"));
 
     m.def("aclrt_run", &pyAclrtBuildAndRun, py::arg("output_id"), py::arg("lib_file"),
         py::arg("device_id"), py::arg("block_dim"), py::arg("aicpu_block_dim"));
+    
+    m.def("aclrt_registry_triton_op", &pyAclrtRegistryTritonOp,
+        py::arg("op_type"), py::arg("kernel_name"), py::arg("object_name"),
+        py::arg("binary_file_path"), py::arg("schema_builder"),
+        py::arg("kernel_type"), py::arg("output_count"));
+
+    m.def("aclrt_registry_op_tiling", &pyAclrtRegistryOpTiling,
+        py::arg("op_type"), py::arg("tile_sizes"),
+        py::arg("kernel_type"));
+
+    py::enum_<mk::DType>(m, "DType")
+        .value("FP16", mk::DType::FP16)
+        .value("BF16", mk::DType::BF16)
+        .value("F32", mk::DType::F32)
+        .value("I32", mk::DType::I32)
+        .value("I64", mk::DType::I64)
+        .value("UNKNOWN", mk::DType::UNKNOWN)
+        .export_values();
+    
+    py::class_<mk::TensorDesc>(m, "TensorDesc")
+        .def(py::init<>())
+        .def_readwrite("shape", &mk::TensorDesc::shape)
+        .def_readwrite("stride", &mk::TensorDesc::stride)
+        .def_readwrite("dtype", &mk::TensorDesc::dtype);
+
+    // Python dict → OpAttributes converter
+    auto pyDictToAttrs = [](py::dict d) -> mk::OpAttributes {
+        mk::OpAttributes attrs;
+        for (auto [k, v] : d) {
+            std::string key = py::cast<std::string>(k);
+            if (py::isinstance<py::int_>(v)) {
+                attrs.items[key] = py::cast<int64_t>(v);
+            } else if (py::isinstance<py::float_>(v)) {
+                attrs.items[key] = py::cast<double>(v);
+            } else if (py::isinstance<py::str>(v)) {
+                attrs.items[key] = py::cast<std::string>(v);
+            } else if (py::isinstance<py::list>(v)) {
+                attrs.items[key] = py::cast<std::vector<int64_t>>(v);
+            }
+        }
+        return attrs;
+    };
+
+    // Session bindings
+    py::class_<mk::SessionOpDesc>(m, "SessionOpDesc")
+        .def(py::init<>())
+        .def_readwrite("op_type", &mk::SessionOpDesc::op_type)
+        .def_readwrite("op_name", &mk::SessionOpDesc::op_name)
+        .def_readwrite("inputIndices", &mk::SessionOpDesc::inputIndices)
+        .def_readwrite("outputIndices", &mk::SessionOpDesc::outputIndices)
+        .def("set_attrs", [pyDictToAttrs](mk::SessionOpDesc &od, py::dict d) {
+            od.attrs = pyDictToAttrs(d);
+        });
+
+    py::class_<mk::SessionDesc>(m, "SessionDesc")
+        .def(py::init<>())
+        .def_readwrite("tensors", &mk::SessionDesc::tensors)
+        .def_readwrite("tensorNames", &mk::SessionDesc::tensorNames)
+        .def_readwrite("tensorAddrs", &mk::SessionDesc::tensorAddrs)
+        .def_readwrite("ops", &mk::SessionDesc::ops)
+        .def_readwrite("megaKernelHome", &mk::SessionDesc::megaKernelHome)
+        .def_readwrite("callbackLibPath", &mk::SessionDesc::callbackLibPath)
+        .def_readwrite("aicpuBlockDim", &mk::SessionDesc::aicpuBlockDim)
+        .def_readwrite("aicoreBlockDim", &mk::SessionDesc::aicoreBlockDim);
+
+    py::class_<mk::Session>(m, "Session")
+        .def("build", &mk::Session::build)
+        .def("run", [](mk::Session& s,
+                       uint64_t streamAddr) {
+            s.run(streamAddr);
+        })
+        .def("get_device_ptr", [](mk::Session& s, const std::string& name) -> uint64_t {
+            return reinterpret_cast<uint64_t>(s.getDevicePtr(name));
+        });
+
+    m.def("create_session", [](const mk::SessionDesc& desc) -> std::unique_ptr<mk::Session> {
+        return std::make_unique<mk::Session>(desc);
+    });
 }

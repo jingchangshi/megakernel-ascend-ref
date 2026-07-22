@@ -17,7 +17,8 @@ struct KernelMeta {
     const char *kernelName = "";
     const char *objectName = "";
     const char *sourcePath = "";
-    int tileOpType = TileOpTypeCube;
+    // int tileOpType = TileOpTypeCube;
+    MK_KernelType tileOpType = MK_KernelType::CUBE;
 };
 
 inline void appendGraphTensorInput(
@@ -252,7 +253,8 @@ void callGraphTensorOp(std::string_view opType,
     static const int mk_registrar_##Name##_ = [] {                                     \
         mk::detail::KernelMeta meta __VA_ARGS__;                                       \
         mk::OpDefinition<TilingDataType> def{                                           \
-            schemaFunc(),                                                               \
+            schemaFunc(),                                                              \
+            #Name,                                                                      \
             meta.kernelName,                                                            \
             meta.objectName,                                                            \
             meta.sourcePath,                                                            \

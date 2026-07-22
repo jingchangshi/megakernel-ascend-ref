@@ -79,8 +79,8 @@ int main() {
     bufferManager.copyFromTensor(hostIndices.data(), op_result.output(1));
     bufferManager.copyFromTensor(hostSourceRows.data(), op_result.output(2));
 
-    const float rtol = 0.1f;
-    const float atol = 0.05f;
+    const float rtol = 0.01f;
+    const float atol = 0.005f;
 
     std::cout << "=== MoeGatingTopKSoftmax Test Results ===" << std::endl;
     std::cout << "row=" << row << " col=" << col << " k=" << k << std::endl;
@@ -112,7 +112,15 @@ int main() {
         for (int64_t c = 0; c < col; c++) {
             sorted.push_back({exp_vals[c], c});
         }
-        std::sort(sorted.begin(), sorted.end(), std::greater<std::pair<float, int>>());
+        struct
+        {
+            bool operator()(std::pair<float, int> a, std::pair<float, int> b) const { 
+                return (bfloat16(a.first) > bfloat16(b.first)) ? true: 
+                    (bfloat16(a.first) == bfloat16(b.first) ? a.second < b.second: false); 
+            }
+        }
+        compareSoftmaxValWithIdx;
+        std::sort(sorted.begin(), sorted.end(), compareSoftmaxValWithIdx);
 
         float sum_topk = 0.0f;
         for (int64_t i = 0; i < k; i++) {

@@ -340,13 +340,40 @@ bool get_addr_offset(const OpHandle &handle, int64_t &addrOffset, int64_t &mixAi
 
     auto ret = true;
     auto name = std::string(handle.kernelName);
-    std::string impl_suffix = (static_cast<uint32_t>(handle.type) & TRITON_FLAG) ? "" : "_impl";
-    if (is_aiv_op_type(handle.type) || is_aic_op_type(handle.type)) { // 0:aic 1:aiv
+    std::string impl_suffix = is_triton_op_type(handle.kernel_type) ? "" : "_impl";
+    if (is_aiv_op_type(handle.kernel_type) || is_aic_op_type(handle.kernel_type)) { // 0:aic 1:aiv
         ret = parse_nm_result(result, name, name + impl_suffix, addrOffset);
         mixAivOffset = 0;
-    } else if (is_mix_op_type(handle.type)) {  // 2:mix
-        ret = parse_nm_result(result, name + "_mix_aic", name + impl_suffix + "_mix_aic", addrOffset);
-        ret = ret && parse_nm_result(result, name + impl_suffix + "_mix_aic", name + impl_suffix + "_mix_aiv", mixAivOffset);
+    } else if (is_mix_op_type(handle.kernel_type)) {
+        const std::string kernelAic = name + "_mix_aic";
+
+        // A5/new compiler symbols:
+        //   op_mix_aic
+        //   op_impl.cube
+        //   op_impl.vector
+        const std::string cubeImpl = name + impl_suffix + ".cube";
+        const std::string vectorImpl = name + impl_suffix + ".vector";
+
+        // A3/old compiler symbols:
+        //   op_mix_aic
+        //   op_impl_mix_aic
+        //   op_impl_mix_aiv
+        const std::string oldAicImpl = name + impl_suffix + "_mix_aic";
+        const std::string oldAivImpl = name + impl_suffix + "_mix_aiv";
+
+        const bool hasCubeImpl = result.find(cubeImpl) != std::string::npos;
+        const bool hasVectorImpl = result.find(vectorImpl) != std::string::npos;
+        if (hasCubeImpl && hasVectorImpl) {
+            // A5/new toolchain.
+            ret = parse_nm_result(result, kernelAic, cubeImpl, addrOffset);
+
+            ret = ret && parse_nm_result(result, cubeImpl, vectorImpl, mixAivOffset);
+        } else {
+            // A3/old toolchain.
+            ret = parse_nm_result(result, kernelAic, oldAicImpl, addrOffset);
+
+            ret = ret && parse_nm_result(result, oldAicImpl, oldAivImpl, mixAivOffset);
+        }
     } else {
         ret = false;
     }
@@ -357,7 +384,7 @@ int load_op_binary(const OpHandle &handle, void *&buf, long &size)
 {
     buf = nullptr;
     size = 0;
-    std::cout << "open op: " << handle.objectPath << std::endl;
+    mk_info("open op:%s", handle.objectPath);
     char resolvedPath[PATH_MAX];
     if (realpath(handle.objectPath, resolvedPath) == nullptr) {
         std::cerr << "MEGA Error: cannot resolve path " << handle.objectPath << std::endl;
@@ -391,7 +418,7 @@ int load_op_binary(const OpHandle &handle, void *&buf, long &size)
 int register_op_kernel(const OpHandle &handle, void *buf, long size)
 {
     uint32_t magic = RT_DEV_BINARY_MAGIC_ELF;
-    if (handle.type == 1) {
+    if (is_aiv_op_type(handle.kernel_type)) {
         magic = RT_DEV_BINARY_MAGIC_ELF_AIVEC;
     }
     rtDevBinary_t binary{
@@ -404,10 +431,12 @@ int register_op_kernel(const OpHandle &handle, void *buf, long size)
     aclError rtRet = rtDevBinaryRegister(&binary, &binHdl);
     if (rtRet != ACL_ERROR_NONE) {
         std::cerr << "MEGA Error: rtDevBinaryRegister failed for " << handle.kernelName
-                  << " type=" << handle.type << " ret=" << rtRet << std::endl;
+                  << " type=" << handle.kernel_type << " ret=" << rtRet << std::endl;
+        free(buf);
         return rtRet;
     }
-    auto ret = rtFunctionRegister(binHdl, handle.kernelName, handle.kernelName, handle.kernelName, 0);
+    static int64_t kernelStub = 1;
+    auto ret = rtFunctionRegister(binHdl, reinterpret_cast<void*>(kernelStub++), handle.kernelName, handle.kernelName, 0);
     if (ret != ACL_ERROR_NONE) {
         if (ret != ACL_ERROR_RT_KERNEL_DUPLICATE) {
             mk_err("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernelName, ret);
@@ -542,7 +571,8 @@ int fill_op_ctx_table(DevEnv &env, OpHandle oh[], size_t opLen, AicCtx *ctx,
         memcpy_s(io_ptr, ioBytes, x.io, ioBytes);
         y.args_offset = static_cast<uint32_t>(io_ptr - ctx_base);
         y.tiling_offset = static_cast<uint32_t>(args_start - ctx_base);
-        y.type = OP_TYPE_CUBE + x.type;
+        y.type = OP_TYPE_CUBE + (static_cast<uint32_t>(x.kernel_type) & OP_TYPE_MASK);
+        y.kernel_type = x.kernel_type;
         if (y.args_offset + x.tilingDataSize > MEGA_MAX_AIC_CTX_SIZE) {
             std::cerr << "MEGA Error: args_offset+tilingSize exceed MAX:" << MEGA_MAX_AIC_CTX_SIZE << std::endl;
             return -1;
@@ -649,35 +679,27 @@ int setup_cb_data(DevEnv &env, void *cbData, size_t cbDataSize)
         mk_info("[mega_init_ctx] cbDependScoreBoardOffset = %llu, cbDependScoreBoardSize = %llu, env.cbData: %llx\n",
             env.cbDependScoreBoardOffset, env.cbDependScoreBoardSize, env.cbData);
         if (cbDataSize > env.cbDataCapacity) { // 对于比当前cbDataCapacity小的场景就不再重新申请了
-            // Host-side aclrtFree requires the device to have finished using the old
-            // cbData buffer. The stream wait above only orders device-side operations;
-            // the host still needs to block before calling aclrtFree. We use
-            // aclrtSynchronizeEvent (lighter than aclrtSynchronizeStream — only waits
-            // for the evPrevLaunch recording point, not all queued ops on the stream).
-            // On first launch evPrevLaunch is unrecorded; aclrtSynchronizeEvent returns
-            // immediately, which is safe since the buffer was just malloc'd, never used.
+            // 重申请场景需要先sync
             MK_ASSERT(0 == aclrtSynchronizeEvent(env.evPrevLaunch));
+            // 每次record会覆盖上一次的Record,无需Reset
             aclrtFree(env.cbData);
             MK_ASSERT(0 == aclrtMalloc(&env.cbData, cbDataSize, ACL_MEM_MALLOC_HUGE_FIRST));
             mk_info("[mega_init_ctx] Reallocated cbData to %zu bytes\n", cbDataSize);
             env.cbDataCapacity = cbDataSize;
         }
-
+        // 不重新申请的场景由aicStream保证前次提前Memset cbDependScoreBoard和这里的Memcpy的顺序，不需要Sync
         MK_ASSERT(0 == aclrtMemcpyAsync(env.cbData, cbDataSize, cbData, cbDataSize,
                                         ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.cbDataCopied = true;
-    } else if (env.cbDependScoreBoardSize > 0) {
+    }
+    // 切Batch等场景cb重新拷贝，此时仍然需要重置cbDependScoreBoard
+    if (env.cbDependScoreBoardSize > 0) {
         if (!env.scoreboardPreCleared) {
             // First launch: scoreboard not yet pre-cleared by a previous launch's tail work.
             // Use async memset to avoid blocking the host thread.
             MK_ASSERT(0 == aclrtMemsetAsync(reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
                 env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
         }
-        // When scoreboardPreCleared==true, scoreboard was already zeroed at the end
-        // of the previous launch via async memset — nothing to do here.
-    } else {
-        std::cerr << "MEGA Error: env.cbDependScoreBoardSize is: " << env.cbDependScoreBoardSize << std::endl;
-        return -1;
     }
     return 0;
 }
@@ -690,13 +712,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     dump_core_info(env, blockDim);
     if (refreshCtx) {
         HOST_PROF_BEGIN_L(mega_init_ctx_refreshCtx, 2)
-        // Non-blocking stream ordering: aicStream's subsequent async ops (memcpy,
-        // memset, kernel launch) will wait for the previous launch to complete.
-        // The host is NOT blocked here — it continues immediately to queue more
-        // ops. This replaces the old aclrtSynchronizeStream which blocked the host.
-        // On the very first launch evPrevLaunch has never been recorded; stream
-        // wait on an unrecorded event is a no-op (same pattern as env.ev at line 168).
-        MK_ASSERT(0 == aclrtStreamWaitEvent(env.aicStream, env.evPrevLaunch));
+        // 这里aicStream不需要evPrevLaunch同步，aicStream天然有序
         env.cbDataCopied = false;
         env.scoreboardPreCleared = false;
         env.ctxCopied = false;
@@ -738,7 +754,7 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
 {
     HOST_PROF_BEGIN_L(mega_launch_aicore, 1)
     int ret;
-    // launch aicore
+
     if ((ret = mega_launch_aicore(env, blockDim))) {
         mk_err("mega launch aicore error\n");
         return ret;
@@ -761,6 +777,7 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
+    g_mutex.unlock();
     HOST_PROF_END_L(mega_launch_post_event_sync, 1)
     // ── Deferred scoreboard pre-clear for next launch ──
     // After aicore kernel + aicpu both complete, asynchronously zero the scoreboard
@@ -774,14 +791,9 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
             reinterpret_cast<void*>(reinterpret_cast<uint8_t*>(env.cbData) + env.cbDependScoreBoardOffset),
             env.cbDependScoreBoardSize, 0, env.cbDependScoreBoardSize, env.aicStream));
         env.scoreboardPreCleared = true;
+        // memset和下次cbData的Memcpy等操作都在aicstream上,天然有序,这里仅仅是给切Batchsize或其他重分配buffer场景下保证不会Free掉在做Memset的buffer导致异常
+        MK_ASSERT(0 == aclrtRecordEvent(env.evPrevLaunch, env.aicStream));
     }
-
-    // ── Record event for next launch's refreshCtx ──
-    // Marks the tail of this launch on aicStream. The next aclrtLaunchMega with
-    // refreshCtx=true will aclrtStreamWaitEvent on this instead of blocking the
-    // host with aclrtSynchronizeStream. Must be recorded AFTER all aicStream ops
-    // (including the deferred scoreboard memset above) are queued.
-    MK_ASSERT(0 == aclrtRecordEvent(env.evPrevLaunch, env.aicStream));
     HOST_PROF_END_L(mega_launch_post_clear_scoreboard, 1)
     mk_info("aclrtLaunchMega OK\n");
     return 0;
@@ -791,11 +803,10 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
                     size_t cbDataSize, uint32_t flags, bool refreshCtx)
-    {
+{
     HOST_PROF_INIT(1000000);
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
     int ret;
-    std::lock_guard<std::mutex> lk(g_mutex);
     int32_t devId;
     HOST_PROF_BEGIN_L(aclrtGetDevice, 1)
     if ((ret = aclrtGetDevice(&devId))) {
@@ -803,6 +814,7 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
         return ret;
     }
     HOST_PROF_END_L(aclrtGetDevice, 1)
+    std::unique_lock<std::mutex> lk(g_mutex);
     HOST_PROF_BEGIN_L(mega_init_device, 1)
     // init device
     if ((ret = mega_init_device(devId))) {

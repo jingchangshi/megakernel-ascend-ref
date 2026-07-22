@@ -416,13 +416,16 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const st
     resolved.resolvedAttrs = op.attrs;
 
     const OpTilingContext tilingCtx{op.type, inputs, outputs, op.attrs};
-    InternalOpTilingResult tilingResult = globalOpRegistry().getTilingRsult().value();
+    InternalOpTilingResult tilingResult = entry->tilingFunc(tilingCtx);
     std::string kernelObjectPath = entry->tileOpSourcePath;
-    if (!globalOpRegistry().isTritonFlag()) {
-        printf("Execute tiling func to obtain tile information.\n");
-        tilingResult = entry->tilingFunc(tilingCtx);
+    if (!is_triton_op_type(entry->tileOpType)) {
         kernelObjectPath = resolveObjectPath(megaHome, entry->tileOpObjectName);
     }
+    // if (!globalOpRegistry().isTritonFlag()) {
+    //     printf("Execute tiling func to obtain tile information.\n");
+    //     tilingResult = entry->tilingFunc(tilingCtx);
+    //     kernelObjectPath = resolveObjectPath(megaHome, entry->tileOpObjectName);
+    // }
     resolved.tileSizes = std::move(tilingResult.tileSizes);
     resolved.opHandle = std::move(tilingResult.opHandle);
     resolved.opHandle.setKernelInfo(

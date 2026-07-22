@@ -460,7 +460,7 @@ void buildTileGraphEdges(OpGraph &g,
         }
 
         if (!fallbackReason.empty()) {
-            std::clog << "[mk][info] " << fallbackReason << "\n";
+            mk_info("[fallback info]:%s", fallbackReason.c_str());
         }
 
         connectFull(srcStart, srcCount, dstStart, dstCount,

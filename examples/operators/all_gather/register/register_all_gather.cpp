@@ -7,7 +7,7 @@ namespace mk::operators {
 mk::SchemaBuilder defineAllGatherSchema() {
     using namespace mk;
     auto op = schemaBuilder("all_gather").inputs("x", "allgather_ranks").outputs("y");
-    op.output("y").like(op.input("x")).shape({dim("x", 0), dim("x", 1) * dim("allgather_ranks", 0)});
+    op.output("y").like(op.input("x")).shape({dim("x", 0), dim("x", 1) * dim("allgather_ranks", 0)}).poolHint(MemoryPool::External);
     // op.outputTile("y")
     //     .tileDims("m", "n")
     //     .reads("x", {axismap::all(), axismap::all()});

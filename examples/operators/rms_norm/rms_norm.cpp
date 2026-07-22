@@ -73,7 +73,7 @@ int main() {
         const auto& h = plan.opHandles[i];
         std::cout << "OpHandle[" << i << "] kernel=" << h.kernelName
                   << " object=" << h.objectPath
-                  << " type=" << h.type
+                  << " type=" << h.kernel_type
                   << " tilingDataSize=" << h.tilingDataSize
                   << " io[0]=" << h.io[0] << " io[1]=" << h.io[1]
                   << std::endl;

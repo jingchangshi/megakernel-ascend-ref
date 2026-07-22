@@ -11,7 +11,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "${SCRIPT_DIR}/../../../"
 
 source set_env.sh
-source /home/l00586294/shmem/install/set_env.sh
+source "${SHMEM_HOME_PATH}"/set_env.sh
 
 EXE=./build/examples/operators/all_gather_exe
 export MEGA_KERNEL_HOME="${MEGA_KERNEL_HOME:-$(pwd)/output}"

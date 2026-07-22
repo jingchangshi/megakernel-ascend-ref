@@ -19,11 +19,19 @@
 #include <torch/extension.h>
 
 #include "bind.h"
+#include "common/types.h"
 
 namespace py = pybind11;
 
 
 PYBIND11_MODULE(ascendmk_dp, m) {
+    py::enum_<mk::MemoryPool>(m, "MemoryPool")
+        .value("Persistent", mk::MemoryPool::Persistent)
+        .value("Recyclable", mk::MemoryPool::Recyclable)
+        .value("External", mk::MemoryPool::External)
+        .value("ShmemRecyclable", mk::MemoryPool::ShmemRecyclable)
+        .export_values();
+
     py::class_<OutputTileBuilderBind>(m, "OutputTileBuilder").def(py::init<mk::OutputTileBuilder>())
         .def("tileDims", &OutputTileBuilderBind::tileDims).def("reads", &OutputTileBuilderBind::reads);
 
