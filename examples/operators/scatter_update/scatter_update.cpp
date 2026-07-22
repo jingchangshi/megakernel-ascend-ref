@@ -14,8 +14,8 @@ using bfloat16 = op::bfloat16;
 #include <algorithm>
 
 // ===== 测试配置 =====
-#define TEST_DTYPE 2 // 0=float32, 1=bf16, 2=FP8_E4M3FN
-#define TEST_N     1
+#define TEST_DTYPE 2 // 0=float32, 1=bf16, 2=fp8
+#define TEST_N     128
 #define TEST_K     8
 #define NUM_CORES  24
 
@@ -65,18 +65,19 @@ int main() {
     dtype = DType::BF16;
     typeName = "BF16";
     elemSize = sizeof(bfloat16);
-    tol = 1e-5f; // 已排除精度变换损耗，阈值可收紧
+    tol = 1e-5f;
     using DataType = bfloat16;
 #else
-    dtype = DType::FP8_E4M3FN;  // 使用 FP8_E4M3FN
-    typeName = "FP8_E4M3FN";
+    dtype = DType::FP8_E4M3;  // 使用主分支的 FP8_E4M3
+    typeName = "FP8_E4M3";
     elemSize = sizeof(uint8_t);
-    tol = 1e-5f; // 已排除量化转换损耗，阈值可收紧
+    tol = 1e-5f;
     isFp8 = true;
     using DataType = uint8_t;
 #endif
 
     std::cout << "=== ScatterUpdate INPLACE " << typeName << " M=" << M << " N=" << N << " K=" << K << " ===" << std::endl;
+    std::cout << "DType: " << static_cast<int>(dtype) << std::endl;
     std::cout << "Tolerance: " << tol << std::endl;
 
     // ========== 1. 准备 Host 数据 ==========
@@ -106,8 +107,7 @@ int main() {
     std::vector<int32_t> hostIndices(K);
     for (int64_t i = 0; i < K; i++) hostIndices[i] = (i * 2777 + 12345) % M;
 
-    // ===== 修复后的 Golden 值生成逻辑 =====
-    // 100% 还原送入硬件存储的真实数据，以此作为真值基础消除转换误差
+    // ===== Golden 值 =====
     std::vector<float> hostGolden(M * N);
     for (int64_t i = 0; i < M * N; i++) {
         hostGolden[i] = isFp8 ? fp8_to_float(static_cast<uint8_t>(hostX[i])) 

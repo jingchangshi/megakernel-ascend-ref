@@ -45,16 +45,15 @@ std::vector<mk::TileSize> ScatterUpdateTilingFunc(
     t.updateBlockRows = updateBlockRows;
     t.numCores        = numCores;
 
-    // ===== 数据类型处理 =====
+    // ===== 直接从 DType 判断 FP8 =====
     DType dtype = ctx.inputs[0].dtype;
     
-    // 判断是否是 FP8 类型
-    bool isFp8Type = is_fp8(dtype);
-    
+    // 判断是否是 FP8 类型 (FP8_E4M3 或 FP8_E8M0)
+    bool isFp8Type = (dtype == DType::FP8_E4M3 || dtype == DType::FP8_E8M0);
     t.isFp8 = isFp8Type ? 1 : 0;
 
     if (isFp8Type) {
-        // FP8 系列：用 uint8_t 存储（1 字节）
+        // FP8：用 uint8_t 存储（1 字节）
         t.dtypeKey = 1;
         t.dtypeSize = 1;
     } else if (dtype == DType::F32) {
@@ -63,6 +62,9 @@ std::vector<mk::TileSize> ScatterUpdateTilingFunc(
     } else if (dtype == DType::BF16 || dtype == DType::FP16) {
         t.dtypeKey = 2;
         t.dtypeSize = 2;
+    } else if (dtype == DType::I8 || dtype == DType::U8) {
+        t.dtypeKey = 1;
+        t.dtypeSize = 1;
     } else {
         // 默认当作 int8
         t.dtypeKey = 1;
