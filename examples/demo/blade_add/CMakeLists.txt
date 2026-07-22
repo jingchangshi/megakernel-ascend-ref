@@ -26,6 +26,12 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     set(CMAKE_CXX_COMPILER /usr/local/bin/aarch64-linux-gnu-g++)
 endif()
 
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON")
+    set(CATLASS_DIR ${3RDPARTY_SRC_DIR}/catlass_a5)
+else()
+    set(CATLASS_DIR ${3RDPARTY_SRC_DIR}/catlass)
+endif()
+
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
     -I${ASCEND_TOOLKIT_HOME}/acllib/include
@@ -37,12 +43,12 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
-    -I${3RDPARTY_SRC_DIR}/catlass/include
     -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/graph/
     -I${SHMEM_INSTALL_DIR}/shmem/include
     -I${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device
     -I${SHMEM_INSTALL_DIR}/shmem/src/device
+    -I${CATLASS_DIR}/include
 )
 
 set(MK_CCE_COMMON_FLAGS

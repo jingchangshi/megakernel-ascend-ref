@@ -226,12 +226,18 @@ endfunction()
 
 # ── Common compiler settings for AscendC kernels ──────────────────────
 
-set(MK_CCE_COMMON_DEFINES
-    -DCATLASS_ARCH=2201
-)
+# set(MK_CCE_COMMON_DEFINES
+#     -DCATLASS_ARCH=2201
+# )
 
 set(SHMEM_INSTALL_DIR "$ENV{SHMEM_HOME_PATH}")
 message("OP SHMEM_INSTALL_DIR:${SHMEM_INSTALL_DIR}")
+
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON")
+    set(CATLASS_DIR ${3RDPARTY_SRC_DIR}/catlass_a5)
+else()
+    set(CATLASS_DIR ${3RDPARTY_SRC_DIR}/catlass)
+endif()
 
 set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
@@ -244,7 +250,6 @@ set(MK_CCE_COMMON_INCLUDES
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
-    -I${3RDPARTY_SRC_DIR}/catlass/include
     -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/graph/
     -I${SHMEM_INSTALL_DIR}/shmem/include
@@ -253,6 +258,7 @@ set(MK_CCE_COMMON_INCLUDES
     -I${MK_SOURCE_DIR}/blade/builder/include
     -I${MK_SOURCE_DIR}/blade/runtime/include
     -I${MK_SOURCE_DIR}/examples/callbacks
+    -I${CATLASS_DIR}/include
 )
 
 set(MK_CCE_COMMON_FLAGS
