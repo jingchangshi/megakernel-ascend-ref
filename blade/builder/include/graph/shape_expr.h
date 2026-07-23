@@ -17,6 +17,7 @@ struct ShapeDimExpr {
     enum class Kind : uint8_t {
         Constant,
         TensorDim,
+        Attribute,
         Add,
         Sub,
         Mul,
@@ -52,6 +53,13 @@ inline ShapeDimExpr cst(int64_t value) {
 
 inline ShapeDimExpr dim(std::string_view tensorName, size_t axis) {
     return ShapeDimExpr::tensorDim(std::string(tensorName), axis);
+}
+
+inline ShapeDimExpr attr(std::string_view name) {
+    ShapeDimExpr expr;
+    expr.kind = ShapeDimExpr::Kind::Attribute;
+    expr.tensorName = std::string(name);
+    return expr;
 }
 
 inline ShapeDimExpr makeBinaryExpr(ShapeDimExpr::Kind kind, ShapeDimExpr lhs, ShapeDimExpr rhs) {

@@ -125,7 +125,8 @@ static const TensorDesc *lookupDescByName(const SchemaBuilderState &state,
 static int64_t evalShapeDimExpr(const ShapeDimExpr &expr,
     const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs,
-    const std::vector<std::optional<TensorDesc>> &resolvedOutputs) {
+    const std::vector<std::optional<TensorDesc>> &resolvedOutputs,
+    const OpAttributes *attrs = nullptr) {
     switch (expr.kind) {
     case ShapeDimExpr::Kind::Constant:
         return expr.constant;
@@ -136,19 +137,27 @@ static int64_t evalShapeDimExpr(const ShapeDimExpr &expr,
             "shape expression axis out of range for tensor: " + expr.tensorName);
         return desc->shape[expr.axis];
     }
+    case ShapeDimExpr::Kind::Attribute: {
+        require(attrs != nullptr, "attribute expression requires op attributes");
+        const auto it = attrs->items.find(expr.tensorName);
+        require(it != attrs->items.end(), "missing required shape attribute: " + expr.tensorName);
+        const auto *value = std::get_if<int64_t>(&it->second);
+        require(value != nullptr, "shape attribute must be int64_t: " + expr.tensorName);
+        return *value;
+    }
     case ShapeDimExpr::Kind::Add:
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) +
-               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs, attrs) +
+               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs, attrs);
     case ShapeDimExpr::Kind::Sub:
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) -
-               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs, attrs) -
+               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs, attrs);
     case ShapeDimExpr::Kind::Mul:
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) *
-               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs, attrs) *
+               evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs, attrs);
     case ShapeDimExpr::Kind::Div: {
-        const int64_t rhs = evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs);
+        const int64_t rhs = evalShapeDimExpr(*expr.rhs, state, inputs, resolvedOutputs, attrs);
         require(rhs != 0, "shape expression division by zero");
-        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs) / rhs;
+        return evalShapeDimExpr(*expr.lhs, state, inputs, resolvedOutputs, attrs) / rhs;
     }
     }
     throw std::runtime_error("unsupported shape expression kind");
@@ -157,11 +166,12 @@ static int64_t evalShapeDimExpr(const ShapeDimExpr &expr,
 static Shape evalShapeExprs(const std::vector<ShapeDimExpr> &exprs,
     const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs,
-    const std::vector<std::optional<TensorDesc>> &resolvedOutputs) {
+    const std::vector<std::optional<TensorDesc>> &resolvedOutputs,
+    const OpAttributes *attrs = nullptr) {
     Shape shape;
     shape.reserve(exprs.size());
     for (const auto &expr : exprs) {
-        const int64_t dimValue = evalShapeDimExpr(expr, state, inputs, resolvedOutputs);
+        const int64_t dimValue = evalShapeDimExpr(expr, state, inputs, resolvedOutputs, attrs);
         require(dimValue >= 0, "shape expression produced negative dimension");
         shape.push_back(dimValue);
     }
@@ -345,7 +355,8 @@ static ResolvedHandle resolveHandle(const TensorHandle &handle,
 
 static std::vector<TensorDesc> inferOutputsFromBuilder(
     const SchemaBuilderState &state,
-    const std::vector<TensorDesc> &inputs) {
+    const std::vector<TensorDesc> &inputs,
+    const OpAttributes &attrs) {
     std::vector<std::optional<TensorDesc>> resolvedOutputs(state.outputNames.size());
     std::vector<TensorDesc> outputs;
     outputs.reserve(state.outputNames.size());
@@ -373,7 +384,7 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
                 resolveHandle(*spec.templateHandle, state, inputs, resolvedOutputs);
             outDesc.shape = resolvedShape.desc.shape;
         } else {
-            outDesc.shape = evalShapeExprs(spec.explicitShape, state, inputs, resolvedOutputs);
+            outDesc.shape = evalShapeExprs(spec.explicitShape, state, inputs, resolvedOutputs, &attrs);
         }
         if (spec.explicitDtype.has_value()) {
             outDesc.dtype = *spec.explicitDtype;
@@ -796,8 +807,8 @@ void registerOpSerialized(SerializedOpDefinition def) {
     schema.category = state->opType;
     // schema.category = def.opRegName;
     schema.workspaceNames = state->workspaceNames;
-    schema.inferOutputs = [state](const std::vector<TensorDesc> &inputs, const OpAttributes &) {
-        return inferOutputsFromBuilder(*state, inputs);
+    schema.inferOutputs = [state](const std::vector<TensorDesc> &inputs, const OpAttributes &attrs) {
+        return inferOutputsFromBuilder(*state, inputs, attrs);
     };
     schema.inferWorkspaces = [state](const std::vector<TensorDesc> &inputs,
                                       const std::vector<TensorDesc> &outputs,
