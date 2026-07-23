@@ -25,12 +25,13 @@ enum QuantLightningIndexerLayout : uint32_t {
 };
 
 enum QuantLightningIndexerMkTileMode : uint32_t {
-    // One MK tile owns one original arch35 no-LD task: (batch, n2, gS1).
+    // One MK tile owns one original arch35 no-LD task: (batch, gS1, n2).
+    // MK forms the Cartesian product over output [B, S1, N2, K].
     QLI_MK_TILE_B_GS1 = 0,
     // One MK tile owns one base block in flattened order:
     // batch -> n2 -> gS1 -> s2.
     QLI_MK_TILE_B_N2_GS1_S2 = 1,
-    // Decode-only regular output tile: [1, 1, 1, sparseCount].
+    // Legacy decode-only regular output tile: [1, 1, 1, sparseCount].
     QLI_MK_TILE_DECODE_FIXED = 2,
 };
 
@@ -90,10 +91,9 @@ struct QuantLightningIndexerTilingData {
     uint32_t queryLayout = QLI_LAYOUT_BSND;
     uint32_t keyLayout = QLI_LAYOUT_BSND;
 
-    // Decode-only MK mapping creates one output tile for each (batch, n2)
-    // pair. Query N1/G and key S2 are complete input dimensions declared by
-    // the schema read mappings, while S2 computation remains an inner loop.
-    uint32_t mkTileMode = QLI_MK_TILE_DECODE_FIXED;
+    // Fixed-S1 MK mapping creates one output tile for each (batch, gS1, n2)
+    // tuple. Key S2 remains an inner loop of the original arch35 kernel.
+    uint32_t mkTileMode = QLI_MK_TILE_B_GS1;
     uint32_t s1BaseSize = 4;
     uint32_t s2BaseSize = 128;
     uint32_t mBaseSize = 0;
