@@ -1,4 +1,4 @@
-"""``embedding`` — AscendC embedding look-up.
+"""``gather_v2`` — AscendC gather_v2 look-up.
 
 Under DAG capture records an ``OpNode`` with the pre-compiled kernel bundle.
 In eager mode calls the C++ host wrapper directly via pybind11.
@@ -19,8 +19,8 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
-_KERNEL_O = kernel_object_path("embedding")
-_KERNEL_NAME = "mega_embedding"
+_KERNEL_O = kernel_object_path("gather_v2")
+_KERNEL_NAME = "gather_v2"
 
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
@@ -30,11 +30,11 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_embedding(weight: Tensor, indices: Tensor) -> Tensor:
-    """Capture-aware AscendC embedding.
+def _impl_gather_v2(weight: Tensor, indices: Tensor) -> Tensor:
+    """Capture-aware AscendC gather_v2.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
-      carrying ``mega_embedding`` and returns a placeholder output.
+      carrying ``gather_v2`` and returns a placeholder output.
     - In eager mode: calls the C++ host wrapper via pybind11.
     """
     ctx = _get_capture_context()
@@ -43,12 +43,15 @@ def _impl_embedding(weight: Tensor, indices: Tensor) -> Tensor:
             *indices.shape, weight.shape[-1],
             dtype=weight.dtype, device=weight.device,
         )
+        print(f"[_impl_gather_v2]{out.shape=}")
         opnode = OpNode.from_capture(
-            op_name="embedding",
-            inputs=[indices],
+            op_name="gather_v2",
+            inputs=[weight, indices],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
         )
-        return ctx.record(opnode)
+        # print(opnode)
+        ctx.record(opnode)
+        return out
 
-    return blockrt_ops.embedding(weight, indices)
+    return blockrt_ops.gather_v2(weight, indices)
