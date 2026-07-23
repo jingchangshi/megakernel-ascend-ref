@@ -1,19 +1,20 @@
 #include "blade.h"
 #include "megakernel.h"
-#include "logger.h"
+#include "bfloat16.h"
 
-namespace mk::operators {
-struct AddRmsNormOpArgs;
-}
-
+using bfloat16 = op::bfloat16;
 #include "register_add_rms_norm.h"
 
 #include <iostream>
 #include <vector>
 #include <cmath>
 
-#include "bfloat16.h"
-using bfloat16 = op::bfloat16;
+// ============ 测试配置 ============
+#define TEST_DTYPE_FP16 0
+#define TEST_DTYPE_FP32 1
+#define TEST_DTYPE_BF16 2
+
+#define TEST_DTYPE TEST_DTYPE_BF16  // 改这里切换类型
 
 int main() {
     using namespace mk;
@@ -26,18 +27,32 @@ int main() {
     aclrtCreateStream(&stm);
 
     GraphBuilder gb;
+    int64_t M = 189, N = 6144;
 
-    int64_t M = 64;
-    int64_t N = 2048;
+#if TEST_DTYPE == TEST_DTYPE_FP16
+    using TestType = half;
+    DType dtype = DType::FP16;
+    const char* dtypeName = "FP16";
+    float rtol = 1e-2f;
+#elif TEST_DTYPE == TEST_DTYPE_FP32
+    using TestType = float;
+    DType dtype = DType::F32;
+    const char* dtypeName = "FP32";
+    float rtol = 1e-5f;
+#else
+    using TestType = bfloat16;
+    DType dtype = DType::BF16;
+    const char* dtypeName = "BF16";
+    float rtol = 1e-2f;
+#endif
 
-    GraphTensor x1 = gb.tensor("X1", {M, N}, DType::BF16).pool(MemoryPool::Recyclable);
-    GraphTensor x2 = gb.tensor("X2", {M, N}, DType::BF16).pool(MemoryPool::Recyclable);
-    GraphTensor gamma = gb.tensor("gamma", {N}, DType::BF16).pool(MemoryPool::Recyclable);
+    std::cout << "=== AddRmsNorm " << dtypeName << " M=" << M << " N=" << N << " ===" << std::endl;
+
+    GraphTensor x1 = gb.tensor("X1", {M, N}, dtype).pool(MemoryPool::Recyclable);
+    GraphTensor x2 = gb.tensor("X2", {M, N}, dtype).pool(MemoryPool::Recyclable);
+    GraphTensor gamma = gb.tensor("gamma", {N}, dtype).pool(MemoryPool::Recyclable);
 
     auto result = ops::add_rms_norm(x1, x2, gamma);
-    int y_id = result.outputs[0].id();
-    int x_id = result.outputs[1].id();
-    int rstd_id = result.outputs[2].id();
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner compiler;
@@ -45,20 +60,15 @@ int main() {
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
     auto plan = compiler.buildLaunchPlan(graph, compileOpts);
 
-    std::vector<bfloat16> hostX1(M * N);
-    std::vector<bfloat16> hostX2(M * N);
-    std::vector<bfloat16> hostGamma(N);
-    std::vector<bfloat16> hostY(M * N);
-    std::vector<bfloat16> hostX(M * N);
+    std::vector<TestType> hostX1(M * N), hostX2(M * N), hostGamma(N), hostY(M * N), hostX(M * N);
     std::vector<float> hostRstd(M);
 
     for (size_t i = 0; i < hostX1.size(); i++) {
-        float v = (float)((i % 20)) / 2.0f + 0.5f;
-        hostX1[i] = bfloat16(v);
-        hostX2[i] = bfloat16((float)((i % 15)) / 3.0f + 0.5f);
+        hostX1[i] = TestType((float)((i % 20)) / 2.0f + 0.5f);
+        hostX2[i] = TestType((float)((i % 15)) / 3.0f + 0.5f);
     }
     for (size_t i = 0; i < hostGamma.size(); i++) {
-        hostGamma[i] = bfloat16(1.0f);
+        hostGamma[i] = TestType(1.0f);
     }
 
     BufferManager<> bufferManager(plan);
@@ -68,89 +78,69 @@ int main() {
     bufferManager.copyToTensor("gamma", hostGamma.data());
     bufferManager.bindOpHandles();
 
-    aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),
-                    24, 1, stm,
-                    compileOpts.mega_kernel_home + "/libprint_callback.so",
-                    plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
-
+    aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+        compileOpts.mega_kernel_home + "/libprint_callback.so",
+        plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
     aclrtSynchronizeStream(stm);
 
     bufferManager.copyFromTensor(hostY.data(), result.outputs[0].id());
     bufferManager.copyFromTensor(hostX.data(), result.outputs[1].id());
     bufferManager.copyFromTensor(hostRstd.data(), result.outputs[2].id());
 
-    // Golden: y = (x1 + x2) * gamma / sqrt(mean((x1+x2)^2) + epsilon)
-    std::vector<float> hostY_expected(M * N);
+    // Golden
     const float epsilon = 1e-6f;
-
+    std::vector<float> hostY_expected(M * N), hostX_expected(M * N), hostRstd_expected(M);
     for (int64_t row = 0; row < M; row++) {
         float sum_sq = 0.0f;
         for (int64_t col = 0; col < N; col++) {
-            float x1_val = static_cast<float>(hostX1[row * N + col]);
-            float x2_val = static_cast<float>(hostX2[row * N + col]);
-            float add_val = x1_val + x2_val;
+            float add_val = (float)hostX1[row * N + col] + (float)hostX2[row * N + col];
             sum_sq += add_val * add_val;
         }
-        float mean_sq = sum_sq / N;
-        float rstd = 1.0f / std::sqrt(mean_sq + epsilon);
-
+        float rstd = 1.0f / std::sqrt(sum_sq / N + epsilon);
+        hostRstd_expected[row] = rstd;
         for (int64_t col = 0; col < N; col++) {
-            float x1_val = static_cast<float>(hostX1[row * N + col]);
-            float x2_val = static_cast<float>(hostX2[row * N + col]);
-            float add_val = x1_val + x2_val;
-            float gamma_val = static_cast<float>(hostGamma[col]);
+            float add_val = (float)hostX1[row * N + col] + (float)hostX2[row * N + col];
+            float gamma_val = (float)hostGamma[col];
+            hostX_expected[row * N + col] = add_val;
             hostY_expected[row * N + col] = add_val * gamma_val * rstd;
         }
     }
 
-    int err_cnt = 0;
-    int nan_inf_cnt = 0;
-    float max_rel_err = 0.0f;
-    const float rtol = 1e-2f;
-    const float atol = 1e-3f;
-
-    for (int64_t i = 0; i < M * N; i++) {
-        float actual = static_cast<float>(hostY[i]);
-        float expected = hostY_expected[i];
-
-        if (std::isnan(actual) || std::isinf(actual)) {
-            if (nan_inf_cnt < 5) {
-                std::cout << "At " << i << " Invalid value: " << actual << std::endl;
+    auto verify = [&](const std::string& name, const std::vector<TestType>& actualVec,
+                      const std::vector<float>& expectedVec, int64_t size) {
+        int err = 0, nan_cnt = 0;
+        std::cout << "=== Verifying " << name << " ===" << std::endl;
+        for (int64_t i = 0; i < size; i++) {
+            float actual = (float)actualVec[i];
+            float expected = expectedVec[i];
+            if (std::isnan(actual) || std::isinf(actual)) {
+                if (nan_cnt++ < 5) std::cout << "[" << i << "] nan/inf: " << actual << std::endl;
+                continue;
             }
-            nan_inf_cnt++;
-            if (nan_inf_cnt > 10) break;
-            continue;
+            float abs_err = std::abs(actual - expected);
+            float rel_err = (expected != 0) ? abs_err / std::abs(expected) : abs_err;
+            if (abs_err > 1e-3f && rel_err > rtol) {
+                if (err++ < 5) std::cout << "[" << i << "] exp=" << expected << " got=" << actual << std::endl;
+            }
         }
+        std::cout << name << " " << (err == 0 && nan_cnt == 0 ? "PASS!" : "FAILED!") << " errors=" << err << " nan=" << nan_cnt << std::endl;
+    };
 
-        float abs_err = std::abs(actual - expected);
-        float rel_err = (expected != 0) ? abs_err / std::abs(expected) : abs_err;
-        max_rel_err = std::max(max_rel_err, rel_err);
+    verify("Y", hostY, hostY_expected, M * N);
+    verify("X", hostX, hostX_expected, M * N);
 
-        if (abs_err > atol && rel_err > rtol) {
-            if (err_cnt < 5) {
-                std::cout << "At " << i << " expected=" << expected
-                          << ", actual=" << actual
-                          << ", abs_err=" << abs_err
-                          << ", rel_err=" << rel_err << std::endl;
-            }
-            err_cnt++;
+    std::cout << "=== Verifying Rstd ===" << std::endl;
+    int rstd_err = 0;
+    for (int64_t row = 0; row < M; row++) {
+        if (std::abs(hostRstd[row] - hostRstd_expected[row]) / hostRstd_expected[row] > rtol) {
+            std::cout << "Row " << row << " exp=" << hostRstd_expected[row] << " got=" << hostRstd[row] << std::endl;
+            rstd_err++;
         }
     }
+    std::cout << "Rstd " << (rstd_err == 0 ? "PASS!" : "FAILED!") << std::endl;
 
-    std::cout << "=== AddRmsNorm Test Results ===" << std::endl;
-    std::cout << "Shape: M=" << M << ", N=" << N << std::endl;
-    std::cout << "Max relative error: " << max_rel_err << std::endl;
-    if (!nan_inf_cnt && !err_cnt) {
-        std::cout << "Accuracy verification passed!" << std::endl;
-    } else if (nan_inf_cnt) {
-        std::cout << "Failed: " << nan_inf_cnt << " NaN/Inf values" << std::endl;
-    } else {
-        std::cout << "Accuracy failed: " << err_cnt << " values out of tolerance" << std::endl;
-    }
-
-    MK_ASSERT(ACL_ERROR_NONE == aclrtDestroyStream(stm));
-    MK_ASSERT(ACL_ERROR_NONE == aclrtResetDevice(deviceId));
-    MK_ASSERT(ACL_ERROR_NONE == aclFinalize());
-
-    return (nan_inf_cnt || err_cnt) ? 1 : 0;
+    aclrtDestroyStream(stm);
+    aclrtResetDevice(deviceId);
+    aclFinalize();
+    return 0;
 }

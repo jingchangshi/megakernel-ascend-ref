@@ -58,6 +58,9 @@ __aicore__ inline void ReduceSumForSmallReduceDimPreRepeat(const LocalTensor<flo
             ELEM_PER_BLK_FP32,
             false);
     }
+#elif defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
+    // AICORE 310 不支持 vcadd，使用 AscendC API
+    ReduceSum(dstLocal, tmpLocal, dstLocal, repeat * ELEM_PER_REP_FP32);
 #else
     vcadd((__ubuf__ float *)dstLocal.GetPhyAddr(),
         (__ubuf__ float *)tmpLocal.GetPhyAddr(),
@@ -158,6 +161,9 @@ __aicore__ inline void ReduceSumHalfInterval(
     if (g_coreType == AIV) {
         vcadd((__ubuf__ float *)dst_local.GetPhyAddr(), (__ubuf__ float *)src_local.GetPhyAddr(), 1, 0, 1, 0, false);
     }
+#elif defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
+    // AICORE 310 不支持 vcadd，使用 ReduceSum
+    ReduceSum(dst_local, src_local, dst_local, count);
 #else
     vcadd((__ubuf__ float *)dst_local.GetPhyAddr(),
         (__ubuf__ float *)src_local.GetPhyAddr(),
@@ -192,6 +198,9 @@ __aicore__ inline float ReduceSumHalfInterval(const LocalTensor<float> &src_loca
     if (g_coreType == AIV) {
         vcadd((__ubuf__ float *)src_local.GetPhyAddr(), (__ubuf__ float *)src_local.GetPhyAddr(), 1, 0, 1, 0, false);
     }
+#elif defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
+    // AICORE 310 不支持 vcadd，使用 ReduceSum
+    ReduceSum(src_local, src_local, src_local, count);
 #else
     vcadd((__ubuf__ float *)src_local.GetPhyAddr(),
         (__ubuf__ float *)src_local.GetPhyAddr(),

@@ -89,7 +89,7 @@ public:
 
         LocalTensor<float> rstdLocal = outQueueRstd.AllocTensor<float>();
         Duplicate(rstdLocal, (float)0.0, calc_row_num);
-        pipe_barrier(PIPE_V);
+        //pipe_barrier(PIPE_V);
         for (uint32_t j = 0; j < j_max - 1; j++) {
             ComputeFormer(i_o, calc_row_num, j, rstdLocal, sumLocal, ubFactor);
         }
@@ -127,7 +127,7 @@ private:
         }
         BlockReduceSumFP32(sumLocal, sumLocal, calc_row_num * NUM_PER_BLK_FP32);
         Add(rstdLocal, rstdLocal, sumLocal, calc_row_num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
     }
 
     __aicore__ inline void ComputeSum(uint32_t i_i_idx, LocalTensor<float>& sumLocal, uint32_t num)
@@ -139,15 +139,15 @@ private:
             LocalTensor<float> x_fp32 = x_fp32_buf.Get<float>();
             Cast(x_fp32, xLocal, RoundMode::CAST_NONE, num);
             inQueueX.FreeTensor(xLocal);
-            pipe_barrier(PIPE_V);
+            AscendC::PipeBarrier<PIPE_V>();
             Mul(sqx, x_fp32, x_fp32, num);
         } else {
             Mul(sqx, xLocal, xLocal, num);
             inQueueX.FreeTensor(xLocal);
         }
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Muls(sqx, sqx, avgFactor, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         ReduceSumFP32ToBlock(sumLocal[i_i_idx * ELE_PER_BLK],
                              sqx, reduce_buf_local, num);
     }
@@ -156,12 +156,12 @@ private:
     {
         LocalTensor<float> reduce_buf_local = reduce_fp32_buf.Get<float>();
         Adds(rstdLocal, rstdLocal, epsilon, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Sqrt(rstdLocal, rstdLocal, num);
         Duplicate(reduce_buf_local, ONE, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Div(rstdLocal, reduce_buf_local, rstdLocal, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
     }
 
     __aicore__ inline void ComputeLatter(uint64_t i_o_idx, uint32_t calc_row_num,
@@ -200,14 +200,14 @@ private:
         wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
         Cast(x_fp32, xLocal, RoundMode::CAST_NONE, num);
         inQueueX.FreeTensor(xLocal);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Muls(x_fp32, x_fp32, rstdValue, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         LocalTensor<half> yLocal = outQueueY.AllocTensor<half>();
         Cast(yLocal, x_fp32, RoundMode::CAST_NONE, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Mul(yLocal, gammaLocal, yLocal, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         outQueueY.EnQue<half>(yLocal);
     }
 
@@ -224,9 +224,9 @@ private:
         LocalTensor<float> yLocal = outQueueY.AllocTensor<float>();
         Muls(yLocal, xLocal, rstdValue, num);
         inQueueX.FreeTensor(xLocal);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Mul(yLocal, gammaLocal, yLocal, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         outQueueY.EnQue<float>(yLocal);
     }
 
@@ -245,16 +245,16 @@ private:
         wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
         Cast(x_fp32, xLocal, RoundMode::CAST_NONE, num);
         inQueueX.FreeTensor(xLocal);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Muls(x_fp32, x_fp32, rstdValue, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         LocalTensor<bfloat16_t> yLocal = outQueueY.AllocTensor<bfloat16_t>();
         Cast(sqx, gammaLocal, RoundMode::CAST_NONE, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Mul(x_fp32, x_fp32, sqx, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Cast(yLocal, x_fp32, RoundMode::CAST_RINT, num);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         outQueueY.EnQue<bfloat16_t>(yLocal);
     }
 

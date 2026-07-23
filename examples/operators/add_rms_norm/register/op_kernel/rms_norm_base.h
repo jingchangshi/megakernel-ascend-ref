@@ -20,9 +20,6 @@
 
 using namespace AscendC;
 
-#if defined(__CCE_AICORE__) && __CCE_AICORE__ != 220
-#define bfloat16_t int16_t
-#endif
 constexpr int32_t BUFFER_NUM = 1;  // tensor num for each queue
 constexpr int32_t DOUBLE_BUFFER_NUM = 2;
 constexpr int32_t NUM_PER_REP_FP32 = 64;  // ONE_REPEAT_BYTE_SIZE / sizeof(float);
@@ -115,6 +112,9 @@ __aicore__ inline void ReduceSumFP32(const LocalTensor<float> &dst_local, const 
     if (g_coreType == AIV) {
         vcadd((__ubuf__ float *)dst_local.GetPhyAddr(), (__ubuf__ float *)work_local.GetPhyAddr(), 1, 0, 1, 0, false);
     }
+#elif defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
+    // AICORE 310 不支持 vcadd，使用 ReduceSum
+    ReduceSum(dst_local, work_local, dst_local, NUM_PER_REP_FP32);
 #else
     vcadd((__ubuf__ float *)dst_local.GetPhyAddr(),
         (__ubuf__ float *)work_local.GetPhyAddr(),
@@ -129,8 +129,14 @@ __aicore__ inline void ReduceSumFP32(const LocalTensor<float> &dst_local, const 
 __aicore__ inline void ReduceSumCustom(const LocalTensor<float> &dst_local, const LocalTensor<float> &src_local,
     const LocalTensor<float> &work_local, int32_t count)
 {
+#if defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
+    // AICORE 310: 使用标准的 ReduceSum API
+    ReduceSum(dst_local, src_local, work_local, count);
+#else
     ReduceSumFP32(dst_local, src_local, work_local, count);
+#endif
 }
+
 __aicore__ inline void ReduceSumFP32ToBlock(const LocalTensor<float> &dst_local, const LocalTensor<float> &src_local,
     const LocalTensor<float> &work_local, int32_t count)
 {
@@ -231,6 +237,11 @@ __aicore__ inline void DataCopyCustom(
     copyParams.blockCount = numRow;
     DataCopyPadParams padParams;
     DataCopyPad(dstTensor, srcTensor, copyParams, padParams);
+#elif defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
+    // AICORE 310: 使用 DataCopy
+    DataCopy(dstTensor, srcTensor, numRow * numCol);
+#else
+    DataCopy(dstTensor, srcTensor, numRow * numCol);
 #endif
 }
 
@@ -243,6 +254,11 @@ __aicore__ inline void DataCopyCustom(
     copyParams.blockLen = numCol * sizeof(T);
     copyParams.blockCount = numRow;
     DataCopyPad(dstTensor, srcTensor, copyParams);
+#elif defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
+    // AICORE 310: 使用 DataCopy
+    DataCopy(dstTensor, srcTensor, numRow * numCol);
+#else
+    DataCopy(dstTensor, srcTensor, numRow * numCol);
 #endif
 }
 
@@ -265,4 +281,7 @@ __aicore__ inline uint32_t ROUND_UP(uint32_t x, uint32_t block_number)
     return 0;
 }
 
+
+
 #endif  // RMS_NORM_BASE_H_
+
