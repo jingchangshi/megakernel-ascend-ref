@@ -4,8 +4,8 @@ import torch
 import torch_npu
 from blockrt.runtime.tracer import DAGCapture
 
-from python.models.glm_5_2.glm5_2_model import Glm52MegaModel
-from python.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
+from blockrt.models.glm_5_2.glm5_2_model import Glm52MegaModel
+from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 
 class Glm52MegaKernel:
     def __init__(self, model_args: ModelArgsGLM5, weight_dict):

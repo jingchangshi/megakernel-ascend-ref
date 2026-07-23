@@ -53,6 +53,7 @@ ascendc_lib.define("gather_v2(Tensor weight, Tensor indices) -> Tensor")
 ascendc_lib.define("fai(Tensor q, Tensor k, Tensor v, Tensor block_tables, Tensor q_seqlen, Tensor kv_seqlen, Tensor? mask=None, int block_size=128, int num_heads_in_tile=16) -> Tensor")
 ascendc_lib.define("grouped_matmul(Tensor x, Tensor weights, Tensor group_list) -> Tensor")
 ascendc_lib.define("matmul(Tensor x, Tensor y) -> Tensor")
+ascendc_lib.define("matmul_colmajor(Tensor x, Tensor y) -> Tensor")
 ascendc_lib.define("moe_compute_expert_tokens(Tensor sorted_experts, int num_experts) -> Tensor")
 ascendc_lib.define("moe_finalize_routing_v2(Tensor expanded_x, Tensor expanded_row_idx, Tensor skip1, Tensor skip2, Tensor bias, Tensor scales, Tensor expert_idx, Tensor user_ws) -> Tensor")
 ascendc_lib.define("moe_gating_topk_softmax(Tensor gating, int k=8) -> (Tensor, Tensor, Tensor)")
@@ -70,6 +71,7 @@ from .gather_v2 import _impl_gather_v2  # noqa: E402
 from .fai import _impl_fai  # noqa: E402
 from .grouped_matmul import _impl_grouped_matmul  # noqa: E402
 from .matmul import _impl_matmul  # noqa: E402
+from .matmul_colmajor import _impl_matmul_colmajor
 from .moe_compute_expert_tokens import _impl_moe_compute_expert_tokens  # noqa: E402
 from .moe_finalize_routing_v2 import _impl_moe_finalize_routing_v2  # noqa: E402
 from .moe_gating_topk_softmax import _impl_moe_gating_topk_softmax  # noqa: E402
@@ -86,6 +88,7 @@ ascendc_lib.impl("gather_v2", _impl_gather_v2, "PrivateUse1")
 ascendc_lib.impl("fai", _impl_fai, "PrivateUse1")
 ascendc_lib.impl("grouped_matmul", _impl_grouped_matmul, "PrivateUse1")
 ascendc_lib.impl("matmul", _impl_matmul, "PrivateUse1")
+ascendc_lib.impl("matmul_colmajor", _impl_matmul_colmajor, "PrivateUse1")
 ascendc_lib.impl("moe_compute_expert_tokens", _impl_moe_compute_expert_tokens, "PrivateUse1")
 ascendc_lib.impl("moe_finalize_routing_v2", _impl_moe_finalize_routing_v2, "PrivateUse1")
 ascendc_lib.impl("moe_gating_topk_softmax", _impl_moe_gating_topk_softmax, "PrivateUse1")
@@ -104,6 +107,7 @@ __all__ = [
     "fai",
     "grouped_matmul",
     "matmul",
+    "matmul_colmajor",
     "moe_compute_expert_tokens",
     "moe_finalize_routing_v2",
     "moe_gating_topk_softmax",
