@@ -96,9 +96,12 @@ int main(int argc, char* argv[]) {
 
     // ── build graph ──
     GraphBuilder gb;
-    int64_t m = 4;
+    int64_t m = 12;
     int64_t n = 2048;
     size_t elem_count = static_cast<size_t>(m * n);
+    if (elem_count % rankSize != 0) {
+        std::cout << "  [WARN] " << elem_count << " % " << rankSize << " != 0, result may be incorrect" << std::endl;
+    }
 
     // inData 必须在 shmem 上（kernel 中同时用作 shmem 通信基址）
     size_t dataBytes = elem_count * sizeof(uint16_t);
@@ -188,7 +191,7 @@ int main(int argc, char* argv[]) {
     // ── 验证: all reduce → sum = 1+3 = 4 ──
     std::vector<bfloat16> expected(elem_count);
     for (size_t i = 0; i < elem_count; i++) {
-        expected[i] = bfloat16(4.0f);
+        expected[i] = bfloat16(1.0f + 3.0f * (rankSize - 1));
     }
     int err = verify_result(hostY, expected, "shmem_allreduce");
     std::cout << "  [rank" << rank << "] " << (err == 0 ? "PASSED" : "FAILED") << std::endl;
