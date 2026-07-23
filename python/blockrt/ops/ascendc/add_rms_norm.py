@@ -20,12 +20,12 @@ from blockrt.ops.ascendc import blockrt_ops
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
 _KERNEL_O = kernel_object_path("add_rms_norm")
-_KERNEL_NAME = "mega_add_rms_norm"
+_KERNEL_NAME = "add_rms_norm"
 
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
     kernel_name=_KERNEL_NAME,
-    op_type=OpType.AddRMSNorm,
+    op_type=OpType.ADDRMSNORM,
     kernel_type=KernelType.AscendC_VEC,
 )
 
@@ -48,7 +48,7 @@ def _impl_add_rms_norm(
         residual = torch.empty_like(x1)
         opnode = OpNode.from_capture(
             op_name="add_rms_norm",
-            inputs=[x1, x2],
+            inputs=[x1, x2, gamma],
             outputs=[out, rstd, residual],
             kernel_bundle=_kernel_bundle,
         )

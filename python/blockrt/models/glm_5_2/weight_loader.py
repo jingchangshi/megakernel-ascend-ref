@@ -18,7 +18,7 @@ from typing import Dict, Optional
 import torch
 from safetensors.torch import load_file
 
-from python.models.glm_5_2.model_args import ModelArgsGLM5
+from blockrt.models.glm_5_2.model_args import ModelArgsGLM5
 
 __all__ = [
     "WeightLoader",
@@ -134,8 +134,8 @@ class WeightLoader:
             )
 
         final_weight_dict = {}
-        n_layers = self.model_args.n_layers
-        n_dense_layers = self.model_args.n_dense_layers
+        n_layers = self.model_args.num_hidden_layers
+        n_dense_layers = self.model_args.first_k_dense_replace
     
         # Non-layer tensors (embedding, norm, lm_head)
         for k, v in weight_dict.items():

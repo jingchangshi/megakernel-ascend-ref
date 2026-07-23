@@ -36,6 +36,6 @@ class OpType(IntEnum):
     Rope = 6
     Reshape = 7
     FlashAttention = 8
-    AddRMSNorm = 9
+    ADDRMSNORM = 9
     FAKE = 10
     UNKNOWN = 11
