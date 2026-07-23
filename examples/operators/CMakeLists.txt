@@ -151,6 +151,11 @@ function(mk_add_operator OP_NAME ARCH_KIND)
     set(PYTORCH_REGISTER_HDR "${OP_HOST_DIR}/torch_register.h")
     file(GLOB OP_API_SRCS "${OP_BASE_DIR}/register/op_host/op_api/*.cpp")
 
+    message(PYTORCH_REGISTER_SRC:${PYTORCH_REGISTER_SRC})
+    message(PYTORCH_REGISTER_HDR:${PYTORCH_REGISTER_HDR})
+    message(OP_API_SRCS:${OP_API_SRCS})
+
+
     if(EXISTS ${PYTORCH_REGISTER_SRC} AND BUILD_BLOCKRT)
         list(APPEND _BLOCKRT_OP_NAMES ${OP_NAME})
         list(APPEND _BLOCKRT_OP_PYBIND_SRCS ${PYTORCH_REGISTER_SRC})
@@ -160,6 +165,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
         set(_BLOCKRT_OP_PYBIND_SRCS "${_BLOCKRT_OP_PYBIND_SRCS}" PARENT_SCOPE)
         set(_BLOCKRT_OP_PYBIND_HEADERS "${_BLOCKRT_OP_PYBIND_HEADERS}" PARENT_SCOPE)
     endif()
+    message(_BLOCKRT_OP_NAMES:${_BLOCKRT_OP_NAMES})
 
     # 收集包含路径 (C++ 和 Python 侧共用)
     list(APPEND _ALL_OPERATOR_INCLUDES
@@ -694,19 +700,103 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
     )
 endfunction()
 
+# ── Common compiler settings for AscendC kernels ──────────────────────
+
+set(MK_CCE_COMMON_DEFINES
+    -DCATLASS_ARCH=2201
+)
+
+set(SHMEM_INSTALL_DIR "$ENV{SHMEM_HOME_PATH}")
+message("OP SHMEM_INSTALL_DIR:${SHMEM_INSTALL_DIR}")
+
+set(MK_CCE_COMMON_INCLUDES
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw
+    -I${ASCEND_TOOLKIT_HOME}/acllib/include
+    -I${ASCEND_TOOLKIT_HOME}
+    -I${ASCEND_TOOLKIT_HOME}/include
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/impl
+    -I${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc/runtime/runtime
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
+    -I${3RDPARTY_SRC_DIR}/catlass/include
+    -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
+    -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/graph/
+    -I${SHMEM_INSTALL_DIR}/shmem/include
+    -I${SHMEM_INSTALL_DIR}/memfabric_hybrid/include/smem/device
+    -I${SHMEM_INSTALL_DIR}/shmem/src/device
+    -I${MK_SOURCE_DIR}/blade/builder/include
+    -I${MK_SOURCE_DIR}/blade/runtime/include
+    -I${MK_SOURCE_DIR}/examples/callbacks
+)
+
+set(MK_CCE_COMMON_FLAGS
+    -c
+    -O2
+    -xcce
+    -std=c++17
+    --cce-aicore-only
+    -Wno-macro-redefined
+)
+
+# ── 构建 libmk_operators.a 静态库（给 C++ exe 用）──────────────────
+# 包含 C++ 注册代码和 host tiling 实现，不含 Python 绑定代码
+
+target_include_directories(mk_operators
+    PUBLIC
+        "${MK_SOURCE_DIR}/blade/builder/include"
+        "${MK_SOURCE_DIR}/blade/runtime/include"
+        "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include"
+        "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/graph"
+        "${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        ${_ALL_OPERATOR_INCLUDES}
+)
+
+target_compile_options(mk_operators
+    PRIVATE
+        ${LIBMEGA_EXTRA_FLAGS}
+        -fPIC
+)
+
+target_link_libraries(mk_operators
+    PUBLIC
+        mk_system_builder
+)
+
+set_target_properties(mk_operators PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${MK_OUTPUT_DIR}/lib"
+    POSITION_INDEPENDENT_CODE ON
+)
+
+if(NOT TARGET ascendmk_rt)
+    message(FATAL_ERROR "ascendmk_rt target was not created")
+endif()
+
+target_link_libraries(ascendmk_rt
+    PRIVATE
+        -Wl,--whole-archive
+        mk_operators
+        -Wl,--no-whole-archive
+)
+
 if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON")
     mk_add_operator(gather_v2 vec)
     mk_add_operator(matmul_mxfp8 cube)
     mk_add_operator(rms_norm_dynamic_mxfp8 vec)
     mk_add_operator(quant_lightning_indexer mix)
     mk_add_operator(moe_gating_topk vec)
+    mk_add_operator(matmul cube)
     mk_add_operator(swiglu_group_quant vec)
     mk_add_operator(rms_norm_rope_scatter vec)
     mk_add_operator(dynamic_quant_v2 vec)
     mk_add_operator(kv_quant_sparse_flash_attention mix)
     mk_add_operator(grouped_matmul mix)
     mk_add_operator(matmul_transpose cube)
-
+    mk_add_operator(dynamic_mx_quant vec)
+    
     mk_add_example(gather_v2)
     mk_add_example(matmul_mxfp8)
     mk_add_example(rms_norm_dynamic_mxfp8)
@@ -716,15 +806,17 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example_with_shmem(all_reduce)
     mk_add_operator(all_reduce vec)
     mk_add_example(moe_gating_topk)
+    mk_add_example(matmul)
     mk_add_example(swiglu_group_quant)
     mk_add_example(rms_norm_rope_scatter)
     mk_add_example(dynamic_quant_v2)
     mk_add_example(kv_quant_sparse_flash_attention)
     mk_add_example(grouped_matmul)
     mk_add_example(matmul_transpose)
+    mk_add_example(dynamic_mx_quant)
 else()
     mk_add_operator(matmul cube)
-    mk_add_operator(grouped_matmul cube)
+    # mk_add_operator(grouped_matmul cube)
     mk_add_operator(add_rms_norm vec)
     mk_add_operator(rms_norm vec)
     mk_add_operator(gather_v2 vec)
@@ -740,7 +832,7 @@ else()
     mk_add_operator(all_gather vec)
     mk_add_operator(rain_fusion_attention mix)
     mk_add_example(matmul)
-    mk_add_example(grouped_matmul)
+    # mk_add_example(grouped_matmul)
     mk_add_example(add_rms_norm)
     mk_add_example(rms_norm)
     mk_add_example(gather_v2)
@@ -755,4 +847,118 @@ else()
     mk_add_example(rain_fusion_attention)
     mk_add_example_with_shmem(all_reduce)
     mk_add_example_with_shmem(all_gather)
+endif()
+
+
+# ── 构建 blockrt_ops.so 动态库（给 Python 用）──────────────────────
+# 包含 Python 绑定代码 (torch_register.cpp + op_api/*.cpp)，
+# 不含 C++ 注册代码 (register_*.cpp)，因为 Python 侧不走 blade graph 路径
+
+message("[BUILD_BLOCKRT]enable:${BUILD_BLOCKRT}")
+message("[_BLOCKRT_OP_NAMES]:${_BLOCKRT_OP_NAMES}")
+
+if(BUILD_BLOCKRT AND _BLOCKRT_OP_NAMES)
+    # 生成 registration_generated.h
+    set(_REG_H "${CMAKE_CURRENT_BINARY_DIR}/registration_generated.h")
+    file(WRITE ${_REG_H} "// Auto-generated by CMake\n#pragma once\n\n")
+    file(APPEND ${_REG_H} "#include <pybind11/pybind11.h>\n\n")
+
+    foreach(h ${_BLOCKRT_OP_PYBIND_HEADERS})
+        file(APPEND ${_REG_H} "#include \"${h}\"\n")
+    endforeach()
+
+    file(APPEND ${_REG_H} "\nnamespace py = pybind11;\n\n")
+    file(APPEND ${_REG_H} "inline void register_all_pybind(py::module_& m) {\n")
+    foreach(name ${_BLOCKRT_OP_NAMES})
+        file(APPEND ${_REG_H} "    register_${name}_pybind(m);\n")
+    endforeach()
+    file(APPEND ${_REG_H} "}\n")
+
+    message(STATUS "Generated PyTorch registration for operators: ${_BLOCKRT_OP_NAMES}")
+
+    add_library(blockrt_ops SHARED
+        ${CMAKE_CURRENT_SOURCE_DIR}/registration.cpp
+        ${_BLOCKRT_OP_PYBIND_SRCS}
+    )
+
+    target_compile_definitions(blockrt_ops
+        PRIVATE
+            TORCH_EXTENSION_NAME=blockrt_ops
+    )
+
+    target_include_directories(blockrt_ops
+        PRIVATE
+            ${CMAKE_CURRENT_BINARY_DIR}
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${TORCH_PYTHON_PATH}/include
+            ${TORCH_PYTHON_PATH}/include/torch/csrc/api/include
+            ${PYBIND11_INCLUDE_DIR}
+            ${Python3_INCLUDE_DIRS}
+            ${_ALL_OPERATOR_INCLUDES}
+            ${MK_SOURCE_DIR}/blade/builder/include
+            ${MK_SOURCE_DIR}/blade/runtime/include
+            ${ASCEND_TOOLKIT_HOME}/include
+            ${ASCEND_TOOLKIT_HOME}/include/experiment/runtime
+            ${ASCEND_TOOLKIT_HOME}/pkg_inc
+            ${ASCEND_TOOLKIT_HOME}/pkg_inc/profiling
+            ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
+            ${PYTHON_SITE_PACKAGES}/torch_npu/include
+    )
+
+    target_compile_options(blockrt_ops
+        PRIVATE
+            ${LIBMEGA_EXTRA_FLAGS}
+            -fPIC
+    )
+
+    target_link_directories(blockrt_ops
+        PRIVATE
+            ${TORCH_LIB_DIR}
+            ${TORCH_NPU_LIB_DIR}
+            ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib
+            ${ASCEND_TOOLKIT_HOME}/lib64
+            ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
+            ${PYTHON_LIB_DIR}
+    )
+
+    target_link_libraries(blockrt_ops
+        PRIVATE
+            mk_system_builder
+            ${Python3_LIBRARIES}
+            ascendcl
+            runtime
+            stdc++
+            pthread
+            dl
+            c10
+            torch
+            torch_cpu
+            torch_python
+            torch_npu
+    )
+
+    set_target_properties(blockrt_ops PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${MK_OUTPUT_DIR}/lib"
+        OUTPUT_NAME "blockrt_ops"
+        PREFIX ""
+        SUFFIX ".so"
+    )
+
+    # add_dependencies(blockrt_ops build_add_rms_norm_kernel)
+    # Add kernel build dependencies from all registered operators
+    get_property(_kernel_deps GLOBAL PROPERTY BLOCKRT_KERNEL_DEPS)
+    foreach(dep ${_kernel_deps})
+        add_dependencies(blockrt_ops ${dep})
+    endforeach()
+endif()
+
+# ── Create registration.cpp if it doesn't exist ───────────────────────
+
+if(BUILD_BLOCKRT AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/registration.cpp")
+    file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/registration.cpp"
+        "// Auto-generated registration stub\n"
+        "#include \"registration_generated.h\"\n\n"
+        "PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {\n"
+        "    register_all_pybind(m);\n"
+        "}\n")
 endif()

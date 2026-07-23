@@ -44,10 +44,15 @@ def _impl_matmul(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
     
     #todo: 这里A, B的layout要跟C++对齐
     if ctx is not None:
-        M, K = math.prod(A.shape[:-1]), A.shape[-1]
+        if A.ndim == 1:
+            M = A.shape[0]
+            K = 1
+        else:
+            M, K = math.prod(A.shape[:-1]), A.shape[-1]
         N = B.shape[1]
         # out = torch.empty((M, B.shape[0]), dtype=A.dtype, device=A.device)
         out = torch.empty((M, B.shape[1]), dtype=A.dtype, device=A.device)
+        assert(K == B.shape[0])
         A_2d = A.view(M, K)
         print(f"[_impl_matmul]  {A_2d.size()=} {B.size()=} {out.size()=} {A_2d.data_ptr()=} {B.data_ptr()=} {out.data_ptr()=}")
         opnode = OpNode.from_capture(
@@ -58,6 +63,6 @@ def _impl_matmul(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
             kernel_bundle=_kernel_bundle,
         )
         ctx.record(opnode)
-        return out.view(*A.shape[:-1], N)
+        return out.view(M, N)
 
     return blockrt_ops.matmul(A, B)

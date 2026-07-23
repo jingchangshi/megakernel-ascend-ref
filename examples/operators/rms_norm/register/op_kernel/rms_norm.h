@@ -131,39 +131,38 @@ private:
 
         Cast(x_fp32, xLocal, RoundMode::CAST_NONE, numCol);
         inQueueX.FreeTensor(xLocal);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         Mul(sqx, x_fp32, x_fp32, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         Muls(sqx, sqx, avgFactor, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         ReduceSumCustom(sqx, sqx, reduce_buf_local, numCol);
-        pipe_barrier(PIPE_V);
-
+        AscendC::PipeBarrier<PIPE_V>();
         Adds(sqx, sqx, epsilon, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         Sqrt(sqx, sqx, 1);
         Duplicate(reduce_buf_local, ONE, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Div(sqx, reduce_buf_local, sqx, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         set_flag(PIPE_V, PIPE_S, EVENT_ID0);
         wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
         float rstdValue = sqx.GetValue(0);
         set_flag(PIPE_S, PIPE_V, EVENT_ID0);
         wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
         rstdLocal.SetValue(inner_progress, rstdValue);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Muls(x_fp32, x_fp32, rstdValue, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         LocalTensor<half> yLocal = outQueueY.AllocTensor<half>();
         Cast(yLocal, x_fp32, RoundMode::CAST_NONE, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Mul(yLocal, gammaLocal, yLocal, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         outQueueY.EnQue<half>(yLocal);
     }
 
@@ -173,34 +172,34 @@ private:
         LocalTensor<float> sqx = sqx_buf.Get<float>();
         LocalTensor<float> reduce_buf_local = reduce_fp32_buf.Get<float>();
         Mul(sqx, xLocal, xLocal, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         Muls(sqx, sqx, avgFactor, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         ReduceSumCustom(sqx, sqx, reduce_buf_local, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Adds(sqx, sqx, epsilon, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         Sqrt(sqx, sqx, 1);
         Duplicate(reduce_buf_local, ONE, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Div(sqx, reduce_buf_local, sqx, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         set_flag(PIPE_V, PIPE_S, EVENT_ID0);
         wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
         float rstdValue = sqx.GetValue(0);
         set_flag(PIPE_S, PIPE_V, EVENT_ID0);
         wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
         rstdLocal.SetValue(inner_progress, rstdValue);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         LocalTensor<float> yLocal = outQueueY.AllocTensor<float>();
         Muls(yLocal, xLocal, rstdValue, numCol);
         inQueueX.FreeTensor(xLocal);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Mul(yLocal, gammaLocal, yLocal, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         outQueueY.EnQue<float>(yLocal);
     }
 
@@ -216,44 +215,45 @@ private:
         // Cast x and cal x^2
         Cast(x_fp32, xLocal, RoundMode::CAST_NONE, numCol);
         inQueueX.FreeTensor(xLocal);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Mul(sqx, x_fp32, x_fp32, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         // 1 / reduceDim * reducesum(x^2) + eps
         Muls(sqx, sqx, avgFactor, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         ReduceSumCustom(sqx, sqx, reduce_buf_local, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Adds(sqx, sqx, epsilon, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         // Rstd = 1 / sqrt(1 / reduceDim * reducesum(x^2) + eps)
         Sqrt(sqx, sqx, 1);
         Duplicate(reduce_buf_local, ONE, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Div(sqx, reduce_buf_local, sqx, 1);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         set_flag(PIPE_V, PIPE_S, EVENT_ID0);
         wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
         float rstdValue = sqx.GetValue(0);
         set_flag(PIPE_S, PIPE_V, EVENT_ID0);
         wait_flag(PIPE_S, PIPE_V, EVENT_ID0);
         rstdLocal.SetValue(inner_progress, rstdValue);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
 
         // y_fp32 = x * Rstd * gamma
         Muls(x_fp32, x_fp32, rstdValue, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         LocalTensor<bfloat16_t> yLocal = outQueueY.AllocTensor<bfloat16_t>();
         Cast(sqx, gammaLocal, RoundMode::CAST_NONE, numCol);    // gamma_fp32 reuse sqx
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         Mul(x_fp32, x_fp32, sqx, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
+
         
         // Cast y_fp32 to y
         Cast(yLocal, x_fp32, RoundMode::CAST_RINT, numCol);
-        pipe_barrier(PIPE_V);
+        AscendC::PipeBarrier<PIPE_V>();
         outQueueY.EnQue<bfloat16_t>(yLocal);
     }
 

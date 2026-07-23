@@ -292,9 +292,8 @@ private:
     __aicore__ inline void CopyOutRstd(uint32_t outer_progress, uint32_t num)
     {
         LocalTensor<float> rstdLocal = outQueueRstd.DeQue<float>();
-#if __CCE_AICORE__ == 220
         DataCopyCustom<float>(rstdGm[outer_progress * rowFactor], rstdLocal, num);
-#endif
+        PipeBarrier<PIPE_MTE3>();
         outQueueRstd.FreeTensor(rstdLocal);
     }
 
