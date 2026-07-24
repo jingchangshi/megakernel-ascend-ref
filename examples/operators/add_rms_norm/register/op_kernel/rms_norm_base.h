@@ -187,7 +187,7 @@ __aicore__ inline void BlockReduceSumFP32(
 template <typename T, typename U, typename R>
 __aicore__ inline void DataCopyCustom(const U &dstTensor, const R &srcTensor, const uint32_t count)
 {
-#if defined(__CCE_AICORE__) && __CCE_AICORE__ == 220
+#if defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
     DataCopyParams copyParams;
     copyParams.blockLen = count * sizeof(T);
     copyParams.blockCount = 1;
