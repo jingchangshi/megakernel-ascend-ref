@@ -67,7 +67,7 @@ execute_process(
 )
 
 if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-    set(PYTHON_SITE_PACKAGES "/usr/local/lib64/python3.11/site-packages")
+    set(PYTHON_SITE_PACKAGES "/usr/local/python3.11.10/lib/python3.11/site-packages/")
 endif()
 
 if(TORCH_PYTHON_PATH)

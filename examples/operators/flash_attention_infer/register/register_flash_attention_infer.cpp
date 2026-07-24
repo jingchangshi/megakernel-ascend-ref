@@ -99,7 +99,7 @@ std::vector<mk::TileSize> FaiTilingFunc(
     const auto &qShape = ctx.inputs[0].shape;
     int64_t tileDimD = qShape[1] / tilePerBatch;  // qSize / tilePerBatch
     return {
-        mk::TileSize{"o", std::vector<int64_t>{tilingData.q_seq_len, tileDimD}}
+        mk::TileSize{"o", std::vector<int64_t>{static_cast<int64_t>(tilingData.q_seq_len), tileDimD}}
     };
 }
 

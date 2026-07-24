@@ -9,7 +9,7 @@ import shutil
 
 # ── Python packages (under python/ → blockrt.*) ────────────────────────────
 
-sub_packages = find_packages(where="python", exclude=["test", "test.*"])
+sub_packages = find_packages(where="./python/blockrt", exclude=["test", "test.*"])
 packages = ["blockrt"] + [f"blockrt.{pkg}" for pkg in sub_packages]
 
 def _artifact_home(project_root):
@@ -83,7 +83,7 @@ setup(
     author="TileRT Authors",
     url="https://gitcode.com/weixin_43547608/TileRT.git",
     license="Apache 2.0",
-    package_dir={"blockrt": "python"},
+    package_dir={"blockrt": "python/blockrt"},
     packages=packages,
     ext_modules=[dummy_ext],
     cmdclass={"build_ext": PrebuiltBuildExt},
