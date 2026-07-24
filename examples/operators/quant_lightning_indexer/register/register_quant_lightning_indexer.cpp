@@ -27,7 +27,7 @@ mk::SchemaBuilder defineQuantLightningIndexerSchema()
                           "sparse_count_shape")
                   .outputs("sparse_indices");
 
-    // 按 BSND 输出定义:
+    // Q 按 BSND 输出定义:
     // query: [B, Q_S, Q_N, D]
     // key:   [B, K_S, K_N, D] or PA [block_num, block_size, K_N, D]
     // out:   [B, Q_S, K_N, sparse_count]
@@ -44,10 +44,10 @@ mk::SchemaBuilder defineQuantLightningIndexerSchema()
     op.outputTile("sparse_indices")
         .tileDims("b", "s1", "n2", "k")
         .reads("query", {axismap::dim("b"), axismap::dim("s1"), axismap::all(), axismap::all()})
-        .reads("key", {axismap::dim("b"), axismap::all(), axismap::dim("n2"), axismap::all()})
+        .reads("key", {axismap::all(), axismap::all(), axismap::dim("n2"), axismap::all()})
         .reads("weights", {axismap::dim("b"), axismap::dim("s1"), axismap::all()})
         .reads("query_dequant_scale", {axismap::dim("b"), axismap::dim("s1"), axismap::all()})
-        .reads("key_dequant_scale", {axismap::dim("b"), axismap::all(), axismap::dim("n2")})
+        .reads("key_dequant_scale", {axismap::all(), axismap::all(), axismap::dim("n2")})
         .reads("actual_seq_lengths_query", {axismap::all()})
         .reads("actual_seq_lengths_key", {axismap::all()})
         .reads("block_table", {axismap::all(), axismap::all()})
@@ -243,9 +243,11 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     uint32_t n1Size = 0;
     uint32_t headDim = 0;
 
-    //暂时先只支持BNSD
-    if (qLayout != DataLayout::BSND || kLayout != DataLayout::BSND) {
-        throw std::runtime_error("QuantLightningIndexer MK first stage only supports BSND query and BSND key.");
+    //Q支持BNSD，K支持BNSD和PA_BSND
+    if (qLayout != DataLayout::BSND ||
+        (kLayout != DataLayout::BSND && kLayout != DataLayout::PA_BSND)) {
+        throw std::runtime_error(
+            "QuantLightningIndexer MK supports BSND query with BSND or PA_BSND key.");
     }
 
     if (qLayout == DataLayout::BSND) {
@@ -304,8 +306,13 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
         if (actualSeqKShape.size() != 1) {
             throw std::runtime_error("QuantLightningIndexer: PA key requires actual_seq_lengths_key [B].");
         }
-        if (blockTableShape.size() != 2) {
+        if (blockTableShape.size() != 2 ||
+            static_cast<uint32_t>(blockTableShape[0]) != bSize) {
             throw std::runtime_error("QuantLightningIndexer: PA key requires block_table [B, maxBlockNumPerBatch].");
+        }
+        if (keyShape[0] <= 0 || blockTableShape[1] <= 0) {
+            throw std::runtime_error(
+                "QuantLightningIndexer: PA key block count and max blocks per batch must be positive.");
         }
 
         blockSize = static_cast<uint32_t>(keyShape[1]);
@@ -327,6 +334,9 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
         }
     }
 
+    if (keyShape[3] != static_cast<int64_t>(headDim)) {
+        throw std::runtime_error("QuantLightningIndexer: query/key head dimensions must match.");
+    }
     if (n2Size != 1) {
         throw std::runtime_error("QuantLightningIndexer: K_N only supports 1.");
     }
@@ -357,12 +367,26 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
         throw std::runtime_error(
             "QuantLightningIndexer: weights/query_dequant_scale must be [B, Q_S, Q_N].");
     }
-    if (keyScaleShape.size() != 3 ||
-        keyScaleShape[0] != static_cast<int64_t>(bSize) ||
-        keyScaleShape[1] != static_cast<int64_t>(s2Size) ||
-        keyScaleShape[2] != static_cast<int64_t>(n2Size)) {
+    if (kLayout == DataLayout::PA_BSND) {
+        if (keyScaleShape.size() != 3 ||
+            keyScaleShape[0] != keyShape[0] ||
+            keyScaleShape[1] != keyShape[1] ||
+            keyScaleShape[2] != keyShape[2]) {
+            throw std::runtime_error(
+                "QuantLightningIndexer: PA key_dequant_scale must be [block_num, block_size, K_N].");
+        }
+        if (keyStride0 == 0) {
+            keyStride0 = blockSize * n2Size * headDim;
+        }
+        if (keyDequantScaleStride0 == 0) {
+            keyDequantScaleStride0 = blockSize * n2Size;
+        }
+    } else if (keyScaleShape.size() != 3 ||
+               keyScaleShape[0] != static_cast<int64_t>(bSize) ||
+               keyScaleShape[1] != static_cast<int64_t>(s2Size) ||
+               keyScaleShape[2] != static_cast<int64_t>(n2Size)) {
         throw std::runtime_error(
-            "QuantLightningIndexer: key_dequant_scale must be [B, K_S, K_N] for BSND.");
+            "QuantLightningIndexer: BSND key_dequant_scale must be [B, K_S, K_N].");
     }
 
     tilingData.bSize = bSize;
