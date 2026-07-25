@@ -1,8 +1,3 @@
-/*
- * Copyright (c) 2026 Huawei Technologies Co., Ltd.
- * ArgMaxV2 Kernel - 支持 FP16/FP32/BF16
- */
-
 #include "arg_max_v2.h"
 
 using namespace AscendC;
@@ -12,27 +7,43 @@ void tiled_arg_max_v2_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t t
 {
     (void)tCnt;
     __gm__ uint64_t* ios_ptr = (__gm__ uint64_t*)ios;
-    uint64_t logits = ios_ptr[0];
-    uint64_t tokenIds = ios_ptr[1];
+    
+    GM_ADDR logits    = (GM_ADDR)(ios_ptr[0]);
+    GM_ADDR workspace = (GM_ADDR)(ios_ptr[1]);
+    GM_ADDR tokenIds  = (GM_ADDR)(ios_ptr[2]);
 
-    __gm__ ArgMaxV2OpArgs* tilingDataPtr = (__gm__ ArgMaxV2OpArgs*)args;
-    ArgMaxV2OpArgs tilingData;
-    tilingData.batch       = tilingDataPtr->batch;
-    tilingData.vocabSize   = tilingDataPtr->vocabSize;
-    tilingData.strideBatch = tilingDataPtr->strideBatch;
-    tilingData.inputDtype  = tilingDataPtr->inputDtype;
+    const __gm__ ArgMaxV2OpArgs* tgm = (const __gm__ ArgMaxV2OpArgs*)args;
+    ArgMaxV2OpArgs td;
+    td.aSize         = tgm->aSize;
+    td.cutASize      = tgm->cutASize;
+    td.rSize         = tgm->rSize;
+    td.cutRSize      = tgm->cutRSize;
+    td.nextASize     = tgm->nextASize;
+    td.cutNextASize  = tgm->cutNextASize;
+    td.realCoreNum   = tgm->realCoreNum;
+    td.blkFactor     = tgm->blkFactor;
+    td.blkTailFactor = tgm->blkTailFactor;
+    td.tilingMode    = tgm->tilingMode;
+    td.isRaSplit     = tgm->isRaSplit;
+    td.workSpaceSize = tgm->workSpaceSize;
+    td.batch         = tgm->batch;
+    td.vocabSize     = tgm->vocabSize;
+    td.strideBatch   = tgm->strideBatch;
+    td.inputDtype    = tgm->inputDtype;
 
-    if (tilingData.inputDtype == ARG_MAX_V2_DTYPE_FP16) {
-        KernelArgMaxV2<half> op;
-        op.Init((__gm__ const half*)logits, (__gm__ int32_t*)tokenIds, tilingData, tId);
+    TPipe pipe;
+
+    if (td.inputDtype == ARG_MAX_V2_DTYPE_FP16) {
+        ArgMaxWithValueGroupReduce<half, int32_t, int32_t, false, false> op;
+        op.Init(logits, tokenIds, (GM_ADDR)nullptr, workspace, &td, &pipe, tId);
         op.Process();
-    } else if (tilingData.inputDtype == ARG_MAX_V2_DTYPE_BF16) {
-        KernelArgMaxV2<bfloat16_t> op;
-        op.Init((__gm__ const bfloat16_t*)logits, (__gm__ int32_t*)tokenIds, tilingData, tId);
+    } else if (td.inputDtype == ARG_MAX_V2_DTYPE_BF16) {
+        ArgMaxWithValueGroupReduce<bfloat16_t, int32_t, int32_t, false, false> op;
+        op.Init(logits, tokenIds, (GM_ADDR)nullptr, workspace, &td, &pipe, tId);
         op.Process();
     } else {
-        KernelArgMaxV2<float> op;
-        op.Init((__gm__ const float*)logits, (__gm__ int32_t*)tokenIds, tilingData, tId);
+        ArgMaxWithValueGroupReduce<float, int32_t, int32_t, false, false> op;
+        op.Init(logits, tokenIds, (GM_ADDR)nullptr, workspace, &td, &pipe, tId);
         op.Process();
     }
 }
