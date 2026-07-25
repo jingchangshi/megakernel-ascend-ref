@@ -32,7 +32,7 @@ _kernel_bundle = KernelBundle(
 
 def _impl_rms_norm_dynamic_mxfp8(
         X: Tensor, Gamma: Tensor, epsilon: float = 1e-5
-) -> Tuple(Tensor, Tensor):
+) -> Tuple[Tensor, Tensor]:
     """Capture-aware AscendC fused rms_norm and dynamic_quant(mxfp8).
 
     Returns ``out``.
