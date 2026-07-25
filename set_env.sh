@@ -33,8 +33,12 @@ if [ -f "${SHMEM_HOME_PATH}/set_env.sh" ]; then
 fi
 
 # ── NPU / Device (runtime: C++ tests read DEVICE_ID, profile uses DEVICE_IP) ──
-export NPU_ID="${NPU_ID:-3}"
-export DEVICE_ID="${DEVICE_ID:-3}"
+#export NPU_ID="${NPU_ID:-1}"
+#export DEVICE_ID="${DEVICE_ID:-1}"
+
+export NPU_ID=1
+export DEVICE_ID=1
+
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 
 # ── Device OS SSH password (shared by install.sh + mega_profile.sh) ──────
@@ -45,7 +49,7 @@ export LD_LIBRARY_PATH="${MEGA_KERNEL_HOME}:${MEGA_KERNEL_HOME}/lib:${LD_LIBRARY
 echo $LD_LIBRARY_PATH
 echo $MEGA_KERNEL_HOME
 # ── Python path (compiled bindings) ──────────────────────────────────────
-export PYTHONPATH="${MEGA_KERNEL_HOME}/examples/models/qwen3-30B:${PYTHONPATH}"
+export PYTHONPATH="${MEGA_KERNEL_HOME}/../python/:${MEGA_KERNEL_HOME}/examples/models/qwen3-30B:${PYTHONPATH}"
 
 # ── Summary ──────────────────────────────────────────────────────────────
 echo "============================================"
@@ -64,5 +68,5 @@ echo ""
 echo "  MK_DEVICE_OS_PASS     = ${MK_DEVICE_OS_PASS}"
 echo ""
 echo "  LD_LIBRARY_PATH       = ${MEGA_KERNEL_HOME}:${MEGA_KERNEL_HOME}/lib:..."
-echo "  PYTHONPATH            = ${MEGA_KERNEL_HOME}/examples/qwen3-30B:..."
+echo "  PYTHONPATH            = ${PYTHONPATH}"
 echo "============================================"

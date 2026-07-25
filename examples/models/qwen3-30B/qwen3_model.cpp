@@ -932,7 +932,7 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
     }
     extAddrs_ = extAddrs;
     if (extAddrs_.auxHiddenStates.size() != layers_to_capture_.size()){
-        mk_err("auxHiddenStates and layers_to_capture shape mis-match: %d vs %d", extAddrs_.auxHiddenStates.size(), layers_to_capture_.size());
+        mk_err("auxHiddenStates and layers_to_capture shape mis-match: %ld vs %ld", extAddrs_.auxHiddenStates.size(), layers_to_capture_.size());
         return mk::MErrorCode::ERR_GRAPH_BUILD_FAILED;
     }
     // Validate layers_to_capture_: must be sorted ascending, no duplicates, in range [0, numHiddenLayers_)

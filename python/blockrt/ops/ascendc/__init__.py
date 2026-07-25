@@ -53,6 +53,7 @@ ascendc_lib.define("gather_v2(Tensor weight, Tensor indices) -> Tensor")
 ascendc_lib.define("fai(Tensor q, Tensor k, Tensor v, Tensor block_tables, Tensor q_seqlen, Tensor kv_seqlen, Tensor? mask=None, int block_size=128, int num_heads_in_tile=16) -> Tensor")
 ascendc_lib.define("grouped_matmul(Tensor x, Tensor weights, Tensor group_list) -> Tensor")
 ascendc_lib.define("matmul(Tensor x, Tensor y) -> Tensor")
+ascendc_lib.define("matmul_colmajor(Tensor x, Tensor y) -> Tensor")
 ascendc_lib.define("moe_compute_expert_tokens(Tensor sorted_experts, int num_experts) -> Tensor")
 ascendc_lib.define("moe_finalize_routing_v2(Tensor expanded_x, Tensor expanded_row_idx, Tensor skip1, Tensor skip2, Tensor bias, Tensor scales, Tensor expert_idx, Tensor user_ws) -> Tensor")
 ascendc_lib.define("moe_gating_topk_softmax(Tensor gating, int k=8) -> (Tensor, Tensor, Tensor)")
@@ -61,6 +62,10 @@ ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor ke
 ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
 ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache) -> (Tensor, Tensor)")
 ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
+ascendc_lib.define("matmul_mxfp8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
+ascendc_lib.define("matmul_rope(Tensor x, Tensor w, Tensor sin, Tensor cos) -> Tensor")
+ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma) -> Tensor")
+ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma， Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
@@ -70,6 +75,7 @@ from .gather_v2 import _impl_gather_v2  # noqa: E402
 from .fai import _impl_fai  # noqa: E402
 from .grouped_matmul import _impl_grouped_matmul  # noqa: E402
 from .matmul import _impl_matmul  # noqa: E402
+from .matmul_colmajor import _impl_matmul_colmajor
 from .moe_compute_expert_tokens import _impl_moe_compute_expert_tokens  # noqa: E402
 from .moe_finalize_routing_v2 import _impl_moe_finalize_routing_v2  # noqa: E402
 from .moe_gating_topk_softmax import _impl_moe_gating_topk_softmax  # noqa: E402
@@ -78,6 +84,10 @@ from .reshape_and_cache_nd import _impl_reshape_and_cache_nd  # noqa: E402
 from .rms_norm import _impl_rms_norm  # noqa: E402
 from .rope import _impl_rope  # noqa: E402
 from .swiglu import _impl_swiglu  # noqa: E402
+from .matmul_mxfp8 import _impl_matmul_mxfp8  # noqa: E402
+from .matmul_rope import _impl_matmul_rope  # noqa: E402
+from .rms_norm_dynamic_mxfp8 import _impl_rms_norm_dynamic_mxfp8  # noqa: E402
+from .rms_norm_rope_scatter import _impl_rms_norm_rope_scatter  # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -86,6 +96,7 @@ ascendc_lib.impl("gather_v2", _impl_gather_v2, "PrivateUse1")
 ascendc_lib.impl("fai", _impl_fai, "PrivateUse1")
 ascendc_lib.impl("grouped_matmul", _impl_grouped_matmul, "PrivateUse1")
 ascendc_lib.impl("matmul", _impl_matmul, "PrivateUse1")
+ascendc_lib.impl("matmul_colmajor", _impl_matmul_colmajor, "PrivateUse1")
 ascendc_lib.impl("moe_compute_expert_tokens", _impl_moe_compute_expert_tokens, "PrivateUse1")
 ascendc_lib.impl("moe_finalize_routing_v2", _impl_moe_finalize_routing_v2, "PrivateUse1")
 ascendc_lib.impl("moe_gating_topk_softmax", _impl_moe_gating_topk_softmax, "PrivateUse1")
@@ -94,6 +105,10 @@ ascendc_lib.impl("reshape_and_cache_nd", _impl_reshape_and_cache_nd, "PrivateUse
 ascendc_lib.impl("rms_norm", _impl_rms_norm, "PrivateUse1")
 ascendc_lib.impl("rope", _impl_rope, "PrivateUse1")
 ascendc_lib.impl("swiglu", _impl_swiglu, "PrivateUse1")
+ascendc_lib.impl("matmul_mxfp8", _impl_matmul_mxfp8, "PrivateUse1")
+ascendc_lib.impl("matmul_rope", _impl_matmul_rope, "PrivateUse1")
+ascendc_lib.impl("rms_norm_dynamic_mxfp8", _impl_rms_norm_dynamic_mxfp8, "PrivateUse1")
+ascendc_lib.impl("rms_norm_rope_scatter", _impl_rms_norm_rope_scatter, "PrivateUse1")
 
 __all__ = [
     "blockrt_ops",
@@ -104,6 +119,7 @@ __all__ = [
     "fai",
     "grouped_matmul",
     "matmul",
+    "matmul_colmajor",
     "moe_compute_expert_tokens",
     "moe_finalize_routing_v2",
     "moe_gating_topk_softmax",
@@ -112,4 +128,8 @@ __all__ = [
     "rms_norm",
     "rope",
     "swiglu",
+    "matmul_mxfp8",
+    "matmul_rope",
+    "rms_norm_dynamic_mxfp8",
+    "rms_norm_rope_scatter",
 ]

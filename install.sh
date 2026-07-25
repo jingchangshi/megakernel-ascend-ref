@@ -103,7 +103,8 @@ install_cann() {
     tar -zcvf Ascend-aicpu_pk.tar.gz aicpu_kernels_device
     cd "${_orig_dir}"
 
-    log_info "[CANN mode] Copying to ${CANN_DIR}/compat/"
+    log_info "[CANN mode] Copying to ${CANN_DIR}/opp/built-in/op_impl/aicpu/kernel/ ${CANN_DIR}/compat/"
+    cp -rf "${MEGA_KERNEL_HOME}/Ascend-aicpu_pk.tar.gz" "${CANN_DIR}/opp/built-in/op_impl/aicpu/kernel/"
     cp -rf "${MEGA_KERNEL_HOME}/Ascend-aicpu_pk.tar.gz" "${CANN_DIR}/compat/"
 
     # Register in ascend_package_load.ini
