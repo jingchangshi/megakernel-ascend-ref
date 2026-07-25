@@ -133,8 +133,8 @@ int main(int argc, char* argv[]) {
     }
 
     // ── 准备数据 ──
-    // rank0: all 1.0, rank1: all 3.0
-    // AllReduce 后: all 4.0
+    // rank0: all 1.0, 其余 rank: all 3.0
+    // AllReduce 后: sum = 1.0 + 3.0*(rankSize-1)
     std::vector<bfloat16> hostX(elem_count);
     float val = (rank == 0) ? 1.0f : 3.0f;
     for (size_t i = 0; i < elem_count; i++) {
@@ -188,7 +188,9 @@ int main(int argc, char* argv[]) {
         std::cout << "    [" << i << "] = " << static_cast<float>(hostY[i]) << std::endl;
     }
 
-    // ── 验证: all reduce → sum = 1+3 = 4 ──
+    // ── 验证: all reduce → sum = 1.0 + 3.0*(rankSize-1) ──
+    // rank0=1.0, 其余 rank=3.0, sum 随 rankSize 变化 (2卡=4, 4卡=10)
+    float expected_sum = 1.0f + 3.0f * (rankSize - 1);
     std::vector<bfloat16> expected(elem_count);
     for (size_t i = 0; i < elem_count; i++) {
         expected[i] = bfloat16(1.0f + 3.0f * (rankSize - 1));
