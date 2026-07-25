@@ -65,7 +65,7 @@ ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
 ascendc_lib.define("matmul_mxfp8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 ascendc_lib.define("matmul_rope(Tensor x, Tensor w, Tensor sin, Tensor cos) -> Tensor")
 ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma) -> Tensor")
-ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma， Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex) -> Tensor")
+ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
