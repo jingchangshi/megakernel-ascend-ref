@@ -1,4 +1,4 @@
-"""``add_rms_norm`` — AscendC fused add + RMSNorm.
+"""``rms_norm_rope_scatter`` — AscendC combine rms_norm and rope with different parts of input.
 
 Under DAG capture records an ``OpNode`` with the pre-compiled kernel bundle.
 In eager mode calls the C++ host wrapper directly via pybind11.
@@ -19,23 +19,23 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
-_KERNEL_O = kernel_object_path("add_rms_norm")
-_KERNEL_NAME = "mega_add_rms_norm"
+_KERNEL_O = kernel_object_path("rms_norm_rope_scatter")
+_KERNEL_NAME = "mega_rms_norm_rope_scatter"
 
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
     kernel_name=_KERNEL_NAME,
-    op_type=OpType.AddRMSNorm,
+    op_type=OpType.RMSNORMROPESCATTER,
     kernel_type=KernelType.AscendC_VEC,
 )
 
 
-def _impl_add_rms_norm(
-    x1: Tensor, x2: Tensor, gamma: Tensor, epsilon: float = 1e-5,
-) -> Tuple[Tensor, Tensor, Tensor]:
-    """Capture-aware AscendC add_rms_norm (fused residual add + RMSNorm).
+def _impl_rms_norm_rope_scatter(
+        X: Tensor, Gamma: Tensor, Sin: Tensor, Cos: Tensor, KvKrCache: Tensor, CacheIndex: Tensor, epsilon: float = 1e-5
+) -> Tensor:
+    """Capture-aware AscendC combine rms_norm and rope with different parts of input.
 
-    Returns ``(output, rstd, residual)``.
+    Returns ``out``.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
       and returns placeholder outputs.
@@ -43,15 +43,14 @@ def _impl_add_rms_norm(
     """
     ctx = _get_capture_context()
     if ctx is not None:
-        out = torch.empty_like(x1)
-        rstd = torch.empty(x1.shape[:-1], dtype=x1.dtype, device=x1.device)
-        residual = torch.empty_like(x1)
+        KvKrCacheOut = torch.empty_like(KvKrCache)
         opnode = OpNode.from_capture(
-            op_name="add_rms_norm",
-            inputs=[x1, x2],
-            outputs=[out, rstd, residual],
+            op_name="rms_norm_rope_scatter",
+            inputs=[X, Gamma, Sin, Cos, KvKrCache, CacheIndex],
+            outputs=[KvKrCacheOut],
             kernel_bundle=_kernel_bundle,
+            attrs={'epsilon': epsilon,}
         )
         return ctx.record(opnode)
 
-    return blockrt_ops.add_rms_norm(x1, x2, gamma, epsilon)
+    return blockrt_ops.rms_norm_rope_scatter(X, Gamma, Sin, Cos, KvKrCache, CacheIndex, epsilon)

@@ -52,6 +52,8 @@ struct TestCase {
     int64_t kvCapacity;
     int64_t sparseCount;
     int64_t sparseMode;
+    std::string keyLayout = "BSND";
+    int64_t blockSize = 0;
 };
 
 struct DeviceBuffer {
@@ -194,9 +196,40 @@ size_t QueryOffset(const TestCase &testCase, int64_t batch, int64_t qToken,
         (((batch * testCase.qSeq + qToken) * testCase.heads + head) * Q_DIM + dim)) * 2;
 }
 
-size_t KeyRecordOffset(const TestCase &testCase, int64_t batch, int64_t token)
+bool IsPa(const TestCase &testCase)
 {
-    return static_cast<size_t>((batch * testCase.kvCapacity + token) * PACKED_K_DIM);
+    return testCase.keyLayout == "PA_BSND";
+}
+
+int64_t MaxBlocksPerBatch(const TestCase &testCase)
+{
+    if (!IsPa(testCase)) {
+        return 1;
+    }
+    if (testCase.blockSize <= 0 || testCase.kvCapacity % testCase.blockSize != 0) {
+        throw std::runtime_error("PA_BSND test requires kvCapacity divisible by blockSize.");
+    }
+    return testCase.kvCapacity / testCase.blockSize;
+}
+
+size_t RawKeyRecordOffset(int64_t record)
+{
+    return static_cast<size_t>(record * PACKED_K_DIM);
+}
+
+size_t KeyRecordOffset(const TestCase &testCase, const HostInputs &inputs,
+                       int64_t batch, int64_t token)
+{
+    if (!IsPa(testCase)) {
+        return RawKeyRecordOffset(batch * testCase.kvCapacity + token);
+    }
+
+    const int64_t maxBlocks = MaxBlocksPerBatch(testCase);
+    const int64_t logicalBlock = token / testCase.blockSize;
+    const int64_t offsetInBlock = token % testCase.blockSize;
+    const int64_t physicalBlock =
+        inputs.blockTable[static_cast<size_t>(batch * maxBlocks + logicalBlock)];
+    return RawKeyRecordOffset(physicalBlock * testCase.blockSize + offsetInBlock);
 }
 
 float ReadQuery(const TestCase &testCase, const HostInputs &inputs,
@@ -209,7 +242,7 @@ float ReadQuery(const TestCase &testCase, const HostInputs &inputs,
 float ReadRope(const TestCase &testCase, const HostInputs &inputs,
                int64_t batch, int64_t token, int64_t dim)
 {
-    const size_t offset = KeyRecordOffset(testCase, batch, token) + LATENT_DIM +
+    const size_t offset = KeyRecordOffset(testCase, inputs, batch, token) + LATENT_DIM +
                           static_cast<size_t>(dim) * 2;
     return LoadQueryType(inputs.packedKey.data() + offset, testCase.queryDtype);
 }
@@ -218,7 +251,7 @@ float ReadScale(const TestCase &testCase, const HostInputs &inputs,
                 int64_t batch, int64_t token, int64_t group)
 {
     float value = 0.0F;
-    const size_t offset = KeyRecordOffset(testCase, batch, token) + LATENT_DIM +
+    const size_t offset = KeyRecordOffset(testCase, inputs, batch, token) + LATENT_DIM +
                           ROPE_DIM * 2 + static_cast<size_t>(group) * sizeof(float);
     std::memcpy(&value, inputs.packedKey.data() + offset, sizeof(value));
     return value;
@@ -227,7 +260,8 @@ float ReadScale(const TestCase &testCase, const HostInputs &inputs,
 float DequantToQueryType(const TestCase &testCase, const HostInputs &inputs,
                          int64_t batch, int64_t token, int64_t dim)
 {
-    const uint8_t bits = inputs.packedKey[KeyRecordOffset(testCase, batch, token) + dim];
+    const uint8_t bits =
+        inputs.packedKey[KeyRecordOffset(testCase, inputs, batch, token) + dim];
     const float value = DecodeKvValue(bits, testCase.keyDtype) *
                         ReadScale(testCase, inputs, batch, token, dim / SCALE_GROUP);
     return RoundToQueryType(value, testCase.queryDtype);
@@ -244,7 +278,19 @@ HostInputs BuildHostInputs(const TestCase &testCase)
     inputs.actualSeqQ.assign(static_cast<size_t>(testCase.batch),
                              static_cast<int32_t>(testCase.qSeq));
     inputs.actualSeqKv.resize(static_cast<size_t>(testCase.batch));
-    inputs.blockTable.assign(static_cast<size_t>(testCase.batch), 0);
+    const int64_t maxBlocks = MaxBlocksPerBatch(testCase);
+    if (IsPa(testCase)) {
+        const int64_t physicalBlockCount = testCase.batch * maxBlocks;
+        inputs.blockTable.resize(static_cast<size_t>(testCase.batch * maxBlocks));
+        // A non-identity global physical-block permutation makes the test fail
+        // if the device accidentally reads PA input as contiguous BSND.
+        for (int64_t logicalBlock = 0; logicalBlock < physicalBlockCount; ++logicalBlock) {
+            inputs.blockTable[static_cast<size_t>(logicalBlock)] =
+                static_cast<int32_t>((logicalBlock * 5 + 3) % physicalBlockCount);
+        }
+    } else {
+        inputs.blockTable.assign(static_cast<size_t>(testCase.batch), 0);
+    }
 
     for (int64_t b = 0; b < testCase.batch; ++b) {
         inputs.actualSeqKv[static_cast<size_t>(b)] = static_cast<int32_t>(
@@ -261,7 +307,9 @@ HostInputs BuildHostInputs(const TestCase &testCase)
         }
 
         for (int64_t s = 0; s < testCase.kvCapacity; ++s) {
-            const size_t record = KeyRecordOffset(testCase, b, s);
+            // Fill physical storage order. PA golden reads these records through
+            // blockTable, while BSND reads the same storage directly by batch.
+            const size_t record = RawKeyRecordOffset(b * testCase.kvCapacity + s);
             for (int64_t d = 0; d < LATENT_DIM; ++d) {
                 const uint32_t seed = static_cast<uint32_t>(b * 70001 + s * 257 + d * 13 + 23);
                 inputs.packedKey[record + static_cast<size_t>(d)] =
@@ -450,11 +498,17 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
         .tensor("query", {testCase.batch, testCase.qSeq, testCase.heads, Q_DIM},
                 GetQueryGraphDtype(testCase))
         .pool(MemoryPool::External).addr(query.ptr);
+    const int64_t maxBlocks = MaxBlocksPerBatch(testCase);
+    const int64_t physicalBlockCount = IsPa(testCase)
+        ? testCase.batch * maxBlocks : testCase.batch;
+    const std::vector<int64_t> keyShape = IsPa(testCase)
+        ? std::vector<int64_t>{physicalBlockCount, testCase.blockSize, KV_HEADS, PACKED_K_DIM}
+        : std::vector<int64_t>{testCase.batch, testCase.kvCapacity, KV_HEADS, PACKED_K_DIM};
     GraphTensor keyTensor = graphBuilder
-        .tensor("key", {testCase.batch, testCase.kvCapacity, KV_HEADS, PACKED_K_DIM}, DType::I8)
+        .tensor("key", keyShape, DType::I8)
         .pool(MemoryPool::External).addr(key.ptr);
     GraphTensor valueTensor = graphBuilder
-        .tensor("value", {testCase.batch, testCase.kvCapacity, KV_HEADS, PACKED_K_DIM}, DType::I8)
+        .tensor("value", keyShape, DType::I8)
         .pool(MemoryPool::External).addr(key.ptr);
     GraphTensor sparseTensor = graphBuilder
         .tensor("sparse_indices", {testCase.batch, testCase.qSeq, KV_HEADS, testCase.sparseCount}, DType::I32)
@@ -463,7 +517,8 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
         .pool(MemoryPool::External).addr(reservedScale.ptr);
     GraphTensor valueScaleTensor = graphBuilder.tensor("value_dequant_scale", {1}, DType::U8)
         .pool(MemoryPool::External).addr(reservedScale.ptr);
-    GraphTensor blockTableTensor = graphBuilder.tensor("block_table", {testCase.batch, 1}, DType::I32)
+    GraphTensor blockTableTensor = graphBuilder.tensor(
+        "block_table", {testCase.batch, maxBlocks}, DType::I32)
         .pool(MemoryPool::External).addr(blockTable.ptr);
     GraphTensor actualQTensor = graphBuilder.tensor("actual_seq_lengths_query", {testCase.batch}, DType::I32)
         .pool(MemoryPool::External).addr(actualQ.ptr);
@@ -476,7 +531,7 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
 
     OpAttributes attrs;
     attrs.items["layout_query"] = std::string("BSND");
-    attrs.items["layout_kv"] = std::string("BSND");
+    attrs.items["layout_kv"] = testCase.keyLayout;
     attrs.items["scale_value"] = static_cast<double>(SOFTMAX_SCALE);
     attrs.items["sparse_mode"] = testCase.sparseMode;
     attrs.items["query_dtype"] = static_cast<int64_t>(testCase.queryDtype);
@@ -532,12 +587,15 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
 std::vector<TestCase> GetTestCases()
 {
     return {
+        //std::string name; queryDtype; keyDtype; 
+        // batch; qSeq; heads; kvCapacity; sparseCount; sparseMode;  keyLayout =BNSD; blockSize = 0;
+
         // Preserve the original scheduling/addressing coverage.
         {"fp16_int8_schedule", Mega::QSFA_DTYPE_FLOAT16, Mega::QSFA_DTYPE_INT8,
          2, 1, 128, 384, 256, 0},
         // Target verification: S1 tiles have distinct Q/sparse addresses and causal limits.
-        {"fp16_int8_s1_16", Mega::QSFA_DTYPE_FLOAT16, Mega::QSFA_DTYPE_INT8,
-         1, 16, 128, 256, 256, 3},
+        {"fp16_int8_target_verify_s1_3", Mega::QSFA_DTYPE_FLOAT16, Mega::QSFA_DTYPE_INT8,
+         1, 3, 128, 256, 256, 3},
         // Small cases cover the remaining runtime dtype dispatch branches.
         {"bf16_int8", Mega::QSFA_DTYPE_BFLOAT16, Mega::QSFA_DTYPE_INT8,
          1, 1, 1, 256, 256, 0},
@@ -550,6 +608,10 @@ std::vector<TestCase> GetTestCases()
          1, 1, 1, 2048, 2048, 0},
         {"bf16_hifloat8", Mega::QSFA_DTYPE_BFLOAT16, Mega::QSFA_DTYPE_HIFLOAT8,
          1, 1, 1, 2048, 2048, 0},
+        // PA_BSND: non-contiguous global physical blocks cover batch-row,
+        // S1-token and 64-head tile address mapping.
+        {"fp16_int8_pa_bsnd", Mega::QSFA_DTYPE_FLOAT16, Mega::QSFA_DTYPE_FLOAT8_E4M3FN,
+         16, 3, 128, 256, 128, 3, "PA_BSND", 32},
     };
 }
 
@@ -558,8 +620,8 @@ std::vector<TestCase> GetTestCases()
 int main(int argc, char *argv[])
 {
     const std::vector<TestCase> testCases = GetTestCases();
-    // caseIndex可选0-6，分别对应GetTestCases中的7中测试情况
-    size_t caseIndex = 0;
+    // caseIndex可选0-7，分别对应GetTestCases中的8种测试情况
+    size_t caseIndex = 7;
     const char *deviceIdEnv = std::getenv("DEVICE_ID");
     const int32_t deviceId = deviceIdEnv == nullptr ? 0 : std::stoi(deviceIdEnv);
 

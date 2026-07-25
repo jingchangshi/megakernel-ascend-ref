@@ -42,7 +42,8 @@ int main() {
 
     int64_t row = 1;
     int64_t col = 2048;
-    cpuSimulator::RmsNormCpu rmsNormCpu(row, col, 1e-5f);
+    float epsilon = 1e-5f;
+    cpuSimulator::RmsNormCpu rmsNormCpu(row, col, epsilon);
     auto hostX = rmsNormCpu.x();
     auto hostGamma = rmsNormCpu.gamma();
     auto benchmarkY = rmsNormCpu.y();
@@ -50,8 +51,9 @@ int main() {
     GraphBuilder gb;
     GraphTensor inputX = gb.tensor("X", {row, col}, DType::F32).pool(MemoryPool::Recyclable);
     GraphTensor inputGamma = gb.tensor("Gamma", {col}, DType::BF16);
-
-    auto rmsNormDynamicMxfp8 = ops::rms_norm_dynamic_mxfp8(inputX, inputGamma);
+    OpAttributes attrs;
+    attrs.items["epsilon"] = static_cast<double>(epsilon);
+    auto rmsNormDynamicMxfp8 = ops::rms_norm_dynamic_mxfp8(attrs, inputX, inputGamma);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;

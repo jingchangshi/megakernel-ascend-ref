@@ -180,13 +180,16 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         }
 
         // 位置待调整
+#ifndef ENABLE_PLATFORM_A5
         if (ele.opId != 0 && ele.dependInfo != nullptr && ele.dependInfo->opIsNotFineGrainedOp) { // 第一个算子的tile没有依赖，不需要执行dep
             SynchronizeDep((__gm__ uint8_t *)ele.dependInfo, ele.opId);
         }
-        
+
         if (ele.dependInfo != nullptr && ele.dependInfo->nextOpIsNotFineGrainedOp) {
             set_cond(++lastCond); // 下一个算子是粗粒度依赖，cb可提前执行
         }
+#endif
+
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         uint64_t t1 = get_sys_cnt();
@@ -204,7 +207,7 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         uintptr_t func = (uintptr_t)oc->addr;
 #endif
 #if __ENABLE_ASCENDC_PRINTF__
-        AscendC::printf("enter aicore oc->addr=%p func=%p \n", oc->addr, func);
+        AscendC::printf("enter aicore oc->addr=%p oc->mix_aiv_offset %p func=%p \n", oc->addr, oc->mix_aiv_offset, func);
 #endif
         __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
         __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->tiling_offset;
@@ -226,6 +229,7 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
 #endif
+#ifndef ENABLE_PLATFORM_A5
         if (ele.dependInfo != nullptr && ele.dependInfo->nextOpIsNotFineGrainedOp) { // 下一个op是粗粒度依赖，因此需要更新scoreboard_next
             updateDep((__gm__ uint8_t *)ele.dependInfo->scoreboardUpdate, tileId); // 更新下一个op的scoreBoard的i位置
         }
@@ -233,6 +237,9 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         if (ele.dependInfo != nullptr && (!ele.dependInfo->nextOpIsNotFineGrainedOp)) {
             set_cond(++lastCond); // 下一个算子是非粗粒度依赖，cb调用不变
         }
+#else
+        set_cond(++lastCond); // 下一个算子是非粗粒度依赖，cb调用不变
+#endif
     }
 
     lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
