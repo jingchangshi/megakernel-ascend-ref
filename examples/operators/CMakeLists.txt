@@ -229,6 +229,7 @@ function(mk_add_operator OP_NAME ARCH_KIND)
         DESTINATION ${MK_OUTPUT_DIR}/examples/operators/${OP_NAME}
     )
 endfunction()
+
 # ── mk_add_example function ────────────────────────────────────────────
 # C++ exe:
 #   - ccec 编译 example 主程序 (不含全局构造函数的代码)
@@ -593,6 +594,8 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_operator(rms_norm_rope_scatter vec)
     mk_add_operator(dynamic_quant_v2 vec)
     mk_add_operator(kv_quant_sparse_flash_attention mix)
+    mk_add_operator(grouped_matmul_w4a8 mix)
+    mk_add_operator(matmul_transpose cube)
     mk_add_operator(dynamic_mx_quant vec)
     mk_add_operator(matmul_rope mix)
     mk_add_example(gather_v2)
@@ -610,6 +613,8 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(rms_norm_rope_scatter)
     mk_add_example(dynamic_quant_v2)
     mk_add_example(kv_quant_sparse_flash_attention)
+    mk_add_example(grouped_matmul_w4a8)
+    mk_add_example(matmul_transpose)
     mk_add_example(dynamic_mx_quant)
     mk_add_example(add_rms_norm)
     mk_add_operator(rms_norm vec)
