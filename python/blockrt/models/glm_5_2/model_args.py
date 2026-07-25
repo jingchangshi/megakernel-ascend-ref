@@ -24,6 +24,8 @@ class ModelArgsGLM5():
     index_head_dim: int = 128
     index_n_heads: int = 32
     index_topk: int = 2048
+    index_topk_freq: int = 4
+    index_skip_topk_offset: int = 3
     indexer_rope_interleave: bool = True
     initializer_range: float = 0.02
     intermediate_size: int = 12288
@@ -74,6 +76,10 @@ class ForwardBatchInfo:
     num_tokens:int
     mask:torch.Tensor
     mask_type:int = 1
+    # DSA indexer 专用
+    index_cos_sin_cache:torch.Tensor = None     # [max_pos, 2, qk_rope_head_dim] bf16
+    indexer_k_buffer:torch.Tensor = None        # [num_slots, index_head_dim]  fp8(e4m3)
+    indexer_k_scale_buffer:torch.Tensor = None  # [num_slots, 1]  fp32
 
 @dataclass
 class DistConfig:

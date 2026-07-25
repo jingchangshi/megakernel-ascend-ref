@@ -77,8 +77,11 @@ class Glm52MegaModel:
         else:
             residual = None
 
+        topk_indices = None
         for layer in self.layers:
-            hidden_state, residual = layer.forward(forward_batch_info, positions, hidden_state, residual)
+            hidden_states, residual, topk_indices = layer.forward(
+                forward_batch_info, positions, hidden_state, residual, prev_topk_indices=topk_indices
+            )
         residual = hidden_state # stub-only
         hidden_state = self.lmhead.forward(hidden_state, residual)
         return hidden_state
