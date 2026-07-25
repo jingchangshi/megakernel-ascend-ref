@@ -83,7 +83,7 @@ run_ops_test() {
         "all_reduce_exe:multi"
         "flash_attention_infer_exe:single"
         "gather_v2_exe:single"
-        # "grouped_matmul_exe:single"
+        "grouped_matmul_exe:single"
         "matmul_exe:single"
         "moe_compute_expert_tokens_exe:single"
         "moe_finalize_routing_v2_exe:single"
