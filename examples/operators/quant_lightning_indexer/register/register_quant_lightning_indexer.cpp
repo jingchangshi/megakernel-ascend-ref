@@ -189,7 +189,7 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     uint32_t keyStride0 = static_cast<uint32_t>(ctx.attrs.get<int64_t>("key_stride0", 0));
     uint32_t keyDequantScaleStride0 =
         static_cast<uint32_t>(ctx.attrs.get<int64_t>("key_dequant_scale_stride0", 0));
-    bool isAscend950 = static_cast<bool>(ctx.attrs.get<int64_t>("is_ascend_950", 0));
+    bool isAscend950 = static_cast<bool>(ctx.attrs.get<int64_t>("is_ascend_950", 1));
     
     uint32_t defaultQkDtype = isAscend950
         ? Mega::QLI_DTYPE_FLOAT8_E4M3FN
