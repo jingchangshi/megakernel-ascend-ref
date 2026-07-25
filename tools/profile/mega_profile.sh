@@ -23,12 +23,18 @@ for f in /tmp/raw_host_profile*.data; do
 done
 
 # device侧原始数据转换为json文件，可用mindstudio打开进行泳道图分析
+# --platform A3|A5: 选择平台以确定 AICore sys_cnt 频率 (A3=50MHz, A5=1000MHz)
+PLATFORM="A3"
 op_names=""
-if [ $# -ge 1 ]; then
-    op_names=" --op_names $1"
-fi
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --platform)  PLATFORM="$2"; shift 2 ;;
+        --platform=*) PLATFORM="${1#--platform=}"; shift ;;
+        *)           op_names=" --op_names $1"; shift ;;
+    esac
+done
 
-python3 ${CUR_DIR}/to_json.py --data_path ${CUR_DIR}/data $op_names
+python3 ${CUR_DIR}/to_json.py --data_path ${CUR_DIR}/data --platform ${PLATFORM} $op_names
 
 # host侧原始数据转换为json文件，并与device侧合并输出，同时打印分层统计
 python3 ${CUR_DIR}/host_to_json.py --data_path ${CUR_DIR}/data --analyze --merge

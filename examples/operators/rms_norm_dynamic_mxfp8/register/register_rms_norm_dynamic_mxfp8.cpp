@@ -27,7 +27,7 @@ std::vector<mk::TileSize> RmsNormDynamicMxfp8TilingFunc(
     tilingData.col = ctx.inputs[0].shape[1];
     tilingData.rowTile = 1;
     tilingData.colTile = tilingData.col;
-    tilingData.epsilon = 1e-5f;
+    tilingData.epsilon = static_cast<float>(ctx.attrs.get<double>("epsilon", 1e-5f));
     tilingData.reciprocal = 1.0f / tilingData.col;
     return {
         TileSize{"Y", std::vector<int64_t>{static_cast<int64_t>(tilingData.rowTile), static_cast<int64_t>(tilingData.colTile)}},

@@ -138,10 +138,28 @@ void sigHandler(int signum)
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
     int cpu = sched_getcpu();
+
+#ifdef ENABLE_PROFILE
+    const char *cleanup_cmd =
+        "rm -rf /var/log/npu/hisi_logs/mega_pk_log.log"
+        " /tmp/raw_profile_*.data"
+        " /tmp/raw_profile_aicore_*.data";
+    FILE *cfp = popen(cleanup_cmd, "r");
+    if (cfp) {
+        char cbuf[256];
+        while (fgets(cbuf, sizeof(cbuf), cfp) != nullptr) {
+        }
+        pclose(cfp);
+    }
+#endif
+
     std::string device_log_path = "/var/log/npu/hisi_logs/mega_pk_log.log";
     mk_logger_init_with_path(device_log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
+#ifdef ENABLE_PROFILE
+    mk_info("profile cleanup done");
+#endif
 
     struct sigaction sa;
     sa.sa_handler = sigHandler;

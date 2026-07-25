@@ -62,6 +62,10 @@ ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor ke
 ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
 ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache) -> (Tensor, Tensor)")
 ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
+ascendc_lib.define("matmul_mxfp8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
+ascendc_lib.define("matmul_rope(Tensor x, Tensor w, Tensor sin, Tensor cos) -> Tensor")
+ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma) -> Tensor")
+ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
@@ -80,6 +84,10 @@ from .reshape_and_cache_nd import _impl_reshape_and_cache_nd  # noqa: E402
 from .rms_norm import _impl_rms_norm  # noqa: E402
 from .rope import _impl_rope  # noqa: E402
 from .swiglu import _impl_swiglu  # noqa: E402
+from .matmul_mxfp8 import _impl_matmul_mxfp8  # noqa: E402
+from .matmul_rope import _impl_matmul_rope  # noqa: E402
+from .rms_norm_dynamic_mxfp8 import _impl_rms_norm_dynamic_mxfp8  # noqa: E402
+from .rms_norm_rope_scatter import _impl_rms_norm_rope_scatter  # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -97,6 +105,10 @@ ascendc_lib.impl("reshape_and_cache_nd", _impl_reshape_and_cache_nd, "PrivateUse
 ascendc_lib.impl("rms_norm", _impl_rms_norm, "PrivateUse1")
 ascendc_lib.impl("rope", _impl_rope, "PrivateUse1")
 ascendc_lib.impl("swiglu", _impl_swiglu, "PrivateUse1")
+ascendc_lib.impl("matmul_mxfp8", _impl_matmul_mxfp8, "PrivateUse1")
+ascendc_lib.impl("matmul_rope", _impl_matmul_rope, "PrivateUse1")
+ascendc_lib.impl("rms_norm_dynamic_mxfp8", _impl_rms_norm_dynamic_mxfp8, "PrivateUse1")
+ascendc_lib.impl("rms_norm_rope_scatter", _impl_rms_norm_rope_scatter, "PrivateUse1")
 
 __all__ = [
     "blockrt_ops",
@@ -116,4 +128,8 @@ __all__ = [
     "rms_norm",
     "rope",
     "swiglu",
+    "matmul_mxfp8",
+    "matmul_rope",
+    "rms_norm_dynamic_mxfp8",
+    "rms_norm_rope_scatter",
 ]

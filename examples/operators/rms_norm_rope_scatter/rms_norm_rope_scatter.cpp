@@ -49,7 +49,8 @@ int main() {
     int64_t rmsNormHeadSize = 512;
     int64_t ropeHeadSize = 64;
     int64_t dTile = 656;
-    cpuSimulator::RmsNormRopeScatterCpu rmsNormRopeScatterCpu(row, rmsNormHeadSize, ropeHeadSize, 1e-5f);
+    float epsilon = 1e-5f;
+    cpuSimulator::RmsNormRopeScatterCpu rmsNormRopeScatterCpu(row, rmsNormHeadSize, ropeHeadSize, epsilon);
     auto hostX = rmsNormRopeScatterCpu.x();
     auto hostGamma = rmsNormRopeScatterCpu.gamma();
     auto hostSin = rmsNormRopeScatterCpu.sin();
@@ -65,8 +66,9 @@ int main() {
     GraphTensor inputCos = gb.tensor("Cos", rmsNormRopeScatterCpu.cosShape(), DType::BF16);
     GraphTensor inputKvKrCache = gb.tensor("KvKrCache", rmsNormRopeScatterCpu.kvKrCacheInShape(), DType::FP8_E4M3);
     GraphTensor inputCacheIndex = gb.tensor("CacheIndex", rmsNormRopeScatterCpu.cacheIndexShape(), DType::I64);
-
-    auto rmsNormRopeScatter = ops::rms_norm_rope_scatter(inputX, inputGamma, inputSin, inputCos, inputKvKrCache, inputCacheIndex);
+    OpAttributes attrs;
+    attrs.items["epsilon"] = static_cast<double>(epsilon);
+    auto rmsNormRopeScatter = ops::rms_norm_rope_scatter(attrs, inputX, inputGamma, inputSin, inputCos, inputKvKrCache, inputCacheIndex);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
