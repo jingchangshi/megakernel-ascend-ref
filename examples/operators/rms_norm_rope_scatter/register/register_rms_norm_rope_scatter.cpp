@@ -29,7 +29,7 @@ std::vector<mk::TileSize> RmsNormRopeScatterTilingFunc(
     tilingData.rmsNormHeadSize = ctx.inputs[1].shape[0];
     tilingData.ropeHeadSize = ctx.inputs[2].shape[1];
     tilingData.rowTile = 1;
-    tilingData.epsilon = 1e-5f;
+    tilingData.epsilon =  static_cast<float>(ctx.attrs.get<double>("epsilon", 1e-5f));
     tilingData.reciprocal = 1.0f / tilingData.rmsNormHeadSize;
     const auto &kvkrCacheShape = ctx.inputs[4].shape;
     return {
