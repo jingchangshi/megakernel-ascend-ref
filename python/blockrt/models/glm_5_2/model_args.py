@@ -76,10 +76,11 @@ class ForwardBatchInfo:
     num_tokens:int
     mask:torch.Tensor
     mask_type:int = 1
-    # DSA indexer 专用
-    index_cos_sin_cache:torch.Tensor = None     # [max_pos, 2, qk_rope_head_dim] bf16
-    indexer_k_buffer:torch.Tensor = None        # [num_slots, index_head_dim]  fp8(e4m3)
-    indexer_k_scale_buffer:torch.Tensor = None  # [num_slots, 1]  fp32
+    index_cos_sin_cache:torch.Tensor = None
+    index_k_buffer:torch.Tensor = None
+    index_k_scale_buffer:torch.Tensor = None
+    mla_cos_cache: torch.Tensor = None
+    mla_sin_cache: torch.Tensor = None
 
 @dataclass
 class DistConfig:
