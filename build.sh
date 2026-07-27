@@ -52,7 +52,7 @@ EOF
 }
 
 CLEAN=0
-PLATFORM="${PLATFORM:-A5}"
+PLATFORM="${PLATFORM:-A3}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
