@@ -293,7 +293,6 @@ private:
     {
         LocalTensor<float> rstdLocal = outQueueRstd.DeQue<float>();
         DataCopyCustom<float>(rstdGm[outer_progress * rowFactor], rstdLocal, num);
-        PipeBarrier<PIPE_MTE3>();
         outQueueRstd.FreeTensor(rstdLocal);
     }
 

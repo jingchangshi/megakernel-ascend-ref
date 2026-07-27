@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
- * Slice Kernel - 切片算子
+ * Slice Kernel - 沿列方向切分成两个输出
  */
 
 #include "slice.h"
@@ -8,19 +8,32 @@
 using namespace AscendC;
 using namespace mk::operators;
 
+// ===== 外部接口 =====
 extern "C" __attribute__((noinline)) __aicore__ void slice_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args,
     uint16_t tId, uint16_t tCnt)
 {
     __gm__ uint64_t* args_ptr = (__gm__ uint64_t*)((__gm__ char*)ios);
-    GM_ADDR x       = (GM_ADDR)(args_ptr[0]);
-    GM_ADDR offsets = (GM_ADDR)(args_ptr[1]);
-    GM_ADDR size    = (GM_ADDR)(args_ptr[2]);
-    GM_ADDR y       = (GM_ADDR)(args_ptr[3]);
+    GM_ADDR x  = (GM_ADDR)(args_ptr[0]);
+    GM_ADDR y1 = (GM_ADDR)(args_ptr[1]);
+    GM_ADDR y2 = (GM_ADDR)(args_ptr[2]);
 
-    KernelSlice<bfloat16_t> op;
-    op.Init(x, offsets, size, y, args, tId, tCnt);
-    op.Process();
+    const __gm__ SliceTilingData* tiling = (const __gm__ SliceTilingData*)args;
+    uint32_t dtypeKey = tiling->dtypeKey;
+
+    if (dtypeKey == 1) {
+        KernelSlice<float> op;
+        op.Init(x, y1, y2, tiling, tId, tCnt);
+        op.Process();
+    } else if (dtypeKey == 2) {
+        KernelSlice<bfloat16_t> op;
+        op.Init(x, y1, y2, tiling, tId, tCnt);
+        op.Process();
+    } else {
+        KernelSlice<half> op;
+        op.Init(x, y1, y2, tiling, tId, tCnt);
+        op.Process();
+    }
 }
 
 extern "C" __global__ __aicore__ void slice()

@@ -147,7 +147,7 @@ inline Status AddRmsNormTiling(TilingTensor xTensor,TilingTensor gammaTensor,
         uint32_t colTileNum = CeilDiv(numCol, ubFactor) ;
         ubFactor = CeilDiv(numCol, dataPerBlock * colTileNum) * dataPerBlock; 
     } else if (blockFactor == 1 ) {
-        modeKey = MODE_NORMAL;  // 不走 SINGLE_N，走 KernelAddRmsNorm
+        modeKey = MODE_SINGLE_N;
     } else if (numColAlign <= SMALL_REDUCE_NUM) {
         modeKey = MODE_MERGE_N;
         uint64_t numColAlignWeight = (dtypeKey == DTYPE_KEY_FP32) ? FP32_WEIGHT : OTHER_WEIGHT;
