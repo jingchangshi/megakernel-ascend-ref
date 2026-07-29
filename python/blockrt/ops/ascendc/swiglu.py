@@ -41,12 +41,15 @@ def _impl_swiglu(x: Tensor, dim: int = -1) -> Tensor:
     if ctx is not None:
         out = torch.empty(*x.shape[:-1], x.shape[-1] // 2,
                           dtype=x.dtype, device=x.device)
+        print(f"{out.shape=}")
+        groupList = torch.empty(x.shape[0], dtype=int, device="npu")
         opnode = OpNode.from_capture(
-            op_name="swiglu_forward",
-            inputs=[x],
+            op_name="swiglu_forward_2d",
+            inputs=[x, groupList],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
         )
-        return ctx.record(opnode)
+        ctx.record(opnode)
+        return out
 
     return blockrt_ops.swiglu(x, dim)

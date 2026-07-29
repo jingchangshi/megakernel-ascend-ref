@@ -38,7 +38,11 @@ mk::SchemaBuilder defineMoeFinalizeRoutingV2Schema() {
         .reads("skip1", {axismap::all(), axismap::all()})
         .reads("skip2", {axismap::all(), axismap::all()})
         .reads("bias", {axismap::all(), axismap::all()})
+#ifdef ENABLE_PLATFORM_A3
         .reads("scales", {axismap::all()})
+#else
+        .reads("scales", {axismap::all(), axismap::all()})
+#endif
         .reads("expert_idx", {axismap::all(), axismap::all()})
         .reads("userWS", {axismap::all()});
     

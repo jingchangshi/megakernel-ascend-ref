@@ -49,17 +49,20 @@ def _impl_moe_finalize_routing_v2(
     ctx = _get_capture_context()
     if ctx is not None:
         # Kernel combines K experts per token → output has N rows
-        if skip1.numel() > 0:
-            out = torch.empty_like(skip1)
-        else:
-            out = torch.empty(scales.size(0), expanded_x.size(-1),
-                              dtype=expanded_x.dtype, device=expanded_x.device)
+        out = torch.empty(scales.size(0), expanded_x.size(-1),
+                            dtype=expanded_x.dtype, device=expanded_x.device)
+        
+        expanded_x_reshape = expanded_x.view((scales.shape[0], int(expanded_x.shape[0] / scales.shape[0]), expanded_x.size(-1)))
+        scales_reshape = scales.view(scales.numel())
+        print(f"[_impl_moe_finalize_routing_v2]{expanded_x_reshape.shape=}", flush=True)
+        print(f"[_impl_moe_finalize_routing_v2]{scales_reshape.shape=}", flush=True)
         opnode = OpNode.from_capture(
             op_name="moe_finalize_routing_v2",
-            inputs=[expanded_x],
+            inputs=[expanded_x_reshape, expanded_row_idx, skip1, skip2, bias, scales_reshape, expert_idx, user_ws],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
             attrs={'skip2_is_null': int(skip2.numel() == 0), 'bias_is_null': int(bias.numel() == 0)},
+            #attrs={'skip1_is_null': int(1), 'skip2_is_null': int(1), 'bias_is_null': int(1)},
         )
         return ctx.record(opnode)
 

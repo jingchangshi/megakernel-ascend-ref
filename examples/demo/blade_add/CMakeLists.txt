@@ -219,6 +219,6 @@ function(mk_add_example EXAMPLE_NAME)
     )
 endfunction()
 
-mk_add_operator(add vec)
+# mk_add_operator(add vec)
 
-mk_add_example(main)
+# mk_add_example(main)

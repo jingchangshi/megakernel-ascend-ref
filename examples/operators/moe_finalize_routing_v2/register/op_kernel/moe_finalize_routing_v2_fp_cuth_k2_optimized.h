@@ -415,14 +415,14 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK2Optimized<T>::Compute(int64_t
             {
                 set_flag(PIPE_V, PIPE_S, EVENT_ID0);
             }
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             wait_flag(PIPE_S, PIPE_V, EVENT_ID2);
             Muls(skip1Skip2ScalesLocal, skip1Skip2ScalesLocal, scalesValDb0, dataLen);
             if (!((i == (lineNumInCurrentLoop - 1)) && (j == (tilingData_.K / PARALLEL_NUM - 1))))
             {
                 set_flag(PIPE_V, PIPE_S, EVENT_ID2);
             }
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             Add(outLocal[outRowIndex], outLocal[outRowIndex], skip1Skip2ScalesLocal, dataLen);
 
             /*******************************乓***********************************************/
@@ -432,7 +432,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK2Optimized<T>::Compute(int64_t
             {
                 set_flag(PIPE_V, PIPE_S, EVENT_ID1);
             }
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             wait_flag(PIPE_S, PIPE_V, EVENT_ID3);
             Muls(tmpLocal, tmpLocal, scalesValDb1, dataLen);
             if (!((i == (lineNumInCurrentLoop - 1)) && (j == (tilingData_.K / PARALLEL_NUM - 1))))
@@ -440,7 +440,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK2Optimized<T>::Compute(int64_t
                 set_flag(PIPE_V, PIPE_S, EVENT_ID3);
             }
             
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             Add(outLocal[outRowIndex], outLocal[outRowIndex], tmpLocal, dataLen);
         }
     }

@@ -7,8 +7,8 @@ from blockrt.models.glm_5_2.weight_loader import load_glm5_2_weights
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 
 MODEL_PATH = "/mnt/weights/GLM-5-mxw4a8-mtp/"
-NUM_TOKENS = 64
-DEVICE_ID = 3
+NUM_TOKENS = 4
+DEVICE_ID = 1
 TP_SIZE = 1
 
 def main():

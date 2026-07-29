@@ -10,14 +10,15 @@ from blockrt.models.model_cache import compute_graph_cache_key, ModelCache, Grap
 
 class Glm52MegaKernel:
     def __init__(self, model_args: ModelArgsGLM5, weight_dict):
-        with torch.device(torch.npu.current_stream().device):
-            self.model = Glm52MegaModel(model_args, weight_dict)
         self.weight_dict = weight_dict
         self.outs = None
         self.device_id = torch.npu.current_device()
-        self.param_dict = dict(self.model.named_parameters())
         self.model_cache = ModelCache()
-        print(f"[Glm52MegaKernel]{self.param_dict=}", flush=True)
+        with torch.device("meta"):
+            self.model = Glm52MegaModel(model_args, weight_dict)
+        self.param_dict = dict(self.model.named_parameters())
+        with torch.device(torch.npu.current_stream().device):
+            self.load_weights(weight_dict)
 
     def __capture(self, forward_batch_info:ForwardBatchInfo, input_ids:torch.Tensor, positions, intermediate_tensors, inputs_embeds = None):
         with DAGCapture() as cap:
@@ -37,3 +38,25 @@ class Glm52MegaKernel:
         # run内部直接获取并使用当前stream
         graph.run()
         return self.outs
+
+    def load_weights(self, weights_dict) -> None:
+        weight_keys = weights_dict.keys()
+        new_sd = {}
+        for key, meta_t in self.model.state_dict().items():
+            if key in weight_keys:
+                weight = weights_dict[key]
+                if meta_t.shape != weight.shape:
+                    print(f"weight for {key} shape miss-match:{meta_t.shape=} vs {weight.shape=}")
+                    new_sd[key] = torch.ones_like(meta_t)
+                    continue
+                if meta_t.dtype != weight.dtype:
+                    print(f"weight for {key} dtype miss-match:{meta_t.dtype=} vs {weight.dtype=}")
+                    new_sd[key] = weight.to(meta_t.dtype)
+                    continue
+                print(f"weight for {key} ok!")
+                new_sd[key] = weight
+            else:
+                print(f"weight for {key} not found!")
+                new_sd[key] = torch.ones_like(meta_t)
+        # assign=True后不做数据拷贝和buffer申请
+        self.model.load_state_dict(new_sd, assign=True)

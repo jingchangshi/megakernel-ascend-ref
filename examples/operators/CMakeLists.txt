@@ -354,6 +354,8 @@ function(mk_add_example EXAMPLE_NAME)
     )
 
     add_dependencies(build_${EXAMPLE_NAME}
+        compile_${EXAMPLE_NAME}_register
+        compile_${EXAMPLE_NAME}_main
         build_libmega
         mk_operators
         mk_system_builder
@@ -538,6 +540,24 @@ set(MK_CCE_COMMON_INCLUDES
     -I${MK_SOURCE_DIR}/examples/callbacks
 )
 
+if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON")
+
+set(MK_CCE_COMMON_INCLUDES
+    ${MK_CCE_COMMON_INCLUDES}
+    -I${3RDPARTY_SRC_DIR}/catlass_a5/include
+    -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
+)
+
+else()
+
+set(MK_CCE_COMMON_INCLUDES
+    ${MK_CCE_COMMON_INCLUDES}
+    -I${3RDPARTY_SRC_DIR}/catlass/include
+    -I${ASCEND_TOOLKIT_HOME}/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include
+)
+
+endif()
+
 set(MK_CCE_COMMON_FLAGS
     -c
     -O2
@@ -633,9 +653,18 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(rms_norm)
     mk_add_example(matmul_rope)
     mk_add_operator(moe_token_unpermute vec)
+    mk_add_operator(swiglu_forward vec)
     mk_add_example(moe_token_unpermute)
+    mk_add_operator(cumsum vec)
+    mk_add_example(cumsum)
+    mk_add_operator(moe_finalize_routing_v2 vec)
+    mk_add_example(moe_finalize_routing_v2)
     mk_add_operator(moe_init_routing_v3 vec)
     mk_add_example(moe_init_routing_v3)
+    mk_add_operator(abs vec)
+    mk_add_example(abs)
+    mk_add_operator(add vec)
+    mk_add_example(add)
 else()
     mk_add_operator(matmul cube)
     mk_add_operator(grouped_matmul cube)

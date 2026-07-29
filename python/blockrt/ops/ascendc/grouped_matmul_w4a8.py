@@ -1,0 +1,82 @@
+"""``grouped_matmul_w4a8`` — AscendC W4A8 grouped matmul (FP8 × FP4 → FP16).
+
+Under DAG capture records an ``OpNode`` carrying the pre-compiled kernel
+bundle.  Eager mode is **not** supported (no ``blockrt_ops`` pybind exists).
+
+Requires Ascend 950 (Catlass ``MmadA8W4Mx``).
+"""
+
+from typing import Dict, Optional
+
+import torch
+from torch import Tensor
+
+from blockrt.opnode import OpNode
+from blockrt.opnode.kernel import KernelBundle
+from blockrt.opnode.types import KernelType, OpType
+from blockrt.ops.registry import _get_capture_context
+
+from blockrt.constants import kernel_object_path
+
+
+# ── Meta (abstract) impl for PT2 shape inference ──────────────────────────
+@torch.library.impl_abstract("mk_ascendc::grouped_matmul_w4a8")
+def _meta_grouped_matmul_w4a8(x, w, group_list, scale_a, scale_b, num_experts):
+    M, N = x.shape[0], w.shape[1]
+    return x.new_empty(M, N, dtype=torch.float16)
+
+
+# ── Pre-compiled AscendC kernel .o ──────────────────────────────────────────
+_KERNEL_O = kernel_object_path("grouped_matmul_w4a8")
+_KERNEL_NAME = "tiled_grouped_matmul_w4a8"
+
+_kernel_bundle = KernelBundle(
+    kernel_fn=_KERNEL_O,
+    kernel_name=_KERNEL_NAME,
+    op_type=OpType.GROUPEDMATMULW4A8,
+    kernel_type=KernelType.AscendC_MIX,
+)
+
+
+def _impl_grouped_matmul_w4a8(
+    x: Tensor,
+    w: Tensor,
+    group_list: Tensor,
+    scale_a: Tensor,
+    scale_b: Tensor,
+    num_experts: int,
+    tile_n: int = 256,
+) -> Tensor:
+    """Capture-aware AscendC W4A8 grouped matmul.
+
+    Args:
+        x:          Activation  [M, K] FP8_E4M3.
+        w:          Weights     [num_experts, N, K] packed as Weight4BitnZ (FP4).
+        group_list: Expert row  [num_experts] int64 — cumsum of rows per expert.
+        scale_a:    Activation  [M, ceil(K/32)] FP8_E8M0 per-block scale.
+        scale_b:    Weight      [num_experts, N, ceil(K/32)] FP8_E8M0 scale.
+        num_experts: Number of experts (groups).
+        tile_n:     N-tile size for kernel (default 256).
+
+    Returns:
+        y: [M, N] FP16 output.
+    """
+    ctx = _get_capture_context()
+    if ctx is not None:
+        # N from weight shape: W is [num_experts, N, K_per_expert] in schema
+        M = x.shape[0]
+        N = w.shape[1]
+        out = torch.empty((M, N), dtype=torch.float16, device=x.device)
+
+        opnode = OpNode.from_capture(
+            op_name="tiled_grouped_matmul_w4a8",
+            inputs=[x, w, group_list, scale_a, scale_b],
+            outputs=[out],
+            kernel_bundle=_kernel_bundle,
+            attrs={"num_experts": num_experts, "tile_n": tile_n},
+        )
+        return ctx.record(opnode)
+
+    raise NotImplementedError(
+        "grouped_matmul_w4a8: eager mode not available — use DAG capture."
+    )
