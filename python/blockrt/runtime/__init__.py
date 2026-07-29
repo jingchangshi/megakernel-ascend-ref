@@ -23,6 +23,10 @@ _DTYPE_MAP = {
     torch.float32: 2,
     torch.int32: 3,
     torch.int64: 4,
+    torch.float8_e4m3fn: 5,
+    torch.float8_e8m0fnu: 6,
+    torch.int8: 7,
+    torch.uint8: 8,
 }
 
 

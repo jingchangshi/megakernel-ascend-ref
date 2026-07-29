@@ -175,7 +175,7 @@ static int runGroupedMatmulTest(
     GraphTensor inputB = gb.tensor("B", {(int)problemCount, N, K}, DType::BF16).pool(MemoryPool::External).addr(deviceB);
 
     OpAttributes gmmAttrs;
-    auto grouped_mm = mk::ops::tiled_matmul_transpose(gmmAttrs, inputA, inputB);
+    auto grouped_mm = mk::ops::matmul_transpose(gmmAttrs, inputA, inputB);
     grouped_mm.pool(MemoryPool::External).addr(deviceC);
 
     OpGraph graph = gb.buildOpGraph();

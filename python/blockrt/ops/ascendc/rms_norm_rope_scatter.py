@@ -43,7 +43,7 @@ def _impl_rms_norm_rope_scatter(
     """
     ctx = _get_capture_context()
     if ctx is not None:
-        KvKrCacheOut = torch.empty_like(KvKrCache)
+        KvKrCacheOut = torch.empty_like(KvKrCache).set_(KvKrCache.untyped_storage()).reshape(KvKrCache.shape)
         opnode = OpNode.from_capture(
             op_name="rms_norm_rope_scatter",
             inputs=[X, Gamma, Sin, Cos, KvKrCache, CacheIndex],

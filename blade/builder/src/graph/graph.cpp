@@ -39,6 +39,22 @@ void pushUnique(std::vector<int> &values, std::unordered_set<int> &seen, int val
 
 GraphBuilder::GraphBuilder() = default;
 
+std::vector<TensorDesc> resolveOpInputDescs(
+    const OpGraph &graph, const OpNode &op)
+{
+    std::vector<TensorDesc> descs;
+    descs.reserve(op.inputs.size());
+    for (size_t i = 0; i < op.inputs.size(); ++i) {
+        TensorDesc desc = graph.tensor(op.inputs[i]).desc;
+        if (i < op.inputShapes.size()) {
+            desc.shape = op.inputShapes[i];
+            desc.stride = TensorDesc::defaultStride(desc.shape, desc.layout);
+        }
+        descs.push_back(std::move(desc));
+    }
+    return descs;
+}
+
 int GraphTensor::id() const
 {
     if (!valid()) {
@@ -198,12 +214,18 @@ const OpSchema* getSchema(std::string &opTypeStr)
 }
 
 OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std::string &name,
-    const std::vector<int> &inputs, const OpAttributes &attrs, MemoryPool outputMemoryPool)
+    const std::vector<int> &inputs, const OpAttributes &attrs,
+    MemoryPool outputMemoryPool, const std::vector<Shape> &inputShapes)
 {
     std::vector<TensorDesc> inputDescs;
     inputDescs.reserve(inputs.size());
-    for (int tid : inputs) {
-        inputDescs.push_back(g_.tensors.at(static_cast<size_t>(tid)).desc);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        TensorDesc desc = g_.tensors.at(static_cast<size_t>(inputs[i])).desc;
+        if (i < inputShapes.size()) {
+            desc.shape = inputShapes[i];
+            desc.stride = TensorDesc::defaultStride(desc.shape, desc.layout);
+        }
+        inputDescs.push_back(std::move(desc));
     }
 
     std::string opTypeStr = globalOpRegistry().getOpType().empty() ? opType : globalOpRegistry().getOpType();
@@ -247,6 +269,7 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
     op.type = opTypeStr;
     op.name = name;
     op.inputs = inputs;
+    op.inputShapes = inputShapes;
     op.outputs = outputIds;
     op.workspaces = workspaceIds;
     op.attrs = attrs;
@@ -256,6 +279,14 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
 
     g_.ops.push_back(op);
     return OpResult{id, outputIds};
+}
+
+OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType,
+    const std::string &name, const std::vector<int> &inputs,
+    const OpAttributes &attrs, const std::vector<Shape> &inputShapes)
+{
+    return addOpWithShapeInfer(
+        opType, name, inputs, attrs, MemoryPool::Recyclable, inputShapes);
 }
 
 int GraphBuilder::getOutputFromOpId(int opId, size_t idx) const
@@ -362,8 +393,8 @@ OpGraph GraphBuilder::buildOpGraph()
                 continue;
             }
 
-            std::vector<TensorDesc> inDescs, outDescs;
-            for (int tid : op.inputs) inDescs.push_back(g_.tensor(tid).desc);
+            std::vector<TensorDesc> inDescs = resolveOpInputDescs(g_, op);
+            std::vector<TensorDesc> outDescs;
             for (int tid : op.outputs) outDescs.push_back(g_.tensor(tid).desc);
             OpTilingContext ctx{op.type, inDescs, outDescs, op.attrs};
             auto tilingResult = entry->tilingFunc(ctx);
@@ -404,7 +435,7 @@ OpGraph GraphBuilder::buildOpGraph()
             const auto &op = g_.ops.at(static_cast<size_t>(opId));
             OrigOpInfo info;
             info.type = op.type;
-            for (int tid : op.inputs) info.inDescs.push_back(g_.tensor(tid).desc);
+            info.inDescs = resolveOpInputDescs(g_, op);
             for (int tid : op.outputs) info.outDescs.push_back(g_.tensor(tid).desc);
             info.attrs = op.attrs;
             origOps.push_back(std::move(info));

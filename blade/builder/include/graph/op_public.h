@@ -31,6 +31,7 @@ struct OpNode {
     std::string type; // registered op type, e.g. "matmul", "reduce_sum", "custom.foo"
     std::string name;
     std::vector<int> inputs;  // tensor ids
+    std::vector<Shape> inputShapes; // logical shape seen by each input use
     std::vector<int> outputs; // tensor ids
     std::vector<int> workspaces; // hidden tensor ids, bound after outputs
     OpAttributes attrs;

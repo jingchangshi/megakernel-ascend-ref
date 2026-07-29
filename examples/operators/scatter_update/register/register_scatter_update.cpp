@@ -1,4 +1,5 @@
 #include "register_scatter_update.h"
+#include <algorithm>
 #include "op_host/scatter_update_tiling.h"
 #include "blade.h"
 
@@ -35,7 +36,7 @@ std::vector<mk::TileSize> ScatterUpdateTilingFunc(
     uint32_t rowSize    = static_cast<uint32_t>(ctx.inputs[0].shape[1]);
     uint32_t updateRows = static_cast<uint32_t>(ctx.inputs[2].shape[0]);
     uint32_t indicesDim = static_cast<uint32_t>(ctx.inputs[1].shape[1]);
-    uint32_t numCores   = 24;
+    uint32_t numCores   = std::min(updateRows, 24u);
     uint32_t updateBlockRows = (updateRows + numCores - 1) / numCores;
 
     t.totalRows       = totalRows;
@@ -72,11 +73,11 @@ std::vector<mk::TileSize> ScatterUpdateTilingFunc(
     }
 
     std::vector<int64_t> sizes = {
-        static_cast<int64_t>(updateBlockRows),
+        static_cast<int64_t>(totalRows),
         static_cast<int64_t>(rowSize)
     };
     
-    return {TileSize{"y", sizes}};
+    return {mk::repeatedTile("y", sizes, numCores)};
 }
 
 } // namespace mk::operators
