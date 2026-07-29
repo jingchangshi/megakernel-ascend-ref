@@ -11,14 +11,6 @@ constexpr uint32_t IOS_QUERY = 0;
 constexpr uint32_t IOS_KEY = 1;
 constexpr uint32_t IOS_VALUE = 2;
 constexpr uint32_t IOS_SPARSE_INDICES = 3;
-// constexpr uint32_t IOS_KEY_DEQUANT_SCALE = 4;
-// constexpr uint32_t IOS_VALUE_DEQUANT_SCALE = 5;
-// constexpr uint32_t IOS_BLOCK_TABLE = 6;
-// constexpr uint32_t IOS_ACTUAL_SEQ_LENGTHS_QUERY = 7;
-// constexpr uint32_t IOS_ACTUAL_SEQ_LENGTHS_KV = 8;
-// constexpr uint32_t IOS_WORKSPACE = 9;
-// constexpr uint32_t IOS_OUTPUT_DIM_SHAPE = 10;
-// constexpr uint32_t IOS_ATTENTION_OUT = 11;
 
 constexpr uint32_t IOS_BLOCK_TABLE = 4;
 constexpr uint32_t IOS_ACTUAL_SEQ_LENGTHS_QUERY = 5;
@@ -31,14 +23,12 @@ __aicore__ inline Mega::KvQuantSparseFlashAttentionMkParams ParseIos(__gm__ uint
     __gm__ uint64_t *iosPtr = (__gm__ uint64_t *)ios;
     // Shape-carrier input: only its host-visible extent participates in output
     // shape inference; the device kernel does not read its contents.
-    // (void)iosPtr[IOS_OUTPUT_DIM_SHAPE];
+   
     Mega::KvQuantSparseFlashAttentionMkParams params;
     params.query = (GM_ADDR)iosPtr[IOS_QUERY];
     params.key = (GM_ADDR)iosPtr[IOS_KEY];
     params.value = (GM_ADDR)iosPtr[IOS_VALUE];
     params.sparseIndices = (GM_ADDR)iosPtr[IOS_SPARSE_INDICES];
-    // params.keyScale = (GM_ADDR)iosPtr[IOS_KEY_DEQUANT_SCALE];
-    // params.valueScale = (GM_ADDR)iosPtr[IOS_VALUE_DEQUANT_SCALE];
     params.blockTable = (GM_ADDR)iosPtr[IOS_BLOCK_TABLE];
     params.actualSeqLengthsQ = (GM_ADDR)iosPtr[IOS_ACTUAL_SEQ_LENGTHS_QUERY];
     params.actualSeqLengthsKv = (GM_ADDR)iosPtr[IOS_ACTUAL_SEQ_LENGTHS_KV];

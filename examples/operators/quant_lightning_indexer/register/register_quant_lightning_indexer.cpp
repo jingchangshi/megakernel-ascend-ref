@@ -64,7 +64,6 @@ constexpr uint32_t IDX_KEY_DEQUANT_SCALE = 4;
 constexpr uint32_t IDX_ACTUAL_SEQ_LENGTHS_QUERY = 5;
 constexpr uint32_t IDX_ACTUAL_SEQ_LENGTHS_KEY = 6;
 constexpr uint32_t IDX_BLOCK_TABLE = 7;
-// constexpr uint32_t IDX_SPARSE_COUNT_SHAPE = 9;
 
 constexpr uint32_t HEAD_DIM_LIMIT = 128;
 constexpr uint32_t SPARSE_LIMIT = 2048;
@@ -174,7 +173,6 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     const auto &actualSeqQShape = ctx.inputs[IDX_ACTUAL_SEQ_LENGTHS_QUERY].shape;
     const auto &actualSeqKShape = ctx.inputs[IDX_ACTUAL_SEQ_LENGTHS_KEY].shape;
     const auto &blockTableShape = ctx.inputs[IDX_BLOCK_TABLE].shape;
-    // const auto &sparseCountShape = ctx.inputs[IDX_SPARSE_COUNT_SHAPE].shape;
 
     std::string queryLayoutStr = ctx.attrs.get<std::string>("layout_query", "BSND");
     std::string keyLayoutStr = ctx.attrs.get<std::string>("layout_key", "BSND");
@@ -224,10 +222,6 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     if (qkDtype == Mega::QLI_DTYPE_HIFLOAT8 && sparseCount != SPARSE_LIMIT) {
         throw std::runtime_error("QuantLightningIndexer: HIFLOAT8 requires sparse_count == 2048.");
     }
-    // if (sparseCountShape.size() != 1 || sparseCountShape[0] != static_cast<int64_t>(sparseCount)) {
-    //     throw std::runtime_error(
-    //         "QuantLightningIndexer: sparse_count_shape must be one-dimensional with extent sparse_count.");
-    // }
     if (sparseMode != 0 && sparseMode != 3) {
         throw std::runtime_error("QuantLightningIndexer: sparse_mode only supports 0 or 3.");
     }
