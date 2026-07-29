@@ -80,7 +80,7 @@ static char* read_kernel_binary(const std::string& path, uint32_t* out_size) {
 // ───────────────────────────────────────────────────────────────
 // Launch Kernel（对外接口）
 // ───────────────────────────────────────────────────────────────
-extern "C" void launch_matmul_kernel(
+extern "C" void launch_matmul_kernel_w4a8(
     uint32_t block_dim, void* stream,
     uint64_t A, uint64_t B, uint64_t C, uint64_t tiling_gm)
 {
@@ -208,7 +208,7 @@ at::Tensor launch(const at::Tensor& A, const at::Tensor& B,
     if (block_dim == 0) block_dim = 1;
 
     auto stream = c10_npu::getCurrentNPUStream().stream();
-    launch_matmul_kernel(
+    launch_matmul_kernel_w4a8(
         block_dim, stream,
         reinterpret_cast<uint64_t>(A.data_ptr()),
         reinterpret_cast<uint64_t>(B.data_ptr()),
@@ -222,7 +222,7 @@ at::Tensor launch(const at::Tensor& A, const at::Tensor& B,
 
 namespace ascendc_ops {
 
-at::Tensor matmul(const at::Tensor& A, const at::Tensor& B)
+at::Tensor matmul_w4a8(const at::Tensor& A, const at::Tensor& B)
 {
     TORCH_CHECK(A.device().is_privateuseone(),
         "matmul requires NPU device");
@@ -239,7 +239,7 @@ at::Tensor matmul(const at::Tensor& A, const at::Tensor& B)
     return launch(A, B, host_tiling);
 }
 
-at::Tensor matmul_tiling(const at::Tensor& A, const at::Tensor& B)
+at::Tensor matmul_w4a8_tiling(const at::Tensor& A, const at::Tensor& B)
 {
     TORCH_CHECK(A.dim() >= 1 && B.dim() == 2,
         "matmul requires A: n-D (..., K), B: 2-D (N, K)");
@@ -257,7 +257,7 @@ at::Tensor matmul_tiling(const at::Tensor& A, const at::Tensor& B)
 
 namespace meta {
 
-at::Tensor matmul_meta(const at::Tensor& A, const at::Tensor& B)
+at::Tensor matmul_w4a8_meta(const at::Tensor& A, const at::Tensor& B)
 {
     auto M = flatten_batch_dims(A);
     auto N = B.size(0);

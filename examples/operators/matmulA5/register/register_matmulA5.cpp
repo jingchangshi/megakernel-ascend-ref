@@ -6,7 +6,7 @@ extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 namespace mk::operators {
 
-mk::SchemaBuilder defineMatmulSchema() {
+static mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("MatmulA5").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
@@ -54,7 +54,7 @@ void TilingStrategyLmHead(int m, int n, int k, int l1m_block, int l1n_block, int
     return;
 }
 
-std::vector<mk::TileSize> MatmulTilingFunc(
+static std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
@@ -68,7 +68,7 @@ std::vector<mk::TileSize> MatmulTilingFunc(
     return {{"C", sizes}};
 }
 
-std::vector<mk::TileSize> MatmulQKVTilingFunc(
+static std::vector<mk::TileSize> MatmulQKVTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
@@ -79,7 +79,7 @@ std::vector<mk::TileSize> MatmulQKVTilingFunc(
     return {{"C", sizes}};
 }
 
-std::vector<mk::TileSize> MatmulGateTilingFunc(
+static std::vector<mk::TileSize> MatmulGateTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
@@ -90,7 +90,7 @@ std::vector<mk::TileSize> MatmulGateTilingFunc(
     return {{"C", sizes}};
 }
 
-std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
+static std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
@@ -102,7 +102,7 @@ std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     return {{"C", sizes}};
 }
 
-mk::SchemaBuilder defineMatmulQkvSchema() {
+static mk::SchemaBuilder defineMatmulQkvSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_qkv").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
@@ -114,7 +114,7 @@ mk::SchemaBuilder defineMatmulQkvSchema() {
     return op;
 }
 
-mk::SchemaBuilder defineMatmulGateSchema() {
+static mk::SchemaBuilder defineMatmulGateSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_gate").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
@@ -126,7 +126,7 @@ mk::SchemaBuilder defineMatmulGateSchema() {
     return op;
 }
 
-mk::SchemaBuilder defineMatmulLmHeadSchema() {
+static mk::SchemaBuilder defineMatmulLmHeadSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_lmhead").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
