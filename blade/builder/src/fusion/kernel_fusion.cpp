@@ -1,14 +1,25 @@
 #include "fusion/kernel_fusion.h"
 
+#include <algorithm>
+#include <filesystem>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include "../registry/op_registry_private.h"
+
+#ifndef MK_PROJECT_SOURCE_DIR
+#define MK_PROJECT_SOURCE_DIR "."
+#endif
 
 namespace mk {
 
 namespace {
+
+namespace fs = std::filesystem;
 
 struct PhaseInfo {
     int opId;
@@ -23,6 +34,92 @@ struct PhaseInfo {
     uint32_t ioCount;            // number of io slots for this phase
 };
 
+struct WavePlan {
+    std::vector<uint32_t> phaseWave;
+    std::vector<std::vector<size_t>> waves;
+};
+
+const char *typeLabel(MK_KernelType t) {
+    switch (t) {
+    case MK_KernelType::CUBE: return "Cube";
+    case MK_KernelType::VEC: return "Vector";
+    default: return "Mix";
+    }
+}
+
+std::string stripLeadingDotSlash(std::string path)
+{
+    while (path.rfind("./", 0) == 0) {
+        path.erase(0, 2);
+    }
+    return path;
+}
+
+std::string genericPath(const fs::path &path)
+{
+    return path.lexically_normal().generic_string();
+}
+
+bool sourcePathExists(const std::string &path)
+{
+    fs::path fsPath(path);
+    if (fsPath.is_absolute()) {
+        return fs::exists(fsPath);
+    }
+    return fs::exists(fs::path(MK_PROJECT_SOURCE_DIR) / fsPath) || fs::exists(fsPath);
+}
+
+void addCandidate(std::vector<std::string> &candidates, std::string candidate)
+{
+    candidate = genericPath(candidate);
+    if (!candidate.empty()) {
+        candidates.push_back(std::move(candidate));
+    }
+}
+
+void addReplacedCandidate(
+    std::vector<std::string> &candidates,
+    const std::string &source,
+    const std::string &from,
+    const std::string &to)
+{
+    std::string candidate = source;
+    const size_t pos = candidate.find(from);
+    if (pos == std::string::npos) {
+        return;
+    }
+    candidate.replace(pos, from.size(), to);
+    addCandidate(candidates, "examples/" + candidate);
+}
+
+std::string resolveKernelSourcePath(const OpRegistryEntry &entry)
+{
+    const std::string original = genericPath(entry.tileOpSourcePath);
+    if (sourcePathExists(original)) {
+        return original;
+    }
+
+    const std::string relative = stripLeadingDotSlash(original);
+    std::vector<std::string> candidates;
+    addCandidate(candidates, "examples/" + relative);
+    addReplacedCandidate(candidates, relative, "/kernel/", "/register/op_kernel/");
+    addReplacedCandidate(candidates, relative, "/op_kernel/", "/register/op_kernel/");
+
+    const std::string fileName = fs::path(relative).filename().generic_string();
+    if (!entry.tileOpObjectName.empty() && !fileName.empty()) {
+        addCandidate(candidates,
+            "examples/operators/" + entry.tileOpObjectName + "/register/op_kernel/" + fileName);
+    }
+
+    for (const auto &candidate : candidates) {
+        if (sourcePathExists(candidate)) {
+            return candidate;
+        }
+    }
+
+    return original;
+}
+
 template <class T>
 void emitArray(std::ostringstream &os, const std::string &name,
     const std::string &type, const T *data, size_t count) {
@@ -33,6 +130,127 @@ void emitArray(std::ostringstream &os, const std::string &name,
         os << data[i];
     }
     os << "\n};\n\n";
+}
+
+void validateTopologicalOrder(const OpGraph &graph, const std::vector<int> &opIds)
+{
+    std::unordered_map<int, size_t> opPosition;
+    opPosition.reserve(opIds.size());
+    for (size_t i = 0; i < opIds.size(); ++i) {
+        if (!opPosition.emplace(opIds[i], i).second) {
+            throw std::runtime_error("generateFusedKernel: duplicate opId in fusion group");
+        }
+    }
+
+    std::unordered_map<int, int> producerByTensor;
+    for (const auto &op : graph.ops) {
+        for (int tid : op.outputs) {
+            producerByTensor[tid] = op.id;
+        }
+    }
+
+    for (int consumerId : opIds) {
+        const auto &consumer = graph.op(consumerId);
+        const size_t consumerPos = opPosition.at(consumerId);
+        for (int tid : consumer.inputs) {
+            auto prodIt = producerByTensor.find(tid);
+            if (prodIt == producerByTensor.end()) {
+                continue;
+            }
+            auto posIt = opPosition.find(prodIt->second);
+            if (posIt == opPosition.end() || prodIt->second == consumerId) {
+                continue;
+            }
+            if (posIt->second > consumerPos) {
+                throw std::runtime_error(
+                    "generateFusedKernel: opIds must be topological; producer op " +
+                    std::to_string(prodIt->second) + " appears after consumer op " +
+                    std::to_string(consumerId));
+            }
+        }
+    }
+}
+
+WavePlan buildWavePlan(
+    const OpGraph &graph,
+    const LaunchPlan<> &originalPlan,
+    const std::vector<PhaseInfo> &phases)
+{
+    std::unordered_map<int, size_t> phaseIndexByOp;
+    phaseIndexByOp.reserve(phases.size());
+    for (size_t i = 0; i < phases.size(); ++i) {
+        phaseIndexByOp[phases[i].opId] = i;
+    }
+
+    std::unordered_map<int, int> producerByTensor;
+    for (const auto &op : graph.ops) {
+        for (int tid : op.outputs) {
+            producerByTensor[tid] = op.id;
+        }
+    }
+
+    std::vector<std::unordered_set<size_t>> phasePreds(phases.size());
+    auto addPhaseDep = [&](size_t pred, size_t succ) {
+        if (pred != succ) {
+            phasePreds[succ].insert(pred);
+        }
+    };
+
+    WavePlan plan;
+    plan.phaseWave.assign(phases.size(), 0);
+
+    for (size_t pi = 0; pi < phases.size(); ++pi) {
+        const auto &op = graph.op(phases[pi].opId);
+        for (int tid : op.inputs) {
+            auto prodIt = producerByTensor.find(tid);
+            if (prodIt == producerByTensor.end()) {
+                continue;
+            }
+            auto predIt = phaseIndexByOp.find(prodIt->second);
+            if (predIt == phaseIndexByOp.end() || predIt->second == pi) {
+                continue;
+            }
+            addPhaseDep(predIt->second, pi);
+        }
+    }
+
+    std::unordered_map<uint32_t, size_t> phaseByTileNodeId;
+    phaseByTileNodeId.reserve(originalPlan.tileGraph.nodes.size());
+    for (const auto &node : originalPlan.tileGraph.nodes) {
+        auto it = phaseIndexByOp.find(static_cast<int>(node.opId));
+        if (it != phaseIndexByOp.end()) {
+            phaseByTileNodeId[node.id] = it->second;
+        }
+    }
+    for (const auto &edge : originalPlan.tileGraph.edges) {
+        auto srcIt = phaseByTileNodeId.find(edge.src);
+        auto dstIt = phaseByTileNodeId.find(edge.dst);
+        if (srcIt != phaseByTileNodeId.end() && dstIt != phaseByTileNodeId.end()) {
+            addPhaseDep(srcIt->second, dstIt->second);
+        }
+    }
+
+    for (size_t pi = 0; pi < phases.size(); ++pi) {
+        for (size_t pred : phasePreds[pi]) {
+            if (pred > pi) {
+                throw std::runtime_error(
+                    "generateFusedKernel: opIds must be topological; producer op " +
+                    std::to_string(phases[pred].opId) + " appears after consumer op " +
+                    std::to_string(phases[pi].opId));
+            }
+            plan.phaseWave[pi] = std::max(plan.phaseWave[pi], plan.phaseWave[pred] + 1);
+        }
+    }
+
+    uint32_t waveCount = 0;
+    for (uint32_t wave : plan.phaseWave) {
+        waveCount = std::max(waveCount, wave + 1);
+    }
+    plan.waves.assign(waveCount, {});
+    for (size_t pi = 0; pi < phases.size(); ++pi) {
+        plan.waves[plan.phaseWave[pi]].push_back(pi);
+    }
+    return plan;
 }
 
 } // namespace
@@ -47,18 +265,14 @@ KernelFusionResult generateFusedKernel(
     if (opIds.size() < 2) {
         throw std::runtime_error("generateFusedKernel: at least 2 opIds required");
     }
+    if (opts.numCores == 0) {
+        throw std::runtime_error("generateFusedKernel: numCores must be positive");
+    }
+    validateTopologicalOrder(originalGraph, opIds);
 
     // ── Collect per-phase info ──
     std::vector<PhaseInfo> phases;
     phases.reserve(opIds.size());
-
-    // Collect all tensors produced by any op in the group.
-    std::unordered_set<int> groupOpSet(opIds.begin(), opIds.end());
-    std::unordered_set<int> allProduced;
-    for (int opId : opIds) {
-        const auto &op = originalGraph.op(opId);
-        for (int tid : op.outputs) allProduced.insert(tid);
-    }
 
     uint32_t innerTileOffset = 0;
     uint32_t ioSlotOffset = 0;
@@ -93,16 +307,18 @@ KernelFusionResult generateFusedKernel(
             entry->tileOpType,
             globalStart, tileCount,
             innerTileOffset, ioSlotOffset, ioCount});
+        phases.back().sourcePath = resolveKernelSourcePath(*entry);
 
         innerTileOffset += tileCount;
         ioSlotOffset += ioCount;
     }
 
     const uint32_t innerTotal = innerTileOffset;
-    // IO = [phase0 io | phase1 io | ... | scoreboard | externalOutputs].
-    // HBM buffers after phase io: [scoreboard | rowPtr | colIdx]
+    // IO = [phase0 io | phase1 io | ... | scoreboard | scoreboard target | externalOutputs].
+    // HBM buffers after phase io: [scoreboard | scoreboard target | rowPtr | colIdx]
     const uint32_t scoreboardSlot = ioSlotOffset;
-    const uint32_t rowPtrSlot = scoreboardSlot + 1;
+    const uint32_t scoreboardSlotTarget = scoreboardSlot + 1;
+    const uint32_t rowPtrSlot = scoreboardSlotTarget + 1;
     const uint32_t colIdxSlot = rowPtrSlot + 1;
     const uint32_t totalIo = colIdxSlot + 1 + externalOutputCount;
 
@@ -144,27 +360,51 @@ KernelFusionResult generateFusedKernel(
         colIdx[cursor[static_cast<uint32_t>(src)]++] = static_cast<uint32_t>(dst);
     }
 
-    // ── Derive fused op type (Cube / Vector / Mix) ──
-    bool hasCube = false, hasVector = false;
-    for (const auto &p : phases) {
-        if (is_aic_op_type(p.tileOpType)) hasCube = true;
-        else if (is_aiv_op_type(p.tileOpType)) hasVector = true;
-        else { hasCube = true; hasVector = true; } // Mix
+    // Static fusion only supports pure Cube or pure Vector groups. A mixed
+    // static kernel needs a different launch/sync contract than this generator.
+    const MK_KernelType fusedOpType = phases.front().tileOpType;
+    if (fusedOpType == TileOpTypeMix) {
+        throw std::runtime_error(
+            "generateFusedKernel: static fusion only supports pure Cube or pure Vector ops; op '" +
+            phases.front().opType + "' is Mix");
     }
-    const bool isMix = hasCube && hasVector;
-    const MK_KernelType fusedOpType = isMix ? MK_KernelType::MIX
-                          : hasCube ? MK_KernelType::CUBE
-                          : MK_KernelType::VEC;
+    for (const auto &p : phases) {
+        if (p.tileOpType == TileOpTypeMix) {
+            throw std::runtime_error(
+                "generateFusedKernel: static fusion only supports pure Cube or pure Vector ops; op '" +
+                p.opType + "' is Mix");
+        }
+        if (p.tileOpType != fusedOpType) {
+            throw std::runtime_error(
+                "generateFusedKernel: static fusion only supports ops with one AIC/AIV type; got " +
+                std::string(typeLabel(fusedOpType)) + " and " + typeLabel(p.tileOpType));
+        }
+    }
 
-    auto typeLabel = [](MK_KernelType t) -> const char * {
-        if (is_aic_op_type(t)) {
-            return "Cube";
+    std::vector<uint8_t> phaseNeedsWait(phases.size(), 0);
+    std::vector<uint8_t> phaseHasSuccessors(phases.size(), 0);
+    for (size_t pi = 0; pi < phases.size(); ++pi) {
+        const auto &p = phases[pi];
+        for (uint32_t inner = p.innerTileStart; inner < p.innerTileStart + p.tileCount; ++inner) {
+            if (indegree[inner] > 0) {
+                phaseNeedsWait[pi] = 1;
+            }
+            if (rowPtr[inner + 1] > rowPtr[inner]) {
+                phaseHasSuccessors[pi] = 1;
+            }
         }
-        if (is_aiv_op_type(t)) {
-            return "Vector";
+    }
+    const WavePlan wavePlan = buildWavePlan(originalGraph, originalPlan, phases);
+    uint32_t maxWaveTileCount = 0;
+    for (const auto &wave : wavePlan.waves) {
+        uint32_t waveTotal = 0;
+        for (size_t pi : wave) {
+            waveTotal += phases[pi].tileCount;
         }
-        return "Mix";
-    };
+        maxWaveTileCount = std::max(maxWaveTileCount, waveTotal);
+    }
+    const uint32_t workerTileCount =
+        (maxWaveTileCount > 0) ? std::min(opts.numCores, maxWaveTileCount) : opts.numCores;
 
     // ── Generate source ──
     std::ostringstream os;
@@ -177,8 +417,17 @@ KernelFusionResult generateFusedKernel(
            << typeLabel(p.tileOpType) << ")";
     }
     os << "\n// Inner total: " << innerTotal
+       << "  Worker tiles: " << workerTileCount
        << "  Edges: " << rowPtr[innerTotal]
-       << "  Cores: " << opts.numCores << "\n// IO:";
+       << "  Cores: " << opts.numCores << "\n// Waves:";
+    for (size_t wi = 0; wi < wavePlan.waves.size(); ++wi) {
+        os << " [" << wi << ":";
+        for (size_t pi : wavePlan.waves[wi]) {
+            os << " " << phases[pi].opType << "(" << phases[pi].tileCount << ")";
+        }
+        os << "]";
+    }
+    os << "\n// IO:";
     for (size_t pi = 0; pi < phases.size(); ++pi) {
         const auto &p = phases[pi];
         uint32_t end = p.ioOffset + p.ioCount - 1;
@@ -186,6 +435,7 @@ KernelFusionResult generateFusedKernel(
         if (pi + 1 < phases.size()) os << " |";
     }
     os << " | [" << scoreboardSlot << "] scoreboard"
+       << " | [" << scoreboardSlotTarget << "] scoreboardTarget"
        << " | [" << rowPtrSlot << "] rowPtr"
        << " | [" << colIdxSlot << "] colIdx (all HBM)\n\n";
 
@@ -223,65 +473,93 @@ KernelFusionResult generateFusedKernel(
        << "    __gm__ uint64_t *iosPtr = (__gm__ uint64_t*)ios;\n"
        << "    __gm__ int32_t *scoreboard = reinterpret_cast<__gm__ int32_t *>(iosPtr["
        << scoreboardSlot << "]);\n"
+       << "    __gm__ int32_t *scoreboardTarget = reinterpret_cast<__gm__ int32_t *>(iosPtr["
+       << scoreboardSlotTarget << "]);\n"
        << "    __gm__ uint32_t *rowPtr = reinterpret_cast<__gm__ uint32_t *>(iosPtr["
        << rowPtrSlot << "]);\n"
        << "    __gm__ uint32_t *colIdx = reinterpret_cast<__gm__ uint32_t *>(iosPtr["
        << colIdxSlot << "]);\n\n";
 
-    os << "    set_atomic_add();\n"
-       << "    set_atomic_s32();\n\n";
+    os << "    uint32_t workerCount = (tileCnt == 0) ? " << opts.numCores << " : tileCnt;\n"
+       << "    if (workerCount > " << opts.numCores << ") workerCount = " << opts.numCores << ";\n"
+       << "    if (workerCount == 0) workerCount = 1;\n\n";
 
-    for (size_t pi = 0; pi < phases.size(); ++pi) {
-        const auto &p = phases[pi];
-
-        const char *guardMacro = nullptr;
-        if (isMix) {
-            if (is_aic_op_type(p.tileOpType)) guardMacro = "__AIC__";
-            else if (is_aiv_op_type(p.tileOpType)) guardMacro = "__AIV__";
+    for (size_t wi = 0; wi < wavePlan.waves.size(); ++wi) {
+        uint32_t waveTotal = 0;
+        for (size_t pi : wavePlan.waves[wi]) {
+            waveTotal += phases[pi].tileCount;
+        }
+        if (waveTotal == 0) {
+            continue;
         }
 
-        os << "    // ── Phase " << pi << ": " << p.opType
-           << " (" << typeLabel(p.tileOpType) << ") ──\n";
-        if (guardMacro) os << "#ifdef " << guardMacro << "\n";
-        os << "    {\n"
-           << "        uint32_t perCore = (" << p.tileCount << " + " << opts.numCores
-           << " - 1) / " << opts.numCores << ";\n"
-           << "        uint32_t myStart = tileId * perCore;\n"
-           << "        uint32_t myEnd = myStart + perCore;\n"
-           << "        if (myEnd > " << p.tileCount << ") myEnd = " << p.tileCount << ";\n"
-           << "        for (uint32_t t = myStart; t < myEnd; ++t) {\n"
-           << "            uint32_t innerTileId = " << p.innerTileStart << " + t;\n";
-
-        // Inline wait: just a spin on the scoreboard entry.
-        if (pi > 0) {
-            os << "            while (true) {\n"
-               << "                int32_t val = scoreboard[innerTileId];\n"
-               << "                if (val == 0) {\n"
-               << "                    break;\n"
-               << "                }\n"
-               << "                dcci(&scoreboard[innerTileId], SINGLE_CACHE_LINE, CACHELINE_OUT);\n"
-               << "            }\n";
+        os << "    // Wave " << wi << ":";
+        for (size_t pi : wavePlan.waves[wi]) {
+            const auto &p = phases[pi];
+            if (p.tileCount == 0) {
+                continue;
+            }
+            os << " " << p.opType << "[" << p.tileCount << "]";
         }
+        os << "\n"
+           << "    for (uint32_t waveTileId = tileId; waveTileId < " << waveTotal
+           << "; waveTileId += workerCount) {\n"
+           << "        uint32_t localWaveTileId = waveTileId;\n";
 
-        // Call _impl with hardcoded io offset and tiling offset.
-        os << "            " << p.implName
-           << "((__gm__ uint8_t *)(iosPtr + " << p.ioOffset << ") , "
-           << "tiling + " << tilingOffsets[pi] << ", "
-           << "static_cast<uint16_t>(t), " << p.tileCount << ");\n";
+        uint32_t cumulative = 0;
+        bool firstBranch = true;
+        for (size_t pi : wavePlan.waves[wi]) {
+            const auto &p = phases[pi];
+            if (p.tileCount == 0) {
+                continue;
+            }
+            const uint32_t branchEnd = cumulative + p.tileCount;
+            os << "        " << (firstBranch ? "if" : "else if")
+               << " (localWaveTileId < " << branchEnd << ") {\n";
+            if (cumulative == 0) {
+                os << "            uint32_t t = localWaveTileId;\n";
+            } else {
+                os << "            uint32_t t = localWaveTileId - " << cumulative << ";\n";
+            }
+            if (p.innerTileStart == 0) {
+                os << "            uint32_t innerTileId = t;\n";
+            } else {
+                os << "            uint32_t innerTileId = " << p.innerTileStart << " + t;\n";
+            }
+            if (phaseNeedsWait[pi]) {
+                os << "            int32_t target = scoreboardTarget[innerTileId];\n"
+                   << "            while (true) {\n"
+                   << "                int32_t val = scoreboard[innerTileId];\n"
+                   << "                if (val == target) {\n"
+                   << "                    break;\n"
+                   << "                }\n"
+                   << "                dcci(&scoreboard[innerTileId], SINGLE_CACHE_LINE, CACHELINE_OUT);\n"
+                   << "            }\n"
+                   << "            set_atomic_add();\n"
+                   << "            set_atomic_s32();\n"
+                   << "            st_atomic(-target, scoreboard + innerTileId);\n"
+                   << "            dcci(scoreboard + innerTileId, SINGLE_CACHE_LINE, CACHELINE_OUT);\n"
+                   << "            set_atomic_none();\n";
+            }
 
-        // Inline signal: loop over local CSR to atomic_sub each successor.
-        // Last phase skips signal (no downstream consumer).
-        if (pi + 1 < phases.size()) {
-            os << "            for (uint32_t si = rowPtr[innerTileId]; si < rowPtr[innerTileId + 1]; ++si) {\n"
-               << "                st_atomic(-1, scoreboard + colIdx[si]);\n"
-               << "                dcci(scoreboard + colIdx[si], SINGLE_CACHE_LINE, CACHELINE_OUT);\n"
-               << "            }\n";
+            os << "            " << p.implName
+               << "((__gm__ uint8_t *)(iosPtr + " << p.ioOffset << ") , "
+               << "tiling + " << tilingOffsets[pi] << ", "
+               << "static_cast<uint16_t>(t), " << p.tileCount << ");\n";
+            if (phaseHasSuccessors[pi]) {
+                os << "            set_atomic_add();\n"
+                   << "            set_atomic_s32();\n"
+                   << "            for (uint32_t si = rowPtr[innerTileId]; si < rowPtr[innerTileId + 1]; ++si) {\n"
+                   << "                st_atomic(1, scoreboard + colIdx[si]);\n"
+                   << "                dcci(scoreboard + colIdx[si], SINGLE_CACHE_LINE, CACHELINE_OUT);\n"
+                   << "            }\n"
+                   << "            set_atomic_none();\n";
+            }
+            os << "        }\n";
+            cumulative = branchEnd;
+            firstBranch = false;
         }
-
-        os << "        }\n"
-           << "    }\n";
-        if (guardMacro) os << "#endif // " << guardMacro << "\n";
-        os << "\n";
+        os << "    }\n\n";
     }
 
     os << "}\n\n"
@@ -292,8 +570,8 @@ KernelFusionResult generateFusedKernel(
 
     result.source = os.str();
     result.ioLayout = FusedIoLayout{
-        {}, scoreboardSlot, rowPtrSlot, colIdxSlot, totalIo, innerTotal,
-        indegree, rowPtr, colIdx, fusedOpType};
+        {}, scoreboardSlot, scoreboardSlotTarget, rowPtrSlot, colIdxSlot, totalIo, innerTotal, workerTileCount,
+        std::vector<int32_t>(innerTotal, 0), indegree, rowPtr, colIdx, fusedOpType};
     result.ioLayout.ioOffsets.reserve(phases.size());
     for (const auto &p : phases) result.ioLayout.ioOffsets.push_back(p.ioOffset);
     return result;

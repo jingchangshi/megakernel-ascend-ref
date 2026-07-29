@@ -14,6 +14,7 @@ add_library(mk_system_builder SHARED
     tiling/tile_graph_debug.cpp
     tiling/partition.cpp
     fusion/kernel_fusion.cpp
+    fusion/static_fusion_cache.cpp
 )
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")

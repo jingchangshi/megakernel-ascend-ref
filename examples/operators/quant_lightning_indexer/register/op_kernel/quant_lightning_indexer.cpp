@@ -51,6 +51,27 @@ __aicore__ inline void RunQuantLightningIndexer(
     op.Process(params, tiling, tileId, tileNum);
 }
 
+template <typename Q_T, typename K_T, typename W_T, typename SCALE_T,
+          typename QK_T, typename SCORE_T>
+__aicore__ inline void RunTypedByKeyLayout(
+    const Mega::QuantLightningIndexerMkParams &params,
+    __gm__ QLITilingData *tiling,
+    uint32_t tileId,
+    uint32_t tileNum)
+{
+    if (tiling->keyLayout == Mega::QLI_LAYOUT_PA_BSND) {
+        using QliType = QLIType<Q_T, K_T, int32_t,
+                                true, LI_LAYOUT::BSND, LI_LAYOUT::PA_BSND,
+                                W_T, SCALE_T, QK_T, SCORE_T>;
+        RunQuantLightningIndexer<QliType>(params, tiling, tileId, tileNum);
+    } else {
+        using QliType = QLIType<Q_T, K_T, int32_t,
+                                false, LI_LAYOUT::BSND, LI_LAYOUT::BSND,
+                                W_T, SCALE_T, QK_T, SCORE_T>;
+        RunQuantLightningIndexer<QliType>(params, tiling, tileId, tileNum);
+    }
+}
+
 } // namespace
 
 extern "C" __attribute__((noinline)) __aicore__ void quant_lightning_indexer_impl(
@@ -66,26 +87,22 @@ extern "C" __attribute__((noinline)) __aicore__ void quant_lightning_indexer_imp
 
     if (tiling->queryDtype == Mega::QLI_DTYPE_FLOAT8_E4M3FN) {
         if (tiling->weightsDtype == Mega::QLI_DTYPE_FLOAT16) {
-            using QliType = QLIType<fp8_e4m3fn_t, fp8_e4m3fn_t, int32_t,
-                                    false, LI_LAYOUT::BSND, LI_LAYOUT::BSND,
-                                    half, half, float32_t, uint16_t>;
-            RunQuantLightningIndexer<QliType>(params, tiling, tileId, tileNum);
+            RunTypedByKeyLayout<fp8_e4m3fn_t, fp8_e4m3fn_t,
+                                half, half, float32_t, uint16_t>(
+                params, tiling, tileId, tileNum);
         } else {
-            using QliType = QLIType<fp8_e4m3fn_t, fp8_e4m3fn_t, int32_t,
-                                    false, LI_LAYOUT::BSND, LI_LAYOUT::BSND,
-                                    bfloat16_t, float32_t, float32_t, uint16_t>;
-            RunQuantLightningIndexer<QliType>(params, tiling, tileId, tileNum);
+            RunTypedByKeyLayout<fp8_e4m3fn_t, fp8_e4m3fn_t,
+                                bfloat16_t, float32_t, float32_t, uint16_t>(
+                params, tiling, tileId, tileNum);
         }
     } else if (tiling->queryDtype == Mega::QLI_DTYPE_HIFLOAT8) {
-        using QliType = QLIType<hifloat8, hifloat8, int32_t,
-                                false, LI_LAYOUT::BSND, LI_LAYOUT::BSND,
-                                bfloat16_t, float32_t, float32_t, uint16_t>;
-        RunQuantLightningIndexer<QliType>(params, tiling, tileId, tileNum);
+        RunTypedByKeyLayout<hifloat8, hifloat8,
+                            bfloat16_t, float32_t, float32_t, uint16_t>(
+            params, tiling, tileId, tileNum);
     } else {
-        using QliType = QLIType<int8_t, int8_t, int32_t,
-                                false, LI_LAYOUT::BSND, LI_LAYOUT::BSND,
-                                half, half, int32_t, uint32_t>;
-        RunQuantLightningIndexer<QliType>(params, tiling, tileId, tileNum);
+        RunTypedByKeyLayout<int8_t, int8_t,
+                            half, half, int32_t, uint32_t>(
+            params, tiling, tileId, tileNum);
     }
 }
 

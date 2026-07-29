@@ -210,6 +210,10 @@ private:
             if (this->constInfo.setL2DisableFlag) {
                 this->keyGm.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
             }
+            if constexpr (QliType::pageAttention) {
+                this->blockTableGm.SetGlobalBuffer(
+                    (__gm__ int32_t *)params.blockTable);
+            }
             this->matmulService.InitMm1GlobalTensor(
                 this->blockTableGm,
                 this->keyGm,

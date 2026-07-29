@@ -339,8 +339,23 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
 #endif
     // gb_->addOp("reshape_and_cache_nd", "reshape_and_cache_nd", {kRopeOutput.id(), qkvOutput.id(), kCache.id(), vCache.id(), slotMapping.id()},
     //     {kCacheOut.id(), vCacheOut.id()}, reshapeAttrs);
-    ops::reshape_and_cache_nd(reshapeAttrs,{kCacheOut, vCacheOut},
-        kRopeOutput, qkvOutput, kCache, vCache, slotMapping);
+    // ops::reshape_and_cache_nd(reshapeAttrs,{kCacheOut, vCacheOut},
+    //     kRopeOutput, qkvOutput, kCache, vCache, slotMapping);
+    auto reshapeResult = gb_->addOp(
+        "reshape_and_cache_nd",
+        prefixAttn + ".reshape_and_cache_nd",
+        {kRopeOutput.id(), qkvOutput.id(), kCache.id(), vCache.id(), slotMapping.id()},
+        {kCacheOut.id(), vCacheOut.id()},
+        reshapeAttrs);
+
+    // FusionOptions staticFusionOpts;
+    // staticFusionOpts.numCores = 24;
+    // gb_->fuseOps({
+    //     qNormOutput.producerOpId(),
+    //     kNormOutput.producerOpId(),
+    //     ropeResult.opId,
+    //     reshapeResult.opId,
+    // }, staticFusionOpts);
 
     // Store output GraphTensors for updateTensorAddress in allocateBuffers
     kCacheOutTensors_[layerId] = kCacheOut;  // keyCacheOut
@@ -853,6 +868,8 @@ mk::MErrorCode Qwen3Model::buildGraph()
     mk_debug("buildGraph alloc g_allReduceBuffer ok:%p", (void*)g_allReduceBuffer);
     // 1. Embedding
     GraphTensor hiddenStates = buildEmbedding();
+    preLayerOpNum_ = 
+        static_cast<uint32_t>(hiddenStates.producerOpId() + 1);
 
     // 2. Decoder layers
     for (int32_t i = 0; i < numHiddenLayers_; i++) {
@@ -860,7 +877,10 @@ mk::MErrorCode Qwen3Model::buildGraph()
     }
 
     // 3. LM Head
+    const auto postLayerBeginOpId = hiddenStates.producerOpId() + 1;
     outputTensor_ = buildLMHead(hiddenStates, layerResidual_);
+    postLayerOpNum_ = static_cast<uint32_t>(
+        outputTensor_.producerOpId() + 1 - postLayerBeginOpId);
 
     return mk::MErrorCode::SUCCESS;
 }
@@ -873,6 +893,11 @@ mk::MErrorCode Qwen3Model::compilePlan()
 {
     try {
         mk::OpGraph graph = gb_->buildOpGraph();
+        const auto fixedOpNum =
+            static_cast<size_t>(preLayerOpNum_) + postLayerOpNum_;
+        layerOpNum_ = static_cast<uint32_t>(
+            (graph.ops.size() - fixedOpNum) /
+            static_cast<size_t>(numHiddenLayers_));
 
         mk::LaunchPlanner compiler;
         mk::CompileOptions compileOpts;
@@ -881,6 +906,9 @@ mk::MErrorCode Qwen3Model::compilePlan()
         plan_->ctx.groupList = groupList_g_;
         plan_->ctx.numExperts = numExperts_;
         plan_->ctx.skipSteps = 2;
+        plan_->ctx.preLayerOpNum = preLayerOpNum_;
+        plan_->ctx.layerOpNum = layerOpNum_;
+        plan_->ctx.postLayerOpNum = postLayerOpNum_;
         plan_->syncSerializedCbCtx();  // persist groupList device addr + numExperts into serialized blob
 
     } catch (const std::exception& e) {

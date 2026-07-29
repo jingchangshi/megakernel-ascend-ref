@@ -4,107 +4,93 @@
 
 namespace mk::operators {
 
-// ==================== Inplace Slice ====================
-mk::SchemaBuilder defineInplaceSliceSchema() {
+mk::SchemaBuilder defineSliceSchema() {
     using namespace mk;
-    auto op = schemaBuilder("inplace_slice")
-        .inputs("x", "offsets", "size")
-        .outputs("y");
+    auto op = schemaBuilder("slice")
+        .inputs("x")
+        .outputs("y1", "y2");
 
-    op.output("y")
-        .dtype(DType::BF16)
+    op.output("y1")
+        .like(op.input("x"))
         .poolHint(MemoryPool::Recyclable)
         .shape({
             dim("x", 0),
-            dim("x", 1) - 32
+            attr("split_len1")
         });
 
-    op.coarse();
+    op.output("y2")
+        .like(op.input("x"))
+        .poolHint(MemoryPool::Recyclable)
+        .shape({
+            dim("x", 0),
+            attr("split_len2")
+        });
+
+    op.outputTile("y1")
+        .tileDims("m", "n")
+        .reads("x", { axismap::all(), axismap::all() });
+
+    op.outputTile("y2")
+        .tileDims("m", "n")
+        .reads("x", { axismap::all(), axismap::all() });
 
     return op;
 }
 
-std::vector<mk::TileSize> InplaceSliceTilingFunc(
-    const OpTilingContext &ctx,
-    SliceTilingData &tilingData) {
-
+std::vector<mk::TileSize> SliceTilingFunc(
+    const OpTilingContext &ctx, SliceTilingData &t)
+{
     const auto &xShape = ctx.inputs[0].shape;
-    uint32_t totalRows = static_cast<uint32_t>(xShape[0]);
+    uint32_t totalRows  = static_cast<uint32_t>(xShape[0]);
     uint32_t xColStride = static_cast<uint32_t>(xShape[1]);
+
+    // 从 attrs 读取切分长度
+    uint32_t splitLen1 = static_cast<uint32_t>(ctx.attrs.get<int64_t>("split_len1", 128));
+    uint32_t splitLen2 = static_cast<uint32_t>(ctx.attrs.get<int64_t>("split_len2", 32));
+
+    // 检查合法性
+    if (splitLen1 + splitLen2 != xColStride) {
+        throw std::runtime_error("slice: split_len1 + split_len2 must equal xColStride");
+    }
 
     uint32_t maxCore = 24;
     uint32_t numCore = (totalRows < maxCore) ? totalRows : maxCore;
     uint32_t blockRows = (totalRows + numCore - 1) / numCore;
 
-    tilingData.totalRows = totalRows;
-    tilingData.xColStride = xColStride;
-    tilingData.blockRows = blockRows;
+    t.totalRows    = totalRows;
+    t.xColStride   = xColStride;
+    t.blockRows    = blockRows;
+    t.splitLen1    = splitLen1;
+    t.splitLen2    = splitLen2;
 
-    return {TileSize{"y", std::vector<int64_t>{
-        static_cast<int64_t>(blockRows),
-        static_cast<int64_t>(128)
-    }}};
-}
+    // 数据类型
+    DType dtype = ctx.inputs[0].dtype;
+    if (dtype == DType::F32) {
+        t.dtypeKey = 1;
+    } else if (dtype == DType::BF16 || dtype == DType::FP16) {
+        t.dtypeKey = 2;
+    } else {
+        t.dtypeKey = 3;
+    }
 
-// ==================== Contiguous Slice ====================
-mk::SchemaBuilder defineContiguousSliceSchema() {
-    using namespace mk;
-    auto op = schemaBuilder("contiguous_slice")
-        .inputs("x", "offsets", "size")
-        .outputs("y");
-
-    op.output("y")
-        .dtype(DType::BF16)
-        .poolHint(MemoryPool::Recyclable)
-        .shape({
-            dim("x", 0),
-            dim("x", 1) - 128
-        });
-
-    op.coarse();
-
-    return op;
-}
-
-std::vector<mk::TileSize> ContiguousSliceTilingFunc(
-    const OpTilingContext &ctx,
-    SliceTilingData &tilingData) {
-
-    const auto &xShape = ctx.inputs[0].shape;
-    uint32_t totalRows = static_cast<uint32_t>(xShape[0]);
-    uint32_t xColStride = static_cast<uint32_t>(xShape[1]);
-
-    uint32_t maxCore = 24;
-    uint32_t numCore = (totalRows < maxCore) ? totalRows : maxCore;
-    uint32_t blockRows = (totalRows + numCore - 1) / numCore;
-
-    tilingData.totalRows = totalRows;
-    tilingData.xColStride = xColStride;
-    tilingData.blockRows = blockRows;
-
-    return {TileSize{"y", std::vector<int64_t>{
-        static_cast<int64_t>(blockRows),
-        static_cast<int64_t>(32)
-    }}};
+    return {
+        TileSize{"y1", std::vector<int64_t>{
+            static_cast<int64_t>(blockRows),
+            static_cast<int64_t>(splitLen1)
+        }},
+        TileSize{"y2", std::vector<int64_t>{
+            static_cast<int64_t>(blockRows),
+            static_cast<int64_t>(splitLen2)
+        }}
+    };
 }
 
 } // namespace mk::operators
 
-MK_DEFINE_OP(inplace_slice,
+MK_DEFINE_OP(slice,
     mk::operators::SliceTilingData,
-    mk::operators::defineInplaceSliceSchema,
-    mk::operators::InplaceSliceTilingFunc,
-    {
-        "slice",
-        "slice",
-        "./operators/slice/op_kernel/slice.cpp",
-        mk::TileOpTypeVector,
-    });
-
-MK_DEFINE_OP(contiguous_slice,
-    mk::operators::SliceTilingData,
-    mk::operators::defineContiguousSliceSchema,
-    mk::operators::ContiguousSliceTilingFunc,
+    mk::operators::defineSliceSchema,
+    mk::operators::SliceTilingFunc,
     {
         "slice",
         "slice",

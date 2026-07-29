@@ -50,6 +50,8 @@ struct TestCase {
     int64_t actualSeqK0;
     int64_t sparseCount;
     uint32_t sparseMode;
+    std::string keyLayout = "BSND";
+    int64_t blockSize=0;
 };
 
 struct HostInputs {
@@ -657,12 +659,26 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
         testCase.actualSeqK0,
         std::min<int64_t>(1536, testCase.s2Size)};
 
+    bool isPageAttention = testCase.keyLayout == "PA_BSND";
+    int64_t maxBlockNumPerBatch = isPageAttention
+        ? AlignUp(testCase.s2Size, testCase.blockSize) / testCase.blockSize
+        : 1;
+    int64_t physicalBlockNum = isPageAttention
+        ? BATCH_SIZE * maxBlockNumPerBatch
+        : BATCH_SIZE;
+    int64_t physicalKeyTokenNum = isPageAttention
+        ? physicalBlockNum * testCase.blockSize
+        : BATCH_SIZE * testCase.s2Size;
+
     size_t queryElements = static_cast<size_t>(BATCH_SIZE * S1_SIZE * N1_SIZE * HEAD_DIM);
-    size_t keyElements = static_cast<size_t>(BATCH_SIZE * testCase.s2Size * N2_SIZE * HEAD_DIM);
+    size_t keyElements = static_cast<size_t>(
+        physicalKeyTokenNum * N2_SIZE * HEAD_DIM);
     size_t weightsElements = static_cast<size_t>(BATCH_SIZE * S1_SIZE * N1_SIZE);
     size_t queryScaleElements = weightsElements;
-    size_t keyScaleElements = static_cast<size_t>(BATCH_SIZE * testCase.s2Size * N2_SIZE);
-    size_t blockTableElements = static_cast<size_t>(BATCH_SIZE);
+    size_t keyScaleElements = static_cast<size_t>(
+        physicalKeyTokenNum * N2_SIZE);
+    size_t blockTableElements = static_cast<size_t>(
+        BATCH_SIZE * maxBlockNumPerBatch);
     size_t outputElements = static_cast<size_t>(BATCH_SIZE * S1_SIZE * N2_SIZE * testCase.sparseCount);
 
     size_t queryBytes = queryElements;
@@ -705,12 +721,50 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     HostInputs hostInputs = BuildHostInputs(testCase);
     CpuGolden golden = BuildCpuGolden(testCase, hostInputs, actualSeqQ, actualSeqK);
     std::vector<int32_t> hostBlockTable(blockTableElements, 0);
+    std::vector<uint8_t> keyStorage = hostInputs.key;
+    std::vector<uint8_t> keyScaleStorage = hostInputs.keyScale;
+
+    if (isPageAttention) {
+        keyStorage.assign(keyBytes, 0);
+        keyScaleStorage.assign(keyScaleBytes, 0);
+        size_t keyTokenBytes = static_cast<size_t>(N2_SIZE * HEAD_DIM);
+        size_t scaleTokenBytes = static_cast<size_t>(N2_SIZE) * scaleElementBytes;
+        for (int64_t bIdx = 0; bIdx < BATCH_SIZE; ++bIdx) {
+            for (int64_t logicalBlock = 0;logicalBlock < maxBlockNumPerBatch; ++logicalBlock) {
+                int64_t tableOffset = bIdx * maxBlockNumPerBatch + logicalBlock;
+                int64_t physicalBlock = physicalBlockNum - 1 - tableOffset;
+                hostBlockTable[tableOffset] = static_cast<int32_t>(physicalBlock);
+
+                int64_t logicalToken = logicalBlock * testCase.blockSize;
+                int64_t copyTokens = std::min(
+                    testCase.blockSize, testCase.s2Size - logicalToken);
+                if (copyTokens <= 0) {
+                    continue;
+                }
+                size_t keySrcOffset = static_cast<size_t>(
+                    (bIdx * testCase.s2Size + logicalToken) * keyTokenBytes);
+                size_t keyDstOffset = static_cast<size_t>(
+                    physicalBlock * testCase.blockSize * keyTokenBytes);
+                std::memcpy(keyStorage.data() + keyDstOffset,
+                            hostInputs.key.data() + keySrcOffset,
+                            static_cast<size_t>(copyTokens) * keyTokenBytes);
+
+                size_t scaleSrcOffset = static_cast<size_t>(
+                    (bIdx * testCase.s2Size + logicalToken) * scaleTokenBytes);
+                size_t scaleDstOffset = static_cast<size_t>(
+                    physicalBlock * testCase.blockSize * scaleTokenBytes);
+                std::memcpy(keyScaleStorage.data() + scaleDstOffset,
+                            hostInputs.keyScale.data() + scaleSrcOffset,
+                            static_cast<size_t>(copyTokens) * scaleTokenBytes);
+            }
+        }
+    }
 
     CopyToDevice(queryDevice, hostInputs.query.data(), queryBytes);
-    CopyToDevice(keyDevice, hostInputs.key.data(), keyBytes);
+    CopyToDevice(keyDevice, keyStorage.data(), keyBytes);
     CopyToDevice(weightsDevice, hostInputs.weights.data(), weightsBytes);
     CopyToDevice(queryScaleDevice, hostInputs.queryScale.data(), queryScaleBytes);
-    CopyToDevice(keyScaleDevice, hostInputs.keyScale.data(), keyScaleBytes);
+    CopyToDevice(keyScaleDevice, keyScaleStorage.data(), keyScaleBytes);
     CopyToDevice(actualSeqQDevice, actualSeqQ.data(), actualSeqBytes);
     CopyToDevice(actualSeqKDevice, actualSeqK.data(), actualSeqBytes);
     CopyToDevice(blockTableDevice, hostBlockTable.data(), blockTableBytes);
@@ -725,7 +779,11 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
         .pool(MemoryPool::External)
         .addr(queryDevice);
     GraphTensor keyTensor = graphBuilder
-        .tensor("key", {BATCH_SIZE, testCase.s2Size, N2_SIZE, HEAD_DIM}, DType::I8)
+        .tensor("key",
+                isPageAttention
+                    ? std::vector<int64_t>{physicalBlockNum, testCase.blockSize, N2_SIZE, HEAD_DIM}
+                    : std::vector<int64_t>{BATCH_SIZE, testCase.s2Size, N2_SIZE, HEAD_DIM},
+                DType::I8)
         .pool(MemoryPool::External)
         .addr(keyDevice);
     GraphTensor weightsTensor = graphBuilder
@@ -737,7 +795,11 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
         .pool(MemoryPool::External)
         .addr(queryScaleDevice);
     GraphTensor keyScaleTensor = graphBuilder
-        .tensor("key_dequant_scale", {BATCH_SIZE, testCase.s2Size, N2_SIZE}, GetScaleGraphDtype(testCase.scaleDtype))
+        .tensor("key_dequant_scale",
+                isPageAttention
+                    ? std::vector<int64_t>{physicalBlockNum, testCase.blockSize, N2_SIZE}
+                    : std::vector<int64_t>{BATCH_SIZE, testCase.s2Size, N2_SIZE},
+                GetScaleGraphDtype(testCase.scaleDtype))
         .pool(MemoryPool::External)
         .addr(keyScaleDevice);
     GraphTensor actualSeqQTensor = graphBuilder
@@ -749,7 +811,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
         .pool(MemoryPool::External)
         .addr(actualSeqKDevice);
     GraphTensor blockTableTensor = graphBuilder
-        .tensor("block_table", {BATCH_SIZE, 1}, DType::I32)
+        .tensor("block_table", {BATCH_SIZE, maxBlockNumPerBatch}, DType::I32)
         .pool(MemoryPool::External)
         .addr(blockTableDevice);
     GraphTensor workspaceTensor = graphBuilder
@@ -763,7 +825,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
 
     OpAttributes attrs;
     attrs.items["layout_query"] = std::string("BSND");
-    attrs.items["layout_key"] = std::string("BSND");
+    attrs.items["layout_key"] = testCase.keyLayout;
     attrs.items["sparse_count"] = testCase.sparseCount;
     attrs.items["sparse_mode"] = static_cast<int64_t>(testCase.sparseMode);
     attrs.items["query_quant_mode"] = static_cast<int64_t>(0);
@@ -846,15 +908,17 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
 int main()
 {
     const TestCase testCase = {
-        "int8_fp16",
-        Mega::QLI_DTYPE_INT8,
-        Mega::QLI_DTYPE_FLOAT16,
-        Mega::QLI_DTYPE_FLOAT16,
-        2304,
-        2304,
-        2048,
-        3,
-    };
+            "fp8_bf16_fp32",
+            Mega::QLI_DTYPE_FLOAT8_E4M3FN,
+            Mega::QLI_DTYPE_BFLOAT16,
+            Mega::QLI_DTYPE_FLOAT32,
+            2304,
+            2304,
+            2048,
+            3,
+            "PA_BSND",
+            128,
+        };
      /* 
         query/key , weights , query_dequant_scale/key_dequant_scale 分别支持下面的输入类型 
             FP8 + FP16:       FLOAT8_E4M3FN, FLOAT16,  FLOAT16
@@ -863,7 +927,18 @@ int main()
             INT8 + FP16:      INT8,          FLOAT16,  FLOAT16
     */
     /*
+        为了便于构造测试属于，PA_BSND格式的K是从BSND转换过来的，因此测试用例构造需要用到s2
         针对不同输入类型，有以下测试样本：
+            const TestCase testCase = {
+                "int8_fp16",
+                Mega::QLI_DTYPE_INT8,
+                Mega::QLI_DTYPE_FLOAT16,
+                Mega::QLI_DTYPE_FLOAT16,
+                2304,
+                2304,
+                2048,
+                3,
+            };
         const TestCase testCase = {
             "fp8_fp16",
             Mega::QLI_DTYPE_FLOAT8_E4M3FN,
@@ -895,7 +970,6 @@ int main()
             3,
         };
     */
-
     const char *deviceIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = deviceIdEnv == nullptr ? 0 : std::stoi(deviceIdEnv);
 

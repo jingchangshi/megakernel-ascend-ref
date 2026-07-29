@@ -6,9 +6,12 @@
 namespace mk::operators {
 
 struct SliceTilingData {
-    uint32_t totalRows;
-    uint32_t xColStride;
-    uint32_t blockRows;
+    uint32_t totalRows;         // 总行数 M
+    uint32_t xColStride;        // 输入列数 N
+    uint32_t blockRows;         // 每个核处理的行数
+    uint32_t splitLen1;         // 第一个输出的列数
+    uint32_t splitLen2;         // 第二个输出的列数
+    uint32_t dtypeKey;          // 数据类型
 };
 
 } // namespace mk::operators

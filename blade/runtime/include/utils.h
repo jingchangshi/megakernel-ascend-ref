@@ -268,5 +268,4 @@ struct __attribute__((aligned(64))) PreloadDesc {
     bool notifyAll = false;   // 通知所有tile还是通知单个tile
     int nextPreload = 0;  // 下一个预加载算子id的增量， 如op12要预加载op15，则nextPreload=3; 而0表示后续无预加载算子
 };
-constexpr int QWEN_OP_CNTS = 19;
 #endif

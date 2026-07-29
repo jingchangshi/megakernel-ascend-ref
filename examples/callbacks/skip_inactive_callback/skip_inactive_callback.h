@@ -12,6 +12,9 @@ struct SkipInactiveCtx : CbCtxBase {
     uint8_t *groupList{nullptr};           // device pointer — persisted via groupListAddr
     uint32_t numExperts{0};                // groupList length = expert count
     uint32_t skipSteps{0};
+    uint32_t preLayerOpNum{0};
+    uint32_t layerOpNum{0};
+    uint32_t postLayerOpNum{0};
     uint64_t groupListAddr{0};             // serialized device address of groupList
 
     static size_t alignUp(size_t v, size_t a) {
@@ -30,6 +33,12 @@ struct SkipInactiveCtx : CbCtxBase {
         cursor += sizeof(uint32_t);       // numExperts
         cursor = alignUp(cursor, alignof(uint32_t));
         cursor += sizeof(uint32_t);       // skipSteps
+        cursor = alignUp(cursor, alignof(uint32_t));
+        cursor += sizeof(uint32_t);       // preLayerOpNum
+        cursor = alignUp(cursor, alignof(uint32_t));
+        cursor += sizeof(uint32_t);       // layerOpNum
+        cursor = alignUp(cursor, alignof(uint32_t));
+        cursor += sizeof(uint32_t);       // postLayerOpNum
         cursor = alignUp(cursor, alignof(uint64_t));
         cursor += sizeof(uint64_t);       // groupListAddr
         return cursor;
@@ -51,6 +60,15 @@ struct SkipInactiveCtx : CbCtxBase {
         cursor = alignUp(cursor, alignof(uint32_t));
         std::memcpy(blob.data() + cursor, &skipSteps, sizeof(uint32_t));
         cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(blob.data() + cursor, &preLayerOpNum, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(blob.data() + cursor, &layerOpNum, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(blob.data() + cursor, &postLayerOpNum, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
         // Persist the device address of groupList so it survives serialization round-trip.
         uint64_t addr = groupList ? reinterpret_cast<uint64_t>(groupList) : 0;
         cursor = alignUp(cursor, alignof(uint64_t));
@@ -69,6 +87,15 @@ struct SkipInactiveCtx : CbCtxBase {
         cursor += sizeof(uint32_t);
         cursor = alignUp(cursor, alignof(uint32_t));
         std::memcpy(&skipSteps, bytes + cursor, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(&preLayerOpNum, bytes + cursor, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(&layerOpNum, bytes + cursor, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(&postLayerOpNum, bytes + cursor, sizeof(uint32_t));
         cursor += sizeof(uint32_t);
         // Restore the device pointer from the persisted address.
         cursor = alignUp(cursor, alignof(uint64_t));

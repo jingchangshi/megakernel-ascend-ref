@@ -27,7 +27,7 @@
 
 using namespace AscendC;
 
-static constexpr int BUFFER_NUM = 1;
+static constexpr int ROPE_BUFFER_NUM = 1;
 
 template <typename T>
 class KernelRopeNeoX {
@@ -52,9 +52,9 @@ private:
 
     // UB buffers: TQue for I/O, TBuf for compute
     TPipe pipe_;
-    TQue<QuePosition::VECIN, BUFFER_NUM> inQueueX_;       // head_size elements in T
-    TQue<QuePosition::VECIN, BUFFER_NUM> inQueueCosSin_;  // rotary_dim elements in T
-    TQue<QuePosition::VECOUT, BUFFER_NUM> outQueue_;       // head_size elements in T
+    TQue<QuePosition::VECIN, ROPE_BUFFER_NUM> inQueueX_;       // head_size elements in T
+    TQue<QuePosition::VECIN, ROPE_BUFFER_NUM> inQueueCosSin_;  // rotary_dim elements in T
+    TQue<QuePosition::VECOUT, ROPE_BUFFER_NUM> outQueue_;       // head_size elements in T
     TBuf<TPosition::VECCALC> xFp32Buf_;     // head_size elements in float
     TBuf<TPosition::VECCALC> cosSinFp32Buf_;// rotary_dim elements in float
     TBuf<TPosition::VECCALC> outFp32Buf_;   // head_size elements in float
@@ -97,9 +97,9 @@ __aicore__ inline void KernelRopeNeoX<T>::Init(
     keyOutGm_.SetGlobalBuffer((__gm__ T*)key_out + tokenIdx * numKVHeads_ * headSize_);
 
     // Allocate UB buffers
-    pipe_.InitBuffer(inQueueX_, BUFFER_NUM, headSize_ * sizeof(T));
-    pipe_.InitBuffer(inQueueCosSin_, BUFFER_NUM, rotaryDim_ * sizeof(T));
-    pipe_.InitBuffer(outQueue_, BUFFER_NUM, headSize_ * sizeof(T));
+    pipe_.InitBuffer(inQueueX_, ROPE_BUFFER_NUM, headSize_ * sizeof(T));
+    pipe_.InitBuffer(inQueueCosSin_, ROPE_BUFFER_NUM, rotaryDim_ * sizeof(T));
+    pipe_.InitBuffer(outQueue_, ROPE_BUFFER_NUM, headSize_ * sizeof(T));
     pipe_.InitBuffer(xFp32Buf_, headSize_ * sizeof(float));
     pipe_.InitBuffer(cosSinFp32Buf_, rotaryDim_ * sizeof(float));
     pipe_.InitBuffer(outFp32Buf_, headSize_ * sizeof(float));

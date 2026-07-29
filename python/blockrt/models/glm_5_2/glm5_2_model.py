@@ -40,7 +40,7 @@ class ParallelMatmul(nn.Module):
         self.world_size = dist.get_world_size()
 
     def forward(self, hidden_states):
-        
+
         lm_head_matmul = torch.ops.mk_ascendc.matmul_colmajor(hidden_states, self.weight)
         if self.world_size > 1:
             lm_head_result = torch.ops.mk_ascendc.all_gather(lm_head_matmul, dim=1)
@@ -55,7 +55,7 @@ class Glm52MegaModel(nn.Module):
         self.model_args = model_args
         self.weights_dict = weights_dict
         n_layers =  self.model_args.num_hidden_layers
-        
+
         self.embed_tokens = Embedding(model_args.vocab_size, model_args.hidden_size)
         self.norm = RMSNorm(model_args.hidden_size)
         self.lm_head = ParallelMatmul(model_args.vocab_size, model_args.hidden_size)
@@ -83,9 +83,12 @@ class Glm52MegaModel(nn.Module):
         else:
             residual = None
 
+        topk_indices = None
         for layer in self.layers:
             print("layer is ", layer, flush=True)
-            hidden_state, residual = layer.forward(forward_batch_info, positions, hidden_state, residual)
+            hidden_state, residual, topk_indices = layer.forward(
+                forward_batch_info, positions, hidden_state, residual, prev_topk_indices=topk_indices
+            )
         residual = hidden_state # stub-only
         hidden_state, residual = self.norm.forward(hidden_state, residual)
         hidden_state = self.lm_head.forward(hidden_state)

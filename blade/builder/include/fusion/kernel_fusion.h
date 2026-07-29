@@ -16,11 +16,14 @@ struct KernelFusionOptions {
 struct FusedIoLayout {
     std::vector<uint32_t> ioOffsets;
     uint32_t scoreboardSlot{0};
+    uint32_t scoreboardTargetSlot{0};
     uint32_t rowPtrSlot{0};
     uint32_t colIdxSlot{0};
     uint32_t totalSlots{0};
     uint32_t innerTotalTiles{0};
+    uint32_t workerTileCount{0};
     std::vector<int32_t> scoreboardInit;
+    std::vector<int32_t> scoreboardTargetData;
     std::vector<uint32_t> rowPtrData;
     std::vector<uint32_t> colIdxData;
     MK_KernelType fusedOpType{MK_KernelType::CUBE};
