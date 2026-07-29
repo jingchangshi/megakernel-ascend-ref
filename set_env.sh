@@ -17,12 +17,12 @@ export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
 # CANN_DIR="${CANN_DIR:-/home/l00842523/megakernel/cann-8.5.0/}"
-CANN_DIR="${CANN_DIR:-/home/chouweizhong/cann-9.1.0}"
+CANN_DIR="${CANN_DIR:-/home/l00586294/Ascend/cann/}"
 export CANN_DIR
 
-# if [ -f "${CANN_DIR}/set_env.sh" ]; then
-#     source "${CANN_DIR}/set_env.sh"
-# fi
+if [ -f "${CANN_DIR}/set_env.sh" ]; then
+    source "${CANN_DIR}/set_env.sh"
+fi
 export ASCEND_TOOLKIT_HOME="${CANN_DIR}"
 export PATH="/home/w30065384/packages/examples/bin:/home/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/:${PATH}"
 
@@ -36,8 +36,8 @@ fi
 #export NPU_ID="${NPU_ID:-1}"
 #export DEVICE_ID="${DEVICE_ID:-1}"
 
-export NPU_ID=3
-export DEVICE_ID=3
+export NPU_ID=1
+export DEVICE_ID=1
 
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 

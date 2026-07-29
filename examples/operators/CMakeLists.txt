@@ -545,8 +545,8 @@ set(MK_CCE_COMMON_FLAGS
     -std=c++17
     --cce-aicore-only
     -Wno-macro-redefined
-    -D__ENABLE_ASCENDC_PRINTF__
-    -DASCENDC_DUMP
+    # -D__ENABLE_ASCENDC_PRINTF__
+    # -DASCENDC_DUMP
 )
 
 # ── 构建 libmk_operators.a 静态库（给 C++ exe 用）──────────────────
