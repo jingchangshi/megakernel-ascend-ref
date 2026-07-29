@@ -6,7 +6,7 @@ extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
 namespace mk::operators {
 
-mk::SchemaBuilder defineMatmulSchema() {
+static mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("MatmulA5_w4a8").inputs("A", "B", "scaleA", "scaleB").outputs("C");
     // 2D output [M, N] BF16
@@ -21,7 +21,7 @@ mk::SchemaBuilder defineMatmulSchema() {
     return op;
 }
 
-std::vector<mk::TileSize> MatmulTilingFunc(
+static std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     // M from activation A=[M,K]

@@ -2,10 +2,10 @@
 #include "torch_register.h"
 
 void register_matmulA5_w4a8_pybind(py::module_& m) {
-    m.def("matmul", &ascendc_ops::matmul,
+    m.def("matmul_w4a8", &ascendc_ops::matmul_w4a8,
           py::arg("tensorA"), py::arg("tensorB"),
           "AscendC Matmul");
-    m.def("matmul_tiling", &ascendc_ops::matmul_tiling,
+    m.def("matmul_w4a8_tiling", &ascendc_ops::matmul_w4a8_tiling,
           py::arg("tensorA"), py::arg("tensorB"),
           "AscendC Matmul tiling");
 }
