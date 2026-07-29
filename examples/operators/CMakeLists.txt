@@ -628,6 +628,8 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(matmul_rope)
     mk_add_operator(moe_token_unpermute vec)
     mk_add_example(moe_token_unpermute)
+    mk_add_operator(moe_init_routing_v3 vec)
+    mk_add_example(moe_init_routing_v3)
 else()
     mk_add_operator(matmul cube)
     mk_add_operator(grouped_matmul cube)
