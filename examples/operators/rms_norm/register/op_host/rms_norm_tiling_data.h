@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace Mega {
-#define UB_SIZE (192 * 1024)
+#define RMS_UB_SIZE (192 * 1024)
 
 struct RmsNormForwardTilingData {
     uint32_t numRow;
@@ -60,8 +60,8 @@ struct TilingTensor{
 #define GAMMA_INDEX 1
 #define WRONG_STATUS 1
 #define OK_STATUS 0
-#define TENSOR_DTYPE_FLOAT 1
-#define TENSOR_DTYPE_BF16 2
+#define RMS_TENSOR_DTYPE_FLOAT 1
+#define RMS_TENSOR_DTYPE_BF16 2
 
 template <typename T>
 inline T CeilDiv(T x, T y)
@@ -93,11 +93,11 @@ inline Status RmsNormTiling(void* InputX, void* InputGamma, void* OutputY, void*
     uint32_t rowFactor = 64;
     auto dataType = dtype;
     uint32_t dtypeKey = DTYPE_KEY_FP16;
-    if (dataType == TENSOR_DTYPE_FLOAT) {
+    if (dataType == RMS_TENSOR_DTYPE_FLOAT) {
         dtypeKey = DTYPE_KEY_FP32;
         ubFactor = UB_FACTOR_B32;
     }
-    if (dataType == TENSOR_DTYPE_BF16) {
+    if (dataType == RMS_TENSOR_DTYPE_BF16) {
         dtypeKey = DTYPE_KEY_BF16;
     }
     uint32_t splitD = numCol > ubFactor ? 1 : 0;

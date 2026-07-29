@@ -5,7 +5,7 @@
 
 using namespace AscendC;
 
-constexpr int32_t MAX_UB_USED = MAX_UB_SIZE / (BUFFER_NUM * 2);
+constexpr int32_t MAX_UB_USED = MAX_UB_SIZE / (RESHAPE_BUFFER_NUM * 2);
 
 template <typename T>
 class ReshapeAndCacheNd : public ReshapeAndCacheBase {
@@ -48,10 +48,10 @@ public:
 
         tokenSizeK_ = numHeads_ * headSizeK_;
         tokenSizeV_ = numHeads_ * headSizeV_;
-        numBlocksK_ = tokenSizeK_ * sizeof(T) / BLOCK_SIZE;
-        numBlocksV_ = tokenSizeV_ * sizeof(T) / BLOCK_SIZE;
-        numBlocksRowsK_ = headSizeK_ * sizeof(T) / BLOCK_SIZE;
-        numBlocksRowsV_ = headSizeV_ * sizeof(T) / BLOCK_SIZE;
+        numBlocksK_ = tokenSizeK_ * sizeof(T) / RESHAPE_BLOCK_SIZE;
+        numBlocksV_ = tokenSizeV_ * sizeof(T) / RESHAPE_BLOCK_SIZE;
+        numBlocksRowsK_ = headSizeK_ * sizeof(T) / RESHAPE_BLOCK_SIZE;
+        numBlocksRowsV_ = headSizeV_ * sizeof(T) / RESHAPE_BLOCK_SIZE;
         uint32_t tokenSize = tokenSizeK_ > tokenSizeV_ ? tokenSizeK_ : tokenSizeV_;
         InitTBuf<T>(tokenBuf_, tokenSize);
         tokenLocal_ = tokenBuf_.Get<T>();
@@ -80,9 +80,9 @@ public:
         InitGlobalTensor<T>(valueOutputGt_, valueCacheOut);
 
         tokenSizeK_ = numHeads_ * headSizeK_;
-        numBlocksK_ = tokenSizeK_ * sizeof(T) / BLOCK_SIZE;
-        numBlocksRowsK_ = headSizeK_ * sizeof(T) / BLOCK_SIZE;
-        numBlocksRowsV_ = headSizeV_ * sizeof(T) / BLOCK_SIZE;
+        numBlocksK_ = tokenSizeK_ * sizeof(T) / RESHAPE_BLOCK_SIZE;
+        numBlocksRowsK_ = headSizeK_ * sizeof(T) / RESHAPE_BLOCK_SIZE;
+        numBlocksRowsV_ = headSizeV_ * sizeof(T) / RESHAPE_BLOCK_SIZE;
         InitTBuf<T>(tokenBuf_, tokenSizeK_);
         tokenLocal_ = tokenBuf_.Get<T>();
 
@@ -118,7 +118,7 @@ private:
     AscendC::GlobalTensor<T> valueOutputGt_;
     AscendC::GlobalTensor<int32_t> slotInputGt_;
     AscendC::TBuf<AscendC::TPosition::VECCALC> tokenBuf_;
-    AscendC::TQueBind<AscendC::QuePosition::VECIN, AscendC::QuePosition::VECOUT, BUFFER_NUM> queBindK_, queBindV_;
+    AscendC::TQueBind<AscendC::QuePosition::VECIN, AscendC::QuePosition::VECOUT, RESHAPE_BUFFER_NUM> queBindK_, queBindV_;
 };
 
 #endif

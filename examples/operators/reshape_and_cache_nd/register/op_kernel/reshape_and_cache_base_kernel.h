@@ -8,8 +8,8 @@ using namespace AscendC;
 using AscendC::HardEvent;
 using AscendC::Duplicate;
 
-constexpr int32_t BLOCK_SIZE = 32;
-constexpr int32_t BUFFER_NUM = 2;
+constexpr int32_t RESHAPE_BLOCK_SIZE = 32;
+constexpr int32_t RESHAPE_BUFFER_NUM = 2;
 constexpr uint32_t SCALAR_INPUT_PARAMETERS = 4;  // 算子输入input3~7是四个int32类型的参数
 constexpr uint32_t COPY_NUM = 512; // 用于设置计算rope压缩均值前的搬运大小
 constexpr uint32_t MAX_UB_SIZE = 192 * 1024; // UB size
@@ -55,13 +55,13 @@ public:
     template <typename T, typename B>
     __aicore__ inline void InitTBuf(B &buf, uint32_t len)
     {
-        pipe_->InitBuffer(buf, RoundUp(len * sizeof(T), BLOCK_SIZE));
+        pipe_->InitBuffer(buf, RoundUp(len * sizeof(T), RESHAPE_BLOCK_SIZE));
     }
 
     template <typename T, typename B>
     __aicore__ inline void InitScalarTBuf(B &buf, uint32_t len)
     {
-        pipe_->InitBuffer(buf, SCALAR_INPUT_PARAMETERS * RoundUp(len * sizeof(T), BLOCK_SIZE));
+        pipe_->InitBuffer(buf, SCALAR_INPUT_PARAMETERS * RoundUp(len * sizeof(T), RESHAPE_BLOCK_SIZE));
     }
 
     __aicore__ inline void AllocateTask()
@@ -103,14 +103,14 @@ public:
         AscendC::GlobalTensor<T1>& src,
         AscendC::GlobalTensor<T1>& dst,
         AscendC::GlobalTensor<int32_t>& slotInput, const int32_t &maxUbUsed,
-        AscendC::TQueBind<AscendC::QuePosition::VECIN, AscendC::QuePosition::VECOUT, BUFFER_NUM>& queBind)
+        AscendC::TQueBind<AscendC::QuePosition::VECIN, AscendC::QuePosition::VECOUT, RESHAPE_BUFFER_NUM>& queBind)
     {
         int64_t slotValue = (int64_t)(slotInput.GetValue(index + startTaskId_));
         if (slotValue < 0) {
             return;
         }
         uint64_t cacheStart = static_cast<uint64_t>(slotValue) * tokenSize;
-        AscendC::DataCopyParams copyParams = {1, static_cast<uint16_t>(maxUbUsed / BLOCK_SIZE), 0, 0};
+        AscendC::DataCopyParams copyParams = {1, static_cast<uint16_t>(maxUbUsed / RESHAPE_BLOCK_SIZE), 0, 0};
         uint64_t start = static_cast<uint64_t>(tokenSize) * (index + startTaskId_);
         if (NCT) {
 //            start = static_cast<uint64_t>(stride_[0]) * (index + startTaskId_); // TODO stride_
@@ -141,11 +141,11 @@ public:
     __aicore__ inline void PrepareCopy(
         uint32_t tokenSize, uint32_t &loop,
         uint32_t &tail, const int32_t &maxUbUsed,
-        AscendC::TQueBind<AscendC::QuePosition::VECIN, AscendC::QuePosition::VECOUT, BUFFER_NUM>& queBind)
+        AscendC::TQueBind<AscendC::QuePosition::VECIN, AscendC::QuePosition::VECOUT, RESHAPE_BUFFER_NUM>& queBind)
     {
         loop = (tokenSize * sizeof(T)) / maxUbUsed;
         tail = (tokenSize * sizeof(T)) % maxUbUsed;
-        pipe_->InitBuffer(queBind, BUFFER_NUM, maxUbUsed);
+        pipe_->InitBuffer(queBind, RESHAPE_BUFFER_NUM, maxUbUsed);
     }
 
 protected:

@@ -232,6 +232,9 @@ private:
     int64_t intermediateSize_, numExperts_, topK_;
     int64_t numHiddenLayers_;
     int32_t numLayersBuilt_;
+    uint32_t preLayerOpNum_{0};
+    uint32_t layerOpNum_{0};
+    uint32_t postLayerOpNum_{0};
 
     std::vector<uint64_t> layers_to_capture_;
 

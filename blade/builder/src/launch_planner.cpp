@@ -24,6 +24,9 @@ namespace {
 /// Convention: <megaHome>/examples/operators/<objectName>/<objectName>.o
 std::string resolveObjectPath(const std::string &megaHome,
                               const std::string &objectName) {
+    if (objectName.find('/') != std::string::npos) {
+        return objectName;
+    }
     std::string path = megaHome + "/examples/operators/" + objectName + "/" + objectName + ".o";
     if (access(path.c_str(), F_OK) != 0) {
         throw std::runtime_error(
@@ -51,6 +54,35 @@ struct ResolvedOpInfo {
     OpHandle opHandle;
     OpAttributes resolvedAttrs;
 };
+
+constexpr const char *kStaticFusedExecTileCountAttr = "__mk_static_fused_exec_tile_count";
+constexpr const char *kStaticFusedNumCoresAttr = "__mk_static_fused_num_cores";
+
+static bool isStaticFusedOp(const OpNode &op) {
+    return op.attrs.get<int64_t>(kStaticFusedExecTileCountAttr, int64_t{0}) > 0;
+}
+
+static uint32_t staticFusedExecTileCount(const OpNode &op) {
+    const int64_t execTileCount =
+        op.attrs.get<int64_t>(kStaticFusedExecTileCountAttr, int64_t{0});
+    const int64_t numCores =
+        op.attrs.get<int64_t>(kStaticFusedNumCoresAttr, execTileCount);
+    if (execTileCount <= 0) {
+        throw std::runtime_error(
+            "static fused op '" + op.type + "' requires positive executable tile count");
+    }
+    if (numCores <= 0) {
+        throw std::runtime_error(
+            "static fused op '" + op.type + "' requires positive numCores");
+    }
+    if (execTileCount > numCores) {
+        throw std::runtime_error(
+            "static fused op '" + op.type + "' has " +
+            std::to_string(execTileCount) + " executable tiles, exceeding numCores " +
+            std::to_string(numCores));
+    }
+    return static_cast<uint32_t>(execTileCount);
+}
 
 static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
     CbCtxBase view;
@@ -82,7 +114,7 @@ static BuiltCbCtxData buildCbCtxData(
     }
     const uint32_t nodeCount = static_cast<uint32_t>(tg.nodes.size());
     storage.tilesBuf.resize(nodeCount);
-    storage.edgesBuf.resize(tg.edges.size());
+    storage.edgesBuf.reserve(tg.edges.size());
     storage.scoreboardBuf.assign(nodeCount, 0);
     // tileGlobal->postTiles
     std::unordered_map<uint32_t, std::vector<uint32_t>> tileToPostTiles;
@@ -102,7 +134,7 @@ static BuiltCbCtxData buildCbCtxData(
             continue;
         }
         const auto &postTiles = tileToPostTiles[n.id];
-        storage.edgesBuf.insert(storage.edgesBuf.begin() + offset, postTiles.begin(), postTiles.end());
+        storage.edgesBuf.insert(storage.edgesBuf.end(), postTiles.begin(), postTiles.end());
         offset += postTilesCount;
     }
 
@@ -137,26 +169,15 @@ static BuiltCbCtxData buildCbCtxData(
         storage.dependInfosBuf[i].opIsNotFineGrainedOp = g.ops[i].coarse;
         storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp = false; // 依赖该op的算子是否是粗粒度
         storage.dependInfosBuf[i].scoreboardSynCount = g.ops[i].dependOpsId.size();
-        mk_info("opId:%u, 111 coarse:%u, opIsNotFineGrainedOp:%u, scoreboardSynCount:%u, dependedOpsId size:%zu",
-            g.ops[i].id, (uint32_t)g.ops[i].coarse, (uint32_t)storage.dependInfosBuf[i].opIsNotFineGrainedOp,
-            (uint32_t)storage.dependInfosBuf[i].scoreboardSynCount, g.ops[i].dependedOpsId.size());
         if (g.ops[i].dependedOpsId.size() > 0) {
             storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp = g.ops[g.ops[i].dependedOpsId[0]].coarse;
-            mk_info("dependedOpsId[0]:%zu", g.ops[i].dependedOpsId[0]);
         }
 
         for (size_t j = 0; j < storage.dependInfosBuf[i].scoreboardSynCount; ++j) {
             storage.dependInfosBuf[i].scoreboardDepTileCount[j] = storage.opsBuf[g.ops[i].dependOpsId[j]].totalTiles;
             storage.dependInfosBuf[i].scoreboardDepSynList[j] = storage.opsBuf[g.ops[i].dependOpsId[j]].baseIndex * 64;
-            mk_info("dependOpsId[%zu]:%zu, nextOpIsNotFineGrainedOp:%u, scoreboardDepTileCount[%zu]:%zu,"
-                "scoreboardDepSynList[%zu]:%llu",
-                j, g.ops[i].dependOpsId[j], (uint32_t)storage.dependInfosBuf[i].nextOpIsNotFineGrainedOp,
-                j, storage.dependInfosBuf[i].scoreboardDepTileCount[j], j,
-                (uint64_t)storage.dependInfosBuf[i].scoreboardDepSynList[j]);
-
         }
         storage.dependInfosBuf[i].scoreboardUpdate = storage.opsBuf[g.ops[i].id].baseIndex * 64;
-        mk_info("dependInfosBuf[%zu].scoreboardUpdate:%llu", i, (uint64_t)storage.dependInfosBuf[i].scoreboardUpdate);
     }
     
     return storage;
@@ -283,6 +304,27 @@ static void emitNodesForOp(const OpNode &op, ResolvedOpInfo &resolved, TilingRes
     // then create ONE set of tile nodes shared by all outputs.
     if (resolved.tileMeta.outputs.empty()) {
         out.opTileRanges[static_cast<size_t>(op.id)] = {0, 0};
+        return;
+    }
+
+    if (isStaticFusedOp(op)) {
+        const uint32_t execTileCount = staticFusedExecTileCount(op);
+        const uint32_t start = static_cast<uint32_t>(out.tileGraph.nodes.size());
+        resolved.tileMeta.tileStart = start;
+        for (auto &outMeta : resolved.tileMeta.outputs) {
+            outMeta.tileStart = 0;
+            outMeta.tileCount = execTileCount;
+        }
+        for (uint32_t i = 0; i < execTileCount; ++i) {
+            TileNode n;
+            n.id = static_cast<uint32_t>(out.tileGraph.nodes.size());
+            n.opId = static_cast<uint16_t>(op.id);
+            n.tileId = i;
+            n.outputIndex = 0;
+            out.tileGraph.nodes.push_back(n);
+        }
+        resolved.tileMeta.totalTileCount = execTileCount;
+        out.opTileRanges[static_cast<size_t>(op.id)] = {start, execTileCount};
         return;
     }
 

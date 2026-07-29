@@ -6,14 +6,14 @@
 
 enum DATA_TYPE {
     TENSOR_DTYPE_FLOAT16 = 0,
-    TENSOR_DTYPE_BF16 = 1,
-    TENSOR_DTYPE_FLOAT = 2,
+    ROPE_TENSOR_DTYPE_BF16 = 1,
+    ROPE_TENSOR_DTYPE_FLOAT = 2,
 };
 
 constexpr size_t DIM_0 = 0;
 constexpr size_t DIM_1 = 1;
 
-constexpr int64_t UB_SIZE = static_cast<int64_t>(192) * 1024;
+constexpr int64_t ROPE_UB_SIZE = static_cast<int64_t>(192) * 1024;
 constexpr uint32_t FP32_DTYPE_SIZE = 4;
 
 struct RopeWithSinCosCacheTilingData {

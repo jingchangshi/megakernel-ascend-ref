@@ -57,10 +57,10 @@ public:
         rstdGm.SetGlobalBuffer((__gm__ float*)rstd + current_work_idx_ * blockFactor, blockFactor);
 
         // pipe alloc memory to queue, the unit is Bytes
-        pipe.InitBuffer(inQueueX, BUFFER_NUM, ubFactor * sizeof(T));
-        pipe.InitBuffer(inQueueGamma, BUFFER_NUM, ubFactor * sizeof(T));
-        pipe.InitBuffer(outQueueY, BUFFER_NUM, ubFactor * sizeof(T));
-        pipe.InitBuffer(outQueueRstd, BUFFER_NUM, rowFactor * sizeof(float));
+        pipe.InitBuffer(inQueueX, RMS_BUFFER_NUM, ubFactor * sizeof(T));
+        pipe.InitBuffer(inQueueGamma, RMS_BUFFER_NUM, ubFactor * sizeof(T));
+        pipe.InitBuffer(outQueueY, RMS_BUFFER_NUM, ubFactor * sizeof(T));
+        pipe.InitBuffer(outQueueRstd, RMS_BUFFER_NUM, rowFactor * sizeof(float));
 
         if constexpr (RmsNormTypeCheck<T, half>::value || RmsNormTypeCheck<T, bfloat16_t>::value) {
             pipe.InitBuffer(x_fp32_buf, ubFactor * sizeof(float));
@@ -275,9 +275,9 @@ private:
 private:
     TPipe pipe;
     // create queues for input, in this case depth is equal to buffer num
-    TQue<QuePosition::VECIN, BUFFER_NUM> inQueueX, inQueueGamma;
+    TQue<QuePosition::VECIN, RMS_BUFFER_NUM> inQueueX, inQueueGamma;
     // create queues for output, in this case depth is equal to buffer num
-    TQue<QuePosition::VECOUT, BUFFER_NUM> outQueueY, outQueueRstd;
+    TQue<QuePosition::VECOUT, RMS_BUFFER_NUM> outQueueY, outQueueRstd;
     TBuf<TPosition::VECCALC> x_fp32_buf;
     TBuf<TPosition::VECCALC> sqx_buf;
     TBuf<TPosition::VECCALC> sum_buf;
