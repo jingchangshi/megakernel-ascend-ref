@@ -16,6 +16,7 @@ from glob import glob
 from typing import Dict, Optional
 
 import torch
+import torch_npu
 from safetensors.torch import load_file
 
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5
@@ -149,9 +150,55 @@ class WeightLoader:
                 if k.find(prefix) != -1:
                     final_weight_dict[k] = v.to(device)
 
-        weight_dict = final_weight_dict
+        n_routed_experts = self.model_args.n_routed_experts
+        # for k, v in final_weight_dict.items():
+        #     print(f"{k=} {v.shape=}", flush = True)
+        n_dense_layers = self.model_args.first_k_dense_replace
 
+        for layer_idx in range(n_layers):
+            if layer_idx < n_dense_layers:
+                continue
+            prefix = f"model.layers.{layer_idx}.mlp.experts."
+            w13_weight_out = prefix + "w13_weight"
+            w13_scale_out = prefix + "w13_scale"
+            w2_weight_out = prefix + "w2_weight"
+            w2_scale_out = prefix + "w2_scale"
+            fused_w13_weight = []
+            fused_w13_weight_scale = []
+            fused_w2_weight = []
+            fused_w2_weight_scale = []
+            for expert_idx in range(n_routed_experts):
+                w13_weight_in = prefix + f"{expert_idx}.up_proj.weight"
+                w13_scale_in = prefix + f"{expert_idx}.up_proj.weight_scale"
+                w2_weight_in = prefix + f"{expert_idx}.down_proj.weight"
+                w2_scale_in = prefix + f"{expert_idx}.down_proj.weight_scale"
+                fused_w13_weight.append(weight_dict[w13_weight_in])
+                fused_w13_weight_scale.append(weight_dict[w13_scale_in])
+                fused_w2_weight.append(weight_dict[w2_weight_in])
+                fused_w2_weight_scale.append(weight_dict[w2_scale_in])
+            fused_w13_weight = torch.stack(fused_w13_weight, dim=0)
+            fused_w13_weight_scale = torch.stack(fused_w13_weight_scale, dim=0)
+            fused_w2_weight = torch.stack(fused_w2_weight, dim=0)
+            fused_w2_weight_scale = torch.stack(fused_w2_weight_scale, dim=0)
+
+            final_weight_dict[w13_weight_out] = fused_w13_weight.to(device)
+            final_weight_dict[w13_scale_out] = fused_w13_weight_scale.to(device)
+            final_weight_dict[w2_weight_out] = fused_w2_weight.to(device)
+            final_weight_dict[w2_scale_out] = fused_w2_weight_scale.to(device)
+        weight_dict = final_weight_dict
+        for k, v in weight_dict.items():
+            print(f"{k=} {v.shape=}", flush = True)
         return weight_dict
+
+
+def _is_dense_mlp_weight(key: str, layer_idx: int) -> bool:
+    """Check if a key is a DenseMLP quantized linear weight (uses batchmatmul)."""
+    prefix = f"model.layers.{layer_idx}.mlp."
+    return any(
+        key == f"{prefix}{proj}.{suffix}"
+        for proj in ("gate_proj", "up_proj", "down_proj")
+        for suffix in ("weight", "weight_scale")
+    )
 
 
 def load_glm5_2_weights(
@@ -169,7 +216,56 @@ def load_glm5_2_weights(
 
     Returns:
         Dictionary mapping original parameter names to tensors.
+        Dense MLP quantized weights are converted to NZ format via
+        ``npu_format_cast``, matching what vLLM provides downstream.
     """
     if model_args is None:
         model_args = ModelArgsGLM5()
-    return WeightLoader(model_args, model_dir).load(device=device)
+    weight_dict = WeightLoader(model_args, model_dir).load(device=device)
+
+    # ── Convert DenseMLP quantized weights to NZ format ──────────────────
+    # Checkpoint stores FP4 packed weight as 2D [N, K/2] uint8.
+    # The batchmatmul kernel needs 4D NZ format [N/16, K/32, 16, 32].
+    # This matches what vLLM provides after its process_weights_after_loading.
+    n_dense = model_args.first_k_dense_replace
+    for layer_idx in range(n_dense):
+        for proj in ("gate_proj", "up_proj", "down_proj"):
+            w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
+            if w_key in weight_dict:
+                w = weight_dict[w_key]
+                w = torch_npu.npu_format_cast(
+                    w, 29,
+                    customize_dtype=torch.float8_e4m3fn,
+                    input_dtype=torch_npu.float4_e2m1fn_x2,
+                )
+                # npu_format_cast keeps PyTorch shape 2D; manually reshape to 4D NZ.
+                n, k = w.shape
+                weight_dict[w_key] = w.view(n // 16, k // 32, 16, 32)
+
+            # ── Scale: checkpoint [N, S] → kernel [N, ceil(K/64), 2] ────
+            # The kernel's MX scale layout uses group_size=64 with
+            # MX_SCALE_COPY_GROUP_NUM=2 copies per group for vectorized access.
+            s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
+            if s_key in weight_dict:
+                s = weight_dict[s_key]
+                # K dimension for this projection:
+                #   gate/up: K = hidden_size//2 (after dynamic_mx_quant halves)
+                #   down:   K = intermediate_size//2 = ffn_size
+                k_dim = (
+                    model_args.hidden_size // 2
+                    if proj in ("gate_proj", "up_proj")
+                    else model_args.intermediate_size // 2
+                )
+                n_groups_kernel = (k_dim + 63) // 64  # ceil(K / 64)
+                n_groups_ckpt = s.shape[-1]
+
+                if n_groups_ckpt != n_groups_kernel:
+                    # Checkpoint stores finer-grained scales (e.g. group_size=16).
+                    # Merge adjacent groups via max (conservative for E8M0).
+                    factor = n_groups_ckpt // n_groups_kernel
+                    s = s.reshape(*s.shape[:-1], n_groups_kernel, factor).amax(dim=-1)
+
+                # Add MX scale copy group dimension: [N, ceil(K/64)] → [N, ceil(K/64), 2]
+                weight_dict[s_key] = s.unsqueeze(-1).expand(-1, -1, 2).contiguous()
+
+    return weight_dict

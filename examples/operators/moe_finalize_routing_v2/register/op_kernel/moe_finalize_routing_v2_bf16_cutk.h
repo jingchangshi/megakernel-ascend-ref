@@ -259,7 +259,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16CutK<T, ISBIASEXIST>::Compute(int
     if (tilingData_.skip1IsNull == 0) {
         skip1Local = skip1Queue_.DeQue<T>();
         Cast(skip1CastUb, skip1Local, RoundMode::CAST_NONE, curRepeatTimes * AlignmentProcess(dataLen));
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
 
     LocalTensor<T> skip2Local;
@@ -268,7 +268,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16CutK<T, ISBIASEXIST>::Compute(int
         skip2Local = skip2Queue_.DeQue<T>();
         skip2CastUb = skip2CastBuf_.Get<float>();
         Cast(skip2CastUb, skip2Local, RoundMode::CAST_NONE, curRepeatTimes * AlignmentProcess(dataLen));
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
     
     if ((tilingData_.skip1IsNull == 0) && (tilingData_.skip2IsNull == 0)) {
@@ -389,18 +389,18 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16CutK<T, ISBIASEXIST>::Compute(int
                 if constexpr (ISBIASEXIST) {
                     Cast(biasCastUb, biasTmpUb, RoundMode::CAST_NONE, dataLen);
                 }
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
                 if (expandedPermutedRowsIndex == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
                     Duplicate(expandedPermutedRowsCastUb, (float)0.0, dataLen);
-                    pipe_barrier(PIPE_V);
+                    PipeBarrier<PIPE_V>();
                 }
                 if constexpr (ISBIASEXIST) {
                     Add(expandedPermutedRowsCastUb, expandedPermutedRowsCastUb, biasCastUb, dataLen);
                 } else {
                     Adds(expandedPermutedRowsCastUb, expandedPermutedRowsCastUb, (float)0.0, dataLen);
                 }
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
                 if (!initFlag_) {
                     Muls(skip1CastUb[outRowIndex], expandedPermutedRowsCastUb, scalesVal, dataLen);
                     initFlag_ = true;
@@ -408,7 +408,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16CutK<T, ISBIASEXIST>::Compute(int
                 } else {
                     Muls(expandedPermutedRowsCastUb, expandedPermutedRowsCastUb, scalesVal, dataLen);
                     set_flag(PIPE_V, PIPE_S, EVENT_ID1);
-                    pipe_barrier(PIPE_V);
+                    PipeBarrier<PIPE_V>();
                     Add(skip1CastUb[outRowIndex], skip1CastUb[outRowIndex], expandedPermutedRowsCastUb, dataLen);
                 }
             }
@@ -416,7 +416,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16CutK<T, ISBIASEXIST>::Compute(int
             wait_flag(PIPE_V, PIPE_S, EVENT_ID1);
         }
     }
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     Cast(outLocal, skip1CastUb, RoundMode::CAST_ROUND, curRepeatTimes * AlignmentProcess(dataLen));
     outQueue_.EnQue(outLocal);
     

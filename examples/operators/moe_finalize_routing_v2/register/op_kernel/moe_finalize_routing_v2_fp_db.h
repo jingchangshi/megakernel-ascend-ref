@@ -403,7 +403,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
             if (expandedPermutedRowsIndexDb0 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
                 Duplicate(expandedPermutedTmpUbDb0, (T)0, tilingData_.H);
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
             }
             if constexpr (ISBIASEXIST) {
                 Add(skip1Local, expandedPermutedTmpUbDb0, biasTmpUbDb0, tilingData_.H);
@@ -411,7 +411,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
                 Adds(skip1Local, expandedPermutedTmpUbDb0, (T)0, tilingData_.H);
             }
             set_flag(PIPE_V, PIPE_S, EVENT_ID0);
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             if (!initFlag_) {
                 Muls(outLocal[outRowIndex], skip1Local, scalesValDb0, tilingData_.H);
                 initFlag_ = true;
@@ -419,7 +419,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
             } else {
                 Muls(skip1Local, skip1Local, scalesValDb0, tilingData_.H);
                 set_flag(PIPE_V, PIPE_S, EVENT_ID2);
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
                 Add(outLocal[outRowIndex], outLocal[outRowIndex], skip1Local, tilingData_.H);
             }
             /*******************************乓***********************************************/
@@ -427,7 +427,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
             if (expandedPermutedRowsIndexDb1 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
                 Duplicate(expandedPermutedTmpUbDb1, (T)0, tilingData_.H);
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
             }
             if constexpr (ISBIASEXIST) {
                 Add(tmpLocal, expandedPermutedTmpUbDb1, biasTmpUbDb1, tilingData_.H);
@@ -436,10 +436,10 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
             }
             
             set_flag(PIPE_V, PIPE_S, EVENT_ID1);
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             Muls(tmpLocal, tmpLocal, scalesValDb1, tilingData_.H);
             set_flag(PIPE_V, PIPE_S, EVENT_ID3);
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             Add(outLocal[outRowIndex], outLocal[outRowIndex], tmpLocal, tilingData_.H);
         }
         if (tilingData_.K % PARALLEL_NUM != 0) {
@@ -488,7 +488,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
             if (expandedPermutedRowsIndexDb0 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
                 Duplicate(expandedPermutedTmpUbDb0, (T)0, tilingData_.H);
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
             }
             if constexpr (ISBIASEXIST) {
                 Add(skip1Local, expandedPermutedTmpUbDb0, biasTmpUbDb0, tilingData_.H);
@@ -496,7 +496,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
                 Adds(skip1Local, expandedPermutedTmpUbDb0, (T)0, tilingData_.H);
             }
             set_flag(PIPE_V, PIPE_S, EVENT_ID0);
-            pipe_barrier(PIPE_V);
+            PipeBarrier<PIPE_V>();
             if (!initFlag_) {
                 Muls(outLocal[outRowIndex], skip1Local, scalesValDb0, tilingData_.H);
                 initFlag_ = true;
@@ -504,7 +504,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpDb<T, ISBIASEXIST>::Compute(int64_t
             } else {
                 Muls(skip1Local, skip1Local, scalesValDb0, tilingData_.H);
                 set_flag(PIPE_V, PIPE_S, EVENT_ID2);
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
                 Add(outLocal[outRowIndex], outLocal[outRowIndex], skip1Local, tilingData_.H);
             }
         }

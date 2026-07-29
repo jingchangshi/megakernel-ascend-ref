@@ -19,8 +19,8 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
-_KERNEL_O = kernel_object_path("moe_init_routing")
-_KERNEL_NAME = "mega_moe_init_routing"
+_KERNEL_O = kernel_object_path("moe_init_routing_v3")
+_KERNEL_NAME = "moe_init_routing_v3"
 
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
@@ -49,12 +49,14 @@ def _impl_moe_init_routing(
         expanded_x = torch.empty(
             total, hidden_size, dtype=x.dtype, device=x.device)
         expanded_row_idx = torch.empty(
-            total, dtype=torch.int32, device=x.device)
+            total, dtype = torch.int32, device=x.device)
         expanded_expert_idx = torch.empty(
-            total, dtype=torch.int32, device=x.device)
+            total, dtype = torch.int32, device=x.device)
+        expanded_scale = torch.empty(
+            total, dtype = torch.int32, device=x.device)
         opnode = OpNode.from_capture(
-            op_name="moe_init_routing",
-            inputs=[x, row_idx, expert_idx],
+            op_name="moe_init_routing_v3",
+            inputs=[x, row_idx, expert_idx, expanded_scale],
             outputs=[expanded_x, expanded_row_idx, expanded_expert_idx],
             kernel_bundle=_kernel_bundle,
         )

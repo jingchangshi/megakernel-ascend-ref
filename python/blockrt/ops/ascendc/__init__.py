@@ -57,7 +57,7 @@ ascendc_lib.define("matmul_colmajor(Tensor x, Tensor y) -> Tensor")
 ascendc_lib.define("moe_compute_expert_tokens(Tensor sorted_experts, int num_experts) -> Tensor")
 ascendc_lib.define("moe_finalize_routing_v2(Tensor expanded_x, Tensor expanded_row_idx, Tensor skip1, Tensor skip2, Tensor bias, Tensor scales, Tensor expert_idx, Tensor user_ws) -> Tensor")
 ascendc_lib.define("moe_gating_topk_softmax(Tensor gating, int k=8) -> (Tensor, Tensor, Tensor)")
-ascendc_lib.define("moe_init_routing(Tensor x, Tensor row_idx, Tensor expert_idx) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("moe_init_routing(Tensor x, Tensor row_idx, Tensor expert_idx) -> (Tensor, Tensor, Tensor, Tensor)")
 ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor keyCache, Tensor valueCache, Tensor slotMapping, int kv_heads, int head_dim) -> (Tensor, Tensor)")
 ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
 ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache) -> (Tensor, Tensor)")
@@ -68,6 +68,13 @@ ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma) -> Tensor")
 ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex) -> Tensor")
 ascendc_lib.define("quant_lightning_indexer(Tensor query, Tensor key, Tensor weights, Tensor query_dequant_scale, Tensor key_dequant_scale, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_key, Tensor block_table, int sparse_count, int sparse_mode) -> Tensor")
 ascendc_lib.define("kv_quant_sparse_flash_attention(Tensor query, Tensor key, Tensor value, Tensor sparse_indices, Tensor block_table, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_kv, float scale_value, int sparse_mode, int rope_head_dim) -> Tensor")
+ascendc_lib.define("dynamic_mx_quant(Tensor x) -> (Tensor, Tensor)")
+ascendc_lib.define("grouped_matmul_w4a8(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b, int num_experts) -> Tensor")
+ascendc_lib.define("batchmatmul(Tensor x, Tensor w, Tensor w_scale, Tensor x_scale) -> Tensor")
+ascendc_lib.define("add(Tensor x1, Tensor x2) -> Tensor")
+ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("swiglu_group_quant(Tensor x, int dim, int expert_num) -> (Tensor, Tensor,Tensor)")
+ascendc_lib.define("cumsum(Tensor x) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
@@ -92,6 +99,13 @@ from .rms_norm_dynamic_mxfp8 import _impl_rms_norm_dynamic_mxfp8  # noqa: E402
 from .rms_norm_rope_scatter import _impl_rms_norm_rope_scatter  # noqa: E402
 from .quant_lightning_indexer import _impl_quant_lightning_indexer # noqa: E402
 from .kv_quant_sparse_flash_attention import _impl_kv_quant_sparse_flash_attention  # noqa: E402
+from .grouped_matmul_w4a8 import _impl_grouped_matmul_w4a8  # noqa: E402
+from .dynamic_mx_quant import _impl_dynamic_mx_quant  # noqa: E402
+from .add import _impl_add
+from .moe_gating_topk import _impl_moe_gating_topk  # noqa: E402
+from .batchmatmul import _impl_batchmatmul  # noqa: E402
+from .swiglu_group_quant import _impl_swiglu_group_quant  #   # noqa: E402
+from .cumsum import _impl_cumsum  #   # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -115,6 +129,13 @@ ascendc_lib.impl("rms_norm_dynamic_mxfp8", _impl_rms_norm_dynamic_mxfp8, "Privat
 ascendc_lib.impl("rms_norm_rope_scatter", _impl_rms_norm_rope_scatter, "PrivateUse1")
 ascendc_lib.impl("quant_lightning_indexer", _impl_quant_lightning_indexer, "PrivateUse1")
 ascendc_lib.impl("kv_quant_sparse_flash_attention", _impl_kv_quant_sparse_flash_attention, "PrivateUse1")
+ascendc_lib.impl("dynamic_mx_quant", _impl_dynamic_mx_quant, "PrivateUse1")
+ascendc_lib.impl("grouped_matmul_w4a8", _impl_grouped_matmul_w4a8, "PrivateUse1")
+ascendc_lib.impl("add", _impl_add, "PrivateUse1")
+ascendc_lib.impl("moe_gating_topk", _impl_moe_gating_topk, "PrivateUse1")
+ascendc_lib.impl("swiglu_group_quant", _impl_swiglu_group_quant, "PrivateUse1")
+ascendc_lib.impl("batchmatmul", _impl_batchmatmul, "PrivateUse1")
+ascendc_lib.impl("cumsum", _impl_cumsum, "PrivateUse1")
 
 __all__ = [
     "blockrt_ops",
@@ -140,4 +161,11 @@ __all__ = [
     "rms_norm_rope_scatter",
     "quant_lightning_indexer",
     "kv_quant_sparse_flash_attention",
+    "grouped_matmul_w4a8",
+    "dynamic_mx_quant",
+    "add",
+    "moe_gating_topk",
+    "swiglu_group_quant"
+    "batchmatmul",
+    "cumsum"
 ]

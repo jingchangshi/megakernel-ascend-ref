@@ -442,12 +442,12 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK4<T, ISBIASEXIST>::Compute(int
     if (expandedPermutedRowsIndexDb0 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
         Duplicate(expandedPermutedTmpUbDb0, (T)0, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
     if (expandedPermutedRowsIndexDb1 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
         Duplicate(expandedPermutedTmpUbDb1, (T)0, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
     if constexpr (ISBIASEXIST) {
         Add(expandedPermutedTmpUbDb0, expandedPermutedTmpUbDb0, biasTmpUbDb0, dataLen);
@@ -456,7 +456,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK4<T, ISBIASEXIST>::Compute(int
         Adds(expandedPermutedTmpUbDb0, expandedPermutedTmpUbDb0, (T)0, dataLen);
         Adds(expandedPermutedTmpUbDb1, expandedPermutedTmpUbDb1, (T)0, dataLen);
     }
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     if (!initFlag_) {
         Muls(outLocal[0], expandedPermutedTmpUbDb0, scalesValDb0, dataLen);
         Muls(expandedPermutedTmpUbDb1, expandedPermutedTmpUbDb1, scalesValDb1, dataLen);
@@ -464,10 +464,10 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK4<T, ISBIASEXIST>::Compute(int
     } else {
         Muls(expandedPermutedTmpUbDb0, expandedPermutedTmpUbDb0, scalesValDb0, dataLen);
         Muls(expandedPermutedTmpUbDb1, expandedPermutedTmpUbDb1, scalesValDb1, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
         Add(outLocal[0], outLocal[0], expandedPermutedTmpUbDb0, dataLen);
     }
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     Add(outLocal[0], outLocal[0], expandedPermutedTmpUbDb1, dataLen);
 
     /*******************************乓***********************************************/
@@ -476,12 +476,12 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK4<T, ISBIASEXIST>::Compute(int
     if (expandedPermutedRowsIndexDb2 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
         Duplicate(expandedPermutedTmpUbDb2, (T)0, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
     if (expandedPermutedRowsIndexDb3 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
         Duplicate(expandedPermutedTmpUbDb3, (T)0, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
     if constexpr (ISBIASEXIST) {
         Add(expandedPermutedTmpUbDb2, expandedPermutedTmpUbDb2, biasTmpUbDb2, dataLen);
@@ -490,12 +490,12 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK4<T, ISBIASEXIST>::Compute(int
         Adds(expandedPermutedTmpUbDb2, expandedPermutedTmpUbDb2, (T)0, dataLen);
         Adds(expandedPermutedTmpUbDb3, expandedPermutedTmpUbDb3, (T)0, dataLen);
     }
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     Muls(expandedPermutedTmpUbDb2, expandedPermutedTmpUbDb2, scalesValDb2, dataLen);
     Muls(expandedPermutedTmpUbDb3, expandedPermutedTmpUbDb3, scalesValDb3, dataLen);
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     Add(outLocal[0], outLocal[0], expandedPermutedTmpUbDb2, dataLen);
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     Add(outLocal[0], outLocal[0], expandedPermutedTmpUbDb3, dataLen);
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
 
