@@ -545,6 +545,8 @@ set(MK_CCE_COMMON_FLAGS
     -std=c++17
     --cce-aicore-only
     -Wno-macro-redefined
+    # -D__ENABLE_ASCENDC_PRINTF__
+    # -DASCENDC_DUMP
 )
 
 # ── 构建 libmk_operators.a 静态库（给 C++ exe 用）──────────────────
@@ -595,7 +597,9 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_operator(rms_norm_dynamic_mxfp8 vec)
     mk_add_operator(quant_lightning_indexer mix)
     mk_add_operator(moe_gating_topk vec)
-    # mk_add_operator(matmul cube)
+    mk_add_operator(matmulA5 cube)
+    mk_add_operator(matmulA5_fp8 cube)
+    mk_add_operator(matmulA5_w4a8 mix)
     mk_add_operator(swiglu_group_quant vec)
     mk_add_operator(rms_norm_rope_scatter vec)
     mk_add_operator(dynamic_quant_v2 vec)
@@ -614,7 +618,9 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example_with_shmem(all_reduce)
     mk_add_operator(all_reduce vec)
     mk_add_example(moe_gating_topk)
-    # mk_add_example(matmul)
+    mk_add_example(matmulA5)
+    mk_add_example(matmulA5_fp8)
+    mk_add_example(matmulA5_w4a8)
     mk_add_example(swiglu_group_quant)
     mk_add_example(rms_norm_rope_scatter)
     mk_add_example(dynamic_quant_v2)
