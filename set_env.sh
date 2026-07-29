@@ -36,8 +36,8 @@ fi
 #export NPU_ID="${NPU_ID:-1}"
 #export DEVICE_ID="${DEVICE_ID:-1}"
 
-export NPU_ID=1
-export DEVICE_ID=1
+export NPU_ID=3
+export DEVICE_ID=3
 
 export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
 

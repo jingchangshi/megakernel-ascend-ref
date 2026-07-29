@@ -119,6 +119,7 @@ public:
             return;
         }
         MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpy(dataPtr, bytes, resolveDevicePtr(tensorId), bytes, aclrtMemcpyKind::ACL_MEMCPY_DEVICE_TO_HOST));
+        printf("1deviceC ptr =%p\n", resolveDevicePtr(tensorId));
     }
 
     void copyFromTensor(void *dataPtr, std::string_view tensorName)
