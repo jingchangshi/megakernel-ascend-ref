@@ -19,7 +19,11 @@ void EdgePruner::optimize(OpGraph &g, TileGraph &tg, std::vector<std::pair<int, 
             if (!outTensor2Op_.count(inTensor)) {
                 continue;
             }
-            preOpIds.insert(outTensor2Op_[inTensor]);
+            const int preOpId = outTensor2Op_[inTensor];
+            if (preOpId == op.id) {
+                continue;
+            }
+            preOpIds.insert(preOpId);
         }
         for (auto preOpId1 : preOpIds) {
             for (auto preOpId2 : preOpIds) {
@@ -63,7 +67,11 @@ void EdgePruner::buildOpLifeTables(OpGraph &g, std::vector<std::pair<int, int>> 
                 if (!outTensor2Op_.count(inTensor)) {
                     continue;
                 }
-                preOpIds.push(outTensor2Op_[inTensor]);
+                const int nextOpId = outTensor2Op_[inTensor];
+                if (nextOpId == preOpId) {
+                    continue;
+                }
+                preOpIds.push(nextOpId);
             }
         }
     }
@@ -88,7 +96,11 @@ void EdgePruner::buildOpLifeTables(OpGraph &g, std::vector<std::pair<int, int>> 
                     if (!outTensor2Op_.count(inTensor)) {
                         continue;
                     }
-                    preOpIds.push(outTensor2Op_[inTensor]);
+                    const int nextOpId = outTensor2Op_[inTensor];
+                    if (nextOpId == preOpId) {
+                        continue;
+                    }
+                    preOpIds.push(nextOpId);
                 }
             }
         }

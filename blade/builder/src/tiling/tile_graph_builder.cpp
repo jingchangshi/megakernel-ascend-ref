@@ -56,7 +56,6 @@ std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOp
                                 // continue;
                             } else {
                                 g.ops.at(op.id).dependOpsId.push_back(it->second);
-                                mk_info("opId = %u, dependId = %u", op.id, it->second);
                             }
                         }
                         isInOps = std::find(g.ops.at(it->second).dependedOpsId.begin(), g.ops.at(it->second).dependedOpsId.end(), op.id);
@@ -64,23 +63,10 @@ std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOp
                             // continue;
                         } else {
                             g.ops.at(it->second).dependedOpsId.push_back(op.id);
-                            mk_info("opId = %u, dependedOpsId = %u", it->second, op.id);
                         }
                     }
                 }
             }
-        }
-    }
-
-    for (auto &op : g.ops) {
-        mk_info("opId = %u, op.dependOpsId size = %zu, op.dependedOpsId size = %zu",
-            op.id, op.dependOpsId.size(), op.dependedOpsId.size());
-        for (int i = 0; i < op.dependOpsId.size(); ++i) {
-            mk_info("opId = %u, op.dependOpsId[%d] = %u", op.id, i, op.dependOpsId[i]);
-        }
-
-        for (int i = 0; i < op.dependedOpsId.size(); ++i) {
-            mk_info("opId = %u, op.dependedOpsId[%d] = %u", op.id, i, op.dependedOpsId[i]);
         }
     }
     return edges;
@@ -383,12 +369,15 @@ void buildTileGraphEdges(OpGraph &g,
         const auto &cons_meta = tiling.opTileMetaByOp.at(static_cast<size_t>(oe.dst));
 
         bool anyShared = false;
-        bool allPrecise = !cons_meta.coarse;
+        bool allPrecise = !cons_meta.coarse && !prod_meta.coarse;
         std::string fallbackReason;
         std::vector<TileEdge> preciseEdges;
         std::unordered_set<uint64_t> seenEdges;
 
-        if (!allPrecise) {
+        if (prod_meta.coarse) {
+            fallbackReason = "producer type=" + prod_op.type +
+                              " is coarse, fallback to conservative tile dependency";
+        } else if (cons_meta.coarse) {
             fallbackReason = "consumer type=" + cons_op.type +
                               " is coarse, fallback to conservative tile dependency";
         }

@@ -18,7 +18,7 @@ public:
 protected:
 
     static constexpr uint64_t BLOCK_SIZE = 32;
-    static constexpr uint64_t BUFFER_NUM = 1;
+    static constexpr uint64_t ROPE_BUFFER_NUM = 1;
     static constexpr uint64_t ELE_NUM_FP32 = 8;
     static constexpr uint64_t ELE_NUM_FP16 = 16;
     static constexpr uint64_t MASK = 64;
@@ -44,8 +44,8 @@ protected:
     TBuf<TPosition::VECCALC> reverseBuf, negOneBuf, cosSinBuf, temp1, offsetBuf, inQueCalBuf;
     TBuf<TPosition::VECCALC> copyBuf0, copyBuf1, copyBuf2;
 
-    TQue<QuePosition::VECIN, BUFFER_NUM> inQQueBeforeCast, inQueueCosSinCacheBeforeCast;
-    TQue<QuePosition::VECOUT, BUFFER_NUM> outQueAfterCast;
+    TQue<QuePosition::VECIN, ROPE_BUFFER_NUM> inQQueBeforeCast, inQueueCosSinCacheBeforeCast;
+    TQue<QuePosition::VECOUT, ROPE_BUFFER_NUM> outQueAfterCast;
 };
 
 template <typename T>
@@ -82,9 +82,9 @@ __aicore__ inline void RopeWithSinCosCacheFP16<T>::Init(GM_ADDR position_id, GM_
     pipe->InitBuffer(cosSinBuf, this->num_tokens_each_loop_current_core * num_heads_max * this->rotary_dim * sizeof(float));
     pipe->InitBuffer(inQueCalBuf, this->num_tokens_each_loop_current_core * num_heads_max * this->rotary_dim * sizeof(T));
 
-    pipe->InitBuffer(inQQueBeforeCast, BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
-    pipe->InitBuffer(inQueueCosSinCacheBeforeCast, BUFFER_NUM, this->rotary_dim * sizeof(T));
-    pipe->InitBuffer(outQueAfterCast, BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
+    pipe->InitBuffer(inQQueBeforeCast, ROPE_BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
+    pipe->InitBuffer(inQueueCosSinCacheBeforeCast, ROPE_BUFFER_NUM, this->rotary_dim * sizeof(T));
+    pipe->InitBuffer(outQueAfterCast, ROPE_BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
 
     pipe->InitBuffer(copyBuf0, this->rotary_dim / 2 * sizeof(T));
     pipe->InitBuffer(copyBuf1, this->rotary_dim / 2 * sizeof(T));

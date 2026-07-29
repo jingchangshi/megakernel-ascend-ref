@@ -63,6 +63,9 @@ std::pair<bool, uint32_t> StarTopologyReducer::checkAndFuse(OpGraph &g, TileGrap
             continue;
         }
         auto preOpId = outTensor2Op_[inTensor];
+        if (preOpId == bind.second) {
+            continue;
+        }
         auto &edges = op2OpTables_[std::make_pair(static_cast<uint16_t>(preOpId), static_cast<uint16_t>(bind.second))];
         if (!edges.empty() && tg.edges[*edges.begin()].origin == EdgeOrigin::Hidden) {
             continue;

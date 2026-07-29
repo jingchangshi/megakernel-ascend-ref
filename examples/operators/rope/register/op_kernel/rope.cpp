@@ -47,7 +47,7 @@ extern "C" __attribute__((noinline)) __aicore__ void rope_with_sin_cos_cache_imp
     tilingData.num_tokens_tail_core_last_loop = ptr2->num_tokens_tail_core_last_loop;
     tilingData.dataType = ptr2->dataType;
 
-    if (tilingData.dataType == TENSOR_DTYPE_BF16) {
+    if (tilingData.dataType == ROPE_TENSOR_DTYPE_BF16) {
         KernelRopeNeoX<bfloat16_t> op;
         op.Init(position, query, key, cosSinCache, queryOut, keyOut, tilingData, tId, tCnt);
         op.Process();
@@ -55,7 +55,7 @@ extern "C" __attribute__((noinline)) __aicore__ void rope_with_sin_cos_cache_imp
         KernelRopeNeoX<half> op;
         op.Init(position, query, key, cosSinCache, queryOut, keyOut, tilingData, tId, tCnt);
         op.Process();
-    } else if (tilingData.dataType == TENSOR_DTYPE_FLOAT) {
+    } else if (tilingData.dataType == ROPE_TENSOR_DTYPE_FLOAT) {
         KernelRopeNeoX<float> op;
         op.Init(position, query, key, cosSinCache, queryOut, keyOut, tilingData, tId, tCnt);
         op.Process();

@@ -7,7 +7,7 @@ typedef void (*tileReadyImpl)(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uin
 
 void tileReadyOfMoE(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uint32_t *, uint32_t> &cache, uint32_t opId, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, int32_t &completeNum) {
     if (cache.first == nullptr) {
-        auto layerId = opId / 19;
+        auto layerId = (opId - ctx.preLayerOpNum) / ctx.layerOpNum;
         cache.first = reinterpret_cast<uint32_t *>(ctx.groupList + layerId * ctx.numExperts * sizeof(uint32_t));
         cache.second = (ctx.numExperts > 0) ? (ctx.ops[opId].totalTiles / ctx.numExperts) : 1;
     }

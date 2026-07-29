@@ -18,7 +18,7 @@ public:
 protected:
 
     static constexpr uint64_t BLOCK_SIZE = 32;
-    static constexpr uint64_t BUFFER_NUM = 1;
+    static constexpr uint64_t ROPE_BUFFER_NUM = 1;
     static constexpr uint64_t ELE_NUM_FP32 = 8;
     static constexpr uint64_t MASK = 64;
     uint64_t blockOffset;
@@ -37,8 +37,8 @@ protected:
     GlobalTensor<T> queryGM;
     GlobalTensor<T> keyGM;
 
-    TQue<QuePosition::VECIN, BUFFER_NUM> inQQue, inQueueCosSinCache;
-    TQue<QuePosition::VECOUT, BUFFER_NUM> outQue;
+    TQue<QuePosition::VECIN, ROPE_BUFFER_NUM> inQQue, inQueueCosSinCache;
+    TQue<QuePosition::VECOUT, ROPE_BUFFER_NUM> outQue;
     TBuf<QuePosition::VECCALC> reverseBuf, negOneBuf, cosSinBuf, temp1, offsetBuf, inQueCalBuf;
 };
 
@@ -67,9 +67,9 @@ __aicore__ inline void RopeWithSinCosCacheF32<T>::Init(GM_ADDR position_id, GM_A
     queryGM.SetGlobalBuffer((__gm__ T*)query_out + blockOffset * this->num_q_heads * this->head_size);
     keyGM.SetGlobalBuffer((__gm__ T*)key_out + blockOffset * this->num_kv_heads * this->head_size);
 
-    pipe->InitBuffer(inQQue, BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
-    pipe->InitBuffer(inQueueCosSinCache, BUFFER_NUM, this->num_tokens_each_loop_current_core * this->rotary_dim * sizeof(T));
-    pipe->InitBuffer(outQue, BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
+    pipe->InitBuffer(inQQue, ROPE_BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
+    pipe->InitBuffer(inQueueCosSinCache, ROPE_BUFFER_NUM, this->num_tokens_each_loop_current_core * this->rotary_dim * sizeof(T));
+    pipe->InitBuffer(outQue, ROPE_BUFFER_NUM, this->num_tokens_each_loop_current_core * num_heads_max * this->head_size * sizeof(T));
     pipe->InitBuffer(reverseBuf, this->num_tokens_each_loop_current_core * num_heads_max * this->rotary_dim * sizeof(T));
     pipe->InitBuffer(negOneBuf, this->num_tokens_each_loop_current_core * num_heads_max * this->rotary_dim * sizeof(T));
     pipe->InitBuffer(cosSinBuf, this->num_tokens_each_loop_current_core * num_heads_max * this->rotary_dim * sizeof(T));

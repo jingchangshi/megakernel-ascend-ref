@@ -42,9 +42,10 @@ using CoarseNodePtr = std::shared_ptr<CoarseNode>;
 
 struct MemoryBlock {
     size_t size;
-    int offset;
+    size_t offset{0};
+    bool hasOffset{false};
     std::vector<int> tensorIds;
-    explicit MemoryBlock(size_t size, int tensorId) : size(size), offset(-1), tensorIds{tensorId} {}
+    explicit MemoryBlock(size_t size, int tensorId) : size(size), tensorIds{tensorId} {}
     void addTensorIds(const std::vector<int> &sharedTensorIds) { tensorIds.insert(tensorIds.end(), sharedTensorIds.begin(), sharedTensorIds.end()); }
 };
 using MemoryBlockPtr = std::shared_ptr<MemoryBlock>;
@@ -190,7 +191,10 @@ static void recordProducerCoarseNode(const OpGraph &g, CoarseNode *producer) {
         }
         completedOpIds.insert(curOpId);
         for (auto inputId : g.op(curOpId).inputs) {
-            preOpIds.push(outTensor2Op[inputId]);
+            auto it = outTensor2Op.find(inputId);
+            if (it != outTensor2Op.end()) {
+                preOpIds.push(it->second);
+            }
         }
     }
     for (auto completedOp : completedOpIds) {
@@ -257,6 +261,7 @@ static void recordConsumerCoarseNode(const OpGraph &g, CoarseNode *consumer) {
 
 static std::unordered_set<CoarseNode *> getPreProducerCoarseNodes(CoarseNode *coarseNode, bool recurse) {
     std::unordered_set<CoarseNode *> preProducerCoarseNodes;
+    std::unordered_set<CoarseNode *> visited;
     std::queue<CoarseNode *> preCoarseNodes;
     for (auto preCoarseNode : coarseNode->pres) {
         preCoarseNodes.push(preCoarseNode);
@@ -264,6 +269,9 @@ static std::unordered_set<CoarseNode *> getPreProducerCoarseNodes(CoarseNode *co
     while (!preCoarseNodes.empty()) {
         auto preCoarseNode = preCoarseNodes.front();
         preCoarseNodes.pop();
+        if (!visited.insert(preCoarseNode).second) {
+            continue;
+        }
         if (preCoarseNode->coarseNodeType == CoarseNodeType::Producer) {
             if (preProducerCoarseNodes.count(preCoarseNode)) {
                 continue;
@@ -296,6 +304,7 @@ static void removeDuplicateProducerCoarseNode(CoarseNode *coarseNode, std::unord
 
 static std::unordered_set<CoarseNode *> getPostConsumerCoarseNodes(CoarseNode *coarseNode, bool recurse) {
     std::unordered_set<CoarseNode *> postConsumerCoarseNodes;
+    std::unordered_set<CoarseNode *> visited;
     std::queue<CoarseNode *> postCoarseNodes;
     for (auto postCoarseNode : coarseNode->posts) {
         postCoarseNodes.push(postCoarseNode);
@@ -303,6 +312,9 @@ static std::unordered_set<CoarseNode *> getPostConsumerCoarseNodes(CoarseNode *c
     while (!postCoarseNodes.empty()) {
         auto postCoarseNode = postCoarseNodes.front();
         postCoarseNodes.pop();
+        if (!visited.insert(postCoarseNode).second) {
+            continue;
+        }
         if (postCoarseNode->coarseNodeType == CoarseNodeType::Consumer) {
             if (postConsumerCoarseNodes.count(postCoarseNode)) {
                 continue;
@@ -516,11 +528,12 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
 
         if (addr.pool == MemoryPool::Recyclable) {
             if (tensorMemoryInfos.count(t.id)) {
-                if (tensorMemoryInfos[t.id]->offset != -1) {
+                if (tensorMemoryInfos[t.id]->hasOffset) {
                     addr.offset = tensorMemoryInfos[t.id]->offset;
                 } else {
                     addr.offset = curRecyclable;
-                    tensorMemoryInfos[t.id]->offset = static_cast<int>(curRecyclable);
+                    tensorMemoryInfos[t.id]->offset = curRecyclable;
+                    tensorMemoryInfos[t.id]->hasOffset = true;
                     auto bytes = alignUp(tensorMemoryInfos[t.id]->size, defaultMemAlign);
                     curRecyclable += bytes;
                 }
@@ -531,11 +544,12 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
             }
         } else if (addr.pool == MemoryPool::ShmemRecyclable) {
             if (tensorMemoryInfos.count(t.id)) {
-                if (tensorMemoryInfos[t.id]->offset != -1) {
+                if (tensorMemoryInfos[t.id]->hasOffset) {
                     addr.offset = tensorMemoryInfos[t.id]->offset;
                 } else {
                     addr.offset = curShmem;
-                    tensorMemoryInfos[t.id]->offset = static_cast<int>(curShmem);
+                    tensorMemoryInfos[t.id]->offset = curShmem;
+                    tensorMemoryInfos[t.id]->hasOffset = true;
                     auto bytes = alignUp(tensorMemoryInfos[t.id]->size, defaultMemAlign);
                     curShmem += bytes;
                 }
