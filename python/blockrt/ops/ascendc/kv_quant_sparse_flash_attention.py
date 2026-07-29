@@ -25,7 +25,7 @@ _KERNEL_NAME = "kv_quant_sparse_flash_attention"
 _kernel_bundle = KernelBundle(
     kernel_fn= _KERNEL_O,
     kernel_name=_KERNEL_NAME,
-    op_type=OpType.QuantSparseFlashAttention,
+    op_type=OpType.KVQUANTSPARSEFLASHATTENTION,
     kernel_type=KernelType.AscendC_MIX,
 )
 
@@ -38,8 +38,6 @@ def _impl_kv_quant_sparse_flash_attention(
     block_table: Tensor,
     actual_seq_lengths_query: Tensor,
     actual_seq_lengths_kv: Tensor,
-    key_dequant_scale: Optional[Tensor] = None,
-    value_dequant_scale: Optional[Tensor] = None,
     scale_value: float = 1.0,
     sparse_mode: int = 3,
     rope_head_dim: int = 64,
@@ -66,8 +64,6 @@ def _impl_kv_quant_sparse_flash_attention(
                 key,
                 value,
                 sparse_indices,
-                key_dequant_scale,
-                value_dequant_scale,
                 block_table,
                 actual_seq_lengths_query,
                 actual_seq_lengths_kv,
@@ -83,5 +79,5 @@ def _impl_kv_quant_sparse_flash_attention(
         )
         ctx.record(opnode)
         return output
-    return blockrt_ops.kv_quant_sparse_flash_attention(query, key, value, sparse_indices, key_dequant_scale, value_dequant_scale,
+    return blockrt_ops.kv_quant_sparse_flash_attention(query, key, value, sparse_indices, 
                 block_table, actual_seq_lengths_query, actual_seq_lengths_kv, scale_value, sparse_mode, rope_head_dim)

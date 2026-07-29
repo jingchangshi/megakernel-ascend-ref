@@ -440,8 +440,6 @@ class Glm52Attention(nn.Module):
             forward_batch_info.k_cache,
             forward_batch_info.v_cache,
             topk_indices,
-            None,
-            None,
             forward_batch_info.block_tables,
             forward_batch_info.q_seq_len,
             forward_batch_info.kv_seq_len,

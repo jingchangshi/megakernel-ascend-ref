@@ -67,7 +67,7 @@ ascendc_lib.define("matmul_rope(Tensor x, Tensor w, Tensor sin, Tensor cos) -> T
 ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma) -> Tensor")
 ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex) -> Tensor")
 ascendc_lib.define("quant_lightning_indexer(Tensor query, Tensor key, Tensor weights, Tensor query_dequant_scale, Tensor key_dequant_scale, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_key, Tensor block_table, int sparse_count, int sparse_mode) -> Tensor")
-ascendc_lib.define("kv_quant_sparse_flash_attention(Tensor query, Tensor key, Tensor value, Tensor sparse_indices, Tensor? key_dequant_scale, Tensor? value_dequant_scale, Tensor block_table, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_kv, float scale_value, int sparse_mode, int rope_head_dim) -> Tensor")
+ascendc_lib.define("kv_quant_sparse_flash_attention(Tensor query, Tensor key, Tensor value, Tensor sparse_indices, Tensor block_table, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_kv, float scale_value, int sparse_mode, int rope_head_dim) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402

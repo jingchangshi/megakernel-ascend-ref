@@ -19,18 +19,14 @@ mk::SchemaBuilder defineKvQuantSparseFlashAttentionSchema()
                           "key",
                           "value",
                           "sparse_indices",
-                          "key_dequant_scale",
-                          "value_dequant_scale",
                           "block_table",
                           "actual_seq_lengths_query",
-                          "actual_seq_lengths_kv",
-                          "workspace",
-                          "output_dim_shape")
+                          "actual_seq_lengths_kv")
                   .outputs("attention_out");
-
+    op.workspace("workspace").like(op.input("key")).shape({cst(1)}).dtype(DType::U8).poolHint(MemoryPool::Recyclable);
     op.output("attention_out")
         .like(op.input("query"))
-        .shape({dim("query", 0), dim("query", 1), dim("query", 2), dim("output_dim_shape", 0)})
+        .shape({dim("query", 0), dim("query", 1), dim("query", 2), cst(512)})
         .poolHint(MemoryPool::Recyclable);
 
     op.outputTile("attention_out")
@@ -39,13 +35,9 @@ mk::SchemaBuilder defineKvQuantSparseFlashAttentionSchema()
         .reads("key", {axismap::all(), axismap::all(), axismap::all(), axismap::all()})
         .reads("value", {axismap::all(), axismap::all(), axismap::all(), axismap::all()})
         .reads("sparse_indices", {axismap::dim("b"), axismap::dim("s1"), axismap::all(), axismap::all()})
-        .reads("key_dequant_scale", {axismap::all()})
-        .reads("value_dequant_scale", {axismap::all()})
         .reads("block_table", {axismap::all(), axismap::all()})
         .reads("actual_seq_lengths_query", {axismap::all()})
-        .reads("actual_seq_lengths_kv", {axismap::all()})
-        .reads("workspace", {axismap::all()})
-        .reads("output_dim_shape", {axismap::all()});
+        .reads("actual_seq_lengths_kv", {axismap::all()});
 
     return op;
 }
@@ -56,10 +48,10 @@ constexpr uint32_t IDX_QUERY = 0;
 constexpr uint32_t IDX_KEY = 1;
 constexpr uint32_t IDX_VALUE = 2;
 constexpr uint32_t IDX_SPARSE_INDICES = 3;
-constexpr uint32_t IDX_BLOCK_TABLE = 6;
-constexpr uint32_t IDX_ACTUAL_SEQ_Q = 7;
-constexpr uint32_t IDX_ACTUAL_SEQ_KV = 8;
-constexpr uint32_t IDX_OUTPUT_DIM_SHAPE = 10;
+constexpr uint32_t IDX_BLOCK_TABLE = 4;
+constexpr uint32_t IDX_ACTUAL_SEQ_Q = 5;
+constexpr uint32_t IDX_ACTUAL_SEQ_KV = 6;
+constexpr uint32_t IDX_OUTPUT_DIM_SHAPE = 7;
 
 constexpr uint32_t QUERY_D = 576;
 constexpr uint32_t OUTPUT_D = 512;
@@ -103,7 +95,7 @@ std::vector<mk::TileSize> KvQuantSparseFlashAttentionTilingFunc(
     const auto &blockTableShape = ctx.inputs[IDX_BLOCK_TABLE].shape;
     const auto &actualQShape = ctx.inputs[IDX_ACTUAL_SEQ_Q].shape;
     const auto &actualKvShape = ctx.inputs[IDX_ACTUAL_SEQ_KV].shape;
-    const auto &outputDimShape = ctx.inputs[IDX_OUTPUT_DIM_SHAPE].shape;
+    // const auto &outputDimShape = ctx.inputs[IDX_OUTPUT_DIM_SHAPE].shape;
 
     const std::string queryLayout = ctx.attrs.get<std::string>("layout_query", "BSND");
     const std::string keyLayoutString = ctx.attrs.get<std::string>("layout_kv", "BSND");
@@ -175,11 +167,6 @@ std::vector<mk::TileSize> KvQuantSparseFlashAttentionTilingFunc(
         throw std::runtime_error(
             "KvQuantSparseFlashAttention requires both actual sequence inputs shaped [B].");
     }
-    if (outputDimShape.size() != 1 || outputDimShape[0] != OUTPUT_D) {
-        throw std::runtime_error(
-            "KvQuantSparseFlashAttention output_dim_shape must be one-dimensional with extent 512.");
-    }
-    const int64_t outputDim = outputDimShape[0];
 
     const uint32_t sparseCount = static_cast<uint32_t>(sparseShape[3]);
     const int64_t sparseMode = ctx.attrs.get<int64_t>("sparse_mode", 0);
@@ -266,7 +253,7 @@ std::vector<mk::TileSize> KvQuantSparseFlashAttentionTilingFunc(
     tiling.originalQSeqSize = qSeqSize;
 
     return {mk::TileSize{"attention_out", std::vector<int64_t>{
-        1, 1, static_cast<int64_t>(headsPerTile), outputDim}}};
+        1, 1, static_cast<int64_t>(headsPerTile), 512}}};
 }
 
 } // namespace mk::operators

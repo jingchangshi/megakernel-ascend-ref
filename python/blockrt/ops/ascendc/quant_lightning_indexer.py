@@ -25,7 +25,7 @@ _KERNEL_NAME = "quant_lightning_indexer"
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
     kernel_name=_KERNEL_NAME,
-    op_type=OpType.QuantLightningIndexer,
+    op_type=OpType.QUANTLIGHTNINGINDEXER,
     kernel_type=KernelType.AscendC_MIX,
 )
 
