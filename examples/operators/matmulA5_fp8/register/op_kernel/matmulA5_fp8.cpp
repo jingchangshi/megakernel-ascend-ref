@@ -41,18 +41,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
     int64_t strideMxScaleB =
         static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(k) * MX_SCALE_COPY_GROUP_NUM) * static_cast<int64_t>(n);
 
-    AscendC::printf("deviceA ptr =%p\n", (void*)ios_ptr[0]);
-    AscendC::printf("deviceB ptr =%p\n", (void*)ios_ptr[1]);
-    AscendC::printf("deviceMxScaleA ptr =%p\n", (void*)ios_ptr[2]);
-    AscendC::printf("deviceMxScaleB ptr =%p\n", (void*)ios_ptr[3]);
-    AscendC::printf("deviceC ptr =%p\n", (void*)ios_ptr[4]);
-
-    AscendC::printf("m  =%d\n", m);
-    AscendC::printf("n  =%d\n", n);
-    AscendC::printf("k  =%d\n", k);
-
-    AscendC::printf("tId  =%d\n", tId);
-    AscendC::printf("tCnt  =%d\n", tCnt);
 
     GemmCoord problemShape{m, n, k};
 

@@ -230,6 +230,7 @@ public:
             AscendC::GlobalTensor<ElementMxScaleB> gmBatchMxScaleB;
             gmBatchMxScaleB.SetGlobalBuffer(
                 (__gm__ ElementMxScaleB*)params.ptrMxScaleB + batchIdx * params.strideMxScaleB);
+
             auto tensorMxScaleA = tla::MakeTensor(gmBatchMxScaleA, params.layoutMxScaleA, Arch::PositionGM{});
             auto tensorMxScaleB = tla::MakeTensor(gmBatchMxScaleB, params.layoutMxScaleB, Arch::PositionGM{});
 
@@ -280,6 +281,7 @@ public:
             blockMmad.template SynchronizeBlock<decltype(tensorC)>();
         }
         AscendC::PipeBarrier<PIPE_ALL>();
+
     }
 
     template <>
@@ -291,13 +293,6 @@ public:
 
         BlockScheduler scheduler(params.problemShape, MakeCoord(L1_TILE_M, L1_TILE_N));
         uint32_t coreLoops = scheduler.GetCoreLoops();
-        AscendC::printf("coreLoops ptr =%d\n", coreLoops);
-
-        uint32_t coreIdx2 = AscendC::GetBlockIdx() / AscendC::GetSubBlockNum();
-        uint32_t coreNum2 = AscendC::GetBlockNum();
-
-        AscendC::printf("actual core idx =%d\n", coreIdx2);
-        AscendC::printf("actual core coreNum2 =%d\n", coreNum2);
 
         uint32_t coreIdx = params.tId;
         uint32_t coreNum = params.tCnt;
@@ -312,25 +307,6 @@ public:
             // A8W4GroupedMxMatmul, instead of applying a logical tensor offset through GlobalTensor::operator[].
             AscendC::GlobalTensor<ElementPrologueB> gmBatchB;
             gmBatchB.SetGlobalBuffer((__gm__ ElementPrologueB*)params.ptrB + batchIdx * params.strideB);
-
-
-
-            auto* rawPtr = (__gm__ uint8_t*)params.ptrB + batchIdx * params.strideB;
-            
-            AscendC::printf("--- [FP4 Packed Buffer Dump] Base Addr: %p ---\n", rawPtr);
-
-            // 假设打印前 16 个 Byte（即 32 个 FP4 元素）
-            uint32_t printBytes = 16; 
-            for (uint32_t i = 0; i < printBytes; i++) {
-                // 读取 1 个物理字节 (包含 2 个 FP4)
-                uint8_t packedVal = rawPtr[i]; 
-
-                // 打印 RAW Hex 值（推荐！FP4 还原成标准 float 往往需要根据 E2M1/E1M2 查表）
-                AscendC::printf("B%d: %d \n", i, packedVal);
-            }
-
-
-
 
             auto tensorB = tla::MakeTensor(gmBatchB, params.layoutPrologueB, Arch::PositionGM{});
 

@@ -17,7 +17,6 @@ using namespace tla;
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
-    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -40,25 +39,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
         static_cast<int64_t>(m) * static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(k) * MX_SCALE_COPY_GROUP_NUM);
     int64_t strideMxScaleB =
         static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(k) * MX_SCALE_COPY_GROUP_NUM) * static_cast<int64_t>(n);
-
-    AscendC::printf("deviceA ptr =%p\n", (void*)ios_ptr[0]);
-    AscendC::printf("deviceB ptr =%p\n", (void*)ios_ptr[1]);
-    AscendC::printf("deviceMxScaleA ptr =%p\n", (void*)ios_ptr[2]);
-    AscendC::printf("deviceMxScaleB ptr =%p\n", (void*)ios_ptr[3]);
-    AscendC::printf("deviceC ptr =%p\n", (void*)ios_ptr[4]);
-
-    AscendC::printf("m  =%d\n", m);
-    AscendC::printf("n  =%d\n", n);
-    AscendC::printf("k  =%d\n", k);
-
-    AscendC::printf("strideA  =%d\n", strideA);
-    AscendC::printf("strideB  =%d\n", strideB);
-    AscendC::printf("strideMxScaleA  =%d\n", strideMxScaleA);    
-    AscendC::printf("strideMxScaleB  =%d\n", strideMxScaleB);
-    AscendC::printf("strideC  =%d\n", strideC);
-
-    AscendC::printf("tId  =%d\n", tId);
-    AscendC::printf("tCnt  =%d\n", tCnt);
 
     GemmCoord problemShape{m, n, k};
 
