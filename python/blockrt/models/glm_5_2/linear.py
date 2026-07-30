@@ -85,7 +85,7 @@ class Linear(nn.Module):
         """
         if scale is not None and hasattr(self, "weight_scale"):
             return torch.ops.mk_ascendc.batchmatmul(
-                x, self.weight, self.weight_scale, scale,
+                x, self.weight, scale, self.weight_scale
             )
         return torch.ops.mk_ascendc.matmul_colmajor(x, self.weight)
 

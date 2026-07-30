@@ -36,8 +36,8 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     }
     tilingData.batchCount = 1;
 
-    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.M),
-                                  static_cast<int64_t>(tilingData.N)};
+    std::vector<int64_t> sizes = {static_cast<int64_t>(128),
+                                  static_cast<int64_t>(128)};
     return {{"C", sizes}};
 }
 
