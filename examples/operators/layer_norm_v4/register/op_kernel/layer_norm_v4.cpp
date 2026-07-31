@@ -76,8 +76,11 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_layer_norm_v4_impl(
         return;
     } else if (key == 702) {
         LaunchLayerNormV4Common<bfloat16_t, bfloat16_t>(x, normalized_shape, gamma, beta, y, mean, rstd, workspace, tiling, tId);
-        return;
-    }
+        return;  
+    } else if (key == 710) {
+        LaunchLayerNormV4Common<bfloat16_t, float>(x, normalized_shape, gamma, beta, y, mean, rstd, workspace, tiling, tId);
+        return;  
+    } 
 }
 
 extern "C" __global__ __aicore__ void tiled_layer_norm_v4()

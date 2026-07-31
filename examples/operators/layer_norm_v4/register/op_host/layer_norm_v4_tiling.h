@@ -35,6 +35,8 @@
 // Common tiling key base, matching ops-nn LayerNormV4TilingKey.
 #define LAYER_NORM_V4_COMMON_KEY_BASE 700
 
+#define LAYER_NORM_V4_COMMON_KEY_MIXED_BF16 710 //支持混合精度
+
 // Conservative hardware constants. Blade does not expose platform info at
 // tiling time, so we hard-code the values used by ops-nn on dav-c220.
 #define AICORE_NUM 16
@@ -194,14 +196,23 @@ inline Status LayerNormV4CommonTiling(TilingTensor xTensor,
 
     // The Common path in ops-nn is registered for same-dtype x/weight only.
     if (!gammaNullPtr && gammaDtype != xDtype) {
-        return puts("Common path only supports gamma dtype same as x!"), WRONG_STATUS;
+    if (!(xDtype == TENSOR_DTYPE_BF16 && gammaDtype == TENSOR_DTYPE_FLOAT)) {
+        return puts("Common path only supports gamma dtype same as x or x=BF16/weight=F32!"), WRONG_STATUS;
     }
+}
     if (!betaNullPtr && betaDtype != xDtype) {
-        return puts("Common path only supports beta dtype same as x!"), WRONG_STATUS;
+    if (!(xDtype == TENSOR_DTYPE_BF16 && betaDtype == TENSOR_DTYPE_FLOAT)) {
+        return puts("Common path only supports beta dtype same as x or x=BF16/weight=F32!"), WRONG_STATUS;
     }
+}
 
+    uint32_t tilingKey;
+    if (xDtype == TENSOR_DTYPE_BF16 && !gammaNullPtr && gammaDtype == TENSOR_DTYPE_FLOAT) {
+    tilingKey = LAYER_NORM_V4_COMMON_KEY_MIXED_BF16;  // 710
+} else {
     uint32_t dtypeKey = GetDTypeKey(xDtype);
-    uint32_t tilingKey = LAYER_NORM_V4_COMMON_KEY_BASE + dtypeKey;
+    tilingKey = LAYER_NORM_V4_COMMON_KEY_BASE + dtypeKey;
+}
 
     // Block distribution: each core gets a contiguous row block.
     uint32_t numBlocks = (numRow <= AICORE_NUM) ? numRow : AICORE_NUM;
