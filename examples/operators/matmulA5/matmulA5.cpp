@@ -66,7 +66,14 @@ int main(int argc, char* argv[]) {
     aclrtStream stm = nullptr;
 
     MK_ASSERT(ACL_ERROR_NONE == aclInit(nullptr));
-    MK_ASSERT(ACL_ERROR_NONE == aclrtSetDevice(deviceId));
+    aclError ret = aclrtSetDevice(deviceId);
+    if (ret !=ACL_ERROR_NONE) {
+	printf("aclrtSetDevice failed, erroCode = %d (0x%x)\n", ret, ret);
+	const char *errMsg = aclGetRecentErrMsg();
+    	if (errMsg != nullptr) printf("Error detail: %s\n", errMsg);
+    	MK_ASSERT(0);
+    }
+
     MK_ASSERT(ACL_ERROR_NONE == aclrtCreateStream(&stm));
 
     // 随机生成 FP32 数据

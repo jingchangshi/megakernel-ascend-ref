@@ -138,6 +138,11 @@ EOF
         log_warn "[CANN mode] ${ini_file} not found, skipping package registration"
     fi
 
+    log_warn "[CANN mode] Remove the security verify, following command should be excuted in Root privilege"
+    log_info "[CANN mode] npu-smi info -t custom-op-secverify-enable -i $NPU_ID"
+    log_info "[CANN mode] npu-smi info -t custom-op-secverify-mode -i $NPU_ID"
+    log_info "[CANN mode] npu-smi set -t custom-op-secverify-enable -i $NPU_ID -d 1"
+    log_info "[CANN mode] npu-smi set -t custom-op-secverify-mode -i $NPU_ID -d 0"
     secverify_enable=$(npu-smi info -t custom-op-secverify-enable -i $NPU_ID | awk '/Custom-op-secverify-enable/ {print $3}' | tr -s ' ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     secverify_mode=$(npu-smi info -t custom-op-secverify-mode -i $NPU_ID | awk '/Custom-op-secverify-mode/ {print $3}' | tr -s ' ' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 

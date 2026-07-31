@@ -31,7 +31,7 @@ def compile_aicore_kernel(fn: Callable, binary_path: Path, metadata_path: Path, 
             }
     src = ASTSource(
         fn=fn,
-        constants=constexprs,
+        constexprs=constexprs,
         signature=signature,
     )
 
