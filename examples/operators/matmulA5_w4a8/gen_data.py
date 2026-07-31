@@ -82,12 +82,17 @@ def quantize_b(matrix: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.
     return indices.to(torch.uint8), scale.to(torch.float8_e8m0fnu), dequantized
 
 
-def pack_fp4_column_major(indices: torch.Tensor) -> torch.Tensor:
-    transposed = indices.t().contiguous()
-    if transposed.shape[1] % 2 != 0:
-        transposed = torch.nn.functional.pad(transposed, (0, 1))
-    return transposed[:, 0::2] | (transposed[:, 1::2] << 4)
+def pack_fp4_weight_nz(indices: torch.Tensor) -> torch.Tensor:
+    k, n = indices.shape
+    padded_k = (k + 31) // 32 * 32
+    padded_n = (n + 15) // 16 * 16
 
+    # Physical ND view is [N, K] for trans_b=1. Weight4BitnZ stores
+    # [K/32, N/16, 16, 32], then packs adjacent FP4 values on the K axis.
+    nd = torch.zeros((padded_n, padded_k), dtype=torch.uint8)
+    nd[:n, :k] = indices.t()
+    nz = nd.reshape(padded_n // 16, 16, padded_k // 32, 32).permute(2, 0, 1, 3).contiguous()
+    return nz[..., 0::2] | (nz[..., 1::2] << 4)
 
 def raw_int8(tensor: torch.Tensor):
     return torch.tensor(tensor.contiguous().flatten().untyped_storage(), dtype=torch.int8).numpy()
@@ -115,7 +120,7 @@ def gen_data(batch: int, m: int, n: int, k: int, trans_a: int, trans_b: int) -> 
         b_indices, b_scale, b_dequant = quantize_b(torch.randn((k, n), dtype=torch.float32))
 
         a_values.append(a_q)
-        b_values.append(pack_fp4_column_major(b_indices))
+        b_values.append(pack_fp4_weight_nz(b_indices))
         a_scales.append(a_scale.reshape(m, -1, 2))
         b_scales.append(b_scale.reshape(-1, 2, n).permute(2, 0, 1))
         golden.append(a_dequant @ b_dequant)

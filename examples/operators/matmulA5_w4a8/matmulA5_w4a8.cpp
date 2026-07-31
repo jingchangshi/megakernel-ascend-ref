@@ -74,6 +74,13 @@ bool ReadFile(const std::string& filePath, void* buffer, size_t bufferSize) {
     return true;
 }
 
+template <uint32_t ALIGN, typename T>
+constexpr T RoundUp(const T& val)
+{
+    static_assert(ALIGN != 0, "ALIGN must not be 0");
+    return (val + ALIGN - 1) / ALIGN * ALIGN;
+}
+
 int main() {
     using namespace mk;
 
@@ -99,7 +106,7 @@ int main() {
     size_t lenMxScaleB = n * 8 * batchCount;
 
     size_t sizeA = batchCount * m * k;//fp8
-    size_t sizeB = batchCount * k * n / SIZE_MAGNIFICATION;//fp4
+    size_t sizeB = batchCount * static_cast<size_t>(RoundUp<32>(k)) * static_cast<size_t>(RoundUp<16>(n)) / SIZE_MAGNIFICATION;//fp4
     size_t sizeC = batchCount * m * n * 2;//half
     size_t sizeMxScaleA = lenMxScaleA;
     size_t sizeMxScaleB = lenMxScaleB;
