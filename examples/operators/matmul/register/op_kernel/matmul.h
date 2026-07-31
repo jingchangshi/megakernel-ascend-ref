@@ -87,7 +87,7 @@ public:
         LayoutA layoutA{args.problemShape.m(), args.problemShape.k()};
         LayoutB layoutB{args.problemShape.k(), args.problemShape.n()};
         LayoutC layoutC{args.problemShape.m(), args.problemShape.n()};
-        
+
         GemmCoord tileOffset = args.tileShape * args.tileCoord;
         auto tilePtrA = args.ptrA + layoutA.GetOffset(tileOffset.GetCoordMK()) * sizeof(ElementA);
         auto tilePtrB = args.ptrB + layoutB.GetOffset(tileOffset.GetCoordKN()) * sizeof(ElementB);
@@ -97,7 +97,7 @@ public:
         auto layoutATile = layoutA.GetTileLayout(actualTileShape.GetCoordMK());
         auto layoutBTile = layoutB.GetTileLayout(actualTileShape.GetCoordKN());
         auto layoutCTile = layoutC.GetTileLayout(actualTileShape.GetCoordMN());
-        
+
         Params params{actualTileShape, tilePtrA, layoutATile, tilePtrB, layoutBTile, tilePtrC, layoutCTile};
         return params;
     }

@@ -513,10 +513,6 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
     GraphTensor sparseTensor = graphBuilder
         .tensor("sparse_indices", {testCase.batch, testCase.qSeq, KV_HEADS, testCase.sparseCount}, DType::I32)
         .pool(MemoryPool::External).addr(sparse.ptr);
-    GraphTensor keyScaleTensor = graphBuilder.tensor("key_dequant_scale", {1}, DType::U8)
-        .pool(MemoryPool::External).addr(reservedScale.ptr);
-    GraphTensor valueScaleTensor = graphBuilder.tensor("value_dequant_scale", {1}, DType::U8)
-        .pool(MemoryPool::External).addr(reservedScale.ptr);
     GraphTensor blockTableTensor = graphBuilder.tensor(
         "block_table", {testCase.batch, maxBlocks}, DType::I32)
         .pool(MemoryPool::External).addr(blockTable.ptr);
@@ -524,10 +520,6 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
         .pool(MemoryPool::External).addr(actualQ.ptr);
     GraphTensor actualKvTensor = graphBuilder.tensor("actual_seq_lengths_kv", {testCase.batch}, DType::I32)
         .pool(MemoryPool::External).addr(actualKv.ptr);
-    GraphTensor workspaceTensor = graphBuilder.tensor("workspace", {1}, DType::U8)
-        .pool(MemoryPool::External).addr(workspace.ptr);
-    GraphTensor outputDimShapeTensor = graphBuilder.tensor("output_dim_shape", {LATENT_DIM}, DType::U8)
-        .pool(MemoryPool::External).addr(outputDimShape.ptr);
 
     OpAttributes attrs;
     attrs.items["layout_query"] = std::string("BSND");
@@ -547,9 +539,8 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
     attrs.items["sparse_block_size"] = static_cast<int64_t>(1);
 
     auto result = ops::kv_quant_sparse_flash_attention(
-        attrs, queryTensor, keyTensor, valueTensor, sparseTensor,
-        keyScaleTensor, valueScaleTensor, blockTableTensor,
-        actualQTensor, actualKvTensor, workspaceTensor, outputDimShapeTensor);
+        attrs, queryTensor, keyTensor, valueTensor, sparseTensor, blockTableTensor,
+        actualQTensor, actualKvTensor);
 
     OpGraph graph = graphBuilder.buildOpGraph();
     LaunchPlanner planner;
@@ -564,13 +555,9 @@ bool RunDecodeArch35Case(const TestCase &testCase, aclrtStream stream, uint32_t 
     bufferManager.updateTensorAddress("key", key.ptr);
     bufferManager.updateTensorAddress("value", key.ptr);
     bufferManager.updateTensorAddress("sparse_indices", sparse.ptr);
-    bufferManager.updateTensorAddress("key_dequant_scale", reservedScale.ptr);
-    bufferManager.updateTensorAddress("value_dequant_scale", reservedScale.ptr);
     bufferManager.updateTensorAddress("block_table", blockTable.ptr);
     bufferManager.updateTensorAddress("actual_seq_lengths_query", actualQ.ptr);
     bufferManager.updateTensorAddress("actual_seq_lengths_kv", actualKv.ptr);
-    bufferManager.updateTensorAddress("workspace", workspace.ptr);
-    bufferManager.updateTensorAddress("output_dim_shape", outputDimShape.ptr);
     bufferManager.bindOpHandles();
 
     const std::string callbackPath = options.mega_kernel_home + "/libprint_callback.so";

@@ -17,14 +17,12 @@ constexpr uint32_t IOS_KEY_DEQUANT_SCALE = 4;
 constexpr uint32_t IOS_ACTUAL_SEQ_LENGTHS_QUERY = 5;
 constexpr uint32_t IOS_ACTUAL_SEQ_LENGTHS_KEY = 6;
 constexpr uint32_t IOS_BLOCK_TABLE = 7;
-constexpr uint32_t IOS_WORKSPACE = 8;
-constexpr uint32_t IOS_SPARSE_COUNT_SHAPE = 9;
-constexpr uint32_t IOS_SPARSE_INDICES = 10;
+constexpr uint32_t IOS_WORKSPACE = 9;
+constexpr uint32_t IOS_SPARSE_INDICES = 8;
 
 __aicore__ inline Mega::QuantLightningIndexerMkParams ParseIos(__gm__ uint8_t *ios)
 {
     __gm__ uint64_t *iosPtr = (__gm__ uint64_t *)((__gm__ char *)ios);
-    (void)iosPtr[IOS_SPARSE_COUNT_SHAPE];
 
     Mega::QuantLightningIndexerMkParams params;
     params.query = (GM_ADDR)iosPtr[IOS_QUERY];

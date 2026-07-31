@@ -384,20 +384,20 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK2<T, ISBIASEXIST>::Compute(int
     if (expandedPermutedRowsIndexDb0 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
         Duplicate(expandedPermutedTmpUbDb0, (T)0, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
     if constexpr (ISBIASEXIST) {
         Add(expandedPermutedTmpUbDb0, expandedPermutedTmpUbDb0, biasTmpUbDb0, dataLen);
     } else {
         Adds(expandedPermutedTmpUbDb0, expandedPermutedTmpUbDb0, (T)0, dataLen);
     }
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     if (!initFlag_) {
         Muls(outLocal[0], expandedPermutedTmpUbDb0, scalesValDb0, dataLen);
         initFlag_ = true;
     } else {
         Muls(expandedPermutedTmpUbDb0, expandedPermutedTmpUbDb0, scalesValDb0, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
         Add(outLocal[0], outLocal[0], expandedPermutedTmpUbDb0, dataLen);
     }
     /*******************************乓***********************************************/
@@ -406,16 +406,16 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCuthK2<T, ISBIASEXIST>::Compute(int
     if (expandedPermutedRowsIndexDb1 == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
         Duplicate(expandedPermutedTmpUbDb1, (T)0, dataLen);
-        pipe_barrier(PIPE_V);
+        PipeBarrier<PIPE_V>();
     }
     if constexpr (ISBIASEXIST) {
         Add(expandedPermutedTmpUbDb1, expandedPermutedTmpUbDb1, biasTmpUbDb1, dataLen);
     } else {
         Adds(expandedPermutedTmpUbDb1, expandedPermutedTmpUbDb1, (T)0, dataLen);
     }
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     Muls(expandedPermutedTmpUbDb1, expandedPermutedTmpUbDb1, scalesValDb1, dataLen);
-    pipe_barrier(PIPE_V);
+    PipeBarrier<PIPE_V>();
     Add(outLocal[0], outLocal[0], expandedPermutedTmpUbDb1, dataLen);
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
 

@@ -6,15 +6,15 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineSwigluGroupQuantSchema() {
     using namespace mk;
-    const int expertNum = 256;
+    // const int expertNum = 256;
     int dim1 = 4;
     int dim2 = 2;
     auto op = schemaBuilder("swiglu_group_quant")
         .inputs("x")
         .outputs("y", "yScale", "yOrigin");
-    op.output("y").shape({dim("x", 0), cst(expertNum)}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
+    op.output("y").shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
     op.output("yScale").shape({dim("x", 0), cst(dim1), cst(dim2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
-    op.output("yOrigin").like(op.input("x")).shape({dim("x", 0), cst(expertNum)}).dtype(DType::BF16).poolHint(MemoryPool::Recyclable);
+    op.output("yOrigin").like(op.input("x")).shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::BF16).poolHint(MemoryPool::Recyclable);
     op.coarse();
     return op;
 }

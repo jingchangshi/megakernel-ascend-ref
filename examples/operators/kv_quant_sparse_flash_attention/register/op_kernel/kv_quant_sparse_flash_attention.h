@@ -13,8 +13,6 @@ struct KvQuantSparseFlashAttentionMkParams {
     GM_ADDR key;
     GM_ADDR value;
     GM_ADDR sparseIndices;
-    GM_ADDR keyScale;
-    GM_ADDR valueScale;
     GM_ADDR blockTable;
     GM_ADDR actualSeqLengthsQ;
     GM_ADDR actualSeqLengthsKv;
@@ -27,8 +25,6 @@ struct KvQuantSparseFlashAttentionTileParams {
     GM_ADDR key;
     GM_ADDR value;
     GM_ADDR sparseIndices;
-    GM_ADDR keyScale;
-    GM_ADDR valueScale;
     GM_ADDR blockTable;
     GM_ADDR actualSeqLengthsQ;
     GM_ADDR actualSeqLengthsKv;
@@ -124,8 +120,6 @@ __aicore__ inline bool BuildDecodeTileParams(
     // combine mode. The arch35 implementation reads latent/value and four
     // per-tile scales from the packed key tensor.
     tile.value = params.value;
-    tile.keyScale = params.keyScale;
-    tile.valueScale = params.valueScale;
     tile.workspace = params.workspace;
     tile.s1Idx = s1Idx;
     return true;
@@ -170,7 +164,7 @@ __aicore__ inline void RunKvQuantSparseFlashAttentionTile(
     const KvQuantSparseFlashAttentionTilingDataMla *__restrict tilingData = &tilingDataIn;
 #endif
     op.Init(params.query, params.key, params.value, params.sparseIndices,
-        params.keyScale, params.valueScale, params.blockTable,
+        nullptr, nullptr, params.blockTable,
         params.actualSeqLengthsQ, params.actualSeqLengthsKv,
         params.attentionOut, params.workspace, tilingData, &pipe);
     op.SetMegakernelDecodeTile(params.s1Idx);

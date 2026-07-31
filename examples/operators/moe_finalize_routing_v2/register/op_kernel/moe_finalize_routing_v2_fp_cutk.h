@@ -354,7 +354,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCutK<T, ISBIASEXIST>::Compute(int64
                 if (expandedPermutedRowsIndex == INVALID_ROW_INDEX && 
                     (tilingData_.dropPadMode == MODE_VALUE_1 || tilingData_.dropPadMode == MODE_VALUE_3)) {
                     Duplicate(expandedPermutedTmpUb, (T)0, dataLen);
-                    pipe_barrier(PIPE_V);
+                    PipeBarrier<PIPE_V>();
                 }
                 if constexpr (ISBIASEXIST) {
                     Add(skip1Local, expandedPermutedTmpUb, biasTmpUb, dataLen);
@@ -362,7 +362,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCutK<T, ISBIASEXIST>::Compute(int64
                     Adds(skip1Local, expandedPermutedTmpUb, (T)0, dataLen);
                 }
                 set_flag(PIPE_V, PIPE_S, EVENT_ID0);
-                pipe_barrier(PIPE_V);
+                PipeBarrier<PIPE_V>();
                 if (!initFlag_) {
                     Muls(outLocal[outRowIndex], skip1Local, scalesValDb0, dataLen);
                     initFlag_ = true;
@@ -370,7 +370,7 @@ __aicore__ inline void MoeFinalizeRoutingV2FpCutK<T, ISBIASEXIST>::Compute(int64
                 } else {
                     Muls(skip1Local, skip1Local, scalesValDb0, dataLen);
                     set_flag(PIPE_V, PIPE_S, EVENT_ID1);
-                    pipe_barrier(PIPE_V);
+                    PipeBarrier<PIPE_V>();
                     Add(outLocal[outRowIndex], outLocal[outRowIndex], skip1Local, dataLen);
                 }
             }

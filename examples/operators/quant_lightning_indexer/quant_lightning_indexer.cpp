@@ -704,8 +704,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     void *actualSeqQDevice = nullptr;
     void *actualSeqKDevice = nullptr;
     void *blockTableDevice = nullptr;
-    void *workspaceDevice = nullptr;
-    void *sparseCountShapeDevice = nullptr;
+    
 
     MallocDevice(&queryDevice, queryBytes);
     MallocDevice(&keyDevice, keyBytes);
@@ -715,8 +714,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     MallocDevice(&actualSeqQDevice, actualSeqBytes);
     MallocDevice(&actualSeqKDevice, actualSeqBytes);
     MallocDevice(&blockTableDevice, blockTableBytes);
-    MallocDevice(&workspaceDevice, workspaceBytes);
-    MallocDevice(&sparseCountShapeDevice, sparseCountShapeBytes);
+
 
     HostInputs hostInputs = BuildHostInputs(testCase);
     CpuGolden golden = BuildCpuGolden(testCase, hostInputs, actualSeqQ, actualSeqK);
@@ -768,9 +766,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     CopyToDevice(actualSeqQDevice, actualSeqQ.data(), actualSeqBytes);
     CopyToDevice(actualSeqKDevice, actualSeqK.data(), actualSeqBytes);
     CopyToDevice(blockTableDevice, hostBlockTable.data(), blockTableBytes);
-    MK_ASSERT(ACL_ERROR_NONE == aclrtMemset(workspaceDevice, workspaceBytes, 0, workspaceBytes));
-    MK_ASSERT(ACL_ERROR_NONE == aclrtMemset(
-        sparseCountShapeDevice, sparseCountShapeBytes, 0, sparseCountShapeBytes));
+
 
     GraphBuilder graphBuilder;
 
@@ -814,14 +810,6 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
         .tensor("block_table", {BATCH_SIZE, maxBlockNumPerBatch}, DType::I32)
         .pool(MemoryPool::External)
         .addr(blockTableDevice);
-    GraphTensor workspaceTensor = graphBuilder
-        .tensor("workspace", {static_cast<int64_t>(workspaceBytes / sizeof(int32_t))}, DType::I32)
-        .pool(MemoryPool::External)
-        .addr(workspaceDevice);
-    GraphTensor sparseCountShapeTensor = graphBuilder
-        .tensor("sparse_count_shape", {testCase.sparseCount}, DType::U8)
-        .pool(MemoryPool::External)
-        .addr(sparseCountShapeDevice);
 
     OpAttributes attrs;
     attrs.items["layout_query"] = std::string("BSND");
@@ -846,9 +834,8 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
         keyScaleTensor,
         actualSeqQTensor,
         actualSeqKTensor,
-        blockTableTensor,
-        workspaceTensor,
-        sparseCountShapeTensor);
+        blockTableTensor);
+
 
     OpGraph graph = graphBuilder.buildOpGraph();
     LaunchPlanner planner;
@@ -867,8 +854,7 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     bufferManager.updateTensorAddress("actual_seq_lengths_query", actualSeqQDevice);
     bufferManager.updateTensorAddress("actual_seq_lengths_key", actualSeqKDevice);
     bufferManager.updateTensorAddress("block_table", blockTableDevice);
-    bufferManager.updateTensorAddress("workspace", workspaceDevice);
-    bufferManager.updateTensorAddress("sparse_count_shape", sparseCountShapeDevice);
+
     bufferManager.bindOpHandles();
 
     std::string callbackPath = compileOptions.mega_kernel_home + "/libprint_callback.so";
@@ -898,8 +884,6 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
     aclrtFree(actualSeqQDevice);
     aclrtFree(actualSeqKDevice);
     aclrtFree(blockTableDevice);
-    aclrtFree(workspaceDevice);
-    aclrtFree(sparseCountShapeDevice);
     return pass;
 }
 
