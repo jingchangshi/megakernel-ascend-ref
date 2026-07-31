@@ -146,12 +146,18 @@ public:
         int64_t k = static_cast<int64_t>(args.problemShape.k());
         int64_t mxScaleAlignedK =
             static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(args.problemShape.k()) * MX_SCALE_COPY_GROUP_NUM);
+        int64_t strideB;
+        if constexpr (std::is_same_v<LayoutPrologueB, layout::Weight4BitnZ>) {
+            strideB = RoundUp<32>(k) * RoundUp<16>(n) / 2;
+        } else {
+            strideB = CeilDiv<2>(k) * n;
+        }
 
         return Params{
             args.batchCount, args.tId, args.tCnt, 
             args.problemShape, 
             args.ptrA, args.layoutA, m * k, 
-            args.ptrB, args.layoutPrologueB, CeilDiv<2>(k) * n, 
+            args.ptrB, args.layoutPrologueB, strideB, 
             args.ptrMxScaleA, args.layoutMxScaleA, m * mxScaleAlignedK, 
             args.ptrMxScaleB, args.layoutMxScaleB, mxScaleAlignedK * n, 
             args.ptrC, args.layoutC, m * n, 
