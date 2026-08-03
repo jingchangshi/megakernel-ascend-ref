@@ -134,8 +134,7 @@ class GateLinear(nn.Module):
         self,
         in_features: int,
         out_features: int,
-        weight_dtype = torch.bfloat16,
-        e_score_correction_bias_dtype=torch.float32
+        weight_dtype = torch.bfloat16
     ):
         super().__init__()
         self.in_features = in_features
@@ -143,11 +142,6 @@ class GateLinear(nn.Module):
         w_shape = [out_features, in_features]
         self.weight = nn.Parameter(
             torch.empty(w_shape, dtype=weight_dtype),
-            requires_grad=False,
-        )
-
-        self.e_score_correction_bias = nn.Parameter(
-            torch.empty(out_features, dtype=e_score_correction_bias_dtype),
             requires_grad=False,
         )
 

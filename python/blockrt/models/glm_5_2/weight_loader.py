@@ -39,8 +39,14 @@ class WeightLoader:
        the single-file ``model.safetensors`` if present) are loaded in
        sorted filename order.
 
-    No weight transformation, TP sharding, or layout conversion is
-    performed; the returned dict matches the original checkpoint 1:1.
+    Non-MoE weights are returned as-is (matching the original checkpoint
+    1:1).  MoE routed-expert weights are **fused**: the checkpoint stores
+    ``gate_proj`` and ``up_proj`` separately per expert — the loader
+    concatenates them (gate first, up second) to form the w13 (gate_up)
+    weight, then stacks all ``n_routed_experts`` into a single 3-D tensor
+    ``[E, 2*intermediate, hidden]``.  ``down_proj`` is stacked as-is into
+    ``[E, hidden, intermediate]``.  Output keys match the model's
+    ``nn.Parameter`` names (``experts.up_proj.weight``, etc.).
     """
 
     INDEX_FILE = "model.safetensors.index.json"
@@ -151,43 +157,129 @@ class WeightLoader:
                     final_weight_dict[k] = v.to(device)
 
         n_routed_experts = self.model_args.n_routed_experts
-        # for k, v in final_weight_dict.items():
-        #     print(f"{k=} {v.shape=}", flush = True)
         n_dense_layers = self.model_args.first_k_dense_replace
 
         for layer_idx in range(n_layers):
             if layer_idx < n_dense_layers:
                 continue
             prefix = f"model.layers.{layer_idx}.mlp.experts."
-            w13_weight_out = prefix + "w13_weight"
-            w13_scale_out = prefix + "w13_scale"
-            w2_weight_out = prefix + "w2_weight"
-            w2_scale_out = prefix + "w2_scale"
+            shared_prefix = f"model.layers.{layer_idx}.mlp.shared_experts."
+
+            # Output keys must match the model's parameter names exactly.
+            # Glm52MoEExpert.up_proj  -> W4A8GroupedLinear (is_gate_up=True)
+            #   parameter: up_proj.weight       [E, 2*intermediate, hidden]
+            #   parameter: up_proj.weight_scale [E, 2*intermediate/block_size]
+            # Glm52MoEExpert.down_proj -> W4A8GroupedLinear (is_gate_up=False)
+            #   parameter: down_proj.weight       [E, hidden, intermediate]
+            #   parameter: down_proj.weight_scale [E, hidden/block_size]
+            w13_weight_out = prefix + "up_proj.weight"
+            w13_scale_out  = prefix + "up_proj.weight_scale"
+            w2_weight_out  = prefix + "down_proj.weight"
+            w2_scale_out   = prefix + "down_proj.weight_scale"
+
             fused_w13_weight = []
             fused_w13_weight_scale = []
             fused_w2_weight = []
             fused_w2_weight_scale = []
+
             for expert_idx in range(n_routed_experts):
-                w13_weight_in = prefix + f"{expert_idx}.up_proj.weight"
-                w13_scale_in = prefix + f"{expert_idx}.up_proj.weight_scale"
+                # ----------------------------------------------------------------
+                # w13 (gate_up): HF checkpoint stores gate_proj and up_proj
+                # SEPARATELY (confirmed via modelslim_config "glm_moe_dsa").
+                # vLLM fuses them: gate_proj → w1 (first half), up_proj → w3
+                # (second half).  We replicate that here with cat(dim=0).
+                # ----------------------------------------------------------------
+                gate_w_key = prefix + f"{expert_idx}.gate_proj.weight"
+                gate_s_key = prefix + f"{expert_idx}.gate_proj.weight_scale"
+                up_w_key   = prefix + f"{expert_idx}.up_proj.weight"
+                up_s_key   = prefix + f"{expert_idx}.up_proj.weight_scale"
+
+                gate_w = weight_dict[gate_w_key]
+                up_w   = weight_dict[up_w_key]
+                # Concatenate along output dim (dim=0): [intermediate, hidden]
+                # → [2*intermediate, hidden]
+                fused_w13_weight.append(torch.cat([gate_w, up_w], dim=0))
+
+                # Scale: same concatenation (gate scale first, up scale second)
+                if gate_s_key in weight_dict and up_s_key in weight_dict:
+                    gate_s = weight_dict[gate_s_key]
+                    up_s   = weight_dict[up_s_key]
+                    fused_w13_weight_scale.append(torch.cat([gate_s, up_s], dim=0))
+                else:
+                    # Fallback: if separate gate/up scales are absent, use
+                    # up_proj.weight_scale alone (covers pre-fused checkpoint).
+                    fused_w13_weight_scale.append(weight_dict[up_s_key])
+
+                # ----------------------------------------------------------------
+                # w2 (down_proj): single projection, no fusion needed.
+                # ----------------------------------------------------------------
                 w2_weight_in = prefix + f"{expert_idx}.down_proj.weight"
-                w2_scale_in = prefix + f"{expert_idx}.down_proj.weight_scale"
-                fused_w13_weight.append(weight_dict[w13_weight_in])
-                fused_w13_weight_scale.append(weight_dict[w13_scale_in])
+                w2_scale_in  = prefix + f"{expert_idx}.down_proj.weight_scale"
                 fused_w2_weight.append(weight_dict[w2_weight_in])
                 fused_w2_weight_scale.append(weight_dict[w2_scale_in])
-            fused_w13_weight = torch.stack(fused_w13_weight, dim=0)
+            
+            shared_up_weight_key = shared_prefix + f"up_proj.weight"
+            shared_up_weight_scale_key = shared_prefix + f"up_proj.weight_scale"
+            shared_down_weight_key = shared_prefix + f"down_proj.weight"
+            shared_down_weight_scale_key = shared_prefix + f"down_proj.weight_scale"
+
+            shared_up_weight = weight_dict[shared_up_weight_key]
+            shared_up_weight_scale = weight_dict[shared_up_weight_scale_key]
+            shared_down_weight = weight_dict[shared_down_weight_key]
+            shared_down_weight_scale = weight_dict[shared_down_weight_scale_key]
+
+            # Stack across experts: [E, ...]
+            fused_w13_weight       = torch.stack(fused_w13_weight, dim=0)
             fused_w13_weight_scale = torch.stack(fused_w13_weight_scale, dim=0)
-            fused_w2_weight = torch.stack(fused_w2_weight, dim=0)
-            fused_w2_weight_scale = torch.stack(fused_w2_weight_scale, dim=0)
+            fused_w2_weight        = torch.stack(fused_w2_weight, dim=0)
+            fused_w2_weight_scale  = torch.stack(fused_w2_weight_scale, dim=0)
+
+            ACL_FORMAT_FRACTAL_NZ = 29
+            a0, b0 = 16, 32
+
+            fused_w13_weight = fused_w13_weight.transpose(1, 2).contiguous().npu()
+            fused_w13_weight = torch_npu.npu_format_cast(fused_w13_weight, ACL_FORMAT_FRACTAL_NZ)
+            fused_w13_weight = fused_w13_weight.reshape([fused_w13_weight.shape[0], fused_w13_weight.shape[1] // a0, fused_w13_weight.shape[2] // b0, a0, b0])
+            fused_w2_weight = fused_w2_weight.transpose(1, 2).contiguous().npu()
+            fused_w2_weight = torch_npu.npu_format_cast(fused_w2_weight, ACL_FORMAT_FRACTAL_NZ)
+            fused_w2_weight = fused_w2_weight.reshape([fused_w2_weight.shape[0], fused_w2_weight.shape[1] // b0, fused_w2_weight.shape[2] // a0, a0, b0])
+
+            shared_up_weight = shared_up_weight.transpose(0, 1).contiguous().npu()
+            shared_up_weight = torch_npu.npu_format_cast(shared_up_weight, ACL_FORMAT_FRACTAL_NZ)
+            shared_up_weight = shared_up_weight.reshape([shared_up_weight.shape[0] // a0, shared_up_weight.shape[1] // b0, a0, b0])
+            shared_down_weight = shared_down_weight.transpose(0, 1).contiguous().npu()
+            shared_down_weight = torch_npu.npu_format_cast(shared_down_weight, ACL_FORMAT_FRACTAL_NZ)
+            shared_down_weight = shared_down_weight.reshape([shared_down_weight.shape[0] // b0, shared_down_weight.shape[1] // a0, a0, b0])
+
+            fused_w13_weight_scale = fused_w13_weight_scale.reshape([fused_w13_weight_scale.shape[0], fused_w13_weight_scale.shape[1], fused_w13_weight_scale.shape[2] // 2, 2])
+            fused_w2_weight_scale = fused_w2_weight_scale.reshape([fused_w2_weight_scale.shape[0], fused_w2_weight_scale.shape[1], fused_w2_weight_scale.shape[2] // 2, 2])
+            # print(f"{fused_w13_weight_scale.shape=}", flush=True)
+            # print(f"{fused_w2_weight_scale.shape=}", flush=True)
+            shared_up_weight_scale = shared_up_weight_scale.reshape([shared_up_weight_scale.shape[0], shared_up_weight_scale.shape[1] // 2, 2])
+            shared_down_weight_scale = shared_down_weight_scale.reshape([shared_down_weight_scale.shape[0], shared_down_weight_scale.shape[1] // 2, 2])
 
             final_weight_dict[w13_weight_out] = fused_w13_weight.to(device)
-            final_weight_dict[w13_scale_out] = fused_w13_weight_scale.to(device)
-            final_weight_dict[w2_weight_out] = fused_w2_weight.to(device)
-            final_weight_dict[w2_scale_out] = fused_w2_weight_scale.to(device)
+            final_weight_dict[w13_scale_out]  = fused_w13_weight_scale.to(device)
+            final_weight_dict[w2_weight_out]  = fused_w2_weight.to(device)
+            final_weight_dict[w2_scale_out]   = fused_w2_weight_scale.to(device)
+            # print(f"{shared_up_weight_key=}")
+            # print(f"{shared_down_weight_key=}")
+            final_weight_dict[shared_up_weight_key] = shared_up_weight.to(device)
+            final_weight_dict[shared_down_weight_key] = shared_down_weight.to(device)
+            final_weight_dict[shared_up_weight_scale_key] = shared_up_weight_scale.to(device)
+            final_weight_dict[shared_down_weight_scale_key] = shared_down_weight_scale.to(device)
+
+            # Remove the now-fused per-expert keys to avoid stale duplicates.
+            for expert_idx in range(n_routed_experts):
+                for suffix in (
+                    "gate_proj.weight", "gate_proj.weight_scale",
+                    "up_proj.weight", "up_proj.weight_scale",
+                    "down_proj.weight", "down_proj.weight_scale",
+                ):
+                    stale_key = prefix + f"{expert_idx}.{suffix}"
+                    final_weight_dict.pop(stale_key, None)
+
         weight_dict = final_weight_dict
-        for k, v in weight_dict.items():
-            print(f"{k=} {v.shape=}", flush = True)
         return weight_dict
 
 

@@ -75,6 +75,7 @@ ascendc_lib.define("add(Tensor x1, Tensor x2) -> Tensor")
 ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("swiglu_group_quant(Tensor x, int dim, int expert_num) -> (Tensor, Tensor,Tensor)")
 ascendc_lib.define("cumsum(Tensor x) -> Tensor")
+ascendc_lib.define("matmul_w4a8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
@@ -106,6 +107,7 @@ from .moe_gating_topk import _impl_moe_gating_topk  # noqa: E402
 from .batchmatmul import _impl_batchmatmul  # noqa: E402
 from .swiglu_group_quant import _impl_swiglu_group_quant  #   # noqa: E402
 from .cumsum import _impl_cumsum  #   # noqa: E402
+from .matmul_w4a8 import _impl_matmul_w4a8  #   # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -136,6 +138,8 @@ ascendc_lib.impl("moe_gating_topk", _impl_moe_gating_topk, "PrivateUse1")
 ascendc_lib.impl("swiglu_group_quant", _impl_swiglu_group_quant, "PrivateUse1")
 ascendc_lib.impl("batchmatmul", _impl_batchmatmul, "PrivateUse1")
 ascendc_lib.impl("cumsum", _impl_cumsum, "PrivateUse1")
+ascendc_lib.impl("matmul_w4a8", _impl_matmul_w4a8, "PrivateUse1")
+
 
 __all__ = [
     "blockrt_ops",
@@ -165,7 +169,8 @@ __all__ = [
     "dynamic_mx_quant",
     "add",
     "moe_gating_topk",
-    "swiglu_group_quant"
+    "swiglu_group_quant",
     "batchmatmul",
-    "cumsum"
+    "cumsum",
+    "matmul_w4a8"
 ]

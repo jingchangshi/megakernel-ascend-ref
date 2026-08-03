@@ -180,14 +180,14 @@ MK_DEFINE_OP(matmulA5,
 //     }
 // );
 
-// MK_DEFINE_OP(matmul_lmhead,
-//     mk::operators::MatmulOpArgs,
-//     mk::operators::defineMatmulLmHeadSchema,
-//     mk::operators::MatmulLmHeadTilingFunc,
-//     {
-//         "tiled_matmul_columnmajor",
-//         "matmul",
-//         "./operators/matmul/kernel/matmul.cpp",
-//         MK_KernelType::CUBE,
-//     }
-// );
+MK_DEFINE_OP(matmul_lmheadA5,
+    mk::operators::MatmulOpArgs,
+    mk::operators::defineMatmulLmHeadSchema,
+    mk::operators::MatmulLmHeadTilingFunc,
+    {
+        "tiled_matmul_columnmajorA5",
+        "matmulA5",
+        "./operators/matmul/kernel/matmulA5.cpp",
+        MK_KernelType::CUBE,
+    }
+);

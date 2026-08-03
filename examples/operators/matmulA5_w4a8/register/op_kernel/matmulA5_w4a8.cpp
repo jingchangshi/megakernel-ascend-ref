@@ -52,7 +52,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
 
     using LayoutA = layout::RowMajor;
     using LayoutB = layout::nZ;
-    using LayoutPrologueB = layout::ColumnMajor;
+    using LayoutPrologueB = layout::Weight4BitnZ;
+    using LayoutMxScaleB = layout::ColumnMajor;
     using LayoutC = layout::RowMajor;
 
 
@@ -76,7 +77,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     auto layoutA = tla::MakeLayout<ElementA, LayoutA>(m, k);
     auto layoutPrologueB = tla::MakeLayout<ElementPrologueB, LayoutPrologueB>(k, n);
     auto layoutMxScaleA = tla::MakeMxScaleLayout<ElementMxScale, LayoutA, false>(m, mxScaleK);
-    auto layoutMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutPrologueB, true>(mxScaleK, n);
+    auto layoutMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutMxScaleB, true>(mxScaleK, n);
     auto layoutC = tla::MakeLayout<ElementC, LayoutC>(m, n);
 
     using TileCopy = Gemm::Tile::PackedMxA8W4TileCopyTla<
