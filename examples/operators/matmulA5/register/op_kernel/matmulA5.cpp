@@ -35,17 +35,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
     // uint32_t tm = (uint32_t)(args_ptr[3]);
     // uint32_t tn = (uint32_t)(args_ptr[4]);
 
-    AscendC::printf("deviceA ptr =%p\n", (void*)ios_ptr[0]);
-    AscendC::printf("deviceB ptr =%p\n", (void*)ios_ptr[1]);
-    AscendC::printf("deviceC ptr =%p\n", (void*)ios_ptr[2]);
-
-    AscendC::printf("m ptr =%d\n", m);
-    AscendC::printf("n ptr =%d\n", n);
-    AscendC::printf("k ptr =%d\n", k);
-
-    AscendC::printf("tId ptr =%d\n", tId);
-    AscendC::printf("tCnt ptr =%d\n", tCnt);
-
     GemmCoord problemShape{m, n, k};
 
     using ElementA = bfloat16_t;

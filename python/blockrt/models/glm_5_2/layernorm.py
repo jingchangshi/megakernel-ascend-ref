@@ -19,10 +19,8 @@ class RMSNorm(nn.Module):
             residual: torch.Tensor | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         if residual == None:
-            print("input_layernorm rms_norm weight ", self.weight, flush=True)
-            x = torch.ops.mk_ascendc.rms_norm(x, self.weight, self.variance_epsilon)
-            return x, x
+            y = torch.ops.mk_ascendc.rms_norm(x, self.weight, self.variance_epsilon)
+            return y, x
         else:
-            print("input_layernorm add_rms_norm", flush=True)
-            x, residual, __ = torch.ops.mk_ascendc.add_rms_norm(x, residual, self.weight, self.variance_epsilon)
-            return x, residual
+            y, residual, __ = torch.ops.mk_ascendc.add_rms_norm(x, residual, self.weight, self.variance_epsilon)
+            return y, residual

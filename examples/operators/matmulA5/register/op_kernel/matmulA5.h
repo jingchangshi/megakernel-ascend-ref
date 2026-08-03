@@ -161,15 +161,10 @@ public:
 
         uint32_t coreIdx = params.tileId;
         uint32_t coreNum = params.tileN;
-        AscendC::printf("coreLoops ptr =%d\n", coreLoops);
         for (uint32_t loopIdx = coreIdx; loopIdx < coreLoops; loopIdx += coreNum) {
             // Compute block location
-            AscendC::printf("loopIdx running =%d\n", loopIdx);
             GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
             GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
-            AscendC::printf("actualBlockShape m running =%d\n", actualBlockShape.m());
-            AscendC::printf("actualBlockShape n running =%d\n", actualBlockShape.n());
-            AscendC::printf("actualBlockShape k running =%d\n", actualBlockShape.k());
             // Make tiled views
             auto tensorBlockA = GetTileA(
                 tensorA, blockCoord.m() * L1_TILE_M, blockCoord.k() * L1_TILE_K, actualBlockShape.m(),

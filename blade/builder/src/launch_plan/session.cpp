@@ -82,6 +82,7 @@ void Session::build() {
     bufferMgr_ = std::make_shared<BufferManager<>>(*plan_);
     bufferMgr_->allocate();
     bufferMgr_->bindOpHandles();
+    plan_->DumpOpHandles();
 }
 
 void Session::run(uint64_t streamAddr) {

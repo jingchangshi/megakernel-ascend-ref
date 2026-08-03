@@ -38,11 +38,16 @@ class Glm52DenseMLP(nn.Module):
     weights and the forward uses ``dynamic_mx_quant`` + ``batchmatmul`` +
     ``swiglu_group_quant`` for W4A8 computation.
 
+    Supports tensor parallelism (TP):
+    - gate/up: column parallel → split N dimension (no communication)
+    - down:   row parallel    → split K dimension → allreduce
+
     Args:
         hidden_size: Input/output dimension.
         intermediate_size: Intermediate (ffn) dimension.
         prefix: Full HF key path (e.g. ``model.layers.0.mlp.shared_experts``).
         quantized: If True, use W4A8 quantized path (Ascend 950).
+        tp_size: Tensor parallelism degree. 1 = no TP.
     """
 
     def __init__(
@@ -51,40 +56,53 @@ class Glm52DenseMLP(nn.Module):
             intermediate_size: int,
             prefix: str = "",
             quantized: bool = False,
+            tp_size: int = 1,
+            tp_rank: int = 0,
     ):
         super().__init__()
         self.prefix = prefix
         self.hidden_size = hidden_size
         self.intermediate_size = intermediate_size
         self.quantized = quantized
+        self.tp_size = tp_size
+        self.tp_rank = tp_rank
 
         ffn_size = intermediate_size // 2
         if not quantized:
-            self.up_proj = Linear(hidden_size, intermediate_size, quantized=False)
-            self.down_proj = Linear(ffn_size, hidden_size, quantized=False)
+            # Column parallel: split output (N) dimension
+            self.up_proj = Linear(hidden_size, intermediate_size // tp_size, quantized=False, rank=tp_rank)
+            # Row parallel: split input (K) dimension
+            self.down_proj = Linear(ffn_size // tp_size, hidden_size, quantized=False, rank=tp_rank)
         else:
             # 4D NZ format: [N/16, K/32, 16, 32] for FP4 packed weights
             # Scales: [N, ceil(K/64), MX_SCALE_COPY_GROUP_NUM(=2)]
-            ff2_k = hidden_size // 2  # K after dynamic_mx_quant halves hidden_size
+            gate_n = intermediate_size // tp_size  # Column parallel: split N
             self.gate_proj = Linear(
                 hidden_size, ffn_size, quantized=True,
-                weight_shape=(intermediate_size // 16, ff2_k // 32, 16, 32),
+                weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
                 weight_dtype=torch.uint8,
-                scale_shape=(intermediate_size, (ff2_k + 63) // 64, 2),
+                scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
+                rankSize=tp_size,
             )
             self.up_proj = Linear(
                 hidden_size, ffn_size, quantized=True,
-                weight_shape=(intermediate_size // 16, ff2_k // 32, 16, 32),
+                weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
                 weight_dtype=torch.uint8,
-                scale_shape=(intermediate_size, (ff2_k + 63) // 64, 2),
+                scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
+                rankSize=tp_size,
             )
-            dp_k = ffn_size  # K for down_proj after dynamic_mx_quant
+            down_k = ffn_size // tp_size
             self.down_proj = Linear(
                 ffn_size, hidden_size, quantized=True,
-                weight_shape=(hidden_size // 16, dp_k // 32, 16, 32),
+                weight_shape=(hidden_size // 16, down_k // 32, 16, 32),
                 weight_dtype=torch.uint8,
-                scale_shape=(hidden_size, (dp_k + 63) // 64, 2),
+                scale_shape=(hidden_size, (down_k + 63) // 64, 2),
+                rankSize=tp_size,
             )
+
+        if tp_size > 1:
+            self.all_reduce = AllReduce()
+
     # ── Forward ───────────────────────────────────────────────────────────
 
     def forward(self, x: Tensor) -> Tensor:
@@ -92,33 +110,27 @@ class Glm52DenseMLP(nn.Module):
             return self._forward_quant(x)
         gate_up = self.up_proj(x)
         x = torch.ops.mk_ascendc.swiglu(gate_up, dim=-1)
-        return self.down_proj(x)
+        out = self.down_proj(x)
+        if self.tp_size > 1:
+            out = self.all_reduce(out)
+        return out
 
     def _forward_quant(self, x: Tensor) -> Tensor:
-        """W4A8 quantized forward: fused gate+up + swiglu_group_quant.
-
-        The checkpoint stores a fused gate+up weight (``[intermediate_size,
-        hidden_size//2]``).  A single ``batchmatmul`` via ``gate_proj``
-        produces the fused output ``[M, intermediate_size]``, which
-        ``swiglu_group_quant`` splits internally into gate / up.
-
-        Matches real profiler trace (QuantBatchMatmulV3 × 2 per DenseMLP):
-            fused   = quant_matmul_v3(x_fp8, w_fused_fp4, w_scale, x_scale)
-            h       = swiglu_group_quant(fused)
-            down    = quant_matmul_v3(h_fp8, down_w, down_scale, h_scale)
-        """
-        # # 1. Quantize activation: BF16 → FP8 + E8M0 scale
+        """W4A8 quantized forward with optional TP allreduce."""
         x_fp8, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(x)
 
-        # dynamic_mx_quant会减半hiddensize
-        up = self.up_proj(x_fp8, x_scale)  # [M, intermediate_size]
+        # Column parallel: each device produces [M, intermediate_size/tp]
+        up = self.up_proj(x_fp8, x_scale)  # [M, intermediate_size/tp]
 
-        # 2. Gate/Up via grouped_matmul_w4a8 (num_experts=1)
+        # SwiGLU halves: [M, ffn_size/tp]
         x = torch.ops.mk_ascendc.swiglu(up)
 
         h_fp8, h_scale = torch.ops.mk_ascendc.dynamic_mx_quant(x)
-        # 3. SwiGLU on BF16
-        return self.down_proj(h_fp8, h_scale)
+        # Row parallel: partial [M, hidden_size], then allreduce
+        out = self.down_proj(h_fp8, h_scale)
+        if self.tp_size > 1:
+            out = self.all_reduce(out)
+        return out
 
 
 class Glm52MoESharedExpert(nn.Module):
@@ -269,6 +281,8 @@ class Glm52DecoderLayer(nn.Module):
                 intermediate_size=model_args.intermediate_size,
                 prefix=f"{prefix}.mlp",
                 quantized=model_args.quantized,
+                tp_size=model_args.tp_size,
+                tp_rank=model_args.tp_rank,
             )
 
     def forward(self, forward_batch_info:ForwardBatchInfo, positions, hidden_state, residual, prev_topk_indices=None):

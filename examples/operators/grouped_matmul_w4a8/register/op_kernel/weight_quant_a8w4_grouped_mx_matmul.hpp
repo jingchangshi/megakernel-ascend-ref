@@ -191,7 +191,6 @@ public:
         //version 1 only change coreIdx and coreNum
         uint32_t coreIdx = params.tileId;
         uint32_t coreNum = params.tileN;
-        AscendC::printf("gemm_op in , coreIdx = %d, coreNum = %d\n", coreIdx, coreNum);
         // Represent the full gm
         AscendC::GlobalTensor<ElementA> gmA;
         gmA.SetGlobalBuffer((__gm__ ElementA*)params.ptrA);
@@ -225,7 +224,7 @@ public:
         auto tensorC = tla::MakeTensor(gmC, params.layoutC, Arch::PositionGM{});
         auto tensorBias = tla::MakeTensor(gmBias, layoutBias, Arch::PositionGM{});
 
-        AscendC::printf("gemm_op in , params.problemCount = %d\n", params.problemCount);
+        //AscendC::printf("gemm_op in , params.problemCount = %d\n", params.problemCount);
 
         for (uint32_t groupIdx = 0; groupIdx < params.problemCount; ++groupIdx) {
             uint32_t currentM = groupList.GetValue(groupIdx);
@@ -254,7 +253,7 @@ public:
 
             auto tensorMxScaleA = tla::MakeTensor(gmMxScaleA, layoutMxScaleA, Arch::PositionGM{});
             auto tensorMxScaleB = tla::MakeTensor(gmMxScaleB, params.layoutMxScaleB, Arch::PositionGM{});
-            AscendC::printf("gemm_op in , startLoopIdx = %d, coreLoops = %d\n", startLoopIdx, coreLoops);
+            //AscendC::printf("gemm_op in , startLoopIdx = %d, coreLoops = %d\n", startLoopIdx, coreLoops);
             for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += coreNum) {
                 GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
                 GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
@@ -295,11 +294,11 @@ public:
 
             startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
         }
-        AscendC::printf("gemm_op in , before SynchronizeBlock");
+        //AscendC::printf("gemm_op in , before SynchronizeBlock");
         if constexpr (BlockMmad::DispatchPolicy::ASYNC) {
             blockMmad.template SynchronizeBlock<decltype(tensorC)>();
         }
-        AscendC::printf("gemm_op in , after SynchronizeBlock");
+        //AscendC::printf("gemm_op in , after SynchronizeBlock");
 
         AscendC::PipeBarrier<PIPE_ALL>();
     }
@@ -326,7 +325,7 @@ public:
         int64_t gmGroupOffsetB = 0;
         uint32_t startCoreIdx = 0;
 
-        AscendC::printf("gemm_op vec in , coreIdx = %d, params.problemCount = %d\n", coreIdx, params.problemCount);
+        //AscendC::printf("gemm_op vec in , coreIdx = %d, params.problemCount = %d\n", coreIdx, params.problemCount);
 
         for (uint32_t groupIdx = 0; groupIdx < params.problemCount; ++groupIdx) {
             uint32_t currentM = groupList.GetValue(groupIdx);
@@ -355,7 +354,7 @@ public:
             } else {
                 startLoopIdx = coreIdx - startCoreIdx;
             }
-            AscendC::printf("gemm_op vec in , startLoopIdx = %d, coreLoops = %d\n", startLoopIdx,coreLoops);
+            //AscendC::printf("gemm_op vec in , startLoopIdx = %d, coreLoops = %d\n", startLoopIdx,coreLoops);
 
             for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += AscendC::GetBlockNum()) {
                 GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);

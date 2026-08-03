@@ -297,6 +297,8 @@ def load_glm5_2_weights(
     model_dir: str,
     model_args: Optional[ModelArgsGLM5] = None,
     device: str = "cpu",
+    tp_size: int = 1,
+    tp_rank: int = 0,
 ) -> Dict[str, torch.Tensor]:
     """Convenience wrapper to load GLM5.2 weights into a ``weight_dict``.
 
@@ -305,6 +307,8 @@ def load_glm5_2_weights(
         model_args: Optional ``ModelArgsGLM5`` instance. Defaults to a
             fresh instance if ``None``.
         device: Target device (``"cpu"`` by default).
+        tp_size: Tensor parallelism degree (1 = no TP).
+        tp_rank: Rank within the TP group.
 
     Returns:
         Dictionary mapping original parameter names to tensors.
@@ -315,11 +319,42 @@ def load_glm5_2_weights(
         model_args = ModelArgsGLM5()
     weight_dict = WeightLoader(model_args, model_dir).load(device=device)
 
+    n_dense = model_args.first_k_dense_replace
+
+    # ── TP splitting (before format_cast) ────────────────────────────────
+    if tp_size > 1:
+        for layer_idx in range(n_dense):
+            # Column parallel: gate/up — split dim 0 (N)
+            for proj in ("gate_proj", "up_proj"):
+                w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
+                if w_key in weight_dict:
+                    w = weight_dict[w_key]
+                    n_part = w.shape[0] // tp_size
+                    weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
+
+                s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
+                if s_key in weight_dict:
+                    s = weight_dict[s_key]
+                    n_part = s.shape[0] // tp_size
+                    weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
+
+            # Row parallel: down — split dim 1 (K)
+            w_key = f"model.layers.{layer_idx}.mlp.down_proj.weight"
+            if w_key in weight_dict:
+                w = weight_dict[w_key]
+                k_part = w.shape[1] // tp_size
+                weight_dict[w_key] = w[:, tp_rank * k_part:(tp_rank + 1) * k_part].clone()
+
+            s_key = f"model.layers.{layer_idx}.mlp.down_proj.weight_scale"
+            if s_key in weight_dict:
+                s = weight_dict[s_key]
+                kg_part = s.shape[1] // tp_size
+                weight_dict[s_key] = s[:, tp_rank * kg_part:(tp_rank + 1) * kg_part].clone()
+
     # ── Convert DenseMLP quantized weights to NZ format ──────────────────
     # Checkpoint stores FP4 packed weight as 2D [N, K/2] uint8.
     # The batchmatmul kernel needs 4D NZ format [N/16, K/32, 16, 32].
     # This matches what vLLM provides after its process_weights_after_loading.
-    n_dense = model_args.first_k_dense_replace
     for layer_idx in range(n_dense):
         for proj in ("gate_proj", "up_proj", "down_proj"):
             w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
@@ -332,6 +367,7 @@ def load_glm5_2_weights(
                 )
                 # npu_format_cast keeps PyTorch shape 2D; manually reshape to 4D NZ.
                 n, k = w.shape
+                print(f"{w.shape=}")
                 weight_dict[w_key] = w.view(n // 16, k // 32, 16, 32)
 
             # ── Scale: checkpoint [N, S] → kernel [N, ceil(K/64), 2] ────
@@ -340,13 +376,14 @@ def load_glm5_2_weights(
             s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
-                # K dimension for this projection:
-                #   gate/up: K = hidden_size//2 (after dynamic_mx_quant halves)
-                #   down:   K = intermediate_size//2 = ffn_size
+                # Activation K for each projection:
+                #   gate/up: hidden_size (not halved by dynamic_mx_quant, not TP-split)
+                #   down:    ffn_size // tp_size (row-parallel, split by TP + column-parallel cascade)
+                ffn_size = model_args.intermediate_size // 2
                 k_dim = (
-                    model_args.hidden_size // 2
+                    model_args.hidden_size
                     if proj in ("gate_proj", "up_proj")
-                    else model_args.intermediate_size // 2
+                    else ffn_size // tp_size
                 )
                 n_groups_kernel = (k_dim + 63) // 64  # ceil(K / 64)
                 n_groups_ckpt = s.shape[-1]
