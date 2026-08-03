@@ -21,8 +21,8 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
-_KERNEL_O = kernel_object_path("matmul")
-_KERNEL_NAME = "tiled_matmul_columnmajor"
+_KERNEL_O = kernel_object_path("matmulA5")
+_KERNEL_NAME = "tiled_matmul_columnmajorA5"
 
 
 _kernel_bundle = KernelBundle(
@@ -57,7 +57,7 @@ def _impl_matmul_colmajor(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
         print(f"[_impl_matmul_colmajor]  {A_2d.size()=} {B.size()=} {out.size()=} {A_2d.data_ptr()=} {B.data_ptr()=} {out.data_ptr()=}")
         opnode = OpNode.from_capture(
             #! note: 这个opName与MK DEFINE OP 对齐, _KERNEL_NAME与实现对齐.
-            op_name="matmul_lmhead",
+            op_name="matmul_lmheadA5",
             inputs=[A_2d, B],
             outputs=[out],
             kernel_bundle=_kernel_bundle,

@@ -16,7 +16,7 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
     op.outputTile("Y")
         .tileDims("e", "m", "h")
         .reads("X", {axismap::all(), axismap::all()})
-        .reads("W", {axismap::all(), axismap::all(), axismap::all()});
+        .reads("W", {axismap::all(), axismap::all(), axismap::all(), axismap::all(), axismap::all()});
     return op;
 }
 

@@ -46,17 +46,17 @@ class Glm52MegaKernel:
             if key in weight_keys:
                 weight = weights_dict[key]
                 if meta_t.shape != weight.shape:
-                    print(f"weight for {key} shape miss-match:{meta_t.shape=} vs {weight.shape=}")
-                    new_sd[key] = torch.ones_like(meta_t)
-                    continue
-                if meta_t.dtype != weight.dtype:
-                    print(f"weight for {key} dtype miss-match:{meta_t.dtype=} vs {weight.dtype=}")
-                    new_sd[key] = weight.to(meta_t.dtype)
-                    continue
-                print(f"weight for {key} ok!")
-                new_sd[key] = weight
+                    print(f"weight for {key} shape miss-match:{meta_t.shape=} vs {weight.shape=}",flush=True)
+                    new_sd[key] = torch.ones(meta_t.shape, dtype = meta_t.dtype)
+                elif meta_t.dtype != weight.dtype:
+                    print(f"weight for {key} dtype miss-match:{meta_t.dtype=} vs {weight.dtype=}",flush=True)
+                    new_sd[key] = torch.ones(meta_t.shape, dtype = meta_t.dtype)
+                else:
+                    print(f"weight for {key} ok!")
+                    new_sd[key] = weight
             else:
                 print(f"weight for {key} not found!")
-                new_sd[key] = torch.ones_like(meta_t)
+                new_sd[key] = torch.ones(meta_t.shape, dtype = meta_t.dtype)
+            print(f"{new_sd[key].device=}",flush=True)
         # assign=True后不做数据拷贝和buffer申请
         self.model.load_state_dict(new_sd, assign=True)

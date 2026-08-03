@@ -18,7 +18,7 @@ from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.models.glm_5_2.modules.glm5_2_attention import Glm52Attention
 from blockrt.models.glm_5_2.layernorm import RMSNorm
 from blockrt.models.glm_5_2.linear import Linear, GateLinear
-from blockrt.models.glm_5_2.quant_linear import MXFP8Linear, W4A8GroupedLinear
+from blockrt.models.glm_5_2.quant_linear import W4A8Linear, W4A8GroupedLinear
 from blockrt.models.glm_5_2.moe import *
 from blockrt.models.glm_5_2.communicator import AllReduce
 from blockrt.models.glm_5_2.activation import SwigluGroupQuant
@@ -121,9 +121,6 @@ class Glm52DenseMLP(nn.Module):
         return self.down_proj(h_fp8, h_scale)
 
 
-        x_hidden = self.down_proj(x_hidden)
-
-
 class Glm52MoESharedExpert(nn.Module):
     def __init__(
         self,
@@ -139,9 +136,17 @@ class Glm52MoESharedExpert(nn.Module):
         up_out_features = model_args.moe_intermediate_size
         down_in_features = model_args.moe_intermediate_size
         down_out_features = model_args.hidden_size
-        self.up_proj = MXFP8Linear(up_in_features, up_out_features, 16)
+        # `in_features` passed to MXFP8Linear is K_bytes (FP4 packed:
+        # 1 byte = 2 FP4 elements).  dynamic_mx_quant halves hidden_size,
+        # so K_bytes = hidden_size // 2.  block_size=16 ⇒ n_blocks = K_bytes/16
+        # which matches the checkpoint scale layout.
+        self.up_proj = W4A8Linear(up_in_features, int(up_out_features / 2), 32, 16, True)
         self.activ = SwigluGroupQuant(-1, n_shared_experts)
-        self.down_proj = MXFP8Linear(int(down_in_features / 2), down_out_features, 96)
+        # down_proj: block_size=16 keeps n_blocks = 1024/16 = 64, matching the
+        # checkpoint (the previous block_size=96 only produced 64 via the old
+        # buggy out_features-based n_blocks formula: 6144/96 = 64).
+        #torch.empty(int(in_features//blk_in), out_features//blk_out, blk_in, blk_out, dtype=torch.uint8),
+        self.down_proj = W4A8Linear(int(down_in_features / 2), down_out_features , 32, 16)
 
     def forward(self, hidden_states: Tensor) -> Tensor:
         hidden_states, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(hidden_states)
@@ -166,23 +171,21 @@ class Glm52MoEExpert(nn.Module):
         down_in_features = model_args.moe_intermediate_size
         down_out_features = model_args.hidden_size
 
-        self.topk = MoeGatingTopk()
         self.init_routing = MoeInitRouting()
-        self.up_proj = W4A8GroupedLinear(num_experts, up_in_features, up_out_features, 32, True)
+        self.up_proj = W4A8GroupedLinear(num_experts, up_in_features, up_out_features, 32, 16, True)
         self.activ = SwigluGroupQuant(-1, model_args.num_experts_per_tok)
-        self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, False)
+        self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, 16, False)
         self.finalize_routing = MoeFinalizeRouting()
         self.compute_expert_tokens = Cumsum()
 
-    def forward(self, hidden_states: Tensor, router_logits: Tensor) -> Tensor:
-        topkOut, expertIdxOut, normOut = self.topk(router_logits)
-        expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut = self.init_routing(hidden_states, expertIdxOut)
+    def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor) -> Tensor:
+        expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut = self.init_routing(hidden_states, expert_idx_out)
         # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
         expandedXOut = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut)
         expandedXOut, expandedXOutScale_, expandedXOutOri_ = self.activ(expandedXOut)
         expandedXOut = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut)
-        x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expertIdxOut, topkOut)
+        x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expert_idx_out, topk_out)
         return x_out
 
 # ============================================================================
@@ -217,11 +220,12 @@ class Glm52MoE(nn.Module):
         self.shared_experts = Glm52MoESharedExpert(model_args)
         self.all_reduce = AllReduce()
         num_experts = model_args.n_routed_experts
-        self.gate = GateLinear(model_args.hidden_size, num_experts)
+        #self.gate = GateLinear(model_args.hidden_size, num_experts)
+        self.gate = MoeGating("", model_args.num_experts_per_tok, torch.bfloat16, model_args.hidden_size, num_experts, with_bias = True)
 
     def forward(self, hidden_states: Tensor) -> Tensor:
-        router_logits = self.gate(hidden_states)
-        x_out = self.experts(hidden_states, router_logits)
+        topk_out, expert_idx_out, norm_out = self.gate(hidden_states)
+        x_out = self.experts(hidden_states, topk_out, expert_idx_out)
         x_shared = self.shared_experts(hidden_states)
         x_out = torch.ops.mk_ascendc.add(x_out, x_shared)
         x_out = self.all_reduce(x_out)
