@@ -22,7 +22,7 @@ from blockrt.models.glm_5_2.quant_linear import W4A8Linear, W4A8GroupedLinear
 from blockrt.models.glm_5_2.moe import *
 from blockrt.models.glm_5_2.communicator import AllReduce
 from blockrt.models.glm_5_2.activation import SwigluGroupQuant
-from blockrt.models.glm_5_2.elementwise import Add, Cumsum
+from blockrt.models.glm_5_2.elementwise import Add, Cumsum, Abs
 
 # ============================================================================
 
@@ -191,12 +191,13 @@ class Glm52MoEExpert(nn.Module):
         self.compute_expert_tokens = Cumsum()
 
     def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor) -> Tensor:
-        expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut = self.init_routing(hidden_states, expert_idx_out)
+        expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
         # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
         expandedXOut = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut)
         expandedXOut, expandedXOutScale_, expandedXOutOri_ = self.activ(expandedXOut)
         expandedXOut = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut)
+        expandedRowIdxOut = Abs()(expandedRowIdxOut)
         x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expert_idx_out, topk_out)
         return x_out
 
