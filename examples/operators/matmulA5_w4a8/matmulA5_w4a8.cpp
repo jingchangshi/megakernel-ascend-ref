@@ -117,7 +117,7 @@ int main() {
     std::vector<int8_t> hostMxScaleB(lenMxScaleB);
     std::vector<half> hostC(batchCount * m * n);
 
-    static const std::string kDataRoot = "../../../examples/operators/matmulA5_w4a8/data";
+    static const std::string kDataRoot = "./data";
 
     std::cout << " batchCount * m * n is:" << batchCount * m * n << " ";
     std::vector<float> hostGolden(batchCount * m * n);

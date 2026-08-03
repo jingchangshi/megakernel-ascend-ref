@@ -45,3 +45,4 @@ __pycache__/
 CLAUDE.md
 
 tools/profile/data/*
+*.bin
