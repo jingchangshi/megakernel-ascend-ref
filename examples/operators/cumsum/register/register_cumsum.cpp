@@ -4,15 +4,11 @@
 
 namespace mk::operators {
 
-/**
- * @brief 定义 Cumsum 算子的 Schema
- */
 mk::SchemaBuilder defineCumsumSchema() {
     using namespace mk;
     auto op = schemaBuilder("cumsum")
         .inputs("x")           // 输入数据
-        .inputs("axis")        // 累加维度 (scalar)
-        .outputs("y");
+        .outputs("y");        // axis 作为属性传入
 
     // 输出形状与输入一致
     op.output("y")
@@ -28,9 +24,7 @@ mk::SchemaBuilder defineCumsumSchema() {
     return op;
 }
 
-/**
- * @brief Cumsum 算子的 Tiling 函数
- */
+
 std::vector<mk::TileSize> CumsumTilingFunc(
     const OpTilingContext &ctx,
     CumsumTilingData &tilingData) {
@@ -46,15 +40,9 @@ std::vector<mk::TileSize> CumsumTilingFunc(
     
     uint32_t dtypeSize = (ctx.inputs[0].dtype == DType::I64) ? 8 : 4;
 
-    // 获取 axis 参数（第二个输入）
-    uint32_t axis = 0;
-    if (ctx.inputs.size() > 1) {
-        // axis 是 scalar，从 ctx.inputs[1] 获取
-        // 这里假设 axis 已经作为常量传入
-        axis = 0;  // 默认沿第一个维度
-    }
+    //  attrs 获取 axis
+    uint32_t axis = static_cast<uint32_t>(ctx.attrs.get<int64_t>("axis", 0));
 
-    // 单核处理所有元素
     uint32_t blockRows = totalElements;
 
     tilingData.totalElements = totalElements;
