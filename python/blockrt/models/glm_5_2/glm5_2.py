@@ -9,13 +9,13 @@ from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.models.model_cache import compute_graph_cache_key, ModelCache, GraphCacheKey
 
 class Glm52MegaKernel:
-    def __init__(self, model_args: ModelArgsGLM5, weight_dict):
+    def __init__(self, model_args: ModelArgsGLM5, weight_dict, tp_size: int = 1, tp_rank: int = 0):
         self.weight_dict = weight_dict
         self.outs = None
         self.device_id = torch.npu.current_device()
         self.model_cache = ModelCache()
         with torch.device("meta"):
-            self.model = Glm52MegaModel(model_args, weight_dict)
+            self.model = Glm52MegaModel(model_args, weight_dict, tp_size=tp_size, tp_rank=tp_rank)
         self.param_dict = dict(self.model.named_parameters())
         with torch.device(torch.npu.current_stream().device):
             self.load_weights(weight_dict)

@@ -70,9 +70,9 @@ class Glm52DenseMLP(nn.Module):
         ffn_size = intermediate_size // 2
         if not quantized:
             # Column parallel: split output (N) dimension
-            self.up_proj = Linear(hidden_size, intermediate_size // tp_size, quantized=False, rank=tp_rank)
+            self.up_proj = Linear(hidden_size, intermediate_size // tp_size, quantized=False)
             # Row parallel: split input (K) dimension
-            self.down_proj = Linear(ffn_size // tp_size, hidden_size, quantized=False, rank=tp_rank)
+            self.down_proj = Linear(ffn_size // tp_size, hidden_size, quantized=False)
         else:
             # 4D NZ format: [N/16, K/32, 16, 32] for FP4 packed weights
             # Scales: [N, ceil(K/64), MX_SCALE_COPY_GROUP_NUM(=2)]
@@ -255,6 +255,8 @@ class Glm52DecoderLayer(nn.Module):
             is_moe_layer: bool,
             layer_id: int,
             prefix: str = "",
+            tp_size: int = 1,
+            tp_rank: int = 0,
     ):
         super().__init__()
         self.prefix = prefix
@@ -281,8 +283,8 @@ class Glm52DecoderLayer(nn.Module):
                 intermediate_size=model_args.intermediate_size,
                 prefix=f"{prefix}.mlp",
                 quantized=model_args.quantized,
-                tp_size=model_args.tp_size,
-                tp_rank=model_args.tp_rank,
+                tp_size=tp_size,
+                tp_rank=tp_rank,
             )
 
     def forward(self, forward_batch_info:ForwardBatchInfo, positions, hidden_state, residual, prev_topk_indices=None):

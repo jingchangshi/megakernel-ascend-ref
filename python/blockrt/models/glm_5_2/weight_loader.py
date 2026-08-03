@@ -367,7 +367,6 @@ def load_glm5_2_weights(
                 )
                 # npu_format_cast keeps PyTorch shape 2D; manually reshape to 4D NZ.
                 n, k = w.shape
-                print(f"{w.shape=}")
                 weight_dict[w_key] = w.view(n // 16, k // 32, 16, 32)
 
             # ── Scale: checkpoint [N, S] → kernel [N, ceil(K/64), 2] ────
