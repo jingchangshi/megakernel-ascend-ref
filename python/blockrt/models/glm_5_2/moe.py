@@ -9,26 +9,36 @@ class MoeInitRouting(nn.Module):
         row_idx = expert_idx
         return torch.ops.mk_ascendc.moe_init_routing(x, row_idx, expert_idx)
 
-class MoeGatingTopk(nn.Module):
-    def __init__(self, topk = 8, dtype = torch.bfloat16, hidden_size = 2048, with_bias = False):
+class MoeGating(nn.Module):
+    def __init__(self, prefix = "", topk = 8, dtype = torch.bfloat16, hidden_size = 2048, num_experts = 256, with_bias = False):
         super().__init__()
         self.topk = topk
+        self.prefix = prefix
         assert(topk == 8)
-        self.bias = None
+        self.e_score_correction_bias = None
         if with_bias:
-            self.bias = nn.Parameter(
-                torch.empty(hidden_size, dtype = dtype)
+            self.e_score_correction_bias = nn.Parameter(
+                torch.empty(num_experts, dtype = dtype)
             )
         self.workspace = None
+        # self.in_features = hidden_size
+        # self.out_features = num_experts
+        w_shape = [num_experts, hidden_size]
+        self.weight = nn.Parameter(
+            torch.empty(w_shape, dtype=dtype),
+            requires_grad=False,
+        )
+
     def forward(self, x):
         if self.workspace is None:
             self.workspace = torch.empty_like(x)
         elif (self.workspace.shape != x.shape) or (self.workspace.dtype != x.dtype):
             self.workspace = torch.empty_like(x)
-        if self.bias is None:
-            self.bias = torch.zeros(x.shape[1], dtype = x.dtype)
-        return torch.ops.mk_ascendc.moe_gating_topk(x, self.bias, self.workspace)
-
+        if self.e_score_correction_bias is None:
+            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
+        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight)
+        topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_logits, self.e_score_correction_bias, self.workspace)
+        return topk_out, expert_idx_out, norm_out
 
 class MoeFinalizeRouting(nn.Module):
     def __init__(self):

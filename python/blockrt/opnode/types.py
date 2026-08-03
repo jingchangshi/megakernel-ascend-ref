@@ -51,3 +51,4 @@ class OpType(IntEnum):
     SWIGLU_GROUP_QUANT = 19
     BATCHMATMUL = 20
     DYNAMICMXQUANT = 21
+    MATMULW4A8 = 22

@@ -37,6 +37,7 @@ def _impl_add(x1: Tensor,x2: Tensor) -> Tensor:
       carrying ``mega_add`` and returns a placeholder output.
     - In eager mode: calls the C++ host wrapper via pybind11.
     """
+    assert(x1.shape == x2.shape)
     ctx = _get_capture_context()
     if ctx is not None:
         out = torch.empty_like(x1,
