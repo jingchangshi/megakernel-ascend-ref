@@ -171,5 +171,4 @@ class Glm52MegaModel(nn.Module):
             forward_batch_info, input_ids, positions,
             intermediate_tensors, inputs_embeds,
         )
-        return hidden_states
-        # return self.lm_head(hidden_states)
+        return self.lm_head(hidden_states)
