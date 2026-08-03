@@ -33,11 +33,7 @@ void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios; 
     __gm__ uint8_t *deviceA = (__gm__ uint8_t*)(ios_ptr[0]); 
     __gm__ uint8_t *deviceB = (__gm__ uint8_t*)(ios_ptr[1]); 
-    __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[2]); 
-
-    AscendC::printf("deviceA ptr =%p\n", (void*)ios_ptr[0]);
-    AscendC::printf("deviceB ptr =%p\n", (void*)ios_ptr[1]);
-    AscendC::printf("deviceC ptr =%p\n", (void*)ios_ptr[2]);
+    __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[2]);
 
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; 
     uint32_t m = (uint32_t)(args_ptr[0]); 
@@ -62,7 +58,6 @@ void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     ldc = transC ? static_cast<int64_t>(batchCount) * n : static_cast<int64_t>(n);
     strideC = transC ? static_cast<int64_t>(n) : static_cast<int64_t>(m) * ldc;
 
-    AscendC::printf("tiled_grouped_matmul_impl core id = %d\n", AscendC::GetBlockIdx());
     GemmCoord problemShape{m, n, k};
 
     using ElementA = half;
@@ -100,7 +95,6 @@ void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
         DispatchPolicy, L1TileShape, L0TileShape, ElementA, ElementB, ElementC, void, TileCopy>;
     using BlockEpilogue = void;
 
-    AscendC::printf("gemm_op in , Core = %d\n", AscendC::GetBlockIdx());
     if (problemShape.m() > problemShape.n()) {
         // Swizzle offset is 3 and direction is 0.
         using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 0>;

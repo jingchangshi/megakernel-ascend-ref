@@ -118,10 +118,6 @@ __aicore__ inline void MoeSortOneCore::CopyOut()
     AscendC::PipeBarrier<PIPE_ALL>();
     DataCopyPad(sourceRowGm, outLocal[this->sortNum], intriParams);
 
-    for (int64_t i=0; i<64;i++) {
-        AscendC::printf("----in sourceRowGm%d: %d\n", i, sourceRowGm(i));
-    }
-
     sortDataCopyOutQueue.FreeTensor(outLocal);
 }
 

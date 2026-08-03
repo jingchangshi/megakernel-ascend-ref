@@ -23,7 +23,7 @@ def shard_local(
     slice_size = tensor_dim // world_size
     return tensor.split(slice_size, dim=dim)[rank]
 
-
+global shmem_ptr_in
 def init_shemm(
     rank, 
     world_size,
@@ -48,14 +48,27 @@ def init_shemm(
     attributes.ip_port = ip_port
     attributes.option_attr.data_op_engine_type = engine_type
 
+    # 1. 先初始化，必须确保 ret == 0 才能继续
     ret = ash.aclshmem_init(attributes)
     if ret != 0:
-        raise ValueError("[ERROR] aclshmem_init failed")
+        raise ValueError(f"[ERROR] aclshmem_init failed with code {ret}")
 
+    # 2. 确保当前设备正确绑定
+    cur_dev = torch.npu.current_device()
 
-def create_shmem_tensor(size, dtype, device_id):
-    return ash.aclshmem_create_tensor(
-        size,
-        dtype=dtype,
-        device_id=device_id,
+    # 3. 创建共享 Tensor
+    global shmem_ptr_in
+    shmem_ptr_in = ash.aclshmem_create_tensor(
+        [100 * 1024 * 1024],
+        dtype=torch.bfloat16,
+        device_id=cur_dev,
     )
+    if shmem_ptr_in is None:
+        raise RuntimeError("[ERROR] aclshmem_create_tensor returned None, check your memory size or device state.")
+
+    print(f"init shemm success: {shmem_ptr_in=}", flush=True)
+
+
+def create_shmem_tensor():
+    global shmem_ptr_in
+    return shmem_ptr_in

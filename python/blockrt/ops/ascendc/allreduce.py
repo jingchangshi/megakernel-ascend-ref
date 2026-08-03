@@ -47,10 +47,9 @@ def _impl_allreduce(x: torch.Tensor) -> torch.Tensor:
         out = torch.empty_like(x)
         # todo: use global buffer
         from blockrt.dist.utils import create_shmem_tensor
-        shmem_tensor = create_shmem_tensor([100 * MB], dtype=x.dtype, device_id=rank)
         opnode = OpNode.from_capture(
             op_name="all_reduce",
-            inputs=[x, shmem_tensor],
+            inputs=[x],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
             attrs={'rank': rank, 'rank_size': world_size, 'use_shmem': 1},

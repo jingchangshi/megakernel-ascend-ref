@@ -190,7 +190,6 @@ public:
     {
         BlockScheduler scheduler(params.problemShape, MakeCoord(L1_TILE_M, L1_TILE_N));
         uint32_t coreLoops = scheduler.GetCoreLoops();
-        AscendC::printf("coreLoops ptr =%d\n", coreLoops);
         BlockMmad blockMmad(resource);
 
         AscendC::GlobalTensor<ElementA> gmA;
@@ -302,7 +301,6 @@ public:
         for (uint32_t batchIdx = 0; batchIdx < params.batchCount; ++batchIdx) {
             uint32_t startLoopIdx =
                 coreIdx < startCoreIdx ? coreIdx + coreNum - startCoreIdx : coreIdx - startCoreIdx;
-            AscendC::printf("startLoopIdx ptr =%d\n", startLoopIdx);
             // FP4 uses packed storage. Advance the typed GM pointer by the physical packed-element stride, matching
             // A8W4GroupedMxMatmul, instead of applying a logical tensor offset through GlobalTensor::operator[].
             AscendC::GlobalTensor<ElementPrologueB> gmBatchB;

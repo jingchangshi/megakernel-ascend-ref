@@ -23,6 +23,7 @@ from blockrt.ops.registry import _get_capture_context
 
 from blockrt.constants import kernel_object_path
 
+from blockrt.dist.utils import create_shmem_tensor
 
 # ── Real kernel: reuse matmulA5_w4a8 (A8W4 MX batched matmul) ──────────────
 _KERNEL_O = kernel_object_path("matmulA5_w4a8")
@@ -36,7 +37,7 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor) -> Tensor:
+def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor, rankSize: int) -> Tensor:
     """Capture-aware quantized matmul.
 
     Args:
@@ -55,7 +56,11 @@ def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor) ->
             N = w.shape[0] * w.shape[2]
         else:
             N = w.shape[0]
-        out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
+        if rankSize > 1:
+            shmem = create_shmem_tensor()
+            out = shmem[:M * N].reshape(M, N)
+        else:
+            out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
 
         opnode = OpNode.from_capture(
             op_name="matmulA5_w4a8",

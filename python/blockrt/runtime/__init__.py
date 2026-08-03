@@ -200,7 +200,7 @@ class MegakernelRuntime(BaseRuntime):
         desc.megaKernelHome = self._mega_home
         desc.callbackLibPath = self._lib_so_path
         desc.aicoreBlockDim = 24
-
+        desc.aicpuBlockDim = 4
         return desc
 
     # ── build / run ───────────────────────────────────────────────────────

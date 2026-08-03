@@ -49,7 +49,7 @@ def _impl_add_rms_norm(
         opnode = OpNode.from_capture(
             op_name="add_rms_norm",
             inputs=[x1, x2, gamma],
-            outputs=[out, rstd, residual],
+            outputs=[out, residual, rstd],
             kernel_bundle=_kernel_bundle,
         )
         return ctx.record(opnode)
