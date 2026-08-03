@@ -51,8 +51,6 @@ def main():
 
     # ── Load weights (TP2 splits weights by rank) ───────────────────────
     modle_args = ModelArgsGLM5()
-    modle_args.tp_size = tp_size
-    modle_args.tp_rank = rank
 
     glm52_weight = load_glm5_2_weights(
         MODEL_PATH,
@@ -63,7 +61,7 @@ def main():
     )
 
     # ── Create model ─────────────────────────────────────────────────────
-    glm5_mega = Glm52MegaKernel(modle_args, glm52_weight)
+    glm5_mega = Glm52MegaKernel(modle_args, glm52_weight, tp_size=tp_size, tp_rank=rank)
 
     # ── Forward ──────────────────────────────────────────────────────────
     num_tokens = NUM_TOKENS

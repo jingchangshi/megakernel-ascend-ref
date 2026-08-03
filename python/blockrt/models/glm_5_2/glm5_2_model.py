@@ -65,8 +65,10 @@ class _Glm52ModelCore(nn.Module):
     ``model.`` prefix (everything except ``lm_head``).
     """
 
-    def __init__(self, model_args: ModelArgsGLM5):
+    def __init__(self, model_args: ModelArgsGLM5, tp_size: int = 1, tp_rank: int = 0):
         super().__init__()
+        self.tp_size = tp_size
+        self.tp_rank = tp_rank
         self.embed_tokens = Embedding(
             model_args.vocab_size, model_args.hidden_size,
         )
@@ -79,7 +81,7 @@ class _Glm52ModelCore(nn.Module):
             is_moe = i >= model_args.first_k_dense_replace
             layers.append(Glm52DecoderLayer(
                 model_args, is_moe_layer=is_moe, layer_id=i,
-                prefix=f"model.layers.{i}",
+                prefix=f"model.layers.{i}" , tp_size= self.tp_size, tp_rank = self.tp_rank
             ))
         self.layers = nn.ModuleList(layers)
 
@@ -146,15 +148,17 @@ class Glm52MegaModel(nn.Module):
         self,
         model_args: ModelArgsGLM5,
         weights_dict: Optional[Dict[str, Tensor]] = None,
+        tp_size: int = 1,
+        tp_rank: int = 0,
     ):
         super().__init__()
         self.model_args = model_args
 
         # Transformer body — produces the ``model.`` prefix in param names.
-        self.model = _Glm52ModelCore(model_args)
+        self.model = _Glm52ModelCore(model_args, tp_size=tp_size, tp_rank=tp_rank)
         # LM head stays at top level (HF stores it as ``lm_head.weight``).
         self.lm_head = ParallelLinear(
-            model_args.hidden_size, model_args.vocab_size, "col"
+            model_args.hidden_size, model_args.vocab_size, "col",
         )
 
     # ── Forward ───────────────────────────────────────────────────────────

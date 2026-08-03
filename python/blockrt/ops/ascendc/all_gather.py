@@ -64,11 +64,14 @@ def _impl_all_gather(
             out_shape,
             dtype=x.dtype, device=x.device,
         )
-        from blockrt.dist.utils import create_shmem_tensor
-        shmem_tensor = create_shmem_tensor([100 * MB], dtype=x.dtype, device_id=rank)
+        # Schema requires allgather_ranks as 2nd input for shape inference:
+        #   y.shape = {dim("x", 0), dim("x", 1) * dim("allgather_ranks", 0)}
+        allgather_ranks = torch.empty(
+            (world_size,), dtype=x.dtype, device=x.device,
+        )
         opnode = OpNode.from_capture(
             op_name="all_gather",
-            inputs=[x],
+            inputs=[x, allgather_ranks],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
             attrs={'rank': rank, 'rank_size': world_size, 'use_shmem': 1},

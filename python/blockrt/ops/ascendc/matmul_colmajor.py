@@ -21,6 +21,9 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
+
+from blockrt.dist.utils import create_shmem_tensor
+
 _KERNEL_O = kernel_object_path("matmulA5")
 _KERNEL_NAME = "tiled_matmul_columnmajorA5"
 
@@ -33,7 +36,7 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_matmul_colmajor(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
+def _impl_matmul_colmajor(A: torch.Tensor, B: torch.Tensor, rankSize: int) -> torch.Tensor:
     """Capture-aware AscendC allreduce.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
@@ -51,7 +54,11 @@ def _impl_matmul_colmajor(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
             M, K = math.prod(A.shape[:-1]), A.shape[-1]
         N = B.shape[0]
         # out = torch.empty((M, B.shape[0]), dtype=A.dtype, device=A.device)
-        out = torch.empty((M, B.shape[0]), dtype=A.dtype, device=A.device)
+        if rankSize > 1:
+            shmem = create_shmem_tensor()
+            out = shmem[:(M * B.shape[0])].reshape(M, B.shape[0])
+        else:
+            out = torch.empty((M, B.shape[0]), dtype=A.dtype, device=A.device)
         assert(K == B.shape[1])
         A_2d = A.view(M, K)
         print(f"[_impl_matmul_colmajor]  {A_2d.size()=} {B.size()=} {out.size()=} {A_2d.data_ptr()=} {B.data_ptr()=} {out.data_ptr()=}")

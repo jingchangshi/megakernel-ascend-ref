@@ -122,7 +122,7 @@ class ParallelLinear(nn.Module):
                 raise RuntimeError(f"ParallelLinear {self.dtype=} not supported")
         else:
             if self.dtype == torch.bfloat16:
-                out = torch.ops.mk_ascendc.matmul_colmajor(hidden_states, self.weight)
+                out = torch.ops.mk_ascendc.matmul_colmajor(hidden_states, self.weight, self.world_size)
             else:
                 raise RuntimeError(f"ParallelLinear {self.dtype=} not supported")
         if self.world_size > 1:
