@@ -17,8 +17,7 @@ export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
 # CANN_DIR="${CANN_DIR:-/home/l00842523/megakernel/cann-8.5.0/}"
-CANN_DIR="${CANN_DIR:-/home/l00586294/Ascend/cann/}"
-export CANN_DIR
+export CANN_DIR="${CANN_DIR:-/usr/local/Ascend/cann}"
 
 if [ -f "${CANN_DIR}/set_env.sh" ]; then
     source "${CANN_DIR}/set_env.sh"
@@ -27,7 +26,7 @@ export ASCEND_TOOLKIT_HOME="${CANN_DIR}"
 export PATH="/home/w30065384/packages/examples/bin:/home/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/:${PATH}"
 
 # ── Shmem ────────────────────────────────────────────────────────────────
-SHMEM_HOME_PATH="${SHMEM_HOME_PATH:-/home/l00586294/shmem/install}"
+SHMEM_HOME_PATH="${SHMEM_HOME_PATH:-/usr/local/Ascend/shmem/latest}"
 if [ -f "${SHMEM_HOME_PATH}/set_env.sh" ]; then
     source "${SHMEM_HOME_PATH}/set_env.sh"
 fi

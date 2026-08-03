@@ -52,7 +52,7 @@ EOF
 }
 
 CLEAN=0
-PLATFORM="${PLATFORM:-A3}"
+PLATFORM="${PLATFORM:-}"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -69,6 +69,14 @@ while [[ $# -gt 0 ]]; do
         *)           log_error "Unknown option: $1"; usage ;;
     esac
 done
+
+if [ -z "${PLATFORM}" ]; then
+    if npu-smi info -t board -i 0 2>/dev/null | grep -q "Ascend950"; then
+        PLATFORM="A5"
+    else
+        PLATFORM="A3"
+    fi
+fi
 
 # ── Compile options (build-only) ─────────────────────────────────────────
 # WARNING: ENABLE_PROFILE must stay OFF to avoid 507018 aicpu exception
@@ -123,17 +131,12 @@ if [ -f .gitmodules ]; then
     #git submodule update --init --recursive
 fi
 
-PYBIND11_CMAKE_DIR=$(python3 -c "import pybind11; print(pybind11.get_cmake_dir())" 2>/dev/null || echo "")
-if [ -z "${PYBIND11_CMAKE_DIR}" ]; then
-    log_error "Cannot find pybind11 cmake dir. Is pybind11 installed?"
-    exit 1
-fi
-log_info "pybind11 cmake dir = ${PYBIND11_CMAKE_DIR}"
+PYTHON3_EXECUTABLE=$(which python3)
 
 log_info "Running CMake configure..."
 cmake -S . -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
-    -Dpybind11_DIR="${PYBIND11_CMAKE_DIR}" \
+    -DPython3_EXECUTABLE="${PYTHON3_EXECUTABLE}" \
     -DAICORE_ARCH="${AICORE_ARCH}"
 
 log_info "Building project (${JOBS} jobs)..."
