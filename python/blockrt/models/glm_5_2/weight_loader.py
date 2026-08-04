@@ -350,6 +350,57 @@ def load_glm5_2_weights(
                 s = weight_dict[s_key]
                 kg_part = s.shape[1] // tp_size
                 weight_dict[s_key] = s[:, tp_rank * kg_part:(tp_rank + 1) * kg_part].clone()
+            
+            for expert_idx in range(model_args.n_routed_experts):
+                for proj in ("up_proj"):
+                    w_key = f"model.layers.{layer_idx}.mlp.experts.{expert_idx}.{proj}.weight"
+                    if w_key in weight_dict:
+                        w = weight_dict[w_key]
+                        n_part = w.shape[2] // tp_size
+                        weight_dict[w_key] = w[:, :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+
+                    s_key = f"model.layers.{layer_idx}.mlp.experts.{expert_idx}.{proj}.weight_scale"
+                    if s_key in weight_dict:
+                        s = weight_dict[s_key]
+                        n_part = s.shape[1] // tp_size
+                        weight_dict[s_key] = s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+                for proj in ("down_proj"):
+                    w_key = f"model.layers.{layer_idx}.mlp.experts.{expert_idx}.{proj}.weight"
+                    if w_key in weight_dict:
+                        w = weight_dict[w_key]
+                        n_part = w.shape[1] // tp_size
+                        weight_dict[w_key] = w[:, tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :].clone()
+
+                    s_key = f"model.layers.{layer_idx}.mlp.experts.{expert_idx}.{proj}.weight_scale"
+                    if s_key in weight_dict:
+                        s = weight_dict[s_key]
+                        n_part = s.shape[2] // tp_size
+                        weight_dict[s_key] = s[:,:, tp_rank * n_part:(tp_rank + 1) * n_part,:].clone()
+            #shared experts
+            for proj in ("up_proj"):
+                w_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight"
+                if w_key in weight_dict:
+                    w = weight_dict[w_key]
+                    n_part = w.shape[2] // tp_size
+                    weight_dict[w_key] = w[:, :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+
+                s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
+                if s_key in weight_dict:
+                    s = weight_dict[s_key]
+                    n_part = s.shape[1] // tp_size
+                    weight_dict[s_key] = s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+            for proj in ("down_proj"):
+                w_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight"
+                if w_key in weight_dict:
+                    w = weight_dict[w_key]
+                    n_part = w.shape[1] // tp_size
+                    weight_dict[w_key] = w[:, tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :].clone()
+
+                s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
+                if s_key in weight_dict:
+                    s = weight_dict[s_key]
+                    n_part = s.shape[2] // tp_size
+                    weight_dict[s_key] = s[:,:, tp_rank * n_part:(tp_rank + 1) * n_part,:].clone()
 
     # ── Convert DenseMLP quantized weights to NZ format ──────────────────
     # Checkpoint stores FP4 packed weight as 2D [N, K/2] uint8.
