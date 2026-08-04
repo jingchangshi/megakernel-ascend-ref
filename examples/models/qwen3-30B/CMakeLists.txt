@@ -104,10 +104,6 @@ install(TARGETS ${TARGET_NAME}
     DESTINATION "${MK_OUTPUT_DIR}/examples/models/qwen3-30B"
 )
 
-# pybind
-list(APPEND CMAKE_PREFIX_PATH ${pybind11_DIR})
-find_package(pybind11 REQUIRED)
-
 pybind11_add_module(mega_pybind service.cpp qwen3_model.cpp common/communication.cpp)
 
 # 确保包含 Python 头文件目录

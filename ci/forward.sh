@@ -32,6 +32,10 @@ run_forward_test() {
         return 1
     fi
 
+    if ! (cd "${PROJECT_DIR}/ci" && bash "malloc.sh" "${DEVICE_ID}"); then
+        log_warn "内存申请检测失败"
+    fi
+
     local log_file="${OUTPUT_DIR}/forward_test.log"
     log_info "运行 test_forward.py ..."
 

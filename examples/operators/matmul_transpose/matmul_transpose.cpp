@@ -138,7 +138,7 @@ static int runGroupedMatmulTest(
 
     std::vector<op::fp16_t> hostC(problemCount * m * n);
 
-    static const std::string kDataRoot = "../../../examples/operators/matmul_transpose/data";
+    static const std::string kDataRoot = "./data";
 
     std::cout << " problemCount * m * n is:" << problemCount * m * n << " ";
     std::vector<float> hostGolden(problemCount * m * n);

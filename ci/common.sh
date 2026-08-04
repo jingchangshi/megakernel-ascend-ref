@@ -21,6 +21,7 @@ CI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${CI_DIR}/.." && pwd)"
 
 # ============ 默认参数 ============
+CI_PLATFORM="${CI_PLATFORM:-}"
 MODEL_PATH="${MODEL_PATH:-/mnt/nfs_share/weights/Qwen3-30B-A3B}"
 HOST="${HOST:-0.0.0.0}"
 PORT_PERF="${PORT_PERF:-30001}"
@@ -89,12 +90,19 @@ setup_env() {
         log_info "Megakernel: 禁用"
     fi
 
-    export CANN_DIR="/usr/local/Ascend/cann-8.5.0"
+    export CANN_DIR="/usr/local/Ascend/cann"
     export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"
-    export ENABLE_PLATFORM_A3=ON
+    if [[ -z "${CI_PLATFORM:-}" ]]; then
+        local detected="A3"
+        if npu-smi info -t board -i 0 2>/dev/null | grep -q "Ascend950"; then
+            detected="A5"
+        fi
+        CI_PLATFORM="${detected}"
+        log_info "自动检测平台: ${CI_PLATFORM}"
+    fi
 
     cd "${PROJECT_DIR}"
-    sed -i 's#export CANN_DIR="[^"]*"#export CANN_DIR="/usr/local/Ascend/cann-8.5.0"#g' set_env.sh
+    sed -i 's#export CANN_DIR="[^"]*"#export CANN_DIR="/usr/local/Ascend/cann"#g' set_env.sh
     sed -i 's#export SHMEM_HOME_PATH="[^"]*"#export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"#g' set_env.sh
     source set_env.sh
     echo "MEGA_KERNEL_HOME=$MEGA_KERNEL_HOME"

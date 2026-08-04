@@ -1,7 +1,7 @@
 # callbacks/CMakeLists.txt
 
 if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-    set(CMAKE_CXX_COMPILER /home/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-g++)
+    set(CMAKE_CXX_COMPILER ${AARCH64_CROSS_CXX})
 endif()
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")

@@ -44,40 +44,6 @@ target_link_libraries(buildGraph PRIVATE mk_system_builder)
 # Python Binding 编译 (新增部分)
 # ==========================================
 
-# 查找 Python 和 Pybind11
-# 需要确保环境中安装了 pybind11 (pip install pybind11)
-find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
-find_package(pybind11 REQUIRED)
-find_library(ATEN_LIBRARY ATen HINTS /path/to/aten/lib)
- 
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c
-    "import torch; print(torch.__path__[0])"
-    OUTPUT_VARIABLE TORCH_PYTHON_PATH
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c
-    "from distutils.sysconfig import get_python_lib; print(get_python_lib())"
-    OUTPUT_VARIABLE PYTHON_SITE_PACKAGES
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-
-if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-    set(PYTHON_SITE_PACKAGES "/usr/local/python3.11.10/lib/python3.11/site-packages/")
-endif()
-
-if(TORCH_PYTHON_PATH)
-    set(TORCH_PYTHON_INCLUDE_DIR "${TORCH_PYTHON_PATH}/include")
-    set(TORCH_LIB_DIR "${TORCH_PYTHON_PATH}/lib")
-    message(STATUS "Found torch include at ${TORCH_PYTHON_INCLUDE_DIR}")
-else()
-    message(FATAL_ERROR "torch not found via Python")
-endif()
-
 # 绑定注册、组图和运行接口
 pybind11_add_module(ascendmk_rt
     ${MK_SOURCE_DIR}/blade/builder/python/rt_bind.cpp
@@ -104,10 +70,7 @@ target_include_directories(ascendmk_rt PRIVATE
     ${ASCEND_TOOLKIT_HOME}/compiler/tikcpp/tikcfw/interface
     ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/pkg_inc
     ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
-    ${PYTHON_SITE_PACKAGES}/torch/include
-    ${PYTHON_SITE_PACKAGES}/torch/include/torch/csrc/api/include
-    ${TORCH_PYTHON_INCLUDE_DIR}
-    ${TORCH_PYTHON_INCLUDE_DIR}/torch/csrc/api/include
+    ${TORCH_INCLUDE_DIRS}
 )
 
 # 链接 libmega.so 和 ACL 库
@@ -118,11 +81,10 @@ target_link_libraries(ascendmk_rt PRIVATE
     ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so
     mk_system_builder
     buildGraph
-    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}//lib64/libascendcl.so
-    ${PYTHON_SITE_PACKAGES}/torch/lib/libc10.so
-    ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
-    ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so
-    ${PYTHON_SITE_PACKAGES}/torch_npu/lib/libtorch_npu.so
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64/libascendcl.so
+    torch
+    ${TORCH_DIR}/lib/libtorch_python.so
+    ${TORCH_NPU_DIR}/lib/libtorch_npu.so
 )
 
 # 绑定依赖语义接口
@@ -137,21 +99,17 @@ target_include_directories(ascendmk_dp PRIVATE
     ${MK_SOURCE_DIR}/blade/builder/include
     ${MK_SOURCE_DIR}/blade/runtime/include
     ${MK_SOURCE_DIR}/examples/callbacks
-    ${PYTHON_SITE_PACKAGES}/torch/include
-    ${PYTHON_SITE_PACKAGES}/torch/include/torch/csrc/api/include
-    ${TORCH_PYTHON_INCLUDE_DIR}
-    ${TORCH_PYTHON_INCLUDE_DIR}/torch/csrc/api/include
+    ${TORCH_INCLUDE_DIRS}
 )
 add_dependencies(ascendmk_dp build_libmega mk_system_builder buildGraph)
  
 target_link_libraries(ascendmk_dp PRIVATE
     ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so
     mk_system_builder
-    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}//lib64/libascendcl.so
-    ${PYTHON_SITE_PACKAGES}/torch/lib/libc10.so
-    ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch.so
-    ${PYTHON_SITE_PACKAGES}/torch/lib/libtorch_python.so
-    ${PYTHON_SITE_PACKAGES}/torch_npu/lib/libtorch_npu.so
+    ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64/libascendcl.so
+    torch
+    ${TORCH_DIR}/lib/libtorch_python.so
+    ${TORCH_NPU_DIR}/lib/libtorch_npu.so
 )
 
 # 安装 Python 模块

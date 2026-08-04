@@ -97,8 +97,7 @@ target_include_directories(add_rms_norm_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/register
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${Python3_INCLUDE_DIRS}
-    ${TORCH_PYTHON_INCLUDE_DIR}
-    ${TORCH_PYTHON_INCLUDE_DIR}/torch/csrc/api/include
+    ${TORCH_INCLUDE_DIRS}
     ${PYBIND11_INCLUDE_DIR}
     ${ASCEND_TOOLKIT_HOME}/include
     ${ASCEND_TOOLKIT_HOME}/include/experiment/runtime

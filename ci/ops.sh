@@ -10,15 +10,16 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
-OPS_TIMEOUT=${OPS_TIMEOUT:-300}
+OPS_TIMEOUT=${OPS_TIMEOUT:-60}
 
 run_operator() {
     local op_name="$1"
     local type="$2"
-    local exe="${BIN_DIR}/${op_name}"
+    local work_dir="${3:-${BIN_DIR}}"
+    local exe="${BIN_DIR}/${op_name}_exe"
     local status="PASS"
     local start_time=$(date +%s%N)
-
+    cd "${work_dir}"
     if [[ "$type" == "multi" ]]; then
         log_info "运行 $op_name (多卡, device_ids=$device_ids)"
         local -a pids=()
@@ -78,31 +79,62 @@ run_ops_test() {
 
     # 算子列表
     local operators=(
-        "add_rms_norm_exe:single"
-        "all_gather_exe:multi"
-        "all_reduce_exe:multi"
-        "flash_attention_infer_exe:single"
-        "gather_v2_exe:single"
-        "grouped_matmul_exe:single"
-        "matmul_exe:single"
-        "moe_compute_expert_tokens_exe:single"
-        "moe_finalize_routing_v2_exe:single"
-        "moe_gating_topk_softmax_exe:single"
-        "moe_init_routing_exe:single"
-        "rain_fusion_attention_exe:single"
-        "reshape_and_cache_nd_exe:single"
-        "rms_norm_exe:single"
-        "rope_exe:single"
-        "swiglu_forward_exe:single"
+        "add_rms_norm:single"
+        "all_gather:multi"
+        "all_reduce:multi"
+        "flash_attention_infer:single"
+        "gather_v2:single"
+        "grouped_matmul:single"
+        "matmul:single"
+        "moe_compute_expert_tokens:single"
+        "moe_finalize_routing_v2:single"
+        "moe_gating_topk_softmax:single"
+        "moe_init_routing:single"
+        "rain_fusion_attention:single"
+        "reshape_and_cache_nd:single"
+        "rms_norm:single"
+        "rope:single"
+        "swiglu_forward:single"
     )
+    if [[ "${CI_PLATFORM}" == "A5" ]]; then
+        operators=(
+            "abs:single"
+            "add:single"
+            "add_rms_norm:single"
+            "all_gather:multi"
+            "all_reduce:multi"
+            "cumsum:single"
+            "dynamic_mx_quant:single"
+            "dynamic_quant_v2:single"
+            "gather_v2:single"
+            # "grouped_matmul_w4a8:single"
+            "kv_quant_sparse_flash_attention:single"
+            "matmulA5:single"
+            # "matmulA5_fp8:single"
+            # "matmulA5_w4a8:single"
+            "matmul_mxfp8:single"
+            "matmul_rope:single"
+            "matmul_transpose:single"
+            # "moe_finalize_routing_v2:single"
+            "moe_gating_topk:single"
+            # "moe_init_routing_v3:single"
+            "moe_token_unpermute:single"
+            "quant_lightning_indexer:single"
+            "rms_norm:single"
+            "rms_norm_dynamic_mxfp8:single"
+            "rms_norm_rope_scatter:single"
+            # "swiglu_group_quant:single"
+        )
+    fi
 
     mkdir -p "$(dirname "$OPS_RESULTS_JSON")"
     local results=()
     for entry in "${operators[@]}"; do
-        local op_name="${entry%:*}"
+        IFS=':' read -r op_name op_type <<< "$entry"
+        local op_src_dir="${PROJECT_DIR}/examples/operators/${op_name}"
         local result
         for attempt in 1 2; do
-            result=$(run_operator "$op_name" "${entry#*:}")
+            result=$(run_operator "$op_name" "${op_type}" "${op_src_dir}")
             if echo "$result" | jq -e '.status == "PASS"' >/dev/null 2>&1; then
                 break
             fi

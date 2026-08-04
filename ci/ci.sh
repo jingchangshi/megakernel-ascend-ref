@@ -46,31 +46,59 @@ if [[ ! -d ci ]]; then
     exit 0
 fi
 
+if npu-smi info -t board -i 0 2>/dev/null | grep -q "Ascend950"; then
+    CI_PLATFORM="A5"
+else
+    CI_PLATFORM="A3"
+fi
+echo "CI_PLATFORM=${CI_PLATFORM}"
+
 select_devices() {
     local -a d
-    for i in 4 3 7 6 5 2 1 0; do
-        for c in 0 1; do
-            npu-smi info -t proc-mem -i $i -c $c 2>/dev/null | grep -q "Process id" || {
-                d+=($((i*2+c)))
-                ((${#d[@]}==2)) && echo "${d[0]},${d[1]}" && return 0
+    if [[ "$CI_PLATFORM" == "A5" ]]; then
+        for i in 3 2 1 0; do
+            npu-smi info -t proc-mem -i $i 2>/dev/null | grep -q "Process id" || {
+                echo "$i" && return 0
             }
         done
-    done
+    else
+        for i in 4 3 7 6 5 2 1 0; do
+            for c in 0 1; do
+                npu-smi info -t proc-mem -i $i -c $c 2>/dev/null | grep -q "Process id" || {
+                    d+=($((i*2+c)))
+                    ((${#d[@]}==2)) && echo "${d[0]},${d[1]}" && return 0
+                }
+            done
+        done
+    fi
     echo "无卡可用" >&2; return 1
 }
 
 DEVICE_IDS=$(select_devices) || exit 1
-echo "DEVICE_IDS=${DEVICE_IDS}"
+TP=$(echo "$DEVICE_IDS" | tr ',' '\n' | wc -l)
+echo "TP=${TP} DEVICE_IDS=${DEVICE_IDS}"
 
 rm -rf 3rdparty/catlass
 cp -r /data2/mega_ci/_deps/catlass-b50cad688e03281c9281e421edd01369b6dd2144 3rdparty/catlass
+if [[ "$CI_PLATFORM" == "A5" ]]; then
+    rm -rf 3rdparty/catlass_a5
+    cp -r /data2/mega_ci/_deps/catlass-1e0503c9f1cfd1098ab9d529b7eb7173a1df1bb8 3rdparty/catlass_a5
+    cp -r /data2/mega_ci/_deps/op_data/* examples/operators/
+fi
+
+if [[ "$CI_PLATFORM" == "A5" ]]; then
+    PIPELINE_STEPS="build ops"
+else
+    PIPELINE_STEPS="build ops forward"
+fi
+echo "PIPELINE_STEPS=${PIPELINE_STEPS}"
 
 mkdir -p "${WORKSPACE}/results"
 
 docker exec \
     mega_ci bash -c '
-        cd "$1/megakernel" && bash ci/pipeline.sh tp=2 deviceid="$2" build ops forward 2>&1 | tee "$1/results/run.log"
-    ' bash "$WORKSPACE" "${DEVICE_IDS}"
+        cd "$1/megakernel" && bash ci/pipeline.sh tp="$2" deviceid="$3" $4 2>&1 | tee "$1/results/run.log"
+    ' bash "$WORKSPACE" "${TP}" "${DEVICE_IDS}" "${PIPELINE_STEPS}"
 
 if [[ -f "${WORKSPACE}/results/ci_report.json" ]]; then
     echo -e "\n==================== 统计报告 ===================="

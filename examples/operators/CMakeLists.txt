@@ -26,70 +26,6 @@ set(SHMEM_HOME_PATH "$ENV{SHMEM_HOME_PATH}")
 option(BUILD_KERNELS "Recompile AscendC kernels with ccec" ON)
 option(BUILD_BLOCKRT "Build PyTorch blockrt_ops extension" ON)
 
-# Find Python and PyTorch dependencies
-
-find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
-
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c "import torch; print(torch.__path__[0])"
-    OUTPUT_VARIABLE TORCH_PYTHON_PATH
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-
-# 设置 TORCH_LIB_DIR
-set(TORCH_LIB_DIR "${TORCH_PYTHON_PATH}/lib")
-message(STATUS "TORCH_LIB_DIR: ${TORCH_LIB_DIR}")
-
-# 验证 PyTorch 库是否存在
-if(EXISTS "${TORCH_LIB_DIR}/libtorch.so")
-    message(STATUS "✅ libtorch.so found at: ${TORCH_LIB_DIR}")
-else()
-    message(WARNING "❌ libtorch.so NOT found at: ${TORCH_LIB_DIR}")
-endif()
-
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c
-        "from distutils.sysconfig import get_python_lib; print(get_python_lib())"
-    OUTPUT_VARIABLE PYTHON_SITE_PACKAGES
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c "import pybind11; import os; print(os.path.join(pybind11.get_include(), ''))"
-    OUTPUT_VARIABLE PYBIND11_INCLUDE_DIR
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c "import torch_npu; import os; print(os.path.join(torch_npu.__path__[0], 'lib', ''))"
-    OUTPUT_VARIABLE TORCH_NPU_LIB_DIR
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-
-# ── 获取 Python 库路径 ──────────────────────────────────────────────────
-
-execute_process(
-    COMMAND ${Python3_EXECUTABLE} -c "import sys; from distutils.sysconfig import get_config_var; print(get_config_var('LIBDIR'))"
-    OUTPUT_VARIABLE PYTHON_LIB_DIR
-    OUTPUT_STRIP_TRAILING_WHITESPACE
-    ERROR_QUIET
-)
-
-if(NOT PYTHON_LIB_DIR)
-    execute_process(
-        COMMAND ${Python3_EXECUTABLE} -c "import sys; print(sys.prefix)"
-        OUTPUT_VARIABLE PYTHON_PREFIX
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-    )
-    set(PYTHON_LIB_DIR "${PYTHON_PREFIX}/lib")
-endif()
-message(STATUS "PYTHON_LIB_DIR: ${PYTHON_LIB_DIR}")
-
 # ── 收集算子源文件的变量 ──────────────────────────────────────────
 # 源文件分两类:
 #   - C++ 注册和 tiling 源文件 → 编入 libmk_operators.a
@@ -332,6 +268,7 @@ function(mk_add_example EXAMPLE_NAME)
 
     # 步骤2b: 用 ccec 链接 example.o + register.o → exe
     add_custom_target(build_${EXAMPLE_NAME} ALL
+        DEPENDS ${EXAMPLE_OBJ} ${REGISTER_OBJ}
         COMMAND ${CCEC}
             ${EXAMPLE_OBJ}
             ${REGISTER_OBJ}
@@ -736,13 +673,14 @@ if(BUILD_BLOCKRT AND _BLOCKRT_OP_NAMES)
         PRIVATE
             TORCH_EXTENSION_NAME=blockrt_ops
     )
-
+    message("TORCH_DIR=${TORCH_DIR}")
+    message("TORCH_NPU_DIR=${TORCH_NPU_DIR}")
     target_include_directories(blockrt_ops
         PRIVATE
             ${CMAKE_CURRENT_BINARY_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}
-            ${TORCH_PYTHON_PATH}/include
-            ${TORCH_PYTHON_PATH}/include/torch/csrc/api/include
+            ${TORCH_NPU_DIR}/include
+            ${TORCH_INCLUDE_DIRS}
             ${PYBIND11_INCLUDE_DIR}
             ${Python3_INCLUDE_DIRS}
             ${_ALL_OPERATOR_INCLUDES}
@@ -764,12 +702,11 @@ if(BUILD_BLOCKRT AND _BLOCKRT_OP_NAMES)
 
     target_link_directories(blockrt_ops
         PRIVATE
-            ${TORCH_LIB_DIR}
             ${TORCH_NPU_LIB_DIR}
             ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib
             ${ASCEND_TOOLKIT_HOME}/lib64
             ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
-            ${PYTHON_LIB_DIR}
+            ${Python3_LIBRARY_DIRS}
     )
 
     target_link_libraries(blockrt_ops
@@ -781,11 +718,9 @@ if(BUILD_BLOCKRT AND _BLOCKRT_OP_NAMES)
             stdc++
             pthread
             dl
-            c10
             torch
-            torch_cpu
-            torch_python
-            torch_npu
+            ${TORCH_DIR}/lib/libtorch_python.so
+            ${TORCH_NPU_DIR}/lib/libtorch_npu.so
     )
 
     set_target_properties(blockrt_ops PROPERTIES
