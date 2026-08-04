@@ -17,7 +17,8 @@ mk::SchemaBuilder defineAddSchema() {
     // x2 存在 [1, N] 或 [N] 广播特性
     op.outputTile("y")
         .tileDims("m", "n")
-        .reads("x1", {axismap::dim("m"), axismap::all()});
+        .reads("x1", {axismap::dim("m"), axismap::all()})
+        .reads("x2", {axismap::all(), axismap::all()});
 
     return op;
 }

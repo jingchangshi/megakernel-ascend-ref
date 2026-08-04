@@ -121,6 +121,7 @@ main() {
     echo "============================================"
     echo "  Megakernel CI Pipeline"
     echo "  时间: $(date)"
+    echo "  平台: ${CI_PLATFORM}"
     echo "============================================"
     echo "  模型:    ${MODEL_PATH}"
     echo "  TP:      ${TP} (device: ${DEVICE_IDS_STR})"
@@ -131,7 +132,7 @@ main() {
 
     setup_env
 
-    export CANN_DIR="/usr/local/Ascend/cann-8.5.0"
+    export CANN_DIR="/usr/local/Ascend/cann"
     export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"
     source "${PROJECT_DIR}/set_env.sh"
     echo "MEGA_KERNEL_HOME=$MEGA_KERNEL_HOME"

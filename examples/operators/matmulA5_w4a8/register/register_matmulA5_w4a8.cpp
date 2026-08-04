@@ -13,7 +13,7 @@ static mk::SchemaBuilder defineMatmulSchema() {
     // A=[M,K] FP8, B=[N/16,K/32,16,32] 4D NZ or [N,K/2] 2D packed, C=[M,N] BF16
     // For 2D B=[N,K/2]: N = dim("B",0).
     // For 4D NZ B=[N/16,K/32,16,32]: N = dim("B",0) * dim("B",2).
-    op.output("C").dtype(DType::BF16).shape({dim("A", 0), dim("B", 0) * dim("B", 2)});
+    op.output("C").dtype(DType::BF16).shape({dim("A", 0), dim("B", 1) * dim("B", 2)});
     op.outputTile("C")
         .tileDims("m", "n")
         .reads("A", {axismap::dim("m"), axismap::all()})

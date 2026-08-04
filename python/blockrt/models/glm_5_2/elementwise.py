@@ -13,3 +13,9 @@ class Cumsum(nn.Module):
         super().__init__()
     def forward(self, x: Tensor):
         return torch.ops.mk_ascendc.cumsum(x)
+
+class Abs(nn.Module):
+    def __init__(self):
+        super().__init__()
+    def forward(self, x: Tensor):
+        return torch.ops.mk_ascendc.abs(x)

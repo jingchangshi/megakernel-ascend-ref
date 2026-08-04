@@ -179,7 +179,7 @@ static int runGroupedMatmulTest(
 
     std::vector<op::fp16_t> hostC(m * n);
 
-    static const std::string kDataRoot = "../../../examples/operators/grouped_matmul_w4a8/data";
+    static const std::string kDataRoot = "./data";
 
     std::vector<float> hostGolden(m * n);
     std::string outputFileName = kDataRoot + "/golden/expected_data.bin";
