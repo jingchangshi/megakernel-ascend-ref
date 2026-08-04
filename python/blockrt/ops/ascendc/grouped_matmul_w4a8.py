@@ -64,8 +64,8 @@ def _impl_grouped_matmul_w4a8(
     ctx = _get_capture_context()
     if ctx is not None:
         # N from weight shape: W is [num_experts, N, K_per_expert] in schema
-        M = x.shape[0]
-        N = w.shape[1]
+        M = scale_b.shape[0]
+        N = w.shape[2] * w.shape[3]
         out = torch.empty((M, N), dtype=torch.float16, device=x.device)
 
         opnode = OpNode.from_capture(
