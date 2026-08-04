@@ -146,8 +146,8 @@ class Glm52MoESharedExpert(nn.Module):
         assert(n_shared_experts == 1)
         self.prefix = prefix
         up_in_features = model_args.hidden_size
-        up_out_features = model_args.moe_intermediate_size / tp_size
-        down_in_features = model_args.moe_intermediate_size / tp_size
+        up_out_features = int(model_args.moe_intermediate_size / tp_size)
+        down_in_features = int(model_args.moe_intermediate_size / tp_size)
         down_out_features = model_args.hidden_size
         # `in_features` passed to MXFP8Linear is K_bytes (FP4 packed:
         # 1 byte = 2 FP4 elements).  dynamic_mx_quant halves hidden_size,
@@ -181,8 +181,8 @@ class Glm52MoEExpert(nn.Module):
 
         num_experts = model_args.n_routed_experts
         up_in_features = model_args.hidden_size
-        up_out_features = model_args.moe_intermediate_size / tp_size
-        down_in_features = model_args.moe_intermediate_size / tp_size
+        up_out_features = int(model_args.moe_intermediate_size / tp_size)
+        down_in_features = int(model_args.moe_intermediate_size / tp_size)
         down_out_features = model_args.hidden_size
 
         self.init_routing = MoeInitRouting()
