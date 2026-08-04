@@ -105,14 +105,8 @@ class W4A8Linear(nn.Module):
             torch.empty(out_features * 2 if self.is_gate_up else out_features, int(n_blocks / 2) if self.is_gate_up else n_blocks, 2, dtype=torch.uint8),
             requires_grad=False,
         )
-        n_blocks = (out_features + blk_out - 1) // blk_out
-        self.x_scale = nn.Parameter(
-            torch.empty(out_features, int(n_blocks / 2), 2, dtype=torch.uint8),
-            requires_grad=False,
-        )
 
-
-    def forward(self, x: Tensor) -> Tensor:
+    def forward(self, x: Tensor, x_scale: Tensor) -> Tensor:
         """Forward: FP8 * FP8 matmul → BF16 output.
 
         Args:
@@ -124,7 +118,7 @@ class W4A8Linear(nn.Module):
         """
         orig_shape = x.shape
 
-        out = torch.ops.mk_ascendc.matmul_w4a8(x, self.weight, self.x_scale, self.weight_scale)
+        out = torch.ops.mk_ascendc.matmul_w4a8(x, self.weight, x_scale, self.weight_scale)
         #print(f"MXFP8Linear{out.shape=}", flush=True)
         return out.reshape(*orig_shape[:-1], self.out_features)
          
