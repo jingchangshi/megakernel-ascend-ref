@@ -1,3 +1,4 @@
+import builtins
 import shmem as ash
 import torch
 import torch.distributed as dist
@@ -6,6 +7,10 @@ import torch.distributed as dist
 DEFAULT_SHMEM_SIZE = 1 << 30
 DEFAULT_SHMEM_IP_PORT = "tcp://127.0.0.1:8666"
 DEFAULT_SHMEM_ENGINE = ash.OpEngineType.MTE
+
+# Singleton key stored on builtins — survives import path differences
+# (from python.blockrt.dist.utils vs from blockrt.dist.utils)
+_SHMEM_KEY = '_mk_shmem_ptr'
 
 
 def shard_local(
@@ -23,9 +28,8 @@ def shard_local(
     slice_size = tensor_dim // world_size
     return tensor.split(slice_size, dim=dim)[rank]
 
-global shmem_ptr_in
 def init_shemm(
-    rank, 
+    rank,
     world_size,
     mem_size = DEFAULT_SHMEM_SIZE,
     ip_port = DEFAULT_SHMEM_IP_PORT,
@@ -56,19 +60,28 @@ def init_shemm(
     # 2. 确保当前设备正确绑定
     cur_dev = torch.npu.current_device()
 
-    # 3. 创建共享 Tensor
-    global shmem_ptr_in
-    shmem_ptr_in = ash.aclshmem_create_tensor(
+    # 3. 创建共享 Tensor — 存到 builtins (全局唯一，不受导入路径影响)
+    ptr = ash.aclshmem_create_tensor(
         [100 * 1024 * 1024],
         dtype=torch.bfloat16,
         device_id=cur_dev,
     )
-    if shmem_ptr_in is None:
+    if ptr is None:
         raise RuntimeError("[ERROR] aclshmem_create_tensor returned None, check your memory size or device state.")
+    setattr(builtins, _SHMEM_KEY, ptr)
 
-    print(f"init shemm success: {shmem_ptr_in=}", flush=True)
+    print(f"init shemm success: {ptr.shape=}", flush=True)
 
 
 def create_shmem_tensor():
-    global shmem_ptr_in
-    return shmem_ptr_in
+    """Get the global shmem tensor.
+
+    Stored on ``builtins`` so it works regardless of the import path used
+    (``python.blockrt.dist.utils`` vs ``blockrt.dist.utils``).
+    """
+    ptr = getattr(builtins, _SHMEM_KEY, None)
+    if ptr is None:
+        raise RuntimeError(
+            "shmem not initialized. Call init_shemm() first."
+        )
+    return ptr
