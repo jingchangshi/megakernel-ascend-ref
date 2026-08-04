@@ -31,8 +31,8 @@ _kernel_bundle = KernelBundle(
 
 
 def _impl_moe_init_routing(
-    x: Tensor, row_idx: Tensor, expert_idx: Tensor,
-) -> Tuple[Tensor, Tensor, Tensor]:
+    x: Tensor, expert_idx: Tensor, workspace: Tensor, num_experts: int
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
     """Capture-aware AscendC moe_init_routing.
 
     Returns ``(expanded_x, expanded_row_idx, expanded_expert_idx)``.
@@ -44,22 +44,22 @@ def _impl_moe_init_routing(
     ctx = _get_capture_context()
     if ctx is not None:
         num_tokens, hidden_size = x.shape
-        top_k = row_idx.shape[-1]
+        top_k = expert_idx.shape[-1]
         total = num_tokens * top_k
         expanded_x = torch.empty(
-            total, hidden_size, dtype=x.dtype, device=x.device)
+            total, hidden_size, dtype= torch.uint8, device=x.device)
         expanded_row_idx = torch.empty(
             total, dtype = torch.int32, device=x.device)
         expanded_expert_idx = torch.empty(
-            total, dtype = torch.int32, device=x.device)
+            num_experts, dtype = torch.int64, device=x.device)
         expanded_scale = torch.empty(
-            total, dtype = torch.int32, device=x.device)
+            total, int(hidden_size // 32) , 2, dtype = torch.uint8, device=x.device)
         opnode = OpNode.from_capture(
             op_name="moe_init_routing_v3",
-            inputs=[x, row_idx, expert_idx, expanded_scale],
-            outputs=[expanded_x, expanded_row_idx, expanded_expert_idx],
+            inputs=[x, expert_idx, workspace],
+            outputs=[expanded_x, expanded_row_idx, expanded_expert_idx, expanded_scale],
             kernel_bundle=_kernel_bundle,
         )
         return ctx.record(opnode)
 
-    return blockrt_ops.moe_init_routing(x, row_idx, expert_idx)
+    return blockrt_ops.moe_init_routing(x, expert_idx, workspace)

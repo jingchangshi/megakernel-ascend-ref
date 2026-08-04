@@ -3,11 +3,14 @@ import torch.nn as nn
 
 
 class MoeInitRouting(nn.Module):
-    def __init__(self):
+    def __init__(self, num_experts = 256):
         super().__init__()
+        self.workspace = None
+        self.num_experts = num_experts
     def forward(self, x, expert_idx):
-        row_idx = expert_idx
-        return torch.ops.mk_ascendc.moe_init_routing(x, row_idx, expert_idx)
+        if self.workspace is None:
+            self.workspace = torch.empty(x.numel() * 2 + self.num_experts, dtype=torch.int32).npu()
+        return torch.ops.mk_ascendc.moe_init_routing(x, expert_idx, self.workspace, self.num_experts)
 
 class MoeGating(nn.Module):
     def __init__(self, prefix = "", topk = 8, dtype = torch.bfloat16, hidden_size = 2048, num_experts = 256, with_bias = False):
@@ -36,7 +39,7 @@ class MoeGating(nn.Module):
             self.workspace = torch.empty_like(x)
         if self.e_score_correction_bias is None:
             self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
-        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight)
+        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
         topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_logits, self.e_score_correction_bias, self.workspace)
         return topk_out, expert_idx_out, norm_out
 
@@ -50,13 +53,13 @@ class MoeFinalizeRouting(nn.Module):
 
     def forward(self, expanded_x, expanded_row_idx, expert_idx, scales):
         if self.skip1 is None:
-            self.skip1 = torch.zeros([scales.shape[0], expanded_x.shape[1]], dtype=expanded_x.dtype)
+            self.skip1 = torch.zeros([scales.shape[0], expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
         if self.skip2 is None:
-            self.skip2 = torch.zeros([0, expanded_x.shape[1]], dtype=expanded_x.dtype)
+            self.skip2 = torch.zeros([0, expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
         if self.bias is None:
-            self.bias = torch.zeros([0, expanded_x.shape[1]], dtype=expanded_x.dtype)
+            self.bias = torch.zeros([0, expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
         if self.user_ws is None:
-            self.user_ws = torch.empty(64 * 1024 * 1024, dtype=expanded_x.dtype)
+            self.user_ws = torch.empty(64 * 1024 * 1024, dtype=expanded_x.dtype).npu()
 
         return torch.ops.mk_ascendc.moe_finalize_routing_v2(
             expanded_x, expanded_row_idx,

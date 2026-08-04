@@ -89,7 +89,7 @@ class Linear(nn.Module):
             return torch.ops.mk_ascendc.batchmatmul(
                 x, self.weight, scale, self.weight_scale, self.rankSize
             )
-        return torch.ops.mk_ascendc.matmul_colmajor(x, self.weight)
+        return torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
 
 
 class ParallelLinear(nn.Module):
@@ -150,4 +150,4 @@ class GateLinear(nn.Module):
         x: Tensor,
         scale: Optional[Tensor] = None,
     ) -> Tensor:
-        return torch.ops.mk_ascendc.matmul_colmajor(x, self.weight)
+        return torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)

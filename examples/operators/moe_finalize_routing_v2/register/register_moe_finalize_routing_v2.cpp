@@ -29,10 +29,18 @@ mk::SchemaBuilder defineMoeFinalizeRoutingV2Schema() {
     // Output shape: [N, H] where N = numTokens, H = hiddenSize (last dim of expanded_x)
     // N comes from skip1.shape[0] (always provided in all current use cases)
     op.output("y").like(op.input("expanded_x"))
+#ifdef ENABLE_PLATFORM_A3
         .shape({dim("skip1", 0), dim("expanded_x", 2)});
+#else
+        .shape({dim("skip1", 0), dim("expanded_x", 1)});
+#endif
     op.outputTile("y")
         .tileDims("m", "n")
+#ifdef ENABLE_PLATFORM_A3
         .reads("expanded_x", {axismap::all(), axismap::all(), axismap::all()})
+#else
+        .reads("expanded_x", {axismap::all(), axismap::all()})
+#endif
         .reads("expanded_row_idx", {axismap::all()})
         .reads("skip1", {axismap::all(), axismap::all()})
         .reads("skip2", {axismap::all(), axismap::all()})

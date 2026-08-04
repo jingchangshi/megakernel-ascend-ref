@@ -94,8 +94,8 @@ static std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[0];
-    tilingData.N = ctx.inputs[1].shape[1];
-    tilingData.K = ctx.inputs[1].shape[0];
+    tilingData.N = ctx.inputs[1].shape[0];
+    tilingData.K = ctx.inputs[1].shape[1];
     TilingStrategyLmHead(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
@@ -129,7 +129,7 @@ static mk::SchemaBuilder defineMatmulGateSchema() {
 static mk::SchemaBuilder defineMatmulLmHeadSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_lmhead").inputs("A", "B").outputs("C");
-    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
+    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 0)});
     op.coarse();
     // op.outputTile("C")
     //     .tileDims("m", "n")
