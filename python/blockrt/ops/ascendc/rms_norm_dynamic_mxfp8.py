@@ -46,7 +46,7 @@ def _impl_rms_norm_dynamic_mxfp8(
     if ctx is not None:
         y = torch.empty(X.shape, dtype=torch.float8_e4m3fn, device=X.device)
         y_scale = torch.empty((*X.shape[:-1], (X.shape[-1] + MXFP8_BLOCK_SIZE - 1) // MXFP8_BLOCK_SIZE),
-                              dtype=torch.torch.float8_e8m0fnu, device=X.device)
+                              dtype=torch.float8_e8m0fnu, device=X.device)
         opnode = OpNode.from_capture(
             op_name="rms_norm_dynamic_mxfp8",
             inputs=[X, Gamma],

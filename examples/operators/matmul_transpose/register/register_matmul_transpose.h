@@ -11,4 +11,4 @@ struct MatmulTransposeOpArgs {
 
 } // namespace mk::operators
 
-MK_DECLARE_OP(tiled_matmul_transpose, 1);
+MK_DECLARE_OP(matmul_transpose, 1);

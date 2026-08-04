@@ -168,8 +168,8 @@ std::string buildFusionSignature(
         }
         appendAttrsSignature(oss, op.attrs);
         oss << "|inputs:";
-        for (int tid : op.inputs) {
-            appendTensorDescSignature(oss, g.tensor(tid).desc);
+        for (const auto &desc : resolveOpInputDescs(g, op)) {
+            appendTensorDescSignature(oss, desc);
         }
         oss << "|outputs:";
         for (int tid : op.outputs) {

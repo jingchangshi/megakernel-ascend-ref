@@ -28,7 +28,7 @@ private:
     TQue<QuePosition::VECIN, 2> inQueueX;
     TBuf<QuePosition::VECIN> indexBuf;
     GlobalTensor<T> dataGm, yGm, updatesGm;
-    GlobalTensor<int32_t> indicesGm;
+    GlobalTensor<int64_t> indicesGm;
     
     uint32_t totalRows;
     uint32_t rowSize;
@@ -61,7 +61,7 @@ __aicore__ inline void KernelScatterUpdate<T>::Init(
     dataGm.SetGlobalBuffer((__gm__ T*)data, totalRows * rowSize);
     yGm.SetGlobalBuffer((__gm__ T*)data, totalRows * rowSize);
     
-    indicesGm.SetGlobalBuffer((__gm__ int32_t*)indices, updateRows * indicesDim);
+    indicesGm.SetGlobalBuffer((__gm__ int64_t*)indices, updateRows * indicesDim);
     updatesGm.SetGlobalBuffer((__gm__ T*)updates, updateRows * rowSize);
 
     updateStart = tId * updateBlockRows;
@@ -81,7 +81,7 @@ __aicore__ inline void KernelScatterUpdate<T>::Init(
 
     pipe.InitBuffer(inQueueX, 2, rowBytes * multipleRows);
 
-    uint32_t indicesBytes = updateWork * indicesDim * sizeof(int32_t);
+    uint32_t indicesBytes = updateWork * indicesDim * sizeof(int64_t);
     if (indicesBytes == 0) indicesBytes = 1;
     uint32_t alignedIndicesBytes = (indicesBytes + 31) / 32 * 32;
     pipe.InitBuffer(indexBuf, alignedIndicesBytes);
@@ -123,8 +123,8 @@ __aicore__ inline void KernelScatterUpdate<T>::Process()
         return;
     }
 
-    LocalTensor<int32_t> idxLocal = indexBuf.Get<int32_t>();
-    uint32_t indicesBytes = updateWork * indicesDim * sizeof(int32_t);
+    LocalTensor<int64_t> idxLocal = indexBuf.Get<int64_t>();
+    uint32_t indicesBytes = updateWork * indicesDim * sizeof(int64_t);
     DataCopyParams idxParams;
     idxParams.blockCount = 1;
     idxParams.blockLen = static_cast<uint16_t>(indicesBytes);

@@ -20,6 +20,7 @@ struct SessionOpDesc {
     std::string op_type;
     std::string op_name;
     std::vector<int> inputIndices;
+    std::vector<Shape> inputShapes;
     std::vector<int> outputIndices;
     OpAttributes attrs;
 };

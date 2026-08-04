@@ -43,7 +43,7 @@ def _impl_matmul_rope(
     """
     ctx = _get_capture_context()
     if ctx is not None:
-        out = torch.empty((X.shape[0], 1, W.shape[0], W.shape[-1] + Sin.shape[1]), dtype=W.dtype, device=X.device)
+        out = torch.empty((X.shape[0], W.shape[0], W.shape[-1] + Sin.shape[1]), dtype=W.dtype, device=X.device)
         opnode = OpNode.from_capture(
             op_name="matmul_rope",
             inputs=[X, W, Sin, Cos],

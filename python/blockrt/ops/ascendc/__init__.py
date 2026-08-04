@@ -64,8 +64,8 @@ ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_s
 ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
 ascendc_lib.define("matmul_mxfp8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 ascendc_lib.define("matmul_rope(Tensor x, Tensor w, Tensor sin, Tensor cos) -> Tensor")
-ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma) -> Tensor")
-ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex) -> Tensor")
+ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma, float epsilon=1e-5) -> (Tensor, Tensor)")
+ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex, float epsilon=1e-5) -> Tensor")
 ascendc_lib.define("quant_lightning_indexer(Tensor query, Tensor key, Tensor weights, Tensor query_dequant_scale, Tensor key_dequant_scale, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_key, Tensor block_table, int sparse_count, int sparse_mode) -> Tensor")
 ascendc_lib.define("kv_quant_sparse_flash_attention(Tensor query, Tensor key, Tensor value, Tensor sparse_indices, Tensor block_table, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_kv, float scale_value, int sparse_mode, int rope_head_dim) -> Tensor")
 ascendc_lib.define("dynamic_mx_quant(Tensor x) -> (Tensor, Tensor)")
@@ -77,6 +77,10 @@ ascendc_lib.define("swiglu_group_quant(Tensor x, int dim, int expert_num) -> (Te
 ascendc_lib.define("cumsum(Tensor x) -> Tensor")
 ascendc_lib.define("matmul_w4a8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 ascendc_lib.define("abs(Tensor x) -> Tensor")
+ascendc_lib.define("dynamic_quant_v2(Tensor x) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("layer_norm_v4(Tensor x, Tensor normalized_shape, Tensor gamma, Tensor beta, float epsilon=1e-5) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("scatter_update(Tensor data, Tensor indices, Tensor updates) -> (Tensor)")
+ascendc_lib.define("matmul_transpose(Tensor a, Tensor b) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
@@ -110,7 +114,10 @@ from .swiglu_group_quant import _impl_swiglu_group_quant  #   # noqa: E402
 from .cumsum import _impl_cumsum  #   # noqa: E402
 from .matmul_w4a8 import _impl_matmul_w4a8  #   # noqa: E402
 from .abs import _impl_abs  #   # noqa: E402
-
+from .dynamic_quant_v2 import _impl_dynamic_quant_v2  # noqa: E402
+from .layer_norm_v4 import _impl_layer_norm_v4  # noqa: E402
+from .scatter_update import _impl_scatter_update  # noqa: E402
+from .matmul_transpose import _impl_matmul_transpose  # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -143,7 +150,10 @@ ascendc_lib.impl("batchmatmul", _impl_batchmatmul, "PrivateUse1")
 ascendc_lib.impl("cumsum", _impl_cumsum, "PrivateUse1")
 ascendc_lib.impl("matmul_w4a8", _impl_matmul_w4a8, "PrivateUse1")
 ascendc_lib.impl("abs", _impl_abs, "PrivateUse1")
-
+ascendc_lib.impl("dynamic_quant_v2", _impl_dynamic_quant_v2, "PrivateUse1")
+ascendc_lib.impl("layer_norm_v4", _impl_layer_norm_v4, "PrivateUse1")
+ascendc_lib.impl("scatter_update", _impl_scatter_update, "PrivateUse1")
+ascendc_lib.impl("matmul_transpose", _impl_matmul_transpose, "PrivateUse1")
 
 __all__ = [
     "blockrt_ops",
@@ -177,5 +187,9 @@ __all__ = [
     "batchmatmul",
     "cumsum",
     "matmul_w4a8",
-    "abs"
+    "abs",
+    "dynamic_quant_v2",
+    "layer_norm_v4",
+    "scatter_update",
+    "matmul_transpose",
 ]

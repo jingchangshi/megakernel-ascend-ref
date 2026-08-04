@@ -78,6 +78,9 @@ struct OpGraph {
     const OpNode &op(int id) const { return ops.at(static_cast<size_t>(id)); }
 };
 
+std::vector<TensorDesc> resolveOpInputDescs(
+    const OpGraph &graph, const OpNode &op);
+
 struct FusionOptions {
     uint32_t numCores{24};
 };
@@ -99,7 +102,13 @@ public:
     OpResult addOpWithShapeInfer(const std::string &opType, const std::string &name,
         const std::vector<int> &inputs,
         const OpAttributes &attrs = {},
-        MemoryPool outputMemoryPool = MemoryPool::Recyclable);
+        MemoryPool outputMemoryPool = MemoryPool::Recyclable,
+        const std::vector<Shape> &inputShapes = {});
+    
+    OpResult addOpWithShapeInfer(const std::string &opType, const std::string &name,
+        const std::vector<int> &inputs,
+        const OpAttributes &attrs,
+        const std::vector<Shape> &inputShapes);
 
     void fuseOps(const std::vector<int> &opIds, const FusionOptions &opts = {});
 

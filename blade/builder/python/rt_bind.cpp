@@ -298,6 +298,7 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         .def_readwrite("op_type", &mk::SessionOpDesc::op_type)
         .def_readwrite("op_name", &mk::SessionOpDesc::op_name)
         .def_readwrite("inputIndices", &mk::SessionOpDesc::inputIndices)
+        .def_readwrite("inputShapes", &mk::SessionOpDesc::inputShapes)
         .def_readwrite("outputIndices", &mk::SessionOpDesc::outputIndices)
         .def("set_attrs", [pyDictToAttrs](mk::SessionOpDesc &od, py::dict d) {
             od.attrs = pyDictToAttrs(d);

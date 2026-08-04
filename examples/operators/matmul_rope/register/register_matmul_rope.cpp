@@ -8,13 +8,13 @@ namespace mk::operators {
  * Sin: format:ND, shape:(B * S, qrHeadSize), dtype:bfloat16
  * Cos: format:ND, shape:(B * S, qrHeadSize), dtype:bfloat16
  * WorkSpace: format:ND, shape:(B * S, numHead * qcHeadSize), dtype:bfloat16
- * Y: format:ND, shape:(B, S, numHead, qnHeadSize + qrHeadSize), dtype:bfloat16
+ * Y: format:ND, shape:(B * S, numHead, qnHeadSize + qrHeadSize), dtype:bfloat16
  **/
 mk::SchemaBuilder defineMatmulRopeSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_rope").inputs("X", "W", "Sin", "Cos").outputs("Y");
     op.workspace("WorkSpace").like(op.input("W")).shape({dim("X", 0), dim("W", 0) * dim("W", 1)}).poolHint(MemoryPool::Recyclable);
-    op.output("Y").like(op.input("X")).shape({dim("X", 0), cst(1), dim("W", 0), dim("W", 2) + dim("Sin", 1)}).dtype(DType::BF16);
+    op.output("Y").like(op.input("X")).shape({dim("X", 0), dim("W", 0), dim("W", 2) + dim("Sin", 1)}).dtype(DType::BF16);
     op.coarse();
     return op;
 }
@@ -31,7 +31,7 @@ std::vector<mk::TileSize> MatmulRopeTilingFunc(
     tilingData.tNumHead = 1;
     tilingData.tMatmulN = tilingData.matmulN;
     return {
-        TileSize{"Y", std::vector<int64_t>{tilingData.tBs, 1, tilingData.tNumHead, tilingData.matmulN + tilingData.ropeK}},
+        TileSize{"Y", std::vector<int64_t>{tilingData.tBs, tilingData.tNumHead, tilingData.matmulN + tilingData.ropeK}},
        };
 }
 } // namespace mk::operators

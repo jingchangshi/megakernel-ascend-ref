@@ -399,6 +399,13 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
         for (int inputId : op.inputs) {
             oss << "," << inputId;
         }
+        oss << "|inputShapes";
+        for (const auto &shape : op.inputShapes) {
+            oss << ";";
+            for (int64_t dim : shape) {
+                oss << dim << ",";
+            }
+        }
         oss << "|outputs";
         for (int outputId : op.outputs) {
             oss << "," << outputId;
@@ -593,7 +600,7 @@ static ResolvedOpInfo resolveOpInfo(const OpGraph &g, const OpNode &op, const st
                                  " (type: " + op.type + ")");
     }
 
-    std::vector<TensorDesc> inputs = collectDescs(g, op.inputs);
+    std::vector<TensorDesc> inputs = resolveOpInputDescs(g, op);
     std::vector<TensorDesc> outputs = collectDescs(g, op.outputs);
 
     ResolvedOpInfo resolved;
