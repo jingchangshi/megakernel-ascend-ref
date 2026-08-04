@@ -15,7 +15,20 @@ mk::SchemaBuilder defineAddRmsNormSchema() {
         .dtype(DType::F32)
         .shape({dim("x1", 0), cst(1)})
         .poolHint(MemoryPool::Recyclable);
-    op.coarse();
+    op.outputTile("y")
+        .tileDims("m", "n")
+        .reads("x1", {axismap::dim("m"), axismap::all()})
+        .reads("x2", {axismap::dim("m"), axismap::all()})
+        .reads("gamma", {axismap::all()});
+    op.outputTile("x")
+        .tileDims("m", "n")
+        .reads("x1", {axismap::dim("m"), axismap::all()})
+        .reads("x2", {axismap::dim("m"), axismap::all()});
+    op.outputTile("rstd")
+        .tileDims("m", "n")
+        .reads("x1", {axismap::dim("m"), axismap::all()})
+        .reads("x2", {axismap::dim("m"), axismap::all()});
+
 
     return op;
 }

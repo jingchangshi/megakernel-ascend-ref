@@ -13,16 +13,15 @@ mk::SchemaBuilder defineMoeGatingTopKSchema() {
     op.output("out").like(op.input("gating")).shape({dim("gating", 0) * cst(topk)}).poolHint(MemoryPool::Recyclable);
     op.output("indicesOut").like(op.input("gating")).shape({dim("gating", 0), cst(topk)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
     op.output("sourceRowsOut").like(op.input("gating")).shape({dim("gating", 0), cst(topk)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
-    op.coarse();
-    // op.outputTile("out")
-    //     .tileDims("mn")
-    //     .reads("gating", {axismap::all(), axismap::all()});
-    // op.outputTile("indicesOut")
-    //     .tileDims("m","n")
-    //     .reads("gating", {axismap::all(), axismap::all()});
-    // op.outputTile("sourceRowsOut")
-    //     .tileDims("m","n")
-    //     .reads("gating", {axismap::all(), axismap::all()});
+    op.outputTile("out")
+        .tileDims("mn")
+        .reads("gating", {axismap::all(), axismap::all()});
+    op.outputTile("indicesOut")
+        .tileDims("m","n")
+        .reads("gating", {axismap::all(), axismap::all()});
+    op.outputTile("sourceRowsOut")
+        .tileDims("m","n")
+        .reads("gating", {axismap::all(), axismap::all()});
     return op;
 }
 

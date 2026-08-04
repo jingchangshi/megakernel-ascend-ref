@@ -8,11 +8,10 @@ mk::SchemaBuilder defineRmsNormSchema() {
     using namespace mk;
     auto op = schemaBuilder("rms_norm").inputs("x", "gamma").outputs("y");
     op.output("y").like(op.input("x")).shape({dim("x", 0), dim("gamma", 0)}).poolHint(MemoryPool::Recyclable);
-    op.coarse();
-    // op.outputTile("y")
-    //     .tileDims("m", "n")
-    //     .reads("x", {axismap::dim("m"), axismap::all()})
-    //     .reads("gamma", {axismap::all()});
+    op.outputTile("y")
+        .tileDims("m", "n")
+        .reads("x", {axismap::dim("m"), axismap::all()})
+        .reads("gamma", {axismap::all()});
     return op;
 }
 

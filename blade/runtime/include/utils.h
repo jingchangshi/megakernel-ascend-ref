@@ -47,14 +47,19 @@ struct Metrics {
   TaskStat tasks[AICORE_MAX_EVENT_NUMS];
 };
 
-#define DEP_MAX_OP_NUM 5
-struct __attribute__((aligned(64))) DependInfo {
-    uint8_t opIsNotFineGrainedOp; // 当前算子是粗粒度依赖算子
-    uint8_t nextOpIsNotFineGrainedOp; // 依赖算子是否是粗粒度依赖算子(可能是多个算子, 只要有一个是粗粒度就提前下发setcond合理吗？,目前看依赖的算子都是相同类型，都是粗粒度或者都是细粒度)
-    uint8_t scoreboardSynCount = 0; // 当前算子依赖的op数量
-    uint32_t scoreboardDepTileCount[DEP_MAX_OP_NUM] = {0}; // 每个依赖op的tile数量
-    __gm__ uint8_t *scoreboardDepSynList[DEP_MAX_OP_NUM] = {nullptr}; // 当前算子需要进行同步检查的scoreboard链表
-    __gm__ uint8_t *scoreboardUpdate = nullptr; // 保存 完整updateTotalScoreboard中当前op对应的位置，updateScoreboard + offset
+#define COUNTER_DEP_MAX_NUM 128
+#define MY_COUNTER_MAX_NUM 5
+
+// 同步信息: 每个 tile 一个 CounterSyncInfo
+// 同步: AI Core 自旋等待 *myCounter == 0
+// 通知: AI Core 对出边计数器 atomic_sub(depList[i], 1)
+struct __attribute__((aligned(64))) CounterSyncInfo {
+    uint16_t myCount;
+    __gm__ uint8_t *myCounter[MY_COUNTER_MAX_NUM];      // 指向 counters[tileGlobal], 自身节点+虚拟节点
+    uint16_t depCount;                                  // 出边数
+    uint16_t skipPreDispatch;
+    uint16_t nextTileSkipPreDispatch;
+    __gm__ uint8_t *depList[COUNTER_DEP_MAX_NUM];       // 指向 dst 计数器的指针列表
 };
 
 struct __attribute__((aligned(64))) TaskEle {
@@ -64,7 +69,7 @@ struct __attribute__((aligned(64))) TaskEle {
     uint16_t taskMode = 0; // default mode
     __gm__ void* scoreboradPtr = nullptr; // 存储下发核的cid
     __gm__ void *data = nullptr; // args ptr
-    __gm__ struct DependInfo *dependInfo = nullptr;
+    __gm__ struct CounterSyncInfo *dependInfo = nullptr;
     TaskEle() = default;
     TaskEle(uint16_t opIdIN, uint16_t tileIdIn, uint16_t tileCntIn): opId(opIdIN), tileId(tileIdIn), tileCnt(tileCntIn){};
 

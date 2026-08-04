@@ -65,6 +65,7 @@ struct SchemaBuilderState {
     std::vector<ViewSpec> views;
     std::vector<OutputTileBuilderState> outputTileStates;
     bool coarse{false};
+    bool skipPreDispatch{false};
     size_t autoViewCounter{0};
 };
 
@@ -735,6 +736,11 @@ SchemaBuilder &SchemaBuilder::coarse() {
     return *this;
 }
 
+SchemaBuilder &SchemaBuilder::skipPreDispatch() {
+    state_->skipPreDispatch = true;
+    return *this;
+}
+
 InputHandle SchemaBuilder::input(std::string_view name) const {
     auto it = state_->inputByName.find(std::string(name));
     detail::require(it != state_->inputByName.end(),
@@ -885,6 +891,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
     } else {
         throw std::runtime_error("schema must declare outputTile(), helper semantics, or coarse()");
     }
+    schema.skipPreDispatch = state->skipPreDispatch;
 
     defaultOpSchemaRegistry().registerSchema(schema);
     globalOpRegistry().registerEntry(

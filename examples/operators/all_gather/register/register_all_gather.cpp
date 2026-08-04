@@ -12,6 +12,7 @@ mk::SchemaBuilder defineAllGatherSchema() {
     //     .tileDims("m", "n")
     //     .reads("x", {axismap::all(), axismap::all()});
     op.coarse();
+    op.skipPreDispatch();
     return op;
 }
 

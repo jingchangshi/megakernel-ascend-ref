@@ -53,57 +53,32 @@ inline [aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
-///////////////////////////////////////////////////////////////////////
-// score board format
-// tile 0 flag (128Byte) | tile 1 flag(128Byte) | ......| tile tileCnt-1 flag(128Byte)
-///////////////////////////////////////////////////////////////////////
-inline [aicore] void updateDep(__gm__ uint8_t *score_board, int tile_index)
+inline [aicore] void syncCounter(__gm__ struct CounterSyncInfo *info)
 {
-    // set flag 1
-    if (score_board == nullptr) {
-        // AscendC::printf("score_board is null\n");
-        return;
+    int curIdx = 0;
+    int32_t ret;
+    while (curIdx < info->myCount) {
+        __asm__ __volatile__(""); //  防止编译器优化dcci
+        dcci((__gm__ int32_t *)(info->myCounter[curIdx]), SINGLE_CACHE_LINE, CACHELINE_OUT);
+        __asm__ __volatile__("");
+        if ((ret = *(info->myCounter[curIdx])) == 0) {
+            curIdx++;
+        }
     }
-    score_board[tile_index * 64] = 1;
-    dcci(&(score_board[tile_index * 64]), SINGLE_CACHE_LINE);
 }
 
-inline [aicore] bool compare(__gm__ uint8_t *score_board, int last_op_tile_cnt)
+inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info)
 {
-    // AscendC::DataCopyPad<datatype>(yGm, yLocal, copyParams);
-    for (int i = 0; i < last_op_tile_cnt; ++i) {
-        dcci(&(score_board[i * 64]), SINGLE_CACHE_LINE);
-
-        if (score_board[i * 64] != 1) {
-            return false;
-        }
+    set_atomic_none();
+    set_atomic_add();
+    set_atomic_s32();
+    for (int i = 0; i < info->depCount; ++i) {
+        st_atomic(-1, info->depList[i]);
+        __asm__ __volatile__(""); //  防止编译器优化dcci
+        dcci((__gm__ int32_t *)(info->depList[i]), SINGLE_CACHE_LINE, CACHELINE_OUT);
+        __asm__ __volatile__("");
     }
-
-    return true;
-}
-
-inline [aicore] void SynchronizeDep(__gm__ uint8_t* dependInfoIn, uint16_t opId)
-{
-    if (dependInfoIn == nullptr) {
-        return;
-    }
-    
-    __gm__ struct DependInfo *dependInfo = (__gm__ struct DependInfo *)dependInfoIn;
-    // check all flags
-    bool allFlagOk = false;
-    while (true) {
-        // mte to ub last_op_tile_cnt
-        for (int i = 0; i < dependInfo->scoreboardSynCount; ++i) {
-            allFlagOk = compare(dependInfo->scoreboardDepSynList[i], dependInfo->scoreboardDepTileCount[i]);
-            if (!allFlagOk) {
-                break;
-            }
-        }
-
-        if (allFlagOk) {
-            break;
-        }
-    }
+    set_atomic_none();
 }
 
 using TritonFunc = void (*)(uint64_t, GM_ADDR, GM_ADDR, __gm__ int64_t *, int32_t, int32_t);
@@ -155,6 +130,7 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
     } while (dataMainBaseVal == 0);
 
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
+    set_atomic_none();
     while (true) {
         if (lastCond == lastDMB) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
@@ -172,24 +148,30 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         if (ele.opId == QUIT_OPCODE) {
             break;
         }
-
         uint32_t oldFlag = preloadFlag;
         while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
             preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
         }
 
-        // 位置待调整
+        // 计数器同步: 自旋等自己的计数器归零
 #ifndef ENABLE_PLATFORM_A5
-        if (ele.opId != 0 && ele.dependInfo != nullptr && ele.dependInfo->opIsNotFineGrainedOp) { // 第一个算子的tile没有依赖，不需要执行dep
-            SynchronizeDep((__gm__ uint8_t *)ele.dependInfo, ele.opId);
+        __gm__ struct CounterSyncInfo *localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
+        if (localSyncInfo != nullptr && localSyncInfo->skipPreDispatch == 0  && localSyncInfo->myCount > 0) {
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+            uint64_t t0 = get_sys_cnt();
+#endif
+            syncCounter(localSyncInfo);
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+            AddMetricStatistic(metrics, ele.opId, ele.tileId, t0);
+#endif
         }
 
-        if (ele.dependInfo != nullptr && ele.dependInfo->nextOpIsNotFineGrainedOp) {
-            set_cond(++lastCond); // 下一个算子是粗粒度依赖，cb可提前执行
+        // 提前通知 AI CPU 做下一批调度
+        if (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 0) {
+            set_cond(++lastCond);
         }
 #endif
-
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         uint64_t t1 = get_sys_cnt();
@@ -229,13 +211,21 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
 #endif
+
 #ifndef ENABLE_PLATFORM_A5
-        if (ele.dependInfo != nullptr && ele.dependInfo->nextOpIsNotFineGrainedOp) { // 下一个op是粗粒度依赖，因此需要更新scoreboard_next
-            updateDep((__gm__ uint8_t *)ele.dependInfo->scoreboardUpdate, tileId); // 更新下一个op的scoreBoard的i位置
+        // 通知: 对下游 tile 的计数器做 atomic_sub
+        if (localSyncInfo != nullptr && localSyncInfo->depCount > 0) {
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+            uint64_t t2 = get_sys_cnt();
+#endif
+            notifyDownstream(localSyncInfo);
+#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+            AddMetricStatistic(metrics, ele.opId, ele.tileId, t2);
+#endif
         }
 
-        if (ele.dependInfo != nullptr && (!ele.dependInfo->nextOpIsNotFineGrainedOp)) {
-            set_cond(++lastCond); // 下一个算子是非粗粒度依赖，cb调用不变
+        if (localSyncInfo == nullptr || (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 1)) {
+            set_cond(++lastCond);
         }
 #else
         set_cond(++lastCond); // 下一个算子是非粗粒度依赖，cb调用不变

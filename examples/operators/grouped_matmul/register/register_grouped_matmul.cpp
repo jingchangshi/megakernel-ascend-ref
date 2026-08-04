@@ -17,13 +17,14 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
         .tileDims("e", "m", "h")
         .reads("X", {axismap::all(), axismap::all()})
         .reads("W", {axismap::all(), axismap::all(), axismap::all()});
+    op.skipPreDispatch();
     return op;
 }
 
 mk::SchemaBuilder defineGroupedMatmulUpGateNSplitSchema() {
     using namespace mk;
     auto op = schemaBuilder("tiled_grouped_matmul_up_gate_nsplit").inputs("X", "W", "groupList").outputs("Y");
-    // Output Y shape: [numExperts, M, N] ¡ª same as up_gate, but tiles only split N.
+    // Output Y shape: [numExperts, M, N] ï¿½ï¿½ same as up_gate, but tiles only split N.
     op.output("Y")
          .like(op.input("X"))
          .shape({dim("W", 0), dim("X", 0), dim("W", 1)});
@@ -33,14 +34,14 @@ mk::SchemaBuilder defineGroupedMatmulUpGateNSplitSchema() {
     // tileDims count MUST equal output rank (enforced by op_builder).
     op.outputTile("Y")
         .tileDims("e", "m", "h")
-        // X is 2D flat [totalRows, K] ¡ª cannot be statically partitioned by
+        // X is 2D flat [totalRows, K] ï¿½ï¿½ cannot be statically partitioned by
         // expert.  Use dataDep() so the tile-graph builder falls back to
         // conservative read-region for X (all X per tile).
         .reads("X", {axismap::all(), axismap::all()})
         // W is 3D [numExperts, N, K] in NZ layout:
-        //   dim0 (experts): axismap::all() ¡ª each N-slice reads ALL experts' weight
-        //   dim1 (N):       axismap::dim("h") ¡ª only the N-slice columns
-        //   dim2 (K):       axismap::all() ¡ª full K dimension
+        //   dim0 (experts): axismap::all() ï¿½ï¿½ each N-slice reads ALL experts' weight
+        //   dim1 (N):       axismap::dim("h") ï¿½ï¿½ only the N-slice columns
+        //   dim2 (K):       axismap::all() ï¿½ï¿½ full K dimension
         .reads("W", {axismap::all(), axismap::dim("h"), axismap::all()});
     return op;
 }
@@ -70,11 +71,11 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     // The 3D schema shape controls tile count and buffer allocation, not memory layout.
     const size_t xRank = ctx.inputs[0].shape.size();
     if (xRank == 2) {
-        // 2D X: [totalRows, K] ¡ª M is total rows, K from W
+        // 2D X: [totalRows, K] ï¿½ï¿½ M is total rows, K from W
         opArgs.M = ctx.inputs[0].shape[0];
         opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[2]);
     } else {
-        // 3D X: [numExperts, totalRows, K] ¡ª M is total rows (dim1)
+        // 3D X: [numExperts, totalRows, K] ï¿½ï¿½ M is total rows (dim1)
         opArgs.M = ctx.inputs[0].shape[1];
         opArgs.K = static_cast<uint64_t>(ctx.inputs[0].shape[2]);
     }
@@ -85,8 +86,8 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     opArgs.ldn = opArgs.N;
 
     // TN (N-dimension tile size) control for N-direction splitting.
-    // Total MK tiles = numExperts ¡Á ceil(N / TN).
-    // Smaller TN ¡ú more tiles along N; larger TN ¡ú fewer tiles.
+    // Total MK tiles = numExperts ï¿½ï¿½ ceil(N / TN).
+    // Smaller TN ï¿½ï¿½ more tiles along N; larger TN ï¿½ï¿½ fewer tiles.
     //
     // Kernel L1 tile shapes (compile-time in grouped_matmul.cpp):
     //   up_gate: L1N = 384
@@ -129,7 +130,7 @@ std::vector<mk::TileSize> GroupedMatmulNSplitTilingFunc(
     GroupedMatmulOpArgs &opArgs) {
     // N-only split variant: X is always 2D [totalRows, K] (up_gate).
     // Each tile covers ALL experts but only one N-slice.
-    // Tile count = ceil(N / TN) ¡ª no expert splitting.
+    // Tile count = ceil(N / TN) ï¿½ï¿½ no expert splitting.
     opArgs.M = ctx.inputs[0].shape[0];
     opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[2]);
     opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[1]);

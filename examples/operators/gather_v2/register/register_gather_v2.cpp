@@ -10,11 +10,11 @@ mk::SchemaBuilder defineGatherV2Schema()
     using namespace mk;
     auto op = schemaBuilder("gather_v2").inputs("x", "index").outputs("y");
     op.output("y").like(op.input("x")).shape({dim("index", 0), dim("x", 1)});
-    op.coarse();
-    // op.outputTile("y")
-    //     .tileDims("m", "n")
-    //     .reads("x", {axismap::all(), axismap::all()})
-    //     .reads("index", {axismap::dim("m")});
+    // op.coarse();
+    op.outputTile("y")
+        .tileDims("m", "n")
+        .reads("x", {axismap::all(), axismap::all()})
+        .reads("index", {axismap::dim("m")});
     return op;
 }
 

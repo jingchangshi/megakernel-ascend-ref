@@ -137,6 +137,7 @@ public:
     SchemaBuilder &outputs(std::vector<std::string_view> names);
     SchemaBuilder &workspaces(std::vector<std::string_view> names);
     SchemaBuilder &coarse();
+    SchemaBuilder &skipPreDispatch();
 
     template <class... Names>
     SchemaBuilder &inputs(Names... names) {

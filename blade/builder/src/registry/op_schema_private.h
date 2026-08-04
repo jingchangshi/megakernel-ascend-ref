@@ -31,6 +31,7 @@ struct OpSchema {
     InferWorkspacesFn inferWorkspaces;
     TileSpecFn tileSpec;
     bool coarse{false};
+    bool skipPreDispatch{false};
 };
 
 class OpSchemaRegistry {

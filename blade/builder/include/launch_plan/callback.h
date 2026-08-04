@@ -98,7 +98,7 @@ inline bool initGlobalParams(const void *rawCtx, int opId, int totalThread) {
     if (!deserializePolicyCtx(g_ctx<Ctx>, rawCtx)) {
         return false;
     }
-    g_ctx<Ctx>.SetDependsInfoScoreboard();
+    g_ctx<Ctx>.SetCounterSyncInfo();
 
     g_opPrepared<Ctx> = std::vector<uint8_t>(static_cast<size_t>(g_ctx<Ctx>.opCount), 0);
     g_scoreboard<Ctx> = g_ctx<Ctx>.scoreboard;
@@ -223,7 +223,10 @@ inline void launch(Runtime &runtime) {
     for (auto &index : runtime.launchTiles) {
         // p_debug("begin to launch %d-%d", tile.opId, tile.tileId);
         const auto &tile = g_ctx<Ctx>.tiles[index];
-        lazyTileLaunch(tile.opId, tile.tileId, g_ctx<Ctx>.ops[tile.opId].totalTiles, nullptr, (void *)(&(g_ctx<Ctx>.dependInfos[tile.opId])));
+        const auto opId = tile.opId;
+        const auto tileId = tile.tileId;
+        lazyTileLaunch(opId, tileId, g_ctx<Ctx>.ops[opId].totalTiles, nullptr,
+                     (void *)(&(g_ctx<Ctx>.counterSyncInfo[g_ctx<Ctx>.ops[opId].baseIndex + tileId])));
     }
     runtime.launchTiles.clear();
 }
@@ -310,7 +313,10 @@ inline void handleDispatchedLaunchTiles(int threadId, int totalThread) {
         for (auto tileIndex : gRuntime.launchTiles) {
             if (index >= startIndex && index < endIndex) {
                 const auto &tile = g_ctx<Ctx>.tiles[tileIndex];
-                dispatchTask(tile.opId, tile.tileId, g_ctx<Ctx>.ops[tile.opId].totalTiles, nullptr, (void *)(&(g_ctx<Ctx>.dependInfos[tile.opId])));
+                const auto opId = tile.opId;
+                const auto tileId = tile.tileId;
+                dispatchTask(opId, tileId, g_ctx<Ctx>.ops[opId].totalTiles, nullptr,
+                             (void *)(&(g_ctx<Ctx>.counterSyncInfo[g_ctx<Ctx>.ops[opId].baseIndex + tileId])));
             }
             ++index;
         }
