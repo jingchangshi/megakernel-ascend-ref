@@ -39,7 +39,7 @@ class MoeGating(nn.Module):
             self.workspace = torch.empty_like(x)
         if self.e_score_correction_bias is None:
             self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
-        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight)
+        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
         topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_logits, self.e_score_correction_bias, self.workspace)
         return topk_out, expert_idx_out, norm_out
 
