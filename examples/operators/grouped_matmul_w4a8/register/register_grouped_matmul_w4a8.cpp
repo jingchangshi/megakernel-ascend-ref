@@ -28,27 +28,15 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     // In both cases, the kernel reads/writes data in 2D flat layout indexed by groupList.
     // The 3D schema shape controls tile count and buffer allocation, not memory layout.
     const size_t xRank = ctx.inputs[0].shape.size();
-    if (xRank == 2) {
-        // 2D X: [totalRows, K] — M is total rows, K from W
-        opArgs.M = ctx.inputs[0].shape[0];
-        opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[2]);
-        opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[1]);
-    } else if (xRank == 3) {
-        // 3D X: [numExperts, totalRows, K] — M is total rows (dim1)
-        opArgs.M = ctx.inputs[0].shape[1];
-        opArgs.K = static_cast<uint64_t>(ctx.inputs[0].shape[2]);
-        opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[1]);
-    } else {
-        opArgs.M = ctx.inputs[0].shape[0] / ctx.inputs[1].shape[0];
-        opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[1] * ctx.inputs[1].shape[4]);
-        opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[2] * ctx.inputs[1].shape[3]);
-    }
+
+    opArgs.M = ctx.inputs[0].shape[0] / ctx.inputs[1].shape[0];
+    opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[1] * ctx.inputs[1].shape[4]);
+    opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[2] * ctx.inputs[1].shape[3]);
     
     opArgs.numGroups = static_cast<uint64_t>(ctx.inputs[1].shape[0]);
 
     auto outputShape = ctx.outputs[0].shape;
-
-    return {mk::repeatedTile("Y", {opArgs.M, static_cast<int64_t>(opArgs.N)}, ctx.inputs[1].shape[0])};
+    return {mk::repeatedTile("Y", {ctx.inputs[0].shape[0], opArgs.N}, ctx.inputs[1].shape[0])};
 }
 
 MK_DEFINE_OP(tiled_grouped_matmul_w4a8,
