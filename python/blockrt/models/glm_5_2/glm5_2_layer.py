@@ -162,10 +162,10 @@ class Glm52MoESharedExpert(nn.Module):
 
     def forward(self, hidden_states: Tensor) -> Tensor:
         hidden_states, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(hidden_states)
-        hidden_states = self.up_proj(hidden_states)
-        expandedXOut, expandedXOutScale_, expandedXOutOri_ = self.activ(hidden_states)
-        expandedXOut = self.down_proj(expandedXOut)
-        return expandedXOut
+        hidden_states = self.up_proj(hidden_states, x_scale)
+        expanded_x, expanded_x_scale, _ = self.activ(hidden_states)
+        expanded_x = self.down_proj(expanded_x, expanded_x_scale)
+        return expanded_x
 
 class Glm52MoEExpert(nn.Module):
     def __init__(
