@@ -196,9 +196,9 @@ class Glm52MoEExpert(nn.Module):
         expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
         # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
-        expandedXOut = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut)
-        expandedXOut, expandedXOutScale_, expandedXOutOri_ = self.activ(expandedXOut)
-        expandedXOut = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut)
+        expandedXOut = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale)
+        expandedXOut, expandedXOutScale, expandedXOutOri_ = self.activ(expandedXOut)
+        expandedXOut = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
         x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expert_idx_out, topk_out)
         return x_out
