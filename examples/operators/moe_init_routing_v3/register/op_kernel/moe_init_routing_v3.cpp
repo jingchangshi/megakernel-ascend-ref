@@ -36,22 +36,21 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     const MoeInitRoutingV3TilingData *tilingDataConstPtr = &tilingData;
 
     TPipe pipe;
-    
+
     MoeSortOneCore sortOp;
     sortOp.Init(expertIdx, expandedRowIdx, workspace, tilingDataConstPtr, &pipe, tileIdx, tileNum);
     sortOp.Process(tileIdx, tileNum);
+    pipe_barrier(PIPE_ALL);
 
     MoeExpertTokensCount expertTokensCountOp;
     expertTokensCountOp.Init(expandedExpertTokensCount, workspace, tilingDataConstPtr, &pipe, tileIdx, tileNum);
     expertTokensCountOp.Process();
 
-    // MoeSrcToDstOp srcToDstOp;
-    // srcToDstOp.Init(expandedRowIdx, workspace, (GM_ADDR)assist, tilingDataConstPtr, &pipe, tileIdx, tileNum);
-    // srcToDstOp.Process();
-
+    pipe_barrier(PIPE_ALL);
     MoeGatherOutMxfp8Quant<bfloat16_t, fp8_e4m3fn_t, true> gatherMxfp8QuantOp;
     gatherMxfp8QuantOp.Init(x, workspace, expandedRowIdx, expandedX, expandedScale, tilingDataConstPtr, &pipe, tileIdx, tileNum);
     gatherMxfp8QuantOp.Process();
+    pipe_barrier(PIPE_ALL);
 
 }
 
