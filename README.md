@@ -659,3 +659,33 @@ bash tools/profile/mega_profile.sh
 python3 tools/profile/host_to_json.py --data_path /tmp --analyze
 
 # 5. 用 MindStudio / Perfetto / chrome://tracing 打开 mk_host_profile_*.json
+
+
+# 运行megakernel
+
+## 一，跑单算子
+
+### 1，确认A3还是A5环境
+build.sh中
+A3环境：PLATFORM="${PLATFORM:-A3}"
+A5环境：PLATFORM="${PLATFORM:-A5}"
+
+### 2，编译
+source ./set_env.sh 
+bash ./build.sh -c
+
+### 3，将编好的包上传到cann中
+bash ./install.sh 
+
+### 4，运行
+./build/examples/operators/matmul_exe
+
+## 二，跑megakernel整网
+python examples/models/glm_5_2/test_forward.py或
+python examples/models/qwen3-30B/test_forward.py
+
+
+## 三，跑数据统计
+bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 build
+export SGLANG_NPU_DIR = /home/../sglang
+bash ci/pipeline.sh tp=4 deviceid=12,13,14,15 perf
