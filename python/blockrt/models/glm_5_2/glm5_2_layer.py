@@ -137,6 +137,7 @@ class Glm52MoESharedExpert(nn.Module):
     def __init__(
         self,
         model_args: ModelArgsGLM5,
+        tp_size: int = 1,
         prefix: str = "",
         quantized: bool = False,
     ):
@@ -145,8 +146,8 @@ class Glm52MoESharedExpert(nn.Module):
         assert(n_shared_experts == 1)
         self.prefix = prefix
         up_in_features = model_args.hidden_size
-        up_out_features = model_args.moe_intermediate_size
-        down_in_features = model_args.moe_intermediate_size
+        up_out_features = int(model_args.moe_intermediate_size / tp_size)
+        down_in_features = int(model_args.moe_intermediate_size / tp_size)
         down_out_features = model_args.hidden_size
         # `in_features` passed to MXFP8Linear is K_bytes (FP4 packed:
         # 1 byte = 2 FP4 elements).  dynamic_mx_quant halves hidden_size,
@@ -171,6 +172,7 @@ class Glm52MoEExpert(nn.Module):
     def __init__(
         self,
         model_args: ModelArgsGLM5,
+        tp_size: int = 1,
         prefix: str = "",
         quantized: bool = False,
     ):
@@ -179,8 +181,8 @@ class Glm52MoEExpert(nn.Module):
 
         num_experts = model_args.n_routed_experts
         up_in_features = model_args.hidden_size
-        up_out_features = model_args.moe_intermediate_size
-        down_in_features = model_args.moe_intermediate_size
+        up_out_features = int(model_args.moe_intermediate_size / tp_size)
+        down_in_features = int(model_args.moe_intermediate_size / tp_size)
         down_out_features = model_args.hidden_size
 
         self.init_routing = MoeInitRouting()
@@ -194,9 +196,9 @@ class Glm52MoEExpert(nn.Module):
         expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
         # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
-        expandedXOut = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut)
-        expandedXOut, expandedXOutScale_, expandedXOutOri_ = self.activ(expandedXOut)
-        expandedXOut = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut)
+        expandedXOut = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale)
+        expandedXOut, expandedXOutScale, expandedXOutOri_ = self.activ(expandedXOut)
+        expandedXOut = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
         x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expert_idx_out, topk_out)
         return x_out
@@ -224,13 +226,14 @@ class Glm52MoE(nn.Module):
     def __init__(
             self,
             model_args: ModelArgsGLM5,
+            tp_size: int = 1,
             prefix: str = "",
             quantized: bool = False,
     ):
         super().__init__()
         self.prefix = prefix
-        self.experts = Glm52MoEExpert(model_args)
-        self.shared_experts = Glm52MoESharedExpert(model_args)
+        self.experts = Glm52MoEExpert(model_args, tp_size)
+        self.shared_experts = Glm52MoESharedExpert(model_args, tp_size)
         self.all_reduce = AllReduce()
         num_experts = model_args.n_routed_experts
         #self.gate = GateLinear(model_args.hidden_size, num_experts)
@@ -275,7 +278,7 @@ class Glm52DecoderLayer(nn.Module):
         # Self-attention
         if is_moe_layer:
             self.mlp = Glm52MoE(
-                model_args, prefix=f"{prefix}.mlp",
+                model_args, tp_size, prefix=f"{prefix}.mlp",
                 quantized=model_args.quantized,
             )
         else:

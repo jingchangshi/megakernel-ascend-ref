@@ -320,9 +320,12 @@ def load_glm5_2_weights(
     weight_dict = WeightLoader(model_args, model_dir).load(device=device)
 
     n_dense = model_args.first_k_dense_replace
+    n_layers = model_args.num_hidden_layers
 
     # ── TP splitting (before format_cast) ────────────────────────────────
     if tp_size > 1:
+        wkeys = weight_dict.keys()
+        print(f"{wkeys=}", flush=True)
         for layer_idx in range(n_dense):
             # Column parallel: gate/up — split dim 0 (N)
             for proj in ("gate_proj", "up_proj"):
@@ -330,26 +333,93 @@ def load_glm5_2_weights(
                 if w_key in weight_dict:
                     w = weight_dict[w_key]
                     n_part = w.shape[0] // tp_size
-                    weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
+                    weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part]#.clone()
 
                 s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
                 if s_key in weight_dict:
                     s = weight_dict[s_key]
                     n_part = s.shape[0] // tp_size
-                    weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
-
+                    weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part]#.clone()
             # Row parallel: down — split dim 1 (K)
             w_key = f"model.layers.{layer_idx}.mlp.down_proj.weight"
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 k_part = w.shape[1] // tp_size
-                weight_dict[w_key] = w[:, tp_rank * k_part:(tp_rank + 1) * k_part].clone()
+                weight_dict[w_key] = w[:, tp_rank * k_part:(tp_rank + 1) * k_part]#.clone()
+                print(f"{weight_dict[w_key].shape=}")
 
             s_key = f"model.layers.{layer_idx}.mlp.down_proj.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 kg_part = s.shape[1] // tp_size
-                weight_dict[s_key] = s[:, tp_rank * kg_part:(tp_rank + 1) * kg_part].clone()
+                weight_dict[s_key] = s[:, tp_rank * kg_part:(tp_rank + 1) * kg_part]#.clone()
+                print(f"{weight_dict[s_key].shape=}")
+        for layer_idx in range(n_dense, n_layers):
+            #for expert_idx in range(model_args.n_routed_experts):
+            proj = "up_proj"
+            w_key = f"model.layers.{layer_idx}.mlp.experts.{proj}.weight"
+            if w_key in weight_dict:
+                w = weight_dict[w_key]
+                n_part = w.shape[2] // tp_size
+                weight_dict[w_key] = w[:, :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:]#.clone()
+                print(f"{weight_dict[w_key].shape=}")
+
+            s_key = f"model.layers.{layer_idx}.mlp.experts.{proj}.weight_scale"
+            if s_key in weight_dict:
+                s = weight_dict[s_key]
+                n_part = s.shape[1] // tp_size
+                weight_dict[s_key] = s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:,:]#.clone()
+                print(f"{weight_dict[s_key].shape=}")
+            
+            proj = "down_proj"
+            w_key = f"model.layers.{layer_idx}.mlp.experts.{proj}.weight"
+            if w_key in weight_dict:
+                w = weight_dict[w_key]
+                n_part = w.shape[1] // tp_size
+                weight_dict[w_key] = w[:, tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :]#.clone()
+                print(f"{weight_dict[w_key].shape=}")
+
+            s_key = f"model.layers.{layer_idx}.mlp.experts.{proj}.weight_scale"
+            if s_key in weight_dict:
+                s = weight_dict[s_key]
+                n_part = s.shape[2] // tp_size
+                weight_dict[s_key] = s[:,:, tp_rank * n_part:(tp_rank + 1) * n_part,:]#.clone()
+                print(f"{weight_dict[s_key].shape=}")
+
+            #shared experts
+            proj ="up_proj"
+            w_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight"
+            print(f"up_proj {w_key =}")
+            if w_key in weight_dict:
+                w = weight_dict[w_key]
+                n_part = w.shape[1] // tp_size
+                weight_dict[w_key] = w[ :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:]#.clone()
+                print(f"{weight_dict[w_key].shape=}")
+
+            s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
+            print(f"up_proj {s_key =}")
+            if s_key in weight_dict:
+                s = weight_dict[s_key]
+                n_part = s.shape[0] // tp_size
+                weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part,:,:]#.clone()
+                print(f"{weight_dict[s_key].shape=}")
+            
+            proj ="down_proj"
+            w_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight"
+            print(f"down_proj {w_key =}")
+            if w_key in weight_dict:
+                w = weight_dict[w_key]
+                n_part = w.shape[0] // tp_size
+                weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :]#.clone()
+                print(f"{weight_dict[w_key].shape=}")
+
+            s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
+            print(f"down_proj {s_key =}")
+            if s_key in weight_dict:
+                s = weight_dict[s_key]
+                n_part = s.shape[1] // tp_size
+                weight_dict[s_key] = s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:]#.clone()
+                print(f"{weight_dict[s_key].shape=}")
 
     # ── Convert DenseMLP quantized weights to NZ format ──────────────────
     # Checkpoint stores FP4 packed weight as 2D [N, K/2] uint8.
