@@ -103,9 +103,13 @@ class ParallelLinear(nn.Module):
         dtype: torch.dtype = torch.bfloat16,
     ):
         super().__init__()
+        self.rank = dist.get_rank()
+        self.world_size = dist.get_world_size()
         if major == "row":
+            out_dim = out_dim // self.world_size
             self.weight = nn.Parameter(torch.empty(in_dim, out_dim, dtype=dtype))
         else:
+            out_dim = out_dim // self.world_size
             self.weight = nn.Parameter(torch.empty(out_dim, in_dim, dtype=dtype))
         self.rank = dist.get_rank()
         self.world_size = dist.get_world_size()

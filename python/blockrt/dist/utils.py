@@ -66,6 +66,7 @@ def init_shemm(
         dtype=torch.bfloat16,
         device_id=cur_dev,
     )
+    print(f"create shmem ptr {ptr.data_ptr():#x}", flush=True)
     if ptr is None:
         raise RuntimeError("[ERROR] aclshmem_create_tensor returned None, check your memory size or device state.")
     setattr(builtins, _SHMEM_KEY, ptr)
@@ -84,4 +85,5 @@ def create_shmem_tensor():
         raise RuntimeError(
             "shmem not initialized. Call init_shemm() first."
         )
+    print(f"shmem ptr {ptr.data_ptr():#x}", flush=True)
     return ptr

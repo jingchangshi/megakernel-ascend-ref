@@ -89,7 +89,7 @@ class Glm52DenseMLP(nn.Module):
                 weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
                 weight_dtype=torch.uint8,
                 scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
-                rankSize=tp_size,
+                rankSize=1,
             )
             down_k = ffn_size // tp_size
             self.down_proj = Linear(

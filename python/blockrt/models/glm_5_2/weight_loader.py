@@ -323,9 +323,22 @@ def load_glm5_2_weights(
     n_layers = model_args.num_hidden_layers
 
     # ── TP splitting (before format_cast) ────────────────────────────────
+    def safe_clone(t):
+        try:
+            return t.clone()
+        except Exception:
+            return t
     if tp_size > 1:
         wkeys = weight_dict.keys()
         print(f"{wkeys=}", flush=True)
+
+        # lm_head: column parallel (split dim 0 = vocab_size)
+        w_key = "lm_head.weight"
+        if w_key in weight_dict:
+            w = weight_dict[w_key]
+            n_part = w.shape[0] // tp_size
+            weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part]
+
         for layer_idx in range(n_layers):
             # Attention TP splitting (all layers have attention)
             # q_b_proj: column parallel (split dim 0)
@@ -394,14 +407,14 @@ def load_glm5_2_weights(
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[2] // tp_size
-                weight_dict[w_key] = w[:, :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+                weight_dict[w_key] = safe_clone(w[:, :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:])
                 print(f"{weight_dict[w_key].shape=}")
 
             s_key = f"model.layers.{layer_idx}.mlp.experts.{proj}.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 n_part = s.shape[1] // tp_size
-                weight_dict[s_key] = s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+                weight_dict[s_key] = safe_clone(s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:,:])
                 print(f"{weight_dict[s_key].shape=}")
             
             proj = "down_proj"
@@ -409,14 +422,14 @@ def load_glm5_2_weights(
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[1] // tp_size
-                weight_dict[w_key] = w[:, tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :].clone()
+                weight_dict[w_key] = safe_clone(w[:, tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :])
                 print(f"{weight_dict[w_key].shape=}")
 
             s_key = f"model.layers.{layer_idx}.mlp.experts.{proj}.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 n_part = s.shape[2] // tp_size
-                weight_dict[s_key] = s[:,:, tp_rank * n_part:(tp_rank + 1) * n_part,:].clone()
+                weight_dict[s_key] = safe_clone(s[:,:, tp_rank * n_part:(tp_rank + 1) * n_part,:])
                 print(f"{weight_dict[s_key].shape=}")
 
             #shared experts
@@ -426,7 +439,7 @@ def load_glm5_2_weights(
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[1] // tp_size
-                weight_dict[w_key] = w[ :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+                weight_dict[w_key] = safe_clone(w[ :,tp_rank * n_part:(tp_rank + 1) * n_part,:,:])
                 print(f"{weight_dict[w_key].shape=}")
 
             s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
@@ -434,7 +447,7 @@ def load_glm5_2_weights(
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 n_part = s.shape[0] // tp_size
-                weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part,:,:].clone()
+                weight_dict[s_key] = safe_clone(s[tp_rank * n_part:(tp_rank + 1) * n_part,:,:])
                 print(f"{weight_dict[s_key].shape=}")
             
             proj ="down_proj"
@@ -443,7 +456,7 @@ def load_glm5_2_weights(
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[0] // tp_size
-                weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :].clone()
+                weight_dict[w_key] = safe_clone(w[tp_rank * n_part:(tp_rank + 1) * n_part, :, :, :])
                 print(f"{weight_dict[w_key].shape=}")
 
             s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
@@ -451,7 +464,7 @@ def load_glm5_2_weights(
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 n_part = s.shape[1] // tp_size
-                weight_dict[s_key] = s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:].clone()
+                weight_dict[s_key] = safe_clone(s[:, tp_rank * n_part:(tp_rank + 1) * n_part,:])
                 print(f"{weight_dict[s_key].shape=}")
 
     # ── Convert DenseMLP quantized weights to NZ format ──────────────────
