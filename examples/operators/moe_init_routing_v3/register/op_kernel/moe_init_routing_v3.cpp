@@ -16,6 +16,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     //   io[0]=x, io[1]=expertIdx, io[2]=expertIdx, io[3]=workspace,
     //   io[4]=expandedX, io[5]=expandedRowIdx, io[6]=expandedExpertIdx
     // assist is read from moe_common.h __gm__ const (only used by tilingkey=1/3)
+    return;
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     GM_ADDR x = (GM_ADDR)(ios_ptr[0]);
     GM_ADDR expertIdx = (GM_ADDR)(ios_ptr[1]);

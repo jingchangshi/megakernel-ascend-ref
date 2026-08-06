@@ -34,12 +34,12 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     // __gm__ uint8_t *deviceBias = (__gm__ uint8_t*)(ios_ptr[5]); 
     __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[5]); 
 
-    AscendC::printf("deviceA ptr =%p\n", (void*)ios_ptr[0]);
-    AscendC::printf("deviceB ptr =%p\n", (void*)ios_ptr[1]);
-    AscendC::printf("deviceGroupList ptr =%p\n", (void*)ios_ptr[2]);
-    AscendC::printf("deviceMxScaleA ptr =%p\n", (void*)ios_ptr[3]);
-    AscendC::printf("deviceMxScaleB ptr =%p\n", (void*)ios_ptr[4]);
-    AscendC::printf("deviceC ptr =%p\n", (void*)ios_ptr[5]);
+    //AscendC::printf("deviceA ptr =%p\n", (void*)ios_ptr[0]);
+    //AscendC::printf("deviceB ptr =%p\n", (void*)ios_ptr[1]);
+    //AscendC::printf("deviceGroupList ptr =%p\n", (void*)ios_ptr[2]);
+    //AscendC::printf("deviceMxScaleA ptr =%p\n", (void*)ios_ptr[3]);
+    //AscendC::printf("deviceMxScaleB ptr =%p\n", (void*)ios_ptr[4]);
+    //AscendC::printf("deviceC ptr =%p\n", (void*)ios_ptr[5]);
 
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; 
     uint32_t m = (uint32_t)(args_ptr[0]); 
@@ -48,7 +48,7 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     uint32_t problemCount = (uint32_t)(args_ptr[3]); 
     uint32_t mxScaleK = CeilDiv<MX_SCALE_GROUP_NUM>(k);
 
-    AscendC::printf("tiled_grouped_matmul_w4a8_impl core id = %d\n", AscendC::GetBlockIdx());
+    //AscendC::printf("tiled_grouped_matmul_w4a8_impl core id = %d\n", AscendC::GetBlockIdx());
     GemmCoord problemShape{m, n, k};
 
     using ArchTag = Arch::Ascend950;
@@ -136,7 +136,7 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
         layoutC};
 
     MatmulKernel gemm_op;
-    AscendC::printf("gemm_op in , Core = %d\n", AscendC::GetBlockIdx());
+    //AscendC::printf("gemm_op in , Core = %d\n", AscendC::GetBlockIdx());
  
     gemm_op(params);
 } 

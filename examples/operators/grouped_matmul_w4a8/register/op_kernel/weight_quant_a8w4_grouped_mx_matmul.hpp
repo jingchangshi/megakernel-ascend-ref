@@ -369,7 +369,7 @@ public:
             startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
         }
         
-        AscendC::printf("gemm_op vec in , after loop");
+        //AscendC::printf("gemm_op vec in , after loop");
         AscendC::PipeBarrier<PIPE_ALL>();
     }
 
