@@ -104,7 +104,7 @@ setup_env() {
     cd "${PROJECT_DIR}"
     sed -i 's#export CANN_DIR="[^"]*"#export CANN_DIR="/usr/local/Ascend/cann"#g' set_env.sh
     sed -i 's#export SHMEM_HOME_PATH="[^"]*"#export SHMEM_HOME_PATH="/usr/local/Ascend/shmem/latest"#g' set_env.sh
-    source set_env.sh
+    source set_env.sh > /dev/null
     echo "MEGA_KERNEL_HOME=$MEGA_KERNEL_HOME"
     echo "CANN_DIR=$CANN_DIR"
 

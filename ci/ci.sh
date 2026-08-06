@@ -58,7 +58,8 @@ select_devices() {
     if [[ "$CI_PLATFORM" == "A5" ]]; then
         for i in 3 2 1 0; do
             npu-smi info -t proc-mem -i $i 2>/dev/null | grep -q "Process id" || {
-                echo "$i" && return 0
+                d+=($i)
+                ((${#d[@]}==2)) && echo "${d[0]},${d[1]}" && return 0
             }
         done
     else
@@ -86,12 +87,7 @@ if [[ "$CI_PLATFORM" == "A5" ]]; then
     cp -r /data2/mega_ci/_deps/op_data/* examples/operators/
 fi
 
-if [[ "$CI_PLATFORM" == "A5" ]]; then
-    PIPELINE_STEPS="build ops"
-else
-    PIPELINE_STEPS="build ops forward"
-fi
-echo "PIPELINE_STEPS=${PIPELINE_STEPS}"
+PIPELINE_STEPS="build ops forward"
 
 mkdir -p "${WORKSPACE}/results"
 

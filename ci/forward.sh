@@ -12,8 +12,68 @@ source "${SCRIPT_DIR}/common.sh"
 
 FORWARD_TIMEOUT=${FORWARD_TIMEOUT:-600}
 
+run_forward_glm() {
+    local tp_size=${#device_ids[@]}
+
+    local log_file="${OUTPUT_DIR}/forward_glm_test.log"
+    : > "${log_file}"
+
+    local start_time
+    start_time=$(date +%s%N)
+
+    local -a pids=()
+    local rank
+    for rank in $(seq 0 $((tp_size - 1))); do
+        timeout "${FORWARD_TIMEOUT}" python3 "${PROJECT_DIR}/examples/models/glm_5_2/test_forward.py" \
+            --tp_size "${tp_size}" --rank "${rank}" --device_id "${device_ids[$rank]}" \
+            >> "${log_file}" 2>&1 &
+        pids+=($!)
+    done
+
+    local rc=0
+    local pid
+    for pid in "${pids[@]}"; do
+        wait "$pid" || rc=1
+    done
+
+    local end_time
+    end_time=$(date +%s%N)
+    local duration=$(( (end_time - start_time) / 1000000 ))
+
+    if [[ $rc -eq 0 ]]; then
+        local status="PASS"
+        log_info "GLM forward 测试通过"
+    else
+        local status="FAIL"
+        log_error "GLM forward 测试失败"
+        tail -50 "${log_file}" 2>/dev/null || true
+    fi
+
+    # 生成 JSON 结果
+    jq -n \
+        --arg status "$status" \
+        --arg duration "$duration" \
+        '{
+            forward_results: [{
+                status: $status,
+                duration_ms: ($duration | tonumber)
+            }]
+        }' > "${OUTPUT_DIR}/forward_results.json"
+
+    log_info "结果已保存到 ${OUTPUT_DIR}/forward_results.json"
+
+    if [[ "$status" == "FAIL" ]]; then
+        return 1
+    fi
+    return 0
+}
+
 run_forward_test() {
     log_step "forward 测试 (test_forward.py)"
+    if [[ "$CI_PLATFORM" == "A5" ]]; then
+        run_forward_glm
+        return
+    fi
 
     local device_id="${device_ids[0]}"
     export DEVICE_ID="${device_id}"
@@ -42,7 +102,7 @@ run_forward_test() {
     local start_time
     start_time=$(date +%s%N)
 
-    timeout "${FORWARD_TIMEOUT}" python3 "${test_script}" 2>&1 | tee "${log_file}"
+    timeout "${FORWARD_TIMEOUT}" python3 "${test_script}" 2>&1 | tee "${log_file}" || true
 
     local end_time
     end_time=$(date +%s%N)
