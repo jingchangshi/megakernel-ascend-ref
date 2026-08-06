@@ -41,7 +41,7 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     uint32_t problemCount = (uint32_t)(args_ptr[3]); 
     uint32_t mxScaleK = CeilDiv<MX_SCALE_GROUP_NUM>(k);
 
-    AscendC::printf("tiled_grouped_matmul_w4a8_impl core id = %d\n", AscendC::GetBlockIdx());
+    //AscendC::printf("tiled_grouped_matmul_w4a8_impl core id = %d\n", AscendC::GetBlockIdx());
     GemmCoord problemShape{m, n, k};
 
     using ArchTag = Arch::Ascend950;
@@ -129,7 +129,7 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
         layoutC};
 
     MatmulKernel gemm_op;
-    AscendC::printf("gemm_op in , Core = %d\n", AscendC::GetBlockIdx());
+    //AscendC::printf("gemm_op in , Core = %d\n", AscendC::GetBlockIdx());
  
     gemm_op(params);
 } 
