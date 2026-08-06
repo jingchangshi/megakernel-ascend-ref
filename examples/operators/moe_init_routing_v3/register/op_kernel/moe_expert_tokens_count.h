@@ -198,7 +198,7 @@ __aicore__ inline void MoeExpertTokensCount::CopyOut()
     DataCopyPad(expertCountTempGm_, expertCountOutLocal, copyParams);
     SetAtomicNone();
     SetWaitFlag<HardEvent::MTE3_S>(HardEvent::MTE3_S);
-
+    AscendC::PipeBarrier<PIPE_ALL>();
     expertCountOutToTempQueue_.FreeTensor(expertCountOutLocal);
 }
 
@@ -233,6 +233,7 @@ __aicore__ inline void MoeExpertTokensCount::expertCountCompute()
     LocalTensor<int32_t> expertTotalCountLocal = expertTotalCountQueue_.AllocTensor<int32_t>();
     expertTotalCountLocal.SetValue(0, static_cast<int32_t>(actualExpertTotalNum_));
     expertTotalCountQueue_.EnQue<int32_t>(expertTotalCountLocal);
+    AscendC::PipeBarrier<PIPE_ALL>();
     expertCountTempInQueue_.FreeTensor(expertCountTempInLocal);
 }
 
@@ -244,7 +245,9 @@ __aicore__ inline void MoeExpertTokensCount::expertCountCopyOut()
     DataCopyPad(expertTokensCountGm_, expertCountOutLocal, copyParams);
     LocalTensor<int32_t> expertTotalCountLocal = expertTotalCountQueue_.DeQue<int32_t>();
     copyParams.blockLen = sizeof(int32_t);
+    AscendC::PipeBarrier<PIPE_ALL>();
     DataCopyPad(expertTotalCountGm_, expertTotalCountLocal, copyParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
     expertIdxCountOutQueue_.FreeTensor(expertCountOutLocal);
 }
 } // namespace MoeInitRoutingV3

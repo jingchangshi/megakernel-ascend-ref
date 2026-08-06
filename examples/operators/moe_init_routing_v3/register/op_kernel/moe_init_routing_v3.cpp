@@ -12,6 +12,7 @@ using namespace TileOps;
 extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum)
 {
+    
     // ios layout (schema: inputs x,expertIdx,expertIdx,workspace; outputs expandedX,expandedRowIdx,expandedExpertIdx):
     //   io[0]=x, io[1]=expertIdx, io[2]=expertIdx, io[3]=workspace,
     //   io[4]=expandedX, io[5]=expandedRowIdx, io[6]=expandedExpertIdx
@@ -35,7 +36,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     MoeInitRoutingV3TilingData tilingData;
     InitTilingData(args, &tilingData);
     const MoeInitRoutingV3TilingData *tilingDataConstPtr = &tilingData;
-
+    pipe_barrier(PIPE_ALL);
     TPipe pipe;
 
     MoeSortOneCore sortOp;
@@ -46,8 +47,8 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     MoeExpertTokensCount expertTokensCountOp;
     expertTokensCountOp.Init(expandedExpertTokensCount, workspace, tilingDataConstPtr, &pipe, tileIdx, tileNum);
     expertTokensCountOp.Process();
-
     pipe_barrier(PIPE_ALL);
+
     MoeGatherOutMxfp8Quant<bfloat16_t, fp8_e4m3fn_t, true> gatherMxfp8QuantOp;
     gatherMxfp8QuantOp.Init(x, workspace, expandedRowIdx, expandedX, expandedScale, tilingDataConstPtr, &pipe, tileIdx, tileNum);
     gatherMxfp8QuantOp.Process();

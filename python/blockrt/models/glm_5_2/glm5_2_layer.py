@@ -153,7 +153,7 @@ class Glm52MoESharedExpert(nn.Module):
         # 1 byte = 2 FP4 elements).  dynamic_mx_quant halves hidden_size,
         # so K_bytes = hidden_size // 2.  block_size=16 ⇒ n_blocks = K_bytes/16
         # which matches the checkpoint scale layout.
-        self.up_proj = W4A8Linear(up_in_features, int(up_out_features / 2), 32, 16, True)
+        self.gate_up_proj = W4A8Linear(up_in_features, int(up_out_features), 32, 16, True)
         self.activ = SwigluGroupQuant(-1, n_shared_experts)
         # down_proj: block_size=16 keeps n_blocks = 1024/16 = 64, matching the
         # checkpoint (the previous block_size=96 only produced 64 via the old
@@ -163,7 +163,7 @@ class Glm52MoESharedExpert(nn.Module):
 
     def forward(self, hidden_states: Tensor) -> Tensor:
         hidden_states, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(hidden_states)
-        hidden_states = self.up_proj(hidden_states, x_scale)
+        hidden_states = self.gate_up_proj(hidden_states, x_scale)
         expanded_x, expanded_x_scale, _ = self.activ(hidden_states)
         expanded_x = self.down_proj(expanded_x, expanded_x_scale)
         return expanded_x
@@ -244,7 +244,7 @@ class Glm52MoE(nn.Module):
         x_out = self.experts(hidden_states, topk_out, expert_idx_out)
         x_shared = self.shared_experts(hidden_states)
         x_out = torch.ops.mk_ascendc.add(x_out, x_shared)
-        x_out = self.all_reduce(x_out)
+        # x_out = self.all_reduce(x_out)
         return x_out
 
 

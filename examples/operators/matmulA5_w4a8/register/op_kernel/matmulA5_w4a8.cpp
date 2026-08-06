@@ -18,7 +18,6 @@ using namespace tla;
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
-    return;
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     __gm__ uint8_t *deviceA = (__gm__ uint8_t*)(ios_ptr[0]);

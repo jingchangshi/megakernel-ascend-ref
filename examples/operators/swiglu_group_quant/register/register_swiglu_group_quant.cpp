@@ -13,7 +13,7 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
         .inputs("x")
         .outputs("y", "yScale", "yOrigin");
     op.output("y").shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
-    op.output("yScale").shape({dim("x", 0), cst(dim1), cst(dim2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
+    op.output("yScale").shape({dim("x", 0), dim("x", 1) / 2 / 32, cst(dim2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
     op.output("yOrigin").like(op.input("x")).shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::BF16).poolHint(MemoryPool::Recyclable);
     op.coarse();
     return op;

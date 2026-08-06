@@ -550,7 +550,7 @@ __aicore__ inline void MoeGatherOutMxfp8Quant<T, U, CLAMP_AMAX>::Compute(uint32_
     VF_CALL<vfComputeData<T, U>>(xLocalAddr, invScaleLocalAddr, xQuantLocalAddr, xElemNum, vfLoopNumForX, vlForB16_,
                                  numUbBlocksPerVReg_);
 
-    // free input
+    AscendC::PipeBarrier<PIPE_ALL>();
     xInQueue_.FreeTensor(xLocal);
     // enque outputs
     xQuantOutQueue_.EnQue(xQuantLocal);
@@ -570,7 +570,7 @@ __aicore__ inline void MoeGatherOutMxfp8Quant<T, U, CLAMP_AMAX>::CopyOut(int64_t
     DataCopyExtParams copyScaleParams = {1, static_cast<uint32_t>(loopScaleCols * sizeof(uint8_t)), 0, 0, 0};
     DataCopyPad<uint8_t>(expandedScaleOutGm_[dstIdx * scaleCols_ + colIdx * perLoopScaleCols_], mxScaleLocal,
                          copyScaleParams);
-
+    AscendC::PipeBarrier<PIPE_ALL>();
     xQuantOutQueue_.FreeTensor(outLocal);
     mxScaleOutQueue_.FreeTensor(mxScaleLocal);
 }
