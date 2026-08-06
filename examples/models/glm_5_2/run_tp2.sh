@@ -13,7 +13,7 @@ TEST_SCRIPT="$SCRIPT_DIR/test_forward.py"
 if [[ $# -ge 2 ]]; then
     DEVS=("$1" "$2")
 else
-    DEVS=(0 1)  # defaults
+    DEVS=(0 2)  # defaults
 fi
 
 echo "[run_tp2] launching 2 ranks on devices: ${DEVS[0]} ${DEVS[1]}"

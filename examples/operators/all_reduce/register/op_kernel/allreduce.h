@@ -11,6 +11,7 @@ using namespace AscendC;
 constexpr size_t MB_SIZE = 1024 * 1024;
 constexpr size_t FLAG_TAIL_OFFSET = MB_SIZE;
 constexpr size_t FLAG_STRIDE = 16;      // 16个int组成一个64bit的cache
+constexpr size_t A3_UB_SIZE = 90 * 1024;
 // inData必须在本卡的shmem上
 template<typename T>
 inline __aicore__ void CopyGMToGM(
@@ -20,19 +21,22 @@ inline __aicore__ void CopyGMToGM(
     int32_t ubMoveNum
 )
 {
-    if (ubMoveNum > 90 * 1024) {
-        ubMoveNum = 90 * 1024;
+    uint32_t ubSize = A3_UB_SIZE ;
+#ifdef ENABLE_PLATFORM_A5
+    ubSize = AscendC::GetUBSizeInBytes();
+#endif
+    if (ubMoveNum > ubSize / sizeof(T) / 2 ) {
+        ubMoveNum = (ubSize / sizeof(T) / 2 ); 
     }
     AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID0);
     AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID1);
 
 
     constexpr int32_t BufferNum = 2;
-    int tmpBufferSize = 32 * 1024 / sizeof(T);   // 32 KB
     AscendC::LocalTensor<T> tmpBuffer1;
     tmpBuffer1.address_.logicPos = static_cast<uint8_t>(AscendC::TPosition::VECIN);
     tmpBuffer1.address_.bufferAddr = reinterpret_cast<uint64_t>(0UL);
-    uint64_t tmpBufferOffset = 96 * 1024UL; // half of UB
+    uint64_t tmpBufferOffset = ubSize / BufferNum; // half of UB size
     AscendC::LocalTensor<T> tmpBuffer2;
     tmpBuffer2.address_.logicPos = static_cast<uint8_t>(AscendC::TPosition::VECIN);
     tmpBuffer2.address_.bufferAddr = reinterpret_cast<uint64_t>(tmpBufferOffset);
@@ -44,7 +48,7 @@ inline __aicore__ void CopyGMToGM(
         uint32_t curProcessNum = (processIndex == processCount - 1) ? elemNum - ubMoveNum * (processCount - 1) : ubMoveNum;
         AscendC::TEventID EVENT_ID = pingpongId == 0 ? EVENT_ID0 : EVENT_ID1;
         AscendC::LocalTensor<T> buf = pingpongId == 0 ? tmpBuffer1 : tmpBuffer2;
-        auto processOffset = processIndex * ubMoveNum;
+        auto processOffset = processIndex * ubMoveNum;  // 元素个数偏移
 
         auto inputOffset = processOffset;
         auto outputOffset = processOffset;

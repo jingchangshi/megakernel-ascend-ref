@@ -6,7 +6,7 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineMatmulTransposeSchema() {
     using namespace mk;
-    auto op = schemaBuilder("tiled_matmul_transpose").inputs("A", "B").outputs("Y");
+    auto op = schemaBuilder("matmul_transpose").inputs("A", "B").outputs("Y");
     op.output("Y")
          .like(op.input("A"))
          .shape({dim("A", 0), dim("A", 1), dim("B", 2)});
@@ -25,7 +25,7 @@ std::vector<mk::TileSize> MatmulTransposeTilingFunc(
     MatmulTransposeOpArgs &opArgs) {
     // X (inputs[0]) can be  3D [M, B, K] .
 
-        // 2D X: [totalRows, K] ¡ª M is total rows, K from W
+        // 2D X: [totalRows, K] ï¿½ï¿½ M is total rows, K from W
     opArgs.M = ctx.inputs[0].shape[0];
     opArgs.K = static_cast<uint64_t>(ctx.inputs[0].shape[2]);
     opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[2]);
@@ -37,7 +37,7 @@ std::vector<mk::TileSize> MatmulTransposeTilingFunc(
                                                    static_cast<int64_t>(opArgs.N)}}};
 }
 
-MK_DEFINE_OP(tiled_matmul_transpose,
+MK_DEFINE_OP(matmul_transpose,
     mk::operators::MatmulTransposeOpArgs,
     mk::operators::defineMatmulTransposeSchema,
     mk::operators::MatmulTransposeTilingFunc,

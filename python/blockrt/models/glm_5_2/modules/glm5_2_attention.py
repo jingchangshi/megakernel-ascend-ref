@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torch.distributed as dist
 
 from blockrt.models.glm_5_2.model_args import ForwardBatchInfo, ModelArgsGLM5
@@ -10,10 +11,12 @@ ops = torch.ops.mk_ascendc
 
 # ACL_FORMAT_FRACTAL_NZ = 29
 _NZ_FORMAT = 29
+MX_BLOCK_SIZE = 32
 
-
-def _to_nz(weight: torch.Tensor) -> torch.Tensor:
-    return torch.ops.npu.npu_format_cast(weight, _NZ_FORMAT)
+def round_up(val: int, align: int) -> int:
+    if align == 0:
+        return 0
+    return -(val // -align) * align
 
 
 class MxFp8Linear(nn.Module):
@@ -21,23 +24,33 @@ class MxFp8Linear(nn.Module):
         self,
         in_dim: int,
         out_dim: int,
-        dtype: torch.dtype = torch.bfloat16,
     ):
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
-        self.weight = nn.Parameter(torch.empty(out_dim, in_dim, dtype=dtype))
-        self.weight_scale = nn.Parameter(torch.empty(0, dtype=dtype))
+        self.weight = nn.Parameter(torch.empty(out_dim, in_dim, dtype=torch.float8_e4m3fn), requires_grad=False)
+        self.weight_scale = nn.Parameter(torch.empty(out_dim, in_dim // MX_BLOCK_SIZE, dtype=torch.uint8), requires_grad=False)
 
-    def post_load(self):
-        if self.weight.numel() > 0:
-            self.weight = nn.Parameter(_to_nz(self.weight.data))
+    def preprocess_weights(self):
+        block_size = (32, 16)
+        r = round_up(self.weight.shape[0], block_size[0])
+        c = round_up(self.weight.shape[1], block_size[1])
+        r_pad = r - self.weight.shape[0]
+        c_pad = c - self.weight.shape[1]
+        nd_mat = F.pad(self.weight, ((0, r_pad, 0, c_pad)))
+        nz_mat = torch.permute(
+            torch.reshape(
+                nd_mat,
+                (r // block_size[0], block_size[0], c // block_size[1], block_size[1]),
+            ),
+            [0, 2, 3, 1],
+        )
+        self.weight = nn.Parameter(torch.ops.npu.npu_format_cast(nz_mat, _NZ_FORMAT), requires_grad=False)
 
     def forward(self, x: torch.Tensor, x_scale: torch.Tensor) -> torch.Tensor:
+        if torch.ops.npu.get_npu_format(self.weight) != _NZ_FORMAT:
+            self.preprocess_weights()
         return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale)
-
-    def extra_repr(self) -> str:
-        return f"in_dim={self.in_dim}, out_dim={self.out_dim}"
 
 
 class Linear(nn.Module):
@@ -54,25 +67,17 @@ class Linear(nn.Module):
         self.major = major
         if major == "row":
             self.weight = nn.Parameter(
-                torch.empty(in_dim, out_dim, dtype=dtype)
+                torch.empty(in_dim, out_dim, dtype=dtype), requires_grad=False
             )
         else:
             self.weight = nn.Parameter(
-                torch.empty(out_dim, in_dim, dtype=dtype)
+                torch.empty(out_dim, in_dim, dtype=dtype), requires_grad=False
             )
 
-    def post_load(self):
-        if self.weight.numel() > 0:
-            self.weight = nn.Parameter(_to_nz(self.weight.data))
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return ops.matmul(x, self.weight)
-
-    def extra_repr(self) -> str:
-        return (
-            f"in_dim={self.in_dim}, out_dim={self.out_dim}, "
-            f"major={self.major}, apply_nz={self._apply_nz}"
-        )
+        if self.major == "row":
+            return ops.matmul(x, self.weight)
+        return ops.matmul_colmajor(x, self.weight, 0)
 
 
 class RMSNormDynamicMxFp8(nn.Module):
@@ -83,15 +88,14 @@ class RMSNormDynamicMxFp8(nn.Module):
     ):
         super().__init__()
         self.hidden_size = hidden_size
-        self.weight = nn.Parameter(torch.empty(hidden_size, dtype=dtype))
-
-    def post_load(self):
-        pass
+        self.weight = nn.Parameter(torch.empty(hidden_size, dtype=dtype), requires_grad=False)
 
     def forward(
         self, x: torch.Tensor, eps: float
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        return ops.rms_norm_dynamic_mxfp8(x, self.weight)
+        if self.weight.dtype == torch.float32:
+            self.weight = nn.Parameter(self.weight.to(torch.bfloat16), requires_grad=False)
+        return ops.rms_norm_dynamic_mxfp8(x, self.weight, eps)
 
 
 class RMSNormRopeScatter(nn.Module):
@@ -102,10 +106,7 @@ class RMSNormRopeScatter(nn.Module):
     ):
         super().__init__()
         self.hidden_size = hidden_size
-        self.weight = nn.Parameter(torch.empty(hidden_size, dtype=dtype))
-
-    def post_load(self):
-        pass
+        self.weight = nn.Parameter(torch.empty(hidden_size, dtype=dtype), requires_grad=False)
 
     def forward(
         self,
@@ -114,9 +115,12 @@ class RMSNormRopeScatter(nn.Module):
         cos_cache: torch.Tensor,
         k_cache: torch.Tensor,
         slot_mapping: torch.Tensor,
+        eps: float
     ):
-        ops.rms_norm_rope_scatter(
-            x, self.weight, sin_cache, cos_cache, k_cache, slot_mapping
+        if self.weight.dtype == torch.float32:
+            self.weight = nn.Parameter(self.weight.to(torch.bfloat16), requires_grad=False)
+        return ops.rms_norm_rope_scatter(
+            x, self.weight, sin_cache, cos_cache, k_cache, slot_mapping, eps
         )
 
 
@@ -127,21 +131,17 @@ class LayerNorm(nn.Module):
         dtype: torch.dtype = torch.bfloat16,
     ):
         super().__init__()
-        self.normalized_shape = normalized_shape
-        self.weight = nn.Parameter(torch.empty(normalized_shape, dtype=dtype))
-        self.bias = nn.Parameter(torch.empty(normalized_shape, dtype=dtype))
-
-    def post_load(self):
-        pass
+        self.normalized_shape = torch.Tensor([normalized_shape]).to(torch.int64)
+        self.weight = nn.Parameter(torch.empty(normalized_shape, dtype=dtype), requires_grad=False)
+        self.bias = nn.Parameter(torch.empty(normalized_shape, dtype=dtype), requires_grad=False)
 
     def forward(
-        self, x: torch.Tensor, normalized_shape: int
+        self, x: torch.Tensor, epsilon: float
     ) -> torch.Tensor:
-        x = ops.cast(x, torch.float32)
-        x, _, _ = ops.layernorm_with_bias(
-            x, normalized_shape, self.weight, self.bias
+        y, _, _ = ops.layer_norm_v4(
+            x, self.normalized_shape, self.weight, self.bias, epsilon
         )
-        return ops.cast(x, torch.bfloat16)
+        return y
 
 
 class DSAIndexer(nn.Module):
@@ -174,6 +174,7 @@ class DSAIndexer(nn.Module):
         self.index_head_dim = model_args.index_head_dim
         self.qk_rope_head_dim = model_args.qk_rope_head_dim
         self.index_topk = model_args.index_topk
+        self.epsilon = model_args.rms_norm_eps
 
         # wq_b: q_lora_rank → index_n_heads * index_head_dim
         self.wq_b = MxFp8Linear(
@@ -184,18 +185,16 @@ class DSAIndexer(nn.Module):
         self.wk = Linear(
             in_dim=self.hidden_size,
             out_dim=self.index_head_dim,
+            major="col"
         )
         # weights_proj: hidden_size → index_n_heads
         self.weights_proj = Linear(
             in_dim=self.hidden_size,
             out_dim=self.index_n_heads,
+            major="col"
         )
         # k_norm: layernorm over index_head_dim
-        self.k_norm = LayerNorm(normalized_shape=self.index_head_dim)
-
-    def post_load(self):
-        """NZ-convert weights after ``load_state_dict``."""
-        self.wq_b.post_load()
+        self.k_norm = LayerNorm(normalized_shape=self.index_head_dim, dtype=torch.float32)
 
     def forward(
         self,
@@ -221,29 +220,34 @@ class DSAIndexer(nn.Module):
 
         idx_q = self.wq_b(q_lora_output, q_scale)
 
-        idx_q = ops.reshape(idx_q)
+        # todo
+        idx_q = idx_q.reshape(-1, self.index_head_dim)
         idx_q = ops.matmul(idx_q, index_cos_sin_cache)
 
-        idx_q, idx_q_scale, _ = ops.dynamic_quant(idx_q)
+        idx_q, idx_q_scale, _ = ops.dynamic_quant_v2(idx_q)
 
         idx_k = self.wk(hidden_state)
 
-        idx_k = self.k_norm(idx_k, self.index_head_dim)
+        idx_k = self.k_norm(idx_k, self.epsilon)
 
         idx_k = ops.matmul(idx_k, index_cos_sin_cache)
-        idx_k, idx_k_scale, _ = ops.dynamic_quant(idx_k)
+        idx_k, idx_k_scale, _ = ops.dynamic_quant_v2(idx_k)
 
-        ops.scatter_nd_update(index_k_buffer, slot_mapping, idx_k)
-        ops.scatter_nd_update(index_k_scale_buffer, slot_mapping, idx_k_scale)
+        index_k_buffer = ops.scatter_update(index_k_buffer, slot_mapping, idx_k)
+        index_k_scale_buffer = ops.scatter_update(index_k_scale_buffer, slot_mapping, idx_k_scale.reshape(-1, 1))
 
         weights = self.weights_proj(hidden_state)
 
+        # todo
+        idx_q = idx_q.reshape(forward_batch_info.q_seq_len.shape[0], -1, self.index_n_heads, self.index_head_dim)
+        idx_q_scale = idx_q_scale.reshape(forward_batch_info.q_seq_len.shape[0], -1, self.index_n_heads)
+        weights = weights.reshape(forward_batch_info.q_seq_len.shape[0], -1, self.index_n_heads)
         topk_indices = ops.quant_lightning_indexer(
             idx_q,
-            index_k_buffer,
+            index_k_buffer.reshape(-1, 128, 1, 128),
             weights,
             idx_q_scale,
-            index_k_scale_buffer,
+            index_k_scale_buffer.reshape(-1, 128, 1),
             forward_batch_info.q_seq_len,
             forward_batch_info.kv_seq_len,
             forward_batch_info.block_tables,
@@ -251,13 +255,6 @@ class DSAIndexer(nn.Module):
             3,
         )
         return topk_indices
-
-    def extra_repr(self) -> str:
-        return (
-            f"index_n_heads={self.index_n_heads}, "
-            f"index_head_dim={self.index_head_dim}, "
-            f"index_topk={self.index_topk}"
-        )
 
 
 class Glm52Attention(nn.Module):
@@ -290,7 +287,7 @@ class Glm52Attention(nn.Module):
         self.prefix = prefix
         self.layer_id = layer_id
         self.hidden_size = model_args.hidden_size
-        self.num_heads = model_args.num_attention_heads
+        self.num_heads = model_args.num_attention_heads // dist.get_world_size()
         self.q_lora_rank = model_args.q_lora_rank
         self.kv_lora_rank = model_args.kv_lora_rank
         self.qk_head_dim = model_args.qk_head_dim
@@ -309,7 +306,7 @@ class Glm52Attention(nn.Module):
         self.q_a_proj = MxFp8Linear(
             in_dim=self.hidden_size, out_dim=self.q_lora_rank,
         )
-        self.q_a_layernorm = RMSNormDynamicMxFp8(hidden_size=self.q_lora_rank)
+        self.q_a_layernorm = RMSNormDynamicMxFp8(hidden_size=self.q_lora_rank, dtype=torch.float32)
         # q_b_proj: q_lora_rank → num_heads * qk_head_dim
         self.q_b_proj = MxFp8Linear(
             in_dim=self.q_lora_rank, out_dim=self.num_heads * self.qk_head_dim,
@@ -320,7 +317,7 @@ class Glm52Attention(nn.Module):
         self.kv_a_proj_with_mqa = MxFp8Linear(
             in_dim=self.hidden_size, out_dim=self.kv_a_dim,
         )
-        self.kv_a_layernorm = RMSNormRopeScatter(hidden_size=self.kv_lora_rank)
+        self.kv_a_layernorm = RMSNormRopeScatter(hidden_size=self.kv_lora_rank, dtype=torch.float32)
         # kv_b_proj: loaded as a whole via state_dict, then split
         #    into w_kc + w_vc in post_load (apply_nz=False because the
         #    split / transpose must happen before NZ conversion).
@@ -328,6 +325,7 @@ class Glm52Attention(nn.Module):
         self.kv_b_proj = Linear(
             in_dim=self.kv_lora_rank,
             out_dim=self.num_heads * (self.qk_nope_head_dim + self.v_head_dim),
+            major="col"
         )
 
         # w_kc / w_vc are *derived* tensors (not in state_dict).
@@ -346,19 +344,12 @@ class Glm52Attention(nn.Module):
             model_args, layer_id, prefix=f"{prefix}.indexer",
         )
 
-    def post_load(self):
+    def preprocess_weights(self):
         """Run after ``load_state_dict`` to:
 
-        1. NZ-convert all submodule weights.
-        2. Split ``kv_b_proj.weight`` into ``w_kc`` (Q absorption)
-           and ``w_vc`` (V inverse transform) with NZ layout.
+        Split ``kv_b_proj.weight`` into ``w_kc`` (Q absorption)
+        and ``w_vc`` (V inverse transform) with NZ layout.
         """
-        # 1. NZ-convert each submodule
-        self.q_a_proj.post_load()
-        self.q_b_proj.post_load()
-        self.kv_a_proj_with_mqa.post_load()
-        self.o_proj.post_load()
-        self.indexer.post_load()
 
         kv_b_weight = self.kv_b_proj.weight.data
         if kv_b_weight.numel() == 0:
@@ -368,8 +359,8 @@ class Glm52Attention(nn.Module):
             0, (-1, self.qk_nope_head_dim + self.v_head_dim)
         ).split([self.qk_nope_head_dim, self.v_head_dim], dim=1)
 
-        self.w_kc = w_kc.transpose(1, 2).contiguous().transpose(1, 2)
-        self.w_vc = w_vc.contiguous().transpose(1, 2).contiguous()
+        self.w_kc = w_kc.contiguous()
+        self.w_vc = w_vc.transpose(1, 2).contiguous()
 
     def dsa_layer_skips_topk(self, layer_id: int) -> bool:
         return (
@@ -382,7 +373,7 @@ class Glm52Attention(nn.Module):
         self,
         forward_batch_info: ForwardBatchInfo,
         hidden_state: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         """Q/KV 投影 + Q 吸收 + RoPE + 写 KV cache。
 
         Returns: ``(q_a_normed_scale, q_a_normed_out, q_out)``
@@ -390,7 +381,12 @@ class Glm52Attention(nn.Module):
             q_a_normed_out : fp8(e4m3) Q latent (indexer 用)
             q_out          : bf16 [BS, Hl, Dkv] (稀疏注意力用)
         """
+        if self.w_kc == None or self.w_vc == None:
+            self.preprocess_weights()
         x, q_a_normed_scale = ops.dynamic_mx_quant(hidden_state)
+
+        # todo
+        q_a_normed_scale = q_a_normed_scale.reshape(q_a_normed_scale.shape[0], -1)
 
         q_a_proj_out = self.q_a_proj(x, q_a_normed_scale)
 
@@ -403,19 +399,21 @@ class Glm52Attention(nn.Module):
         q_out = ops.matmul_rope(
             q_b_proj_out, self.w_kc, forward_batch_info.mla_sin_cache, forward_batch_info.mla_cos_cache
         )
-        q_out = ops.reshape(q_out)  # [BS, 1, H, Dkv] → [BS, H, Dkv]
+        # todo
+        q_out = q_out.reshape(forward_batch_info.q_seq_len.shape[0], q_out.shape[0] // forward_batch_info.q_seq_len.shape[0], q_out.shape[1], q_out.shape[2])
 
         kv_a_out = self.kv_a_proj_with_mqa(x, q_a_normed_scale)
 
-        self.kv_a_layernorm(
+        kvkr_cache = self.kv_a_layernorm(
             kv_a_out,
             forward_batch_info.mla_sin_cache,
             forward_batch_info.mla_cos_cache,
             forward_batch_info.k_cache,
             forward_batch_info.slot_mapping,
+            self.variance_epsilon
         )
 
-        return q_a_normed_scale, q_a_normed_out, q_out
+        return q_out, kvkr_cache, q_a_normed_out, q_a_normed_scale
 
     def forward(
         self,
@@ -423,7 +421,7 @@ class Glm52Attention(nn.Module):
         hidden_state: torch.Tensor,
         prev_topk_indices: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        q_a_normed_scale, q_a_normed_out, q_out = self.prepare_attn(forward_batch_info, hidden_state)
+        q_out, kvkr_cache, q_a_normed_out, q_a_normed_scale = self.prepare_attn(forward_batch_info, hidden_state)
 
         is_skip_topK = self.dsa_layer_skips_topk(self.layer_id)
         topk_indices = self.indexer(
@@ -437,8 +435,8 @@ class Glm52Attention(nn.Module):
 
         attn_output = ops.kv_quant_sparse_flash_attention(
             q_out,
-            forward_batch_info.k_cache,
-            forward_batch_info.v_cache,
+            kvkr_cache,
+            kvkr_cache,
             topk_indices,
             forward_batch_info.block_tables,
             forward_batch_info.q_seq_len,
@@ -448,24 +446,23 @@ class Glm52Attention(nn.Module):
             self.qk_rope_head_dim,
         )
 
-        attn_mm_output = ops.matmul(attn_output, self.w_vc)
+        # todo, (B, S, N, D) -> (B * S, N, D)
+        attn_output = attn_output.reshape(-1, *attn_output.shape[2:])
+
+        attn_mm_output = ops.matmul_transpose(attn_output, self.w_vc)
+
+        # todo
+        attn_mm_output = attn_mm_output.reshape(attn_mm_output.shape[0], -1)
 
         attn_mm_fp8_out, attn_mm_fp8_scale = ops.dynamic_mx_quant(
             attn_mm_output
         )
+        # todo
+        attn_mm_fp8_scale = attn_mm_fp8_scale.reshape(attn_mm_fp8_scale.shape[0], -1)
+
         o_output = self.o_proj(attn_mm_fp8_out, attn_mm_fp8_scale)
 
         if self.world_size > 1:
             o_output = ops.all_reduce_v2(o_output)
 
         return o_output, topk_indices
-
-    def extra_repr(self) -> str:
-        return (
-            f"num_heads={self.num_heads}, "
-            f"q_lora_rank={self.q_lora_rank}, "
-            f"kv_lora_rank={self.kv_lora_rank}, "
-            f"qk_nope_head_dim={self.qk_nope_head_dim}, "
-            f"qk_rope_head_dim={self.qk_rope_head_dim}, "
-            f"v_head_dim={self.v_head_dim}"
-        )

@@ -148,6 +148,7 @@ class OpNode:
         od.op_type = self.op_reg_name
         od.op_name = self.op_reg_name
         od.inputIndices = [tensor_map[_resolve_tensor_id(t)] for t in self.inputs]
+        od.inputShapes = [[int(dim) for dim in t.shape] for t in self.inputs]
         od.outputIndices = [tensor_map[_resolve_tensor_id(t)] for t in self.outputs]
         if self.attrs:
             od.set_attrs(self.attrs)

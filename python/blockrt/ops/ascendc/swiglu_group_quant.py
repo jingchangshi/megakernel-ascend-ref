@@ -30,20 +30,19 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_swiglu_group_quant(x: Tensor, dim: int = -1, expert_num: int = 256) -> tuple[Tensor, Tensor, Tensor]:
+def _impl_swiglu_group_quant(x: Tensor, dim: int = -1, expert_num: int = 256, block_in: int = 32) -> tuple[Tensor, Tensor, Tensor]:
     """Capture-aware AscendC swiglu.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
       carrying ``mega_swiglu`` and returns a placeholder output.
     - In eager mode: calls the C++ host wrapper via pybind11.
     """
-    dim1 = 4
     dim2 = 2
     ctx = _get_capture_context()
     if ctx is not None:
         y = torch.empty(x.shape[0], int(x.shape[1] / 2),
                           dtype=torch.float8_e4m3fn, device=x.device)
-        yScale = torch.empty([x.shape[0], dim1, dim2] ,
+        yScale = torch.empty([x.shape[0], int(x.shape[1] / 2 / block_in), dim2] ,
                                   dtype=x.dtype, device=x.device)
         yOrigin = torch.empty(x.shape[0], expert_num,
                                   dtype=x.dtype, device=x.device)

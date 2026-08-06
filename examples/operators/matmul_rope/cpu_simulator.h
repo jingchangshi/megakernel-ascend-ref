@@ -25,7 +25,7 @@ public:
         // matrixCos
         auto matrixWorkSpace = generateRandomData<float>(batch * seqLen * numHead * qcHeadSize, std::uniform_real_distribution<float>(-0.0f, 0.0f));
         initMatrix<bfloat16>(matrixWorkSpace, matrixWorkSpace_, {batch * seqLen, numHead * qcHeadSize});
-        matrixC_.shape_ = {batch, seqLen, numHead, (qnHeadSize + qrHeadSize)};
+        matrixC_.shape_ = {batch * seqLen, numHead, (qnHeadSize + qrHeadSize)};
         matrixC_.matrix_.resize(batch * seqLen * numHead * (qnHeadSize + qrHeadSize), 0.0f);
         computeMatmul(numHead, qcHeadSize, qrHeadSize, qnHeadSize);
         computeRope(batch * seqLen, numHead, qrHeadSize, qcHeadSize, qnHeadSize);
@@ -95,13 +95,13 @@ private:
                 }
             }
         }
-        for (int64_t bs = 0; bs < matrixC_.shape_[0] * matrixC_.shape_[1]; ++bs) {
-            for (int64_t headIndex = 0; headIndex < matrixC_.shape_[2]; ++headIndex) {
-                int64_t aOffset = bs * matrixC_.shape_[2] * qcHeadSize +
+        for (int64_t bs = 0; bs < matrixC_.shape_[0]; ++bs) {
+            for (int64_t headIndex = 0; headIndex < matrixC_.shape_[1]; ++headIndex) {
+                int64_t aOffset = bs * matrixC_.shape_[1] * qcHeadSize +
                                   headIndex * qcHeadSize;
                 int64_t bOffset = headIndex * qcHeadSize * qnHeadSize;
-                int64_t cOffset = bs * matrixC_.shape_[2] * matrixC_.shape_[3] +
-                                  headIndex * matrixC_.shape_[3];
+                int64_t cOffset = bs * matrixC_.shape_[1] * matrixC_.shape_[2] +
+                                  headIndex * matrixC_.shape_[2];
                 for (int64_t i = 0; i < qnHeadSize; ++i) {
                     for (int64_t k = 0; k < qcHeadSize; ++k) {
                         matrixC_.matrix_[cOffset + i] += (float)matrixWorkSpace_.matrix_[aOffset + k] *

@@ -23,6 +23,9 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     tilingData.K = ctx.inputs[1].shape[1] * ctx.inputs[1].shape[2];
     tilingData.TM = tilingData.M;
     tilingData.TN = 128;
+    if (tilingData.N / tilingData.TN > 24) {
+        tilingData.TN = tilingData.N / 16;
+    }
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
     return {{"C", sizes}};
 }

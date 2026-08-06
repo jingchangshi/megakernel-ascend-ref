@@ -41,7 +41,7 @@ void Session::buildOpGraph() {
             inputGraphIds.push_back(descIdxToGraphId_.at(descIdx));
         }
         mk_info("od.op_type=%s,  op_name=%s", od.op_type.c_str(), od.op_name.c_str());
-        OpResult result = gb_->addOpWithShapeInfer(od.op_type, od.op_name, inputGraphIds, od.attrs);
+        OpResult result = gb_->addOpWithShapeInfer(od.op_type, od.op_name, inputGraphIds, od.attrs, od.inputShapes);
 
         for (size_t j = 0; j < od.outputIndices.size() && j < result.outputs.size(); ++j) {
             const int descIdx = od.outputIndices[j];
