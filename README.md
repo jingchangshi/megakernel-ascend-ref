@@ -670,18 +670,24 @@ build.sh中
 A3环境：PLATFORM="${PLATFORM:-A3}"
 A5环境：PLATFORM="${PLATFORM:-A5}"
 
+A5 141.61.33.153容器：  glm5.1-xp
+
 ### 2，编译
 source ./set_env.sh 
 bash ./build.sh -c
+
+编译有问题：
+set_env.sh中改一下SHMEM_HOME_PATH="${SHMEM_HOME_PATH:-/home/l00586294/shmem/install}"
 
 ### 3，将编好的包上传到cann中
 bash ./install.sh 
 
 ### 4，运行
-./build/examples/operators/matmul_exe
+./build/examples/operators/gather_v2_exe
 
 ## 二，跑megakernel整网
-python examples/models/glm_5_2/test_forward.py或
+python examples/models/glm_5_2/test_forward.py device_id=1
+或
 python examples/models/qwen3-30B/test_forward.py
 
 
