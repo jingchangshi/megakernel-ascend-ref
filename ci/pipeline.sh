@@ -63,12 +63,6 @@ generate_report() {
     forward_json=$(cat "${OUTPUT_DIR}/forward_results.json" 2>/dev/null || echo '{}')
     profile_json=$(cat "${OUTPUT_DIR}/profile_results.json" 2>/dev/null || echo '{}')
 
-    echo "perf_json=$perf_json"
-    echo "acc_json=$acc_json"
-    echo "ops_json=$ops_json"
-    echo "forward_json=$forward_json"
-    echo "profile_json=$profile_json"
-
     # 生成最终报告
     jq -n \
         --arg pipeline "megakernel_ci" --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
