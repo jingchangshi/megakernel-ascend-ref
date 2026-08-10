@@ -220,9 +220,15 @@ class WeightLoader:
             
             shared_up_weight_key = shared_prefix + f"up_proj.weight"
             shared_up_weight_scale_key = shared_prefix + f"up_proj.weight_scale"
+            shared_gate_weight_key = shared_prefix + f"gate_proj.weight"
+            shared_gate_weight_scale_key = shared_prefix + f"gate_proj.weight_scale"
+            shared_gate_up_weight_key  = shared_prefix + f"gate_up_proj.weight"
+            shared_gate_up_weight_scale_key = shared_prefix + f"gate_up_proj.weight_scale"
             shared_down_weight_key = shared_prefix + f"down_proj.weight"
             shared_down_weight_scale_key = shared_prefix + f"down_proj.weight_scale"
 
+            shared_gate_weight = weight_dict[shared_gate_weight_key]
+            shared_gate_weight_scale = weight_dict[shared_gate_weight_scale_key]
             shared_up_weight = weight_dict[shared_up_weight_key]
             shared_up_weight_scale = weight_dict[shared_up_weight_scale_key]
             shared_down_weight = weight_dict[shared_down_weight_key]
@@ -244,18 +250,23 @@ class WeightLoader:
             fused_w2_weight = torch_npu.npu_format_cast(fused_w2_weight, ACL_FORMAT_FRACTAL_NZ)
             fused_w2_weight = fused_w2_weight.reshape([fused_w2_weight.shape[0], fused_w2_weight.shape[1] // b0, fused_w2_weight.shape[2] // a0, a0, b0])
 
-            shared_up_weight = shared_up_weight.transpose(0, 1).clone().npu()
-            shared_up_weight = torch_npu.npu_format_cast(shared_up_weight, ACL_FORMAT_FRACTAL_NZ)
-            shared_up_weight = shared_up_weight.reshape([shared_up_weight.shape[0] // a0, shared_up_weight.shape[1] // b0, a0, b0])
+            shared_gate_up_weight = torch.cat((shared_gate_weight, shared_up_weight), 0)
+            shared_gate_up_weight = shared_gate_up_weight.transpose(0, 1).clone().npu()
+            shared_gate_up_weight = torch_npu.npu_format_cast(shared_gate_up_weight, ACL_FORMAT_FRACTAL_NZ)
+            print(f"[loader][NZ]{shared_gate_up_weight.shape=}", flush=True)
+            shared_gate_up_weight = shared_gate_up_weight.reshape([shared_gate_up_weight.shape[0] // a0, shared_gate_up_weight.shape[1] // b0, a0, b0])
+            print(f"[loader][NZ1]{shared_gate_up_weight.shape=}", flush=True)
             shared_down_weight = shared_down_weight.transpose(0, 1).clone().npu()
             shared_down_weight = torch_npu.npu_format_cast(shared_down_weight, ACL_FORMAT_FRACTAL_NZ)
+            print(f"[loader][NZ]{shared_down_weight.shape=}", flush=True)
             shared_down_weight = shared_down_weight.reshape([shared_down_weight.shape[0] // b0, shared_down_weight.shape[1] // a0, a0, b0])
+            print(f"[loader][NZ1]{shared_down_weight.shape=}", flush=True)
 
             fused_w13_weight_scale = fused_w13_weight_scale.reshape([fused_w13_weight_scale.shape[0], fused_w13_weight_scale.shape[1], fused_w13_weight_scale.shape[2] // 2, 2])
             fused_w2_weight_scale = fused_w2_weight_scale.reshape([fused_w2_weight_scale.shape[0], fused_w2_weight_scale.shape[1], fused_w2_weight_scale.shape[2] // 2, 2])
-            # print(f"{fused_w13_weight_scale.shape=}", flush=True)
-            # print(f"{fused_w2_weight_scale.shape=}", flush=True)
-            shared_up_weight_scale = shared_up_weight_scale.reshape([shared_up_weight_scale.shape[0], shared_up_weight_scale.shape[1] // 2, 2])
+
+            shared_gate_up_weight_scale = torch.cat((shared_gate_weight_scale, shared_up_weight_scale), 0)
+            shared_gate_up_weight_scale = shared_gate_up_weight_scale.reshape([shared_gate_up_weight_scale.shape[0], shared_gate_up_weight_scale.shape[1] // 2, 2])
             shared_down_weight_scale = shared_down_weight_scale.reshape([shared_down_weight_scale.shape[0], shared_down_weight_scale.shape[1] // 2, 2])
 
             final_weight_dict[w13_weight_out] = fused_w13_weight.to(device)
@@ -264,9 +275,9 @@ class WeightLoader:
             final_weight_dict[w2_scale_out]   = fused_w2_weight_scale.to(device)
             # print(f"{shared_up_weight_key=}")
             # print(f"{shared_down_weight_key=}")
-            final_weight_dict[shared_up_weight_key] = shared_up_weight.to(device)
+            final_weight_dict[shared_gate_up_weight_key] = shared_gate_up_weight.to(device)
             final_weight_dict[shared_down_weight_key] = shared_down_weight.to(device)
-            final_weight_dict[shared_up_weight_scale_key] = shared_up_weight_scale.to(device)
+            final_weight_dict[shared_gate_up_weight_scale_key] = shared_gate_up_weight_scale.to(device)
             final_weight_dict[shared_down_weight_scale_key] = shared_down_weight_scale.to(device)
 
             # Remove the now-fused per-expert keys to avoid stale duplicates.
@@ -315,6 +326,7 @@ def load_glm5_2_weights(
         Dense MLP quantized weights are converted to NZ format via
         ``npu_format_cast``, matching what vLLM provides downstream.
     """
+    print(f"[load_glm5_2_weights]{tp_size=}", flush=True)
     if model_args is None:
         model_args = ModelArgsGLM5()
     weight_dict = WeightLoader(model_args, model_dir).load(device=device)
@@ -400,7 +412,9 @@ def load_glm5_2_weights(
                 kg_part = s.shape[1] // tp_size
                 weight_dict[s_key] = s[:, tp_rank * kg_part:(tp_rank + 1) * kg_part].clone()
                 print(f"{weight_dict[s_key].shape=}")
+        print(f"{n_dense=}, {n_layers=}", flush=True)
         for layer_idx in range(n_dense, n_layers):
+            print(f"{layer_idx=}",flush=True)
             #for expert_idx in range(model_args.n_routed_experts):
             proj = "up_proj"
             w_key = f"model.layers.{layer_idx}.mlp.experts.{proj}.weight"
@@ -433,9 +447,9 @@ def load_glm5_2_weights(
                 print(f"{weight_dict[s_key].shape=}")
 
             #shared experts
-            proj ="up_proj"
+            proj ="gate_up_proj"
             w_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight"
-            print(f"up_proj {w_key =}")
+            print(f"[shared]gate_up_proj {w_key =}",flush=True)
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[1] // tp_size
@@ -443,7 +457,7 @@ def load_glm5_2_weights(
                 print(f"{weight_dict[w_key].shape=}")
 
             s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
-            print(f"up_proj {s_key =}")
+            print(f"[shared]gate_up_proj {s_key =}",flush=True)
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 n_part = s.shape[0] // tp_size
@@ -452,7 +466,7 @@ def load_glm5_2_weights(
             
             proj ="down_proj"
             w_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight"
-            print(f"down_proj {w_key =}")
+            print(f"[shared]down_proj {w_key =}",flush=True)
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[0] // tp_size
@@ -460,7 +474,7 @@ def load_glm5_2_weights(
                 print(f"{weight_dict[w_key].shape=}")
 
             s_key = f"model.layers.{layer_idx}.mlp.shared_experts.{proj}.weight_scale"
-            print(f"down_proj {s_key =}")
+            print(f"[shared]down_proj {s_key =}",flush=True)
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 n_part = s.shape[1] // tp_size

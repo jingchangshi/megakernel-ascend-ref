@@ -43,9 +43,9 @@ def _impl_swiglu_group_quant(x: Tensor, dim: int = -1, expert_num: int = 256, bl
         y = torch.empty(x.shape[0], int(x.shape[1] / 2),
                           dtype=torch.float8_e4m3fn, device=x.device)
         yScale = torch.empty([x.shape[0], int(x.shape[1] / 2 / block_in), dim2] ,
-                                  dtype=x.dtype, device=x.device)
-        yOrigin = torch.empty(x.shape[0], expert_num,
-                                  dtype=x.dtype, device=x.device)
+                                  dtype=torch.float8_e8m0fnu, device=x.device)
+        yOrigin = torch.empty(x.shape[0], int(x.shape[1] / 2),
+                                  dtype=torch.bfloat16, device=x.device)
         opnode = OpNode.from_capture(
             op_name="swiglu_group_quant",
             inputs=[x],

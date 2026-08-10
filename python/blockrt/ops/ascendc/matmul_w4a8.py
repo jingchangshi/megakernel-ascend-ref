@@ -31,7 +31,7 @@ _kernel_bundle = KernelBundle(
 
 
 def _impl_matmul_w4a8(
-        A: Tensor, B: Tensor, dequantScaleA: Tensor, dequantScaleB: Tensor,
+        A: Tensor, B: Tensor, dequantScaleA: Tensor, dequantScaleB: Tensor, upGate:bool = False
 ) -> Tensor:
     """Capture-aware AscendC matmul (mxfp8 inputs).
 
@@ -47,7 +47,10 @@ def _impl_matmul_w4a8(
             raise ValueError("A must be 2D and B must be 4D(nz).")
         print(f"_impl_matmul_w4a8 {A.shape}", flush=True)
         print(f"_impl_matmul_w4a8 {B.shape}", flush=True)
-        out = torch.empty((A.shape[0], B.shape[1] * B.shape[2]), dtype=A.dtype, device=A.device)
+        if upGate:
+            out = torch.empty((A.shape[0], B.shape[1] * B.shape[2] * 2), dtype=torch.bfloat16, device=A.device)
+        else:
+            out = torch.empty((A.shape[0], B.shape[1] * B.shape[2]), dtype=torch.bfloat16, device=A.device)
         opnode = OpNode.from_capture(
             op_name="matmulA5_w4a8",
             inputs=[A, B, dequantScaleA, dequantScaleB],

@@ -9,7 +9,7 @@ class MoeInitRouting(nn.Module):
         self.num_experts = num_experts
     def forward(self, x, expert_idx):
         if self.workspace is None:
-            self.workspace = torch.empty(x.numel() * 2 + self.num_experts, dtype=torch.int32).npu()
+            self.workspace = torch.empty(x.numel() * 2 + self.num_experts * 2, dtype=torch.int32).npu()
         return torch.ops.mk_ascendc.moe_init_routing(x, expert_idx, self.workspace, self.num_experts)
 
 class MoeGating(nn.Module):

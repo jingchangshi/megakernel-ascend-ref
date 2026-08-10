@@ -30,6 +30,8 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     if (ctx.inputs[1].shape.size() == 4) {
         tilingData.N = ctx.inputs[1].shape[0] * ctx.inputs[1].shape[2];
         tilingData.K = ctx.inputs[1].shape[1] * ctx.inputs[1].shape[3];
+        //mk_err("ctx.inputs[1] shape[%d %d %d %d]\n", ctx.inputs[1].shape[0],ctx.inputs[1].shape[1],ctx.inputs[1].shape[2],ctx.inputs[1].shape[3]);
+        //mk_err("tilingData.N:%d tilingData.K:%d\n",tilingData.N, tilingData.K);
     } else {
         tilingData.N = ctx.inputs[1].shape[0];
         tilingData.K = ctx.inputs[0].shape[1];

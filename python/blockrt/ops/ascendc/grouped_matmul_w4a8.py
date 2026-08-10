@@ -46,6 +46,7 @@ def _impl_grouped_matmul_w4a8(
     scale_b: Tensor,
     num_experts: int,
     tile_n: int = 256,
+    gate_up: bool = False
 ) -> Tensor:
     """Capture-aware AscendC W4A8 grouped matmul.
 
@@ -63,11 +64,12 @@ def _impl_grouped_matmul_w4a8(
     """
     ctx = _get_capture_context()
     if ctx is not None:
-        # N from weight shape: W is [num_experts, N, K_per_expert] in schema
         M = scale_b.shape[0]
-        N = w.shape[2] * w.shape[3]
-        out = torch.empty((M, N), dtype=torch.float16, device=x.device)
-
+        if gate_up:
+            N = w.shape[2] * w.shape[3] * 2
+        else:
+            N = w.shape[2] * w.shape[3]
+        out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
         opnode = OpNode.from_capture(
             op_name="tiled_grouped_matmul_w4a8",
             inputs=[x, w, group_list, scale_a, scale_b],
