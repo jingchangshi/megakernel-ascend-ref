@@ -44,13 +44,13 @@ class Linear(nn.Module):
         weight_shape: Optional[Tuple[int, ...]] = None,
         weight_dtype: torch.dtype = torch.bfloat16,
         scale_shape: Optional[Tuple[int, ...]] = None,
-        rankSize: int = 1,
+        isShmem: bool = False,
     ):
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
         self.quantized = quantized
-        self.rankSize = rankSize
+        self.isShmem = isShmem
 
         if quantized:
             w_shape = weight_shape or (out_features, in_features)
@@ -87,7 +87,7 @@ class Linear(nn.Module):
         """
         if scale is not None and hasattr(self, "weight_scale"):
             return torch.ops.mk_ascendc.batchmatmul(
-                x, self.weight, scale, self.weight_scale, self.rankSize
+                x, self.weight, scale, self.weight_scale, self.isShmem
             )
         return torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
 
@@ -103,9 +103,13 @@ class ParallelLinear(nn.Module):
         dtype: torch.dtype = torch.bfloat16,
     ):
         super().__init__()
+        self.rank = dist.get_rank()
+        self.world_size = dist.get_world_size()
         if major == "row":
+            out_dim = out_dim // self.world_size
             self.weight = nn.Parameter(torch.empty(in_dim, out_dim, dtype=dtype))
         else:
+            out_dim = out_dim // self.world_size
             self.weight = nn.Parameter(torch.empty(out_dim, in_dim, dtype=dtype))
         self.rank = dist.get_rank()
         self.world_size = dist.get_world_size()
