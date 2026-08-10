@@ -56,8 +56,7 @@ def init_shemm(
     ret = ash.aclshmem_init(attributes)
     if ret != 0:
         raise ValueError(f"[ERROR] aclshmem_init failed with code {ret}")
-
-    print(f"init shemm success: {ptr.shape=}", flush=True)
+    print(f"rank:{rank} init shemm success", flush=True)
 
 
 def create_shmem_tensor():
