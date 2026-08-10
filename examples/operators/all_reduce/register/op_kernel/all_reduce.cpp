@@ -4,7 +4,6 @@
 #include "allreduce.h"
 extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt)
 {
-    return;
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t *)ios;
     GM_ADDR inData = (GM_ADDR)(ios_ptr[0]);
     GM_ADDR outData = (GM_ADDR)(ios_ptr[1]);

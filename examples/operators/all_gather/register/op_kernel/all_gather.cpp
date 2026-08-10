@@ -5,7 +5,6 @@
 
 extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt)
 {
-    return;
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t *)ios;
     GM_ADDR inData = (GM_ADDR)(ios_ptr[0]);
     // ios: [x, allgather_ranks, y] — output is at index 2

@@ -37,7 +37,7 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor, rankSize: int) -> Tensor:
+def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor, isShmem: bool) -> Tensor:
     """Capture-aware quantized matmul.
 
     Args:
@@ -56,7 +56,7 @@ def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor, ra
             N = w.shape[0] * w.shape[2]
         else:
             N = w.shape[0]
-        if rankSize > 1:
+        if isShmem:
             shmem = create_shmem_tensor()
             out = shmem[:M * N].reshape(M, N)
         else:
