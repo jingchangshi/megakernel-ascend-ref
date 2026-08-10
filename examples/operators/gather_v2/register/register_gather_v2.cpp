@@ -36,12 +36,24 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
     int64_t outerSize = 1;
     int64_t gatherSize = batchSize > 0 ? indicesSize / batchSize : indicesSize;
 
+    // 根据 indices 的 dtype 设置 indicesDtypeSize
+    switch (ctx.inputs[1].dtype) {
+        case mk::DType::I32:
+            tilingData.indicesDtypeSize = 4;
+            break;
+        case mk::DType::I64:
+            tilingData.indicesDtypeSize = 8;
+            break;
+        default:
+            // 默认使用 int64
+            tilingData.indicesDtypeSize = 8;
+            break;
+    }
+
     // totalElements = total output rows = batchSize * outerSize * gatherSize
     // totalCore must be <= totalElements to ensure blockFactor >= 1
     int64_t totalElements = batchSize * outerSize * gatherSize;
     // Use a reasonable core count: min(totalElements, 24) for 24 AICores
-    // Previously used indicesSize which could exceed totalElements when batchSize>1,
-    // causing blockFactor = totalElements / totalCore == 0 and assert failure.
     uint32_t totalCore = static_cast<uint32_t>(totalElements > 0 ? totalElements : 1);
     if (totalCore > 24) {
         totalCore = 24;
@@ -53,15 +65,12 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
     int64_t blockFactor = totalElements / totalCore;
     assert(blockFactor != 0 && "blockFactor cannot be zero");
     int64_t tailBlockFactor = totalElements - blockFactor * totalCore;
-    // When batchSize > 1, the last (tailBlockFactor) cores each process (blockFactor + 1) elements,
-    // and the remaining cores each process blockFactor elements.
-    // needCoreNum = number of cores that get one extra element (tail handling).
-    // The kernel Process() uses needCoreNum to determine which cores are "tail" cores.
+
     int64_t ySize = totalElements * innerSize;
 
     int64_t ubSize = 192 * 1024;
     int64_t ubBlockSize = 32;
-    int64_t dtypeSize = 2;
+    int64_t dtypeSize = 2;  
     int64_t BUFFER_NUM = 2;
     int64_t INDICES_SIZE = 8192;
     int64_t ubAviable = (ubSize - INDICES_SIZE) / ubBlockSize * ubBlockSize / dtypeSize / BUFFER_NUM;
@@ -82,7 +91,8 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
     tilingData.indiceUbSize = INDICES_SIZE;
     tilingData.dtypeSize = dtypeSize;
     tilingData.supportOutOfBoundIndex = 0;
-    mk_info("[gather_v2_tiling] needCoreNum=%ld, batchSize=%ld, outerSize=%ld, gatherDimSize=%ld, gatherSize=%ld, innerSize=%ld, blockFactor=%ld, tailBlockFactor=%ld, ySize=%ld\n",
+    
+    mk_info("[gather_v2_tiling] needCoreNum=%ld, batchSize=%ld, outerSize=%ld, gatherDimSize=%ld, gatherSize=%ld, innerSize=%ld, blockFactor=%ld, tailBlockFactor=%ld, ySize=%ld, indicesDtypeSize=%ld\n",
         tilingData.needCoreNum,
         tilingData.batchSize,
         tilingData.outerSize,
@@ -91,19 +101,12 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
         tilingData.innerSize,
         blockFactor,
         tailBlockFactor,
-        tilingData.ySize);
+        tilingData.ySize,
+        tilingData.indicesDtypeSize);
 
-    // Each MK tile corresponds to one "core" in the kernel's Process() logic.
-    // Process() uses tId to determine which rows to process via perCoreElements/lastCoreElements.
-    // Therefore the number of MK-Tiles must equal totalCore so every row is assigned.
-    // Previously used {totalElements, innerSize} which created only 1 tile,
-    // causing the kernel to run once (tId=0) and process only perCoreElements rows.
     if (tailBlockFactor == 0) {
-        // Uniform: every tile processes blockFactor rows
         return {TileSize{"y", std::vector<int64_t>{blockFactor, innerSize}}};
     } else {
-        // Non-uniform: first tailBlockFactor tiles process (blockFactor+1) rows,
-        // remaining (totalCore - tailBlockFactor) tiles process blockFactor rows.
         std::vector<int64_t> rowSplits;
         for (int64_t t = 0; t < tailBlockFactor; t++) {
             rowSplits.push_back(blockFactor + 1);

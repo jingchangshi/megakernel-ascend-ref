@@ -19,7 +19,6 @@
  * \brief
  */
 
-// #include "gather_v2.h"
 #include "gather_v2_simd.h"
 
 using namespace AscendC;
@@ -55,11 +54,17 @@ extern "C" __attribute__((noinline)) __aicore__ void gather_v2_impl(__gm__ uint8
     tiling.indiceUbSize = args_ptr2->indiceUbSize;
     tiling.dtypeSize = args_ptr2->dtypeSize;
     tiling.supportOutOfBoundIndex = args_ptr2->supportOutOfBoundIndex;
+    tiling.indicesDtypeSize = args_ptr2->indicesDtypeSize; 
 
-    Gatherv2Simd<int32_t> gatherv2Op;
-    gatherv2Op.Init(x_gm, indices_gm, nullptr, y_gm, &tiling);
-    gatherv2Op.Process(tId, tCnt);
-
+    if (tiling.indicesDtypeSize == 8) {
+        Gatherv2Simd<int64_t> gatherv2Op;
+        gatherv2Op.Init(x_gm, indices_gm, nullptr, y_gm, &tiling);
+        gatherv2Op.Process(tId, tCnt);
+    } else {
+        Gatherv2Simd<int32_t> gatherv2Op;
+        gatherv2Op.Init(x_gm, indices_gm, nullptr, y_gm, &tiling);
+        gatherv2Op.Process(tId, tCnt);
+    }
 }
 
 extern "C" __global__ __aicore__ void gather_v2(){
