@@ -17,10 +17,14 @@ from blockrt.models.glm_5_2.glm5_2 import Glm52MegaKernel
 from blockrt.models.glm_5_2.weight_loader import load_glm5_2_weights
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
+import numpy as np
 
 MODEL_PATH = "/mnt/weights/GLM-5-mxw4a8-mtp/"
 NUM_TOKENS = 8
-
+ROPE_HEAD_DIM = 64
+BLOCK_NUM = 128
+BLOCK_SIZE = 128
+BLOCK_DTILE = 656
 
 def main():
     parser = argparse.ArgumentParser(description="GLM5.2 forward test")
@@ -69,7 +73,19 @@ def main():
     positions = torch.arange(num_tokens, dtype=torch.int64).npu()
     intermediate_tensors = None
     inputs_embeds = None
-    forward_batch_info = None  # ForwardBatchInfo()
+    forward_batch_info = ForwardBatchInfo
+    forward_batch_info.mla_cos_cache = torch.empty((NUM_TOKENS, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
+    forward_batch_info.mla_sin_cache = torch.empty((NUM_TOKENS, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
+    forward_batch_info.k_cache = torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+    forward_batch_info.slot_mapping = torch.arange(4, 4 + NUM_TOKENS, 1).reshape(NUM_TOKENS, 1).to(torch.int64).npu()
+    forward_batch_info.index_cos_sin_cache = torch.empty((128, 128), dtype=torch.bfloat16).npu()
+    forward_batch_info.q_seq_len = torch.from_numpy(np.array([NUM_TOKENS])).to(torch.int32).npu()
+    forward_batch_info.kv_seq_len = torch.from_numpy(np.array([4 + NUM_TOKENS])).to(torch.int32).npu()
+    block_table = np.zeros((1, BLOCK_NUM), dtype=np.int32) - 1
+    block_table[0, 0] = 0
+    forward_batch_info.block_tables = torch.from_numpy(block_table).npu()
+    forward_batch_info.index_k_buffer = torch.empty(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
+    forward_batch_info.index_k_scale_buffer = torch.empty(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
 
     print(f"[rank {rank}] {input_ids.shape=}", flush=True)
     output = glm5_mega.forward(

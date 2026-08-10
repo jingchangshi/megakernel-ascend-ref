@@ -40,16 +40,18 @@ mk::SchemaBuilder defineQuantLightningIndexerSchema()
 
     // MK owns the Cartesian-product scheduling over B/S1/N2/K. S2 remains an
     // inner kernel loop of the original arch35 implementation.
-    op.outputTile("sparse_indices")
-        .tileDims("b", "s1", "n2", "k")
-        .reads("query", {axismap::dim("b"), axismap::dim("s1"), axismap::all(), axismap::all()})
-        .reads("key", {axismap::all(), axismap::all(), axismap::dim("n2"), axismap::all()})
-        .reads("weights", {axismap::dim("b"), axismap::dim("s1"), axismap::all()})
-        .reads("query_dequant_scale", {axismap::dim("b"), axismap::dim("s1"), axismap::all()})
-        .reads("key_dequant_scale", {axismap::all(), axismap::all(), axismap::dim("n2")})
-        .reads("actual_seq_lengths_query", {axismap::all()})
-        .reads("actual_seq_lengths_key", {axismap::all()})
-        .reads("block_table", {axismap::all(), axismap::all()});
+    op.coarse();
+    // todo
+    // op.outputTile("sparse_indices")
+    //     .tileDims("b", "s1", "n2", "k")
+    //     .reads("query", {axismap::dim("b"), axismap::dim("s1"), axismap::all(), axismap::all()})
+    //     .reads("key", {axismap::all(), axismap::all(), axismap::dim("n2"), axismap::all()})
+    //     .reads("weights", {axismap::dim("b"), axismap::dim("s1"), axismap::all()})
+    //     .reads("query_dequant_scale", {axismap::dim("b"), axismap::dim("s1"), axismap::all()})
+    //     .reads("key_dequant_scale", {axismap::all(), axismap::all(), axismap::dim("n2")})
+    //     .reads("actual_seq_lengths_query", {axismap::all()})
+    //     .reads("actual_seq_lengths_key", {axismap::all()})
+    //     .reads("block_table", {axismap::all(), axismap::all()});
 
     return op;
 }
