@@ -37,6 +37,7 @@ struct GatherV2TilingData {
     int64_t indiceUbSize;
     int64_t dtypeSize;
     int64_t supportOutOfBoundIndex;
+    int64_t indicesDtypeSize;
 };
 }
 #endif // ASCEND_OPS_SWIGLU_TILING_DATA_H
