@@ -236,7 +236,6 @@ class Glm52MoE(nn.Module):
         self.shared_experts = Glm52MoESharedExpert(model_args, tp_size)
         self.all_reduce = AllReduce()
         num_experts = model_args.n_routed_experts
-        #self.gate = GateLinear(model_args.hidden_size, num_experts)
         self.gate = MoeGating("", model_args.num_experts_per_tok, torch.bfloat16, model_args.hidden_size, num_experts, with_bias = True)
 
     def forward(self, hidden_states: Tensor) -> Tensor:
@@ -244,7 +243,7 @@ class Glm52MoE(nn.Module):
         x_out = self.experts(hidden_states, topk_out, expert_idx_out)
         x_shared = self.shared_experts(hidden_states)
         x_out = torch.ops.mk_ascendc.add(x_out, x_shared)
-        # x_out = self.all_reduce(x_out)
+        x_out = self.all_reduce(x_out)
         return x_out
 
 
