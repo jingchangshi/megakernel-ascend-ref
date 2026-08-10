@@ -1,69 +1,73 @@
 #!/bin/bash
-# Launch GLM5.2 TP2 forward test — two ranks, two NPU devices.
-# Usage:  bash run_tp2.sh [device_id_0 device_id_1]
-#         bash run_tp2.sh                # → devices 0 1
-#         bash run_tp2.sh 1 3            # → devices 1 3
+# Launch GLM5.2 TP forward test — N ranks on N NPU devices.
+# Usage:  bash run_tp2.sh [dev0 dev1 ... devN]
+#         bash run_tp2.sh                  # → default devices 0 2
+#         bash run_tp2.sh 0 1              # → TP2, devices 0 1
+#         bash run_tp2.sh 0 1 2 3          # → TP4, devices 0 1 2 3
 
 set -euo pipefail
 
-TP_SIZE=2
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TEST_SCRIPT="$SCRIPT_DIR/test_forward.py"
 
-if [[ $# -ge 2 ]]; then
-    DEVS=("$1" "$2")
+if [[ $# -ge 1 ]]; then
+    DEVS=("$@")
 else
     DEVS=(0 2)  # defaults
 fi
 
-echo "[run_tp2] launching 2 ranks on devices: ${DEVS[0]} ${DEVS[1]}"
+TP_SIZE=${#DEVS[@]}
 
-# ── Start rank 0 ────────────────────────────────────────────────────────
-echo "[run_tp2] starting rank 0 on npu:${DEVS[0]} ..."
-python "$TEST_SCRIPT" \
-    --tp_size $TP_SIZE \
-    --rank 0 \
-    --device_id "${DEVS[0]}" \
-    > /tmp/tp2_rank0.log 2>&1 &
-PID0=$!
+echo "[run_tp] launching $TP_SIZE ranks on devices: ${DEVS[*]}"
 
-# ── Start rank 1 ────────────────────────────────────────────────────────
-echo "[run_tp2] starting rank 1 on npu:${DEVS[1]} ..."
-python "$TEST_SCRIPT" \
-    --tp_size $TP_SIZE \
-    --rank 1 \
-    --device_id "${DEVS[1]}" \
-    > /tmp/tp2_rank1.log 2>&1 &
-PID1=$!
+# ── Start all ranks ───────────────────────────────────────────────────
+PIDS=()
+LOGS=()
+for i in "${!DEVS[@]}"; do
+    dev="${DEVS[$i]}"
+    log="/tmp/tp_rank${i}.log"
+    echo "[run_tp] starting rank $i on npu:$dev ..."
+    python "$TEST_SCRIPT" \
+        --tp_size $TP_SIZE \
+        --rank $i \
+        --device_id "$dev" \
+        > "$log" 2>&1 &
+    PIDS[$i]=$!
+    LOGS[$i]="$log"
+    sleep 0.5
+done
 
-echo "[run_tp2] pids: rank0=$PID0  rank1=$PID1"
-echo "[run_tp2] logs: /tmp/tp2_rank0.log  /tmp/tp2_rank1.log"
-echo "[run_tp2] waiting ..."
+echo "[run_tp] pids: ${PIDS[*]}"
+echo "[run_tp] logs: ${LOGS[*]}"
+echo "[run_tp] waiting ..."
 
-# ── Wait for both to finish ─────────────────────────────────────────────
-wait $PID0
-RC0=$?
-wait $PID1
-RC1=$?
+# ── Wait for all to finish ─────────────────────────────────────────────
+ALL_OK=1
+for i in "${!PIDS[@]}"; do
+    wait "${PIDS[$i]}"
+    RC=$?
+    echo "[run_tp] rank$i exit code=$RC"
+    if [[ $RC -ne 0 ]]; then
+        ALL_OK=0
+    fi
+done
 
-echo "[run_tp2] rank0 exit code=$RC0  rank1 exit code=$RC1"
-
-if [[ $RC0 -eq 0 && $RC1 -eq 0 ]]; then
-    echo "[run_tp2] SUCCESS — both ranks completed."
+if [[ $ALL_OK -eq 1 ]]; then
+    echo "[run_tp] SUCCESS — all $TP_SIZE ranks completed."
     echo ""
-    echo "────── rank 0 output ──────"
-    tail -5 /tmp/tp2_rank0.log
-    echo ""
-    echo "────── rank 1 output ──────"
-    tail -5 /tmp/tp2_rank1.log
+    for i in "${!LOGS[@]}"; do
+        echo "────── rank $i output ──────"
+        tail -5 "${LOGS[$i]}"
+        echo ""
+    done
     exit 0
 else
-    echo "[run_tp2] FAILURE — check logs above."
+    echo "[run_tp] FAILURE — check logs."
     echo ""
-    echo "────── rank 0 (tail 20) ──────"
-    tail -20 /tmp/tp2_rank0.log
-    echo ""
-    echo "────── rank 1 (tail 20) ──────"
-    tail -20 /tmp/tp2_rank1.log
+    for i in "${!LOGS[@]}"; do
+        echo "────── rank $i (tail 20) ──────"
+        tail -20 "${LOGS[$i]}"
+        echo ""
+    done
     exit 1
 fi
