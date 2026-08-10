@@ -103,9 +103,10 @@ class _Glm52ModelCore(nn.Module):
             )
             residual = None
 
+        topk_indices = None
         for layer in self.layers:
-            hidden_states, residual = layer.forward(
-                forward_batch_info, positions, hidden_states, residual,
+            hidden_states, residual, topk_indices = layer.forward(
+                forward_batch_info, positions, hidden_states, residual, topk_indices
             )
 
         hidden_states, _ = self.norm(hidden_states, residual)

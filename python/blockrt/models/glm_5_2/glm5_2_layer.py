@@ -296,12 +296,11 @@ class Glm52DecoderLayer(nn.Module):
         #    第一层 residual=None 用单独 RMSNorm; 后续层用融合 AddRmsNorm
         hidden_state, residual = self.input_layernorm(hidden_state, residual)
 
-        # hidden_states = self.self_attn(forward_batch_info, positions, hidden_states, self.layer_idx)
-        # hidden_state, topk_indices = self.self_attn(
-        #     forward_batch_info,
-        #     hidden_state,
-        #     prev_topk_indices=prev_topk_indices,
-        # )
+        hidden_state, topk_indices = self.self_attn(
+            forward_batch_info,
+            hidden_state,
+            prev_topk_indices=prev_topk_indices,
+        )
 
         # ③ post_attention_layernorm: 对注意力输出做 RMSNorm + residual 融合
         hidden_state, residual = self.post_attention_layernorm(hidden_state, residual)
@@ -309,5 +308,5 @@ class Glm52DecoderLayer(nn.Module):
         # ④ mlp: 前馈网络 (Dense MLP 或 MoE)
         hidden_state = self.mlp(hidden_state)
 
-        return hidden_state, residual
+        return hidden_state, residual, topk_indices
 

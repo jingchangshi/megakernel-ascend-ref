@@ -6,6 +6,8 @@ import torch.nn.functional as F
 import torch.distributed as dist
 
 from blockrt.models.glm_5_2.model_args import ForwardBatchInfo, ModelArgsGLM5
+from blockrt.models.glm_5_2.communicator import AllReduce
+from blockrt.models.glm_5_2.linear import Linear
 
 ops = torch.ops.mk_ascendc
 
@@ -24,12 +26,14 @@ class MxFp8Linear(nn.Module):
         self,
         in_dim: int,
         out_dim: int,
+        isShmem: bool = False,
     ):
         super().__init__()
         self.in_dim = in_dim
         self.out_dim = out_dim
         self.weight = nn.Parameter(torch.empty(out_dim, in_dim, dtype=torch.float8_e4m3fn), requires_grad=False)
         self.weight_scale = nn.Parameter(torch.empty(out_dim, in_dim // MX_BLOCK_SIZE, dtype=torch.uint8), requires_grad=False)
+        self.isShmem = isShmem
 
     def preprocess_weights(self):
         block_size = (32, 16)
@@ -50,34 +54,7 @@ class MxFp8Linear(nn.Module):
     def forward(self, x: torch.Tensor, x_scale: torch.Tensor) -> torch.Tensor:
         if torch.ops.npu.get_npu_format(self.weight) != _NZ_FORMAT:
             self.preprocess_weights()
-        return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale)
-
-
-class Linear(nn.Module):
-    def __init__(
-        self,
-        in_dim: int,
-        out_dim: int,
-        major: str = "row",
-        dtype: torch.dtype = torch.bfloat16,
-    ):
-        super().__init__()
-        self.in_dim = in_dim
-        self.out_dim = out_dim
-        self.major = major
-        if major == "row":
-            self.weight = nn.Parameter(
-                torch.empty(in_dim, out_dim, dtype=dtype), requires_grad=False
-            )
-        else:
-            self.weight = nn.Parameter(
-                torch.empty(out_dim, in_dim, dtype=dtype), requires_grad=False
-            )
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if self.major == "row":
-            return ops.matmul(x, self.weight)
-        return ops.matmul_colmajor(x, self.weight, 0)
+        return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale, self.isShmem)
 
 
 class RMSNormDynamicMxFp8(nn.Module):
@@ -182,17 +159,10 @@ class DSAIndexer(nn.Module):
             out_dim=self.index_n_heads * self.index_head_dim,
         )
         # wk: hidden_size → index_head_dim
-        self.wk = Linear(
-            in_dim=self.hidden_size,
-            out_dim=self.index_head_dim,
-            major="col"
-        )
+        self.wk = Linear(self.hidden_size, self.index_head_dim, quantized=False)
         # weights_proj: hidden_size → index_n_heads
-        self.weights_proj = Linear(
-            in_dim=self.hidden_size,
-            out_dim=self.index_n_heads,
-            major="col"
-        )
+        self.weights_proj = Linear(self.hidden_size, self.index_n_heads, quantized=False)
+
         # k_norm: layernorm over index_head_dim
         self.k_norm = LayerNorm(normalized_shape=self.index_head_dim, dtype=torch.float32)
 
@@ -322,11 +292,8 @@ class Glm52Attention(nn.Module):
         #    into w_kc + w_vc in post_load (apply_nz=False because the
         #    split / transpose must happen before NZ conversion).
         # kv_b_proj: kv_lora_rank → num_heads * (qk_nope_head_dim + v_head_dim)
-        self.kv_b_proj = Linear(
-            in_dim=self.kv_lora_rank,
-            out_dim=self.num_heads * (self.qk_nope_head_dim + self.v_head_dim),
-            major="col"
-        )
+        self.kv_b_proj = Linear(self.kv_lora_rank, self.num_heads * (self.qk_nope_head_dim + self.v_head_dim),
+                                quantized=False)
 
         # w_kc / w_vc are *derived* tensors (not in state_dict).
         # Set as plain attributes in post_load.
@@ -336,13 +303,16 @@ class Glm52Attention(nn.Module):
         # ── Output projection ─────────────────────────────────────────────
         # o_proj: num_heads * v_head_dim → hidden_size
         self.o_proj = MxFp8Linear(
-            in_dim=self.num_heads * self.v_head_dim, out_dim=self.hidden_size,
+            in_dim=self.num_heads * self.v_head_dim, out_dim=self.hidden_size, isShmem=self.world_size > 1
         )
 
         # ── DSA indexer ──
         self.indexer = DSAIndexer(
             model_args, layer_id, prefix=f"{prefix}.indexer",
         )
+
+        if self.world_size > 1:
+            self.all_reduce = AllReduce()
 
     def preprocess_weights(self):
         """Run after ``load_state_dict`` to:
@@ -463,6 +433,6 @@ class Glm52Attention(nn.Module):
         o_output = self.o_proj(attn_mm_fp8_out, attn_mm_fp8_scale)
 
         if self.world_size > 1:
-            o_output = ops.all_reduce_v2(o_output)
+            o_output = self.all_reduce(o_output)
 
         return o_output, topk_indices
