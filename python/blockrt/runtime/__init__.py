@@ -5,6 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
+import ctypes
 import os
 
 import torch
@@ -28,6 +29,23 @@ _DTYPE_MAP = {
     torch.int8: 7,
     torch.uint8: 8,
 }
+
+_acl_lib = None
+
+
+def _get_aicore_count(device_id: int) -> int:
+    """Query the number of AI Cores on the device via aclrtGetDeviceInfo."""
+    global _acl_lib
+    try:
+        if _acl_lib is None:
+            _acl_lib = ctypes.CDLL("libascendcl.so")
+        val = ctypes.c_int64(0)
+        ret = _acl_lib.aclrtGetDeviceInfo(device_id, 101, ctypes.byref(val))
+        if ret == 0 and val.value > 0:
+            return val.value
+    except Exception:
+        pass
+    return 24  # fallback
 
 
 class BaseRuntime(ABC):
@@ -203,7 +221,7 @@ class MegakernelRuntime(BaseRuntime):
         desc.ops = ops
         desc.megaKernelHome = self._mega_home
         desc.callbackLibPath = self._lib_so_path
-        desc.aicoreBlockDim = 24
+        desc.aicoreBlockDim = _get_aicore_count(self.device_id)
         desc.aicpuBlockDim = 4
         return desc
 
