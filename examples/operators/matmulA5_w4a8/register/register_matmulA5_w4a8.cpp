@@ -21,6 +21,29 @@ static mk::SchemaBuilder defineMatmulSchema() {
     return op;
 }
 
+void DefaultTilingStrategyA5(int m, int n, int k, int l1m_block, int l1n_block, int l1k_block, int64_t& tm, int64_t& tn) {
+    // Cap initial tile sizes to dimension sizes to avoid tile > dim
+    tm = std::min(l1m_block, m);
+    if ((n / l1n_block) > 28) {
+        tn = (n / 28 + 128 - 1) / 128 * 128;
+    } else {
+        tn = std::min(l1n_block, n);
+    }
+    tn = std::min((int)tn, n);
+    // Ceiling division ensures tilesN >= 1 (since tn <= n after capping)
+    int tilesN = (n + (int)tn - 1) / (int)tn;
+    if (tilesN > 0 && tilesN <= 14) {
+        int tilesM = 28 / tilesN;
+        // Cap tilesM so that TM >= l1m_block, avoiding tiles too small for hardware MMAD
+        int maxTilesM = (m + l1m_block - 1) / l1m_block;
+        tilesM = std::min(tilesM, maxTilesM);
+        if (tilesM > 0) {
+            tm = (m + tilesM - 1) / tilesM; // 低时延场景BS很小，优先切N再切M
+            tm = std::min((int)tm, m);
+        }
+    }
+    return;
+}
 static std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
@@ -38,8 +61,9 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     }
     tilingData.batchCount = 1;
 
-    std::vector<int64_t> sizes = {static_cast<int64_t>(128),
-                                  static_cast<int64_t>(128)};
+    int64_t tm, tn;
+    DefaultTilingStrategyA5(tilingData.M, tilingData.N, tilingData.K, 128, 128, 128, tm, tn);
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tm), static_cast<int64_t>(tn)};
     return {{"C", sizes}};
 }
 

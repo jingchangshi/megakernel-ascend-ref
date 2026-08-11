@@ -36,7 +36,7 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     opArgs.numGroups = static_cast<uint64_t>(ctx.inputs[1].shape[0]);
 
     auto outputShape = ctx.outputs[0].shape;
-    return {mk::repeatedTile("Y", {ctx.inputs[0].shape[0], opArgs.N}, ctx.inputs[1].shape[0])};
+    return {mk::repeatedTile("Y", {ctx.inputs[0].shape[0], opArgs.N}, ((ctx.inputs[1].shape[0] + 63) / 64))};
 }
 
 MK_DEFINE_OP(tiled_grouped_matmul_w4a8,
