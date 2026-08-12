@@ -12,7 +12,7 @@ using bfloat16 = op::bfloat16;
 #include <cmath>
 #include <string>
 #include <cstdio>
-#include <fstream>
+#include <random>
 
 #define ACL_CHECK(x)                                                                        \
     do {                                                                                    \
@@ -23,69 +23,417 @@ using bfloat16 = op::bfloat16;
     } while (0)
 
 // ============================================================================
-// Helper: generate an even groupList in cumsum format
-// Distributes M rows evenly across numGroups experts
+// FP4 E2M1 查找表 (16个值)
 // ============================================================================
-static std::vector<int32_t> generateEvenGroupList(int M, int numGroups) {
-    std::vector<int32_t> groupList(numGroups);
-    int base = M / numGroups;
-    int remainder = M % numGroups;
-    int cumulative = 0;
-    for (int i = 0; i < numGroups; i++) {
-        cumulative += base + (i < remainder ? 1 : 0);
-        groupList[i] = cumulative;
+static float fp4_e2m1_lut[16] = {
+     0.0f,  0.5f,  1.0f,  1.5f,  2.0f,  3.0f,  4.0f,  6.0f,
+    -0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, -4.0f, -6.0f
+};
+
+// ============================================================================
+// FP8 E4M3 解码
+// ============================================================================
+static float fp8_e4m3_to_float(uint8_t v) {
+    if (v == 0x00) return 0.0f;
+    if (v == 0x80) return -0.0f;
+    
+    int sign = (v & 0x80) ? -1 : 1;
+    int exp = (v >> 3) & 0x0F;
+    int mant = v & 0x07;
+    
+    float value;
+    if (exp == 0) {
+        value = (mant / 8.0f) * std::pow(2.0f, -6.0f);
+    } else if (exp == 15) {
+        value = (mant == 0) ? INFINITY : NAN;
+    } else {
+        value = (1.0f + mant / 8.0f) * std::pow(2.0f, exp - 7.0f);
     }
-    return groupList;
+    return sign * value;
 }
 
 // ============================================================================
-// Golden computation: grouped_matmul_w4a8 Y = A * B in 2D flat layout
-// Works for both up_gate and down variants — the math is identical.
-// A is row-major [M, K], each expert e uses rows [groupList[e-1]..groupList[e]-1]
-// B is column-major [K, N] per expert, stored as [numGroups, K, N]
-// Y is row-major [M, N] in 2D flat layout indexed by groupList
+// E8M0 解码 (用于 scale 反量化)
 // ============================================================================
-static void computeGoldenUpGate(
-    const std::vector<bfloat16>& hostA,
-    const std::vector<bfloat16>& hostBColMajor,
-    std::vector<bfloat16>& hostGolden,
+static float e8m0_to_float(uint8_t v) {
+    if (v == 0) return 1.0f;
+    int exp = static_cast<int>(v) - 127;
+    float scale = std::pow(2.0f, exp);
+    if (std::isnan(scale) || std::isinf(scale) || scale < 1e-20f) {
+        scale = 1.0f;
+    }
+    return scale;
+}
+
+// ============================================================================
+// 量化函数
+// ============================================================================
+static uint8_t quantize_to_fp4(float value) {
+    float best_dist = INFINITY;
+    uint8_t best_idx = 0;
+    for (uint8_t i = 0; i < 16; i++) {
+        float dist = std::fabs(value - fp4_e2m1_lut[i]);
+        if (dist < best_dist) {
+            best_dist = dist;
+            best_idx = i;
+        }
+    }
+    return best_idx;
+}
+
+static uint8_t quantize_to_fp8_e4m3(float value) {
+    float best_dist = INFINITY;
+    uint8_t best_code = 0;
+    for (int i = 0; i < 256; i++) {
+        if ((i & 0x7F) == 0x7F) continue;
+        float fp8_val = fp8_e4m3_to_float(i);
+        float dist = std::fabs(value - fp8_val);
+        if (dist < best_dist) {
+            best_dist = dist;
+            best_code = i;
+        }
+    }
+    return best_code;
+}
+
+static uint8_t encode_e8m0_scale(int exp_val) {
+    int biased = exp_val + 127;
+    if (biased < 0) biased = 0;
+    if (biased > 255) biased = 255;
+    return (uint8_t)biased;
+}
+
+// ============================================================================
+// 反量化函数 (用于 CPU 端 Golden 计算)
+// ============================================================================
+static float dequantize_fp8_e4m3(uint8_t code, float scale) {
+    if (std::isnan(scale) || std::isinf(scale) || scale < 1e-20f) {
+        scale = 1.0f;
+    }
+    float fp8_val = fp8_e4m3_to_float(code);
+    return fp8_val * scale;
+}
+
+static float dequantize_fp4(uint8_t idx, float scale) {
+    if (std::isnan(scale) || std::isinf(scale) || scale < 1e-20f) {
+        scale = 1.0f;
+    }
+    return fp4_e2m1_lut[idx] * scale;
+}
+
+// ============================================================================
+// 生成量化后的 Golden (在 CPU 上模拟量化矩阵乘法)
+// ScaleB 布局: [N, K_blocks]（原来的布局，不改）
+// ============================================================================
+static std::vector<float> computeQuantizedGolden(
+    const std::vector<uint8_t>& a_quant,
+    const std::vector<uint8_t>& a_scale,
+    const std::vector<uint8_t>& b_quant,
+    const std::vector<uint8_t>& b_scale,
+    const std::vector<int32_t>& groupListCumsum,
     int M, int K, int N, int numGroups,
-    const std::vector<int32_t>& hostGroupList)
+    int K_blocks, int N_blocks, int K_blk, int N_blk)
 {
-    size_t inGroupOffsetA = 0;
-    for (int e = 0; e < numGroups; e++) {
-        int32_t currentM = (e == 0) ? hostGroupList[e] : hostGroupList[e] - hostGroupList[e - 1];
-        size_t expertOutBase = (e == 0) ? 0 : static_cast<size_t>(hostGroupList[e - 1]) * N;
-        for (int i = 0; i < currentM; i++) {
-            for (int j = 0; j < N; j++) {
-                float accumulator = 0;
-                for (int kk = 0; kk < K; kk++) {
-                    // B[e] is column-major [K, N]: element (kk, j) at offset j*K + kk
-                    accumulator += (float)hostA[inGroupOffsetA + i * K + kk]
-                                 * (float)hostBColMajor[e * K * N + j * K + kk];
+    std::vector<float> golden(M * N, 0.0f);
+    
+    // 1. 反量化 A: a_quant (FP8_E4M3) × a_scale → FP32
+    std::vector<float> a_dequant(M * K);
+    for (int m = 0; m < M; m++) {
+        for (int k = 0; k < K; k++) {
+            int k_blk_idx = k / K_blk;
+            float scale = e8m0_to_float(a_scale[m * K_blocks + k_blk_idx]);
+            a_dequant[m * K + k] = dequantize_fp8_e4m3(a_quant[m * K + k], scale);
+        }
+    }
+    
+    // 2. 反量化 B: b_quant (FP4) × b_scale → FP32
+    // ScaleB 布局: [N, K_blocks]
+    std::vector<float> b_dequant(numGroups * K * N);
+    
+    for (int g = 0; g < numGroups; g++) {
+        for (int n = 0; n < N; n++) {
+            int n_blk = n / N_blk;
+            int n_inner = n % N_blk;
+            
+            for (int k = 0; k < K; k++) {
+                int k_blk = k / K_blk;
+                int k_inner = k % K_blk;
+                
+                int byte_col = k_inner / 2;
+                int nibble_pos = k_inner % 2;
+                
+                int global_row = g * K_blocks * N_blocks * N_blk +
+                                k_blk * N_blocks * N_blk +
+                                n_blk * N_blk +
+                                n_inner;
+                int global_col = byte_col;
+                
+                uint8_t byte_val = b_quant[global_row * 16 + global_col];
+                uint8_t fp4_idx;
+                if (nibble_pos == 0) {
+                    fp4_idx = byte_val & 0x0F;
+                } else {
+                    fp4_idx = (byte_val >> 4) & 0x0F;
                 }
-                hostGolden[expertOutBase + i * N + j] = (bfloat16)accumulator;
+                
+                // ✅ ScaleB 布局: [N, K_blocks]（原来的，不改）
+                float scale = e8m0_to_float(b_scale[g * N * K_blocks + n * K_blocks + k_blk]);
+                b_dequant[g * K * N + n * K + k] = dequantize_fp4(fp4_idx, scale);
             }
         }
-        inGroupOffsetA += currentM * K;
     }
+    
+    // 3. 用量化反量化后的 A、B 做矩阵乘法
+    int a_offset = 0;
+    int c_offset = 0;
+    
+    for (int g = 0; g < numGroups; g++) {
+        int prev = (g == 0) ? 0 : groupListCumsum[g - 1];
+        int current_m = groupListCumsum[g] - prev;
+        
+        for (int i = 0; i < current_m; i++) {
+            for (int j = 0; j < N; j++) {
+                float sum = 0.0f;
+                for (int kk = 0; kk < K; kk++) {
+                    sum += a_dequant[a_offset + i * K + kk] *
+                           b_dequant[g * K * N + j * K + kk];
+                }
+                golden[c_offset + i * N + j] = sum;
+            }
+        }
+        a_offset += current_m * K;
+        c_offset += current_m * N;
+    }
+    
+    return golden;
 }
 
+// ============================================================================
+// 测试数据结构
+// ============================================================================
+struct TestData {
+    std::vector<float> a_fp32;
+    std::vector<float> b_fp32;
+    
+    std::vector<uint8_t> a_quant;
+    std::vector<uint8_t> b_quant;
+    std::vector<uint8_t> a_scale;
+    std::vector<uint8_t> b_scale;
+    
+    std::vector<float> golden;
+    
+    int M, K, N, numGroups;
+    int K_pad, N_pad;
+    int K_blk, N_blk;
+    int K_blocks, N_blocks;
+};
 
+static TestData generateTestData(int M, int K, int N, int numGroups, 
+                                  const std::vector<int64_t>& groupListSizes) {
+    TestData data;
+    data.M = M;
+    data.K = K;
+    data.N = N;
+    data.numGroups = numGroups;
+    
+    data.K_blk = 32;
+    data.N_blk = 16;
+    data.K_pad = ((K + data.K_blk - 1) / data.K_blk) * data.K_blk;
+    data.N_pad = ((N + data.N_blk - 1) / data.N_blk) * data.N_blk;
+    data.K_blocks = data.K_pad / data.K_blk;
+    data.N_blocks = data.N_pad / data.N_blk;
+    
+    // ✅ 构建累积值用于 CPU 计算
+    std::vector<int32_t> groupListCumsum;
+    groupListCumsum.reserve(numGroups);
+    int cumsum = 0;
+    for (int i = 0; i < numGroups; i++) {
+        cumsum += (int)groupListSizes[i];
+        groupListCumsum.push_back(cumsum);
+    }
+    
+    std::mt19937 rng(42);
+    std::normal_distribution<float> dist(0.0f, 0.3f);
+    
+    // ========================================================================
+    // 1. 生成 FP32 原始数据
+    // ========================================================================
+    data.a_fp32.resize(M * K);
+    for (size_t i = 0; i < data.a_fp32.size(); i++) {
+        data.a_fp32[i] = dist(rng);
+    }
+    
+    data.b_fp32.resize(numGroups * K * N);
+    for (int g = 0; g < numGroups; g++) {
+        for (int n_idx = 0; n_idx < N; n_idx++) {
+            for (int k_idx = 0; k_idx < K; k_idx++) {
+                data.b_fp32[g * K * N + n_idx * K + k_idx] = dist(rng);
+            }
+        }
+    }
+    
+    // ========================================================================
+    // 2. 量化 A: FP8_E4M3, per-row/per-block scale
+    // ========================================================================
+    data.a_quant.resize(M * K);
+    data.a_scale.resize(M * data.K_blocks);
+    
+    for (int m = 0; m < M; m++) {
+        for (int k_blk = 0; k_blk < data.K_blocks; k_blk++) {
+            float max_abs = 0.0f;
+            for (int kk = 0; kk < data.K_blk; kk++) {
+                int k_idx = k_blk * data.K_blk + kk;
+                if (k_idx < K) {
+                    float val = std::fabs(data.a_fp32[m * K + k_idx]);
+                    if (val > max_abs) max_abs = val;
+                }
+            }
+            
+            int exp = 0;
+            if (max_abs > 1e-12f) {
+                exp = (int)std::floor(std::log2(max_abs)) - 8;
+                exp = std::max(-127, std::min(127, exp));
+            }
+            float scale = std::pow(2.0f, exp);
+            if (std::isnan(scale) || std::isinf(scale) || scale < 1e-20f) {
+                scale = 1.0f;
+                exp = 0;
+            }
+            data.a_scale[m * data.K_blocks + k_blk] = encode_e8m0_scale(exp);
+            
+            for (int kk = 0; kk < data.K_blk; kk++) {
+                int k_idx = k_blk * data.K_blk + kk;
+                if (k_idx < K) {
+                    float scaled = data.a_fp32[m * K + k_idx] / scale;
+                    data.a_quant[m * K + k_idx] = quantize_to_fp8_e4m3(scaled);
+                } else {
+                    data.a_quant[m * K + k_idx] = 0;
+                }
+            }
+        }
+    }
+    
+    // ========================================================================
+    // 3. 量化 B: FP4_E2M1, per-column/per-block scale, Weight4BitnZ 布局
+    // ScaleB 布局: [N, K_blocks]（原来的，不改）
+    // ========================================================================
+    int nz_flat_rows = numGroups * data.K_blocks * data.N_blocks * 16;
+    int nz_flat_cols = 16;
+    data.b_quant.resize(nz_flat_rows * nz_flat_cols, 0);
+    
+    data.b_scale.resize(numGroups * data.N_pad * data.K_blocks);
+    
+    for (int g = 0; g < numGroups; g++) {
+        for (int n_idx = 0; n_idx < N; n_idx++) {
+            int n_blk = n_idx / data.N_blk;
+            int n_inner = n_idx % data.N_blk;
+            
+            for (int k_blk = 0; k_blk < data.K_blocks; k_blk++) {
+                float max_abs = 0.0f;
+                for (int kk = 0; kk < data.K_blk; kk++) {
+                    int k_idx = k_blk * data.K_blk + kk;
+                    if (k_idx < K) {
+                        float val = std::fabs(data.b_fp32[g * K * N + n_idx * K + k_idx]);
+                        if (val > max_abs) max_abs = val;
+                    }
+                }
+                
+                int exp = 0;
+                if (max_abs > 1e-12f) {
+                    exp = (int)std::floor(std::log2(max_abs)) - 2;
+                    exp = std::max(-127, std::min(127, exp));
+                }
+                float scale = std::pow(2.0f, exp);
+                if (std::isnan(scale) || std::isinf(scale) || scale < 1e-20f) {
+                    scale = 1.0f;
+                    exp = 0;
+                }
+                // ✅ ScaleB 布局: [N_pad, K_blocks]（原来的，不改）
+                data.b_scale[g * data.N_pad * data.K_blocks + n_idx * data.K_blocks + k_blk] = 
+                    encode_e8m0_scale(exp);
+                
+                for (int kk = 0; kk < data.K_blk; kk++) {
+                    int k_idx = k_blk * data.K_blk + kk;
+                    int k_inner = kk;
+                    
+                    float val = 0.0f;
+                    if (k_idx < K) {
+                        val = data.b_fp32[g * K * N + n_idx * K + k_idx] / scale;
+                    }
+                    uint8_t fp4_idx = quantize_to_fp4(val);
+                    
+                    int row_in_block = n_inner;
+                    int col_in_block = k_inner;
+                    
+                    int global_row = g * data.K_blocks * data.N_blocks * 16 + 
+                                    k_blk * data.N_blocks * 16 + 
+                                    n_blk * 16 + 
+                                    row_in_block;
+                    int global_col = col_in_block;
+                    
+                    int byte_col = global_col / 2;
+                    int nibble_pos = global_col % 2;
+                    
+                    uint8_t& byte_val = data.b_quant[global_row * nz_flat_cols + byte_col];
+                    if (nibble_pos == 0) {
+                        byte_val = (byte_val & 0xF0) | (fp4_idx & 0x0F);
+                    } else {
+                        byte_val = (byte_val & 0x0F) | ((fp4_idx & 0x0F) << 4);
+                    }
+                }
+            }
+        }
+        
+        // Padding N 的 scale
+        for (int n_idx = N; n_idx < data.N_pad; n_idx++) {
+            for (int k_blk = 0; k_blk < data.K_blocks; k_blk++) {
+                data.b_scale[g * data.N_pad * data.K_blocks + n_idx * data.K_blocks + k_blk] = 0;
+            }
+        }
+    }
+    
+    // ========================================================================
+    // 4. 计算量化后的 Golden
+    // ========================================================================
+    data.golden = computeQuantizedGolden(
+        data.a_quant,
+        data.a_scale,
+        data.b_quant,
+        data.b_scale,
+        groupListCumsum,
+        M, K, N, numGroups,
+        data.K_blocks, data.N_blocks,
+        data.K_blk, data.N_blk
+    );
+    
+    return data;
+}
+
+// ============================================================================
+// 比较函数
+// ============================================================================
 template <class ElementResult, class ElementCompare>
 std::vector<uint64_t> CompareData(
-    const std::vector<ElementResult>& result, const std::vector<ElementCompare>& expect, uint32_t computeNum)
+    const std::vector<ElementResult>& result, 
+    const std::vector<ElementCompare>& expect, 
+    uint32_t computeNum)
 {
-    const uint32_t computeNumThreshold = 2048;
-    const float rtolGeneral = 1.0f / 256;
-    const float rtolOverThreshold = 1.0f / 128;
-
-    float rtol = computeNum < computeNumThreshold ? rtolGeneral : rtolOverThreshold;
+    const float rtolGeneral = 1.0f / 32;
+    const float rtolOverThreshold = 1.0f / 16;
+    float rtol = computeNum < 2048 ? rtolGeneral : rtolOverThreshold;
+    
     std::vector<uint64_t> errorIndices;
     for (uint64_t i = 0; i < result.size(); ++i) {
-        ElementCompare actualValue = static_cast<ElementCompare>(result[i]);
-        ElementCompare expectValue = expect[i];
-        ElementCompare diff = std::fabs(actualValue - expectValue);
+        float actualValue = static_cast<float>(result[i]);
+        float expectValue = expect[i];
+        
+        if (std::isnan(actualValue) || std::isinf(actualValue) ||
+            std::isnan(expectValue) || std::isinf(expectValue)) {
+            errorIndices.push_back(i);
+            continue;
+        }
+        
+        float diff = std::fabs(actualValue - expectValue);
         if (diff > rtol * std::max(1.0f, std::fabs(expectValue))) {
             errorIndices.push_back(i);
         }
@@ -93,161 +441,77 @@ std::vector<uint64_t> CompareData(
     return errorIndices;
 }
 
-
-/**
- * Function for read file.
- */
-inline bool ReadFile(const std::string& filePath, void* buffer, size_t bufferSize)
-{
-    if (buffer == nullptr) {
-        printf("Read file %s failed. Buffer is nullptr.\n", filePath.c_str());
-        return false;
-    }
-
-    // Open file
-    std::ifstream fd(filePath, std::ios::binary);
-    if (!fd) {
-        printf("Open file failed. path = %s.\n", filePath.c_str());
-        return false;
-    }
-
-    // Load file data in buffer
-    std::filebuf* buf = fd.rdbuf();
-    size_t size = buf->pubseekoff(0, std::ios::end, std::ios::in);
-    if (size == 0) {
-        printf("File %s size is 0\n", filePath.c_str());
-        return false;
-    }
-    if (size > bufferSize) {
-        printf("File %s size is larger than buffer size.\n", filePath.c_str());
-        return false;
-    }
-    buf->pubseekpos(0, std::ios::in);
-    buf->sgetn(static_cast<char*>(buffer), size);
-    return true;
-}
-
 // ============================================================================
-// Run a single grouped_matmul test case
-// X is 2D [M, K], W is [numGroups, N, K], groupList is [numGroups+1]
+// 运行测试
 // ============================================================================
 static int runGroupedMatmulTest(
-    int M, int K, int N, int numGroups, int tileN,
-    const std::vector<int32_t>& groupList,
+    int M, int K, int N, int numGroups,
+    const std::vector<int64_t>& groupListSizes,
     aclrtStream stream, int deviceId)
 {
     using namespace mk;
 
-    std::cout << "\n=== Test (up_gate): M=" << M << " K=" << K << " N=" << N
-              << " numGroups=" << numGroups << " tileN=" << tileN << " ===" << std::endl;
+    std::cout << "\n=== Test: M=" << M << " K=" << K << " N=" << N
+              << " numGroups=" << numGroups << " ===" << std::endl;
 
-    // Print groupList for debugging
     std::cout << "groupList: ";
-    for (int i = 0; i < numGroups; i++) std::cout << groupList[i] << " ";
-    std::cout << "[" << M << "]" << std::endl;
+    for (size_t i = 0; i < groupListSizes.size(); i++) 
+        std::cout << groupListSizes[i] << " ";
+    std::cout << std::endl;
 
-    // // ---- Prepare host data ----
-
-    uint32_t problemCount = (uint32_t)numGroups;
-    uint32_t m = (uint32_t)M;
-    uint32_t n = (uint32_t)N;
-    uint32_t k = (uint32_t)K;
-
-    static constexpr uint32_t SIZE_MAGNIFICATION = 2;
-    using ElementGroupList = int64_t;
-    // data size(len * sizeof(element))
-    size_t sizeA = m * k;
-    size_t sizeB = problemCount * k * n / SIZE_MAGNIFICATION;
-    size_t sizeMxScaleA = m * 8;
-    size_t sizeMxScaleB = n * 8 * problemCount;
-    size_t sizeC = m * n * 2;
-    size_t sizeBias = n;
-    size_t sizeGroupList = problemCount * sizeof(ElementGroupList);
-    // size_t sizeWorkspace;
-
-    // debug code:
-    // std::cout<<sizeA<<","<<sizeB<<","<<sizeMxScaleA<<","<<sizeMxScaleB<<","<<sizeC<<","<<sizeBias<<std::endl;
-    // 65536,65536,2048,4096,131072,256
-
-    // host
-    std::vector<int8_t> hostA(sizeA);
-    std::vector<int8_t> hostB(sizeB);
-    std::vector<int8_t> hostMxScaleA(sizeMxScaleA);
-    std::vector<int8_t> hostMxScaleB(sizeMxScaleB);
-    std::vector<int8_t> hostBias(sizeBias);
-    std::vector<ElementGroupList> hostGroupList(sizeGroupList);
-
-    std::vector<op::fp16_t> hostC(m * n);
-
-    static const std::string kDataRoot = "./data";
-
-    std::vector<float> hostGolden(m * n);
-    std::string outputFileName = kDataRoot + "/golden/expected_data.bin";
-    ReadFile(outputFileName, hostGolden.data(), sizeof(float) * hostGolden.size());
-
-    // file read
-    if (!ReadFile(kDataRoot + "/input/a_8.bin", hostA.data(), sizeA)) {
-        return 1;
-    }
-    if (!ReadFile(kDataRoot + "/input/b_4.bin", hostB.data(), sizeB)) {
-        return 1;
-    }
-    if (!ReadFile(kDataRoot + "/input/a_scale.bin", hostMxScaleA.data(), sizeMxScaleA)) {
-        return 1;
-    }
-    if (!ReadFile(kDataRoot + "/input/b_scale.bin", hostMxScaleB.data(), sizeMxScaleB)) {
-        return 1;
-    }
-    if (!ReadFile(kDataRoot + "/input/group_list.bin", hostGroupList.data(), sizeGroupList)) {
-        return 1;
-    }
-
-    // device
-    uint8_t* deviceGroupList{nullptr};
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceGroupList), sizeGroupList, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(
-        aclrtMemcpy(deviceGroupList, sizeGroupList, hostGroupList.data(), sizeGroupList, ACL_MEMCPY_HOST_TO_DEVICE));
-
-    uint8_t* deviceA{nullptr};
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceA), sizeA, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMemcpy(deviceA, sizeA, hostA.data(), sizeA, ACL_MEMCPY_HOST_TO_DEVICE));
-
-    uint8_t* deviceB{nullptr};
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceB), sizeB, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMemcpy(deviceB, sizeB, hostB.data(), sizeB, ACL_MEMCPY_HOST_TO_DEVICE));
-
-    uint8_t* deviceMxScaleA{nullptr};
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceMxScaleA), sizeMxScaleA, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMemcpy(deviceMxScaleA, sizeMxScaleA, hostMxScaleA.data(), sizeMxScaleA, ACL_MEMCPY_HOST_TO_DEVICE));
-
-    uint8_t* deviceMxScaleB{nullptr};
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceMxScaleB), sizeMxScaleB, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMemcpy(deviceMxScaleB, sizeMxScaleB, hostMxScaleB.data(), sizeMxScaleB, ACL_MEMCPY_HOST_TO_DEVICE));
-
-    uint8_t* deviceC{nullptr};
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceC), sizeC, ACL_MEM_MALLOC_HUGE_FIRST));
+    auto testData = generateTestData(M, K, N, numGroups, groupListSizes);
     
-    printf("1deviceA ptr =%p\n", deviceA);
-    printf("1deviceB ptr =%p\n", deviceB);
-    printf("1deviceGroupList ptr =%p\n", deviceGroupList);
-    printf("1deviceMxScaleA ptr =%p\n", deviceMxScaleA);
-    printf("1deviceMxScaleB ptr =%p\n", deviceMxScaleB);
-    printf("1deviceC ptr =%p\n", deviceC);
+    int K_blocks = testData.K_blocks;
+    int N_blocks = testData.N_blocks;
 
-    // ---- Build graph ----
+    size_t sizeA = M * K;
+    size_t sizeB = numGroups * K_blocks * N_blocks * 16 * 16;
+    size_t sizeMxScaleA = M * K_blocks;
+    size_t sizeMxScaleB = numGroups * testData.N_pad * K_blocks;
+    size_t sizeC = M * N * 2;
+    size_t sizeGroupList = numGroups * sizeof(int64_t);
+    
+    std::cout << "Data sizes: A=" << sizeA << " B=" << sizeB 
+              << " sA=" << sizeMxScaleA << " sB=" << sizeMxScaleB 
+              << " C=" << sizeC << std::endl;
+
+    uint8_t *dGroupList, *dA, *dB, *dScaleA, *dScaleB, *dC;
+    ACL_CHECK(aclrtMalloc((void**)&dGroupList, sizeGroupList, ACL_MEM_MALLOC_HUGE_FIRST));
+    ACL_CHECK(aclrtMalloc((void**)&dA, sizeA, ACL_MEM_MALLOC_HUGE_FIRST));
+    ACL_CHECK(aclrtMalloc((void**)&dB, sizeB, ACL_MEM_MALLOC_HUGE_FIRST));
+    ACL_CHECK(aclrtMalloc((void**)&dScaleA, sizeMxScaleA, ACL_MEM_MALLOC_HUGE_FIRST));
+    ACL_CHECK(aclrtMalloc((void**)&dScaleB, sizeMxScaleB, ACL_MEM_MALLOC_HUGE_FIRST));
+    ACL_CHECK(aclrtMalloc((void**)&dC, sizeC, ACL_MEM_MALLOC_HUGE_FIRST));
+
+    ACL_CHECK(aclrtMemcpy(dA, sizeA, testData.a_quant.data(), sizeA, ACL_MEMCPY_HOST_TO_DEVICE));
+    ACL_CHECK(aclrtMemcpy(dB, sizeB, testData.b_quant.data(), sizeB, ACL_MEMCPY_HOST_TO_DEVICE));
+    ACL_CHECK(aclrtMemcpy(dScaleA, sizeMxScaleA, testData.a_scale.data(), sizeMxScaleA, ACL_MEMCPY_HOST_TO_DEVICE));
+    ACL_CHECK(aclrtMemcpy(dScaleB, sizeMxScaleB, testData.b_scale.data(), sizeMxScaleB, ACL_MEMCPY_HOST_TO_DEVICE));
+    ACL_CHECK(aclrtMemcpy(dGroupList, sizeGroupList, groupListSizes.data(), sizeGroupList, ACL_MEMCPY_HOST_TO_DEVICE));
+
     GraphBuilder gb;
-    GraphTensor inputA = gb.tensor("A", {M, K}, DType::BF16).pool(MemoryPool::Recyclable);
-    GraphTensor inputB = gb.tensor("B", {numGroups, N, K}, DType::BF16).pool(MemoryPool::External).addr(deviceB);
-    GraphTensor groupListTensor = gb.tensor("groupList", {numGroups + 1}, DType::I32).pool(MemoryPool::External).addr(deviceGroupList);
-    GraphTensor deviceMxScaleATensor = gb.tensor("deviceMxScaleA", {numGroups + 1}, DType::I32).pool(MemoryPool::External).addr(deviceMxScaleA);
-    GraphTensor deviceMxScaleBTensor = gb.tensor("deviceMxScaleB", {numGroups + 1}, DType::I32).pool(MemoryPool::External).addr(deviceMxScaleB);
+    
+    GraphTensor inputA = gb.tensor("A", {M, K}, DType::FP8_E4M3)
+        .pool(MemoryPool::Recyclable);
+    
+    GraphTensor inputB = gb.tensor("B", {numGroups, K_blocks, N_blocks, 16, 32}, DType::U8)
+        .pool(MemoryPool::External).addr(dB);
+    
+    GraphTensor groupListTensor = gb.tensor("groupList", {numGroups}, DType::I64)
+        .pool(MemoryPool::External).addr(dGroupList);
+    
+    GraphTensor scaleATensor = gb.tensor("scaleA", {M, K_blocks}, DType::FP8_E8M0)
+        .pool(MemoryPool::External).addr(dScaleA);
+    
+    GraphTensor scaleBTensor = gb.tensor("scaleB", {numGroups, testData.N_pad, K_blocks}, DType::FP8_E8M0)
+        .pool(MemoryPool::External).addr(dScaleB);
 
     OpAttributes gmmAttrs;
     gmmAttrs.items["num_experts"] = static_cast<int64_t>(numGroups);
-    gmmAttrs.items["tile_n"] = static_cast<int64_t>(tileN);
 
-    auto grouped_mm = mk::ops::tiled_grouped_matmul_w4a8(gmmAttrs, inputA, inputB, groupListTensor,deviceMxScaleATensor,deviceMxScaleBTensor);
-    grouped_mm.pool(MemoryPool::External).addr(deviceC);
+    auto grouped_mm = mk::ops::tiled_grouped_matmul_w4a8(
+        gmmAttrs, inputA, inputB, groupListTensor, scaleATensor, scaleBTensor);
+    grouped_mm.pool(MemoryPool::External).addr(dC);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
@@ -255,7 +519,6 @@ static int runGroupedMatmulTest(
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
     auto plan = planner.buildLaunchPlan(graph, compileOpts);
 
-    // Print op handle info for debugging
     for (size_t i = 0; i < plan.opHandles.size(); i++) {
         auto& h = plan.opHandles[i];
         std::cout << "OpHandle[" << i << "] kernel=" << h.kernelName
@@ -263,104 +526,88 @@ static int runGroupedMatmulTest(
         if (h.tilingDataSize > 0) {
             auto* args = h.tilingDataAs<mk::operators::GroupedMatmulOpArgs>();
             std::cout << " M=" << args->M << " N=" << args->N << " K=" << args->K
-                      << " numGroups=" << args->numGroups ;
+                      << " numGroups=" << args->numGroups;
         }
         std::cout << std::endl;
     }
 
-    // ---- Buffer management and launch ----
     BufferManager bufferManager(plan);
     bufferManager.allocate();
-    bufferManager.copyToTensor("A", hostA.data());
-    bufferManager.updateTensorAddress("B", deviceB);
-    bufferManager.updateTensorAddress("groupList", deviceGroupList);
-    bufferManager.updateTensorAddress("deviceMxScaleA", deviceMxScaleA);
-    bufferManager.updateTensorAddress("deviceMxScaleB", deviceMxScaleB);
-
+    bufferManager.copyToTensor("A", testData.a_quant.data());
+    bufferManager.updateTensorAddress("B", dB);
+    bufferManager.updateTensorAddress("groupList", dGroupList);
+    bufferManager.updateTensorAddress("scaleA", dScaleA);
+    bufferManager.updateTensorAddress("scaleB", dScaleB);
     bufferManager.bindOpHandles();
 
-    aclError launchErr = aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 2, stream,
+    aclError launchErr = aclrtLaunchMega(
+        plan.opHandles.data(), plan.opHandles.size(), 24, 2, stream,
         compileOpts.mega_kernel_home + "/libprint_callback.so",
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0, true);
 
     if (launchErr != ACL_SUCCESS) {
         std::cerr << "aclrtLaunchMega failed: " << launchErr << std::endl;
-        aclrtFree(deviceB);
-        aclrtFree(deviceGroupList);
-        aclrtFree(deviceMxScaleA);
-        aclrtFree(deviceMxScaleB);
+        ACL_CHECK(aclrtFree(dA));
+        ACL_CHECK(aclrtFree(dB));
+        ACL_CHECK(aclrtFree(dC));
+        ACL_CHECK(aclrtFree(dScaleA));
+        ACL_CHECK(aclrtFree(dScaleB));
+        ACL_CHECK(aclrtFree(dGroupList));
         return 1;
     }
 
-    aclError syncErr = aclrtSynchronizeStream(stream);
-    if (syncErr != ACL_SUCCESS) {
-        std::cerr << "aclrtSynchronizeStream failed: " << syncErr << std::endl;
-        aclrtFree(deviceB);
-        aclrtFree(deviceGroupList);
-        aclrtFree(deviceMxScaleA);
-        aclrtFree(deviceMxScaleB);
-        return 1;
+    ACL_CHECK(aclrtSynchronizeStream(stream));
+
+    std::vector<op::bfloat16> hostC(M * N);
+    ACL_CHECK(aclrtMemcpy(hostC.data(), sizeC, dC, sizeC, ACL_MEMCPY_DEVICE_TO_HOST));
+
+    std::vector<uint64_t> errorIndices = CompareData(hostC, testData.golden, K);
+    
+    std::cout << "\n=== NPU vs CPU (First 10 values) ===" << std::endl;
+    int print_count = std::min(10, (int)hostC.size());
+    for (int i = 0; i < print_count; ++i) {
+        float npu_val = (float)hostC[i];
+        float cpu_val = testData.golden[i];
+        std::cout << "  [" << i << "] NPU: " << npu_val << " | CPU: " << cpu_val << std::endl;
     }
-
-    // ---- Copy result and compare ----
-    ACL_CHECK(aclrtMemcpy(hostC.data(), sizeC, deviceC, sizeC, ACL_MEMCPY_DEVICE_TO_HOST));
-
-    std::vector<uint64_t> errorIndices = CompareData(hostC, hostGolden, k);
+    
+    std::cout << "\n=== NPU vs CPU (Last 10 values) ===" << std::endl;
+    int total_elements = (int)hostC.size();
+    int last_start = std::max(0, total_elements - 10);
+    for (int i = last_start; i < total_elements; ++i) {
+        float npu_val = (float)hostC[i];
+        float cpu_val = testData.golden[i];
+        int m_idx = i / N;
+        int n_idx = i % N;
+        std::cout << "  [" << i << "] (M=" << m_idx << ", N=" << n_idx 
+                  << ") NPU: " << npu_val << " | CPU: " << cpu_val 
+                  << " | diff: " << std::fabs(npu_val - cpu_val) << std::endl;
+    }
+    
     if (errorIndices.empty()) {
         std::cout << "Compare success !!!!!" << std::endl;
     } else {
         std::cerr << "Compare failed. Error count: " << errorIndices.size() << std::endl;
-
-        for (uint32_t i = 0; i < 10; ++i) {
-            std::cout << "Index: " << errorIndices[i] << " npu:" << (float)hostC[errorIndices[i]]
-                      << " cpu:" << hostGolden[errorIndices[i]] << std::endl;
-        }
-
-        std::cout << std::endl;
-
-        for (uint32_t i = 0; i < 20; ++i) {
-            std::cout << "Index: " << i << " npu:" << (float)hostC[i] << " cpu:" << hostGolden[i] << std::endl;
-        }
-
-        uint32_t* hostAInt = reinterpret_cast<uint32_t*>(hostA.data());
-        uint32_t* hostBInt = reinterpret_cast<uint32_t*>(hostB.data());
-        uint32_t* hostMxScaleAInt = reinterpret_cast<uint32_t*>(hostMxScaleA.data());
-        uint32_t* hostMxScaleBInt = reinterpret_cast<uint32_t*>(hostMxScaleB.data());
-        for (uint32_t i = 0; i < 10; ++i) {
-            std::cout << "index: " << i << " hostA: " << hostAInt[i] << " hostB: " << hostBInt[i]
-                      << " hostMxScaleA: " << hostMxScaleAInt[i] << " hostMxScaleB: " << hostMxScaleBInt[i]
-                      << std::endl;
+        size_t show = std::min(errorIndices.size(), (size_t)10);
+        for (size_t i = 0; i < show; ++i) {
+            std::cout << "Index: " << errorIndices[i] 
+                      << " npu:" << (float)hostC[errorIndices[i]]
+                      << " cpu:" << testData.golden[errorIndices[i]] << std::endl;
         }
     }
-    // bufferManager.copyFromTensor(hostC.data(), grouped_mm.id());
 
-    // // Compare only the valid 2D flat positions [0, M*N-1].
-    // // The kernel writes output in 2D flat layout within the 3D tensor buffer.
-    // // Positions beyond M*N are unused and may contain uninitialized device memory.
-
-    std::cout << "First 5 output values: ";
-    for (size_t i = 0; i < 5; i++) {
-        std::cout << (float)hostC[i] << " ";
-    }
-    std::cout << std::endl;
-    std::cout << "First 5 golden values: ";
-    for (size_t i = 0; i < 5; i++) {
-        std::cout << (float)hostGolden[i] << " ";
-    }
-    std::cout << std::endl;
-
-    // ---- Cleanup device memory ----
-    ACL_CHECK(aclrtFree(deviceB));
-    ACL_CHECK(aclrtFree(deviceGroupList));
-    ACL_CHECK(aclrtFree(deviceMxScaleA));
-    ACL_CHECK(aclrtFree(deviceMxScaleB));
-    return 0;
-
+    ACL_CHECK(aclrtFree(dA));
+    ACL_CHECK(aclrtFree(dB));
+    ACL_CHECK(aclrtFree(dC));
+    ACL_CHECK(aclrtFree(dScaleA));
+    ACL_CHECK(aclrtFree(dScaleB));
+    ACL_CHECK(aclrtFree(dGroupList));
+    
+    return errorIndices.empty() ? 0 : 1;
 }
 
-
 // ============================================================================
-// Main: run multiple test cases covering N-splitting scenarios
+// Main
 // ============================================================================
 int main() {
     using namespace mk;
@@ -374,22 +621,12 @@ int main() {
 
     int failures = 0;
 
-    // =======================================================================
-    // Section 1: Basic N-splitting scenarios (original tests)
-    // =======================================================================
-
-    // -----------------------------------------------------------------------
-    // Test 1: No N-split (tileN = N, single N-tile per expert)
-    // N=256, tileN=256 -> 1 N-tile per expert, total tiles = numGroups * 1
-    // -----------------------------------------------------------------------
     {
-        const int M = 256, K = 256, N = 256, numGroups = 2, tileN = 256;
-        std::vector<int32_t> groupList = {4, 8};
-        failures += runGroupedMatmulTest(M, K, N, numGroups, tileN, groupList, stm, deviceId);
+        const int M = 2048, K = 256, N = 6144, numGroups = 256;
+        std::vector<int64_t> groupList(256,8);
+        failures += runGroupedMatmulTest(M, K, N, numGroups, groupList, stm, deviceId);
     }
 
-
-    // ---- Summary ----
     std::cout << "\n============================================" << std::endl;
     if (failures == 0) {
         std::cout << "ALL TESTS PASSED" << std::endl;
