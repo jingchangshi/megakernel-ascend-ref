@@ -57,7 +57,7 @@ Host 注册层负责：
 Kernel 实现层通常由如下文件组成：
 
 ```text
-operators/xxx/kernel/xxx.cpp
+operators/xxx/op_kernel/xxx.cpp
 ```
 
 Kernel 实现层负责：
@@ -89,17 +89,25 @@ Host 注册层和 Kernel 实现层之间需要保持以下契约一致：
 ```text
 operators/
   xxx/
-    register_xxx.h
-    register_xxx.cpp
-    kernel/
-      xxx.cpp
+    register/
+      register_xxx.h          # 前端算子声明 + OpArgs 声明
+      register_xxx.cpp        # schema 定义 + tiling 函数 + MK_DEFINE_OP 注册
+      op_host/
+        xxx_tiling.h          # TilingData 结构体定义
+      op_kernel/
+        xxx.cpp               # kernel wrapper（allreduce_kernel_impl 等）
+        xxx.h                 # kernel 内联实现（模板函数、辅助函数）
 ```
 
 | 文件 | 作用 |
 |---|---|
-| `register_xxx.h` | 对外声明前端算子；可选声明 OpArgs、schema 函数、tiling 函数 |
-| `register_xxx.cpp` | 定义 schema、tiling 函数，并通过 `MK_DEFINE_OP` 注册算子 |
-| `kernel/xxx.cpp` | 定义底层 tiled kernel wrapper 和 tile-level 实现 |
+| `register/register_xxx.h` | 对外声明前端算子（`MK_DECLARE_OP`）；声明 `OpArgs` 结构 |
+| `register/register_xxx.cpp` | 定义 schema、tiling 函数，并通过 `MK_DEFINE_OP` 注册算子 |
+| `register/op_host/xxx_tiling.h` | 定义 `XxxTilingData` 结构体，供 tiling 函数填充、kernel 侧解析 |
+| `register/op_kernel/xxx.cpp` | 定义底层 kernel wrapper（`xxx_kernel_impl`）和 tile-level 实现 |
+| `register/op_kernel/xxx.h` | kernel 内联辅助函数（模板函数、DMA 封装等），被 `xxx.cpp` include |
+
+> **注意**：`MK_DEFINE_OP` 中的 kernel 源码路径应使用 `./operators/xxx/op_kernel/xxx.cpp` 格式，与实际目录结构一致。
 
 ---
 
@@ -111,21 +119,31 @@ Host 侧注册规范主要描述 `register_xxx.h` 和 `register_xxx.cpp` 中应�
 
 ### 2.1 `register_xxx.h`：前端算子声明
 
-`register_xxx.h` 中最核心、必须保留的是前端算子声明宏：
+`register_xxx.h` 中最核心、必须保留的是前端算子声明宏。
+通常还会声明 `OpArgs` 结构并 include `TilingData` 头文件：
 
 ```cpp
 #pragma once
 
 #include "blade.h"
+#include "op_host/xxx_tiling.h"
 
-MK_DECLARE_OP(Xxx, OUTPUT_COUNT);
+namespace mk::operators {
+
+struct XxxOpArgs {
+    XxxTilingData tilingData;
+};
+
+} // namespace mk::operators
+
+MK_DECLARE_OP(xxx, OUTPUT_COUNT);
 ```
 
 字段含义如下：
 
 | 字段 | 含义 |
 |---|---|
-| `Xxx` | 前端算子名称 |
+| `xxx` | 前端算子名称 |
 | `OUTPUT_COUNT` | 算子输出数量 |
 
 示例：
@@ -142,7 +160,8 @@ auto y = Xxx(x);
 auto z = Xxx(a, b);
 ```
 
-如果希望在 header 中暴露参数类型和函数声明，也可以声明 `OpArgs`、schema 函数和 tiling 函数。但对于多数算子，header 中只保留 `MK_DECLARE_OP` 即可。
+> **说明**：`OpArgs` 声明也可以放在 `register_xxx.cpp` 中，不暴露在 header。
+> 但 `MK_DECLARE_OP` 必须在 header 中，供前端链接。
 
 ---
 
@@ -150,7 +169,7 @@ auto z = Xxx(a, b);
 
 `register_xxx.cpp` 通常包含以下内容：
 
-1. `OpArgs` 参数结构；
+1. `OpArgs` 参数结构（内含 `TilingData`）；
 2. schema 定义函数；
 3. tiling 函数；
 4. `MK_DEFINE_OP` 注册宏。
@@ -159,70 +178,108 @@ auto z = Xxx(a, b);
 
 ```cpp
 #include "register_xxx.h"
-
-#include <cstdint>
-#include <vector>
+#include "op_host/xxx_tiling.h"
 #include "blade.h"
 
 namespace mk::operators {
 
 struct XxxOpArgs {
-    // kernel side args
+    XxxTilingData tilingData;
 };
 
 mk::SchemaBuilder defineXxxSchema() {
-    // schema definition
+    using namespace mk;
+    auto op = schemaBuilder("xxx").inputs("x").outputs("y");
+    op.output("y").like(op.input("x"));
+    op.coarse();
+    return op;
 }
 
 std::vector<mk::TileSize> XxxTilingFunc(
     const OpTilingContext &ctx,
-    XxxOpArgs &tilingData) {
-    // tiling data generation
+    XxxOpArgs &opArgs) {
+    const auto &inputShape = ctx.inputs[0].shape;
+    uint32_t len = static_cast<uint32_t>(inputShape[0] * inputShape[1]);
+
+    // 从 attrs 读取 Python 侧传递的参数
+    uint32_t rank = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank", 0));
+
+    opArgs.tilingData.len = len;
+    opArgs.tilingData.rank = rank;
+
+    return {mk::repeatedTile("y", {inputShape[0], inputShape[1]})};
 }
 
 } // namespace mk::operators
 
-MK_DEFINE_OP(Xxx,
+MK_DEFINE_OP(xxx,
     mk::operators::XxxOpArgs,
     mk::operators::defineXxxSchema,
     mk::operators::XxxTilingFunc,
     {
-        "tiled_xxx",
-        "xxx",
-        "./operators/xxx/kernel/xxx.cpp",
-        mk::TileOpTypeCube,
+        "xxx_kernel", "xxx", "./operators/xxx/op_kernel/xxx.cpp", mk::TileOpTypeVector,
     }
 );
 ```
 
+> **关键模式**：`OpArgs` 内嵌 `TilingData` 结构体。Tiling 函数填充
+> `opArgs.tilingData.xxx`，kernel 侧通过 `tiling_ptr->xxx` 读取。
+> `TilingData` 结构体定义在 `op_host/xxx_tiling.h` 中。
+
 ---
 
-### 2.3 `OpArgs` 参数结构
+### 2.3 `OpArgs` 与 `TilingData` 参数结构
 
 `OpArgs` 用于保存从 tiling 阶段传递到 kernel 侧的运行参数。
+实际代码中有两种常见模式：
 
-它可以包含：
+**模式 A（Wrapped）**：`OpArgs` 内嵌一个 `TilingData` 结构体（all_reduce、all_gather 等）：
 
-1. tensor shape；
-2. tile shape；
-3. axis；
-4. mode；
-5. flag；
-6. scale；
-7. layout 选择；
-8. kernel 分支控制参数。
+```cpp
+// register_xxx.h 或 register_xxx.cpp 中
+struct XxxOpArgs {
+    XxxTilingData tilingData;
+};
+```
 
-示例：
+Tiling 函数通过 `opArgs.tilingData.xxx` 填充字段。
+kernel 侧通过 `__gm__ XxxTilingData *tiling_ptr = (__gm__ XxxTilingData *)args;` 解析。
+
+**模式 B（Flat）**：`OpArgs` 直接包含所有字段，不嵌套 `TilingData`（matmul 等）：
 
 ```cpp
 struct XxxOpArgs {
-    uint64_t dim0;
-    uint64_t dim1;
-    uint64_t tile0;
-    uint64_t tile1;
+    uint64_t M, N, K;
+    uint64_t TM, TN;
+};
+```
+
+Tiling 函数通过 `opArgs.M = ...` 直接填充字段。
+kernel 侧通过 `__gm__ XxxOpArgs *args_ptr = (__gm__ XxxOpArgs *)args;` 解析。
+
+`TilingData` 结构体定义在 `op_host/xxx_tiling.h` 中，包含 kernel 侧
+真正需要的参数：
+
+```cpp
+// op_host/xxx_tiling.h
+struct XxxTilingData {
+    uint32_t len;
+    uint32_t rank;
+    uint32_t rankSize;
     uint32_t mode = 0;
 };
 ```
+
+TilingData 可以包含：
+
+1. tensor shape（如 `len`、`dim0`、`dim1`）；
+2. tile shape；
+3. axis；
+4. mode / flag；
+5. scale；
+6. layout 选择；
+7. kernel 分支控制参数；
+8. 从 Python attrs 传递的参数（如 `rank`、`rankSize`、`useShmem`）。
 
 #### 2.3.1 `OpArgs` 是否必须
 
@@ -232,7 +289,7 @@ struct XxxOpArgs {
 
 #### 2.3.2 字段设计要求
 
-`OpArgs` 字段应满足：
+`TilingData` 字段应满足：
 
 1. 只保存 kernel 侧真正需要的参数；
 2. 优先使用固定宽度类型，例如 `uint64_t`、`int64_t`、`uint32_t`；
@@ -240,13 +297,9 @@ struct XxxOpArgs {
 4. 新增字段时，需要同步更新 tiling 函数和 kernel 侧解析逻辑；
 5. 如果 kernel 侧按 `uint64_t*` 解析 `args`，应避免结构体 padding 或字段宽度不一致带来的歧义。
 
-如果 kernel 侧通过如下方式顺序解析参数：
-
-```cpp
-__gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-```
-
-则推荐 `OpArgs` 中参与该顺序解析的字段统一使用 `uint64_t`。
+> **实际模式**：kernel 侧通常通过 `__gm__ XxxTilingData *tiling_ptr = (__gm__ XxxTilingData *)args;`
+> 按结构体方式解析参数，而非逐字段 `uint64_t*` 解析。此时 `TilingData`
+> 各字段宽度可以混合使用 `uint32_t` 等，只要结构体布局与 kernel 侧一致即可。
 
 ---
 
@@ -494,7 +547,7 @@ op.coarse();
 
 Tiling 函数根据 `OpTilingContext` 生成：
 
-1. kernel 侧参数，即 `tilingData`；
+1. kernel 侧参数（填充 `opArgs` 或 `opArgs.tilingData`）；
 2. 输出 tensor 的 tile size。
 
 通用形式：
@@ -502,10 +555,10 @@ Tiling 函数根据 `OpTilingContext` 生成：
 ```cpp
 std::vector<mk::TileSize> XxxTilingFunc(
     const OpTilingContext &ctx,
-    XxxOpArgs &tilingData) {
+    XxxOpArgs &opArgs) {
     // 1. Read input/output tensor desc from ctx
     // 2. Read attrs from ctx.attrs if needed
-    // 3. Fill tilingData
+    // 3. Fill opArgs.tilingData
     // 4. Return output tile sizes
 
     return {
@@ -521,7 +574,7 @@ Tiling 函数应完成：
 1. 从 `ctx.inputs` / `ctx.outputs` 获取 tensor shape；
 2. 从 `ctx.attrs` 获取算子属性；
 3. 根据 shape、属性和硬件约束选择 tile size；
-4. 填充 kernel 侧需要的 `tilingData`；
+4. 填充 kernel 侧需要的参数（`opArgs.tilingData` 或 `opArgs` 直接字段）；
 5. 返回每个输出 tensor 的 tile size。
 
 #### 2.9.2 返回 `TileSize`
@@ -574,7 +627,7 @@ MK_DEFINE_OP(Xxx,
     {
         "tiled_xxx",
         "xxx",
-        "./operators/xxx/kernel/xxx.cpp",
+        "./operators/xxx/op_kernel/xxx.cpp",
         mk::TileOpTypeCube,
     }
 );
@@ -590,7 +643,7 @@ MK_DEFINE_OP(Xxx,
     {
         "tiled_xxx",
         "xxx",
-        "./operators/xxx/kernel/xxx.cpp",
+        "./operators/xxx/op_kernel/xxx.cpp",
         mk::TileOpTypeCube,
     }
 );
@@ -648,7 +701,7 @@ mk::TileOpTypeCube
 
 ## 3. Kernel 侧实现规范
 
-Kernel 侧实现规范主要描述 `operators/xxx/kernel/xxx.cpp` 中应该实现的内容。
+Kernel 侧实现规范主要描述 `operators/xxx/op_kernel/xxx.cpp` 中应该实现的内容。
 
 ---
 
@@ -734,7 +787,7 @@ void tiled_xxx_impl(
 | 参数 | 含义 |
 |---|---|
 | `ios` | 输入输出 tensor 地址表 |
-| `args` | tilingData 或 kernel 侧运行参数 |
+| `args` | `TilingData` / `OpArgs` 结构体指针，含 kernel 侧运行参数 |
 | `tId` | 当前 tile task id |
 | `tCnt` | 当前 tile task 数量或 runtime 传入的 tile group 信息 |
 
@@ -774,7 +827,17 @@ __gm__ uint8_t *output0 = (__gm__ uint8_t*)(ios_ptr[2]);
 
 kernel 实现函数通过 `args` 接收 tiling data 或 kernel 侧运行参数。
 
-常见解析方式如下：
+**推荐方式**：按 `TilingData` 结构体解析（与 Host 侧 `op_host/xxx_tiling.h` 中定义一致）：
+
+```cpp
+__gm__ XxxTilingData *tiling_ptr = (__gm__ XxxTilingData *)args;
+
+uint32_t len  = tiling_ptr->len;
+uint32_t rank = tiling_ptr->rank;
+uint32_t mode = tiling_ptr->mode;
+```
+
+**备选方式**：按 `uint64_t*` 逐字段解析：
 
 ```cpp
 __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -787,10 +850,10 @@ uint64_t tile1 = args_ptr[3];
 
 规范要求：
 
-1. `args` 的解析顺序应与 `OpArgs` 的字段布局一致；
-2. 如果按 `uint64_t*` 解析，则参与顺序解析的字段建议统一为 `uint64_t`；
-3. 如果 `OpArgs` 中存在 `uint32_t`、`bool` 等字段，应明确 padding 和对齐规则；
-4. 新增、删除或调整 `OpArgs` 字段时，必须同步更新 kernel 侧解析逻辑。
+1. `args` 的解析方式应与 `OpArgs` / `TilingData` 的字段布局一致；
+2. 推荐使用结构体方式解析，可混合 `uint32_t` 等不同宽度字段；
+3. 如果按 `uint64_t*` 解析，则参与顺序解析的字段建议统一为 `uint64_t`，并注意 padding 和对齐；
+4. 新增、删除或调整 `TilingData` 字段时，必须同步更新 kernel 侧解析逻辑。
 
 ---
 
@@ -1021,7 +1084,7 @@ MK_DEFINE_OP(Xxx,
     {
         "tiled_xxx",
         "xxx",
-        "./operators/xxx/kernel/xxx.cpp",
+        "./operators/xxx/op_kernel/xxx.cpp",
         mk::TileOpTypeCube,
     }
 );
@@ -1183,7 +1246,7 @@ __gm__ uint8_t *Y1 = (__gm__ uint8_t*)(ios_ptr[2]);
 | Tiling 函数 | `XxxTilingFunc` |
 | Kernel wrapper | `tiled_xxx` 或 `tiled_xxx_mk` |
 | Kernel impl | `tiled_xxx_impl` 或 `tiled_xxx_mk_impl` |
-| Kernel 源文件 | `operators/xxx/kernel/xxx.cpp` |
+| Kernel 源文件 | `operators/xxx/op_kernel/xxx.cpp` |
 
 注意：`_mk` 后缀不是强制要求。实际命名只需要满足注册侧和 runtime 查找规则一致。
 
@@ -1229,7 +1292,7 @@ mk::SchemaBuilder defineXxxSchema();
 
 std::vector<mk::TileSize> XxxTilingFunc(
     const OpTilingContext &ctx,
-    XxxOpArgs &tilingData);
+    XxxOpArgs &opArgs);
 
 } // namespace mk::operators
 
@@ -1257,7 +1320,7 @@ mk::SchemaBuilder defineXxxSchema();
 
 std::vector<mk::TileSize> XxxTilingFunc(
     const OpTilingContext &ctx,
-    XxxOpArgs &tilingData);
+    XxxOpArgs &opArgs);
 
 } // namespace mk::operators
 ```
@@ -1272,7 +1335,7 @@ MK_DEFINE_OP(Xxx,
     {
         "tiled_xxx",
         "xxx",
-        "./operators/xxx/kernel/xxx.cpp",
+        "./operators/xxx/op_kernel/xxx.cpp",
         mk::TileOpTypeCube,
     }
 );
@@ -1631,23 +1694,655 @@ void tiled_matmul() {
 
 ---
 
-## 8. 推荐开发顺序
+## 8. 算子开发流程
 
-实际开发一个新算子时，推荐按照如下顺序进行：
+从开发者角度，注册一个新算子需要 6 步，每步标注关键接口和产出文件：
 
-```text
-1. 确定算子输入、输出和属性
-2. 编写 register_xxx.h，声明 MK_DECLARE_OP
-3. 在 register_xxx.cpp 中定义 OpArgs
-4. 在 register_xxx.cpp 中定义 schema
-5. 在 schema 中声明输出 shape
-6. 在 schema 中声明 tile 依赖语义，或者先使用 op.coarse()
-7. 编写 TilingFunc，填充 OpArgs 并返回 TileSize
-8. 编写 MK_DEFINE_OP，绑定 kernel name、kernel path 和 TileOpType
-9. 编写 kernel/xxx.cpp，定义 wrapper 和 impl
-10. 在 kernel impl 中解析 ios / args / tId
-11. 实现当前 tile 的数据访问和计算
-12. 使用 Checklist 检查 Host、Kernel、契约是否一致
+```
+算子开发者
+══════════
+
+  ① 定义 TilingData
+  ┌─────────────────────────────────────────────────────────┐
+  │ 文件: op_host/xxx_tiling.h                              │
+  │ 接口: 无（纯结构体定义）                                 │
+  │                                                         │
+  │ struct XxxTilingData {                                  │
+  │     uint32_t len;                                       │
+  │     uint32_t rank;                                      │
+  │     uint32_t mode;                                      │
+  │ };                                                      │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ② 编写 Kernel 实现         ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 文件: op_kernel/xxx.h                                  │
+  │ 接口: 自定义计算函数                                    │
+  │   template<typename T>                                  │
+  │   inline __aicore__ void xxx_compute(                   │
+  │       GM_ADDR in, GM_ADDR out, GM_ADDR shmem,          │
+  │       uint32_t len, uint32_t rank, uint32_t tId) {      │
+  │       // DMA + 计算，结果写入 out                      │
+  │   }                                                     │
+  │                                                         │
+  │ 文件: op_kernel/xxx.cpp                                 │
+  │ 接口: xxx_kernel_impl（固定签名）                       │
+  │   extern "C" __attribute__((noinline)) __aicore__      │
+  │   void xxx_kernel_impl(                                 │
+  │       __gm__ uint8_t *ios,                             │
+  │       __gm__ uint8_t *args,                            │
+  │       uint16_t tId, uint16_t tCnt) {                    │
+  │     ios_ptr[0] → inData                                │
+  │     ios_ptr[1] → outData                               │
+  │     tiling_ptr->len → len                              │
+  │     xxx_compute(inData, outData, ...);                 │
+  │   }                                                     │
+  │   extern "C" __global__ __aicore__ void xxx_kernel(){  │
+  │     xxx_kernel_impl(nullptr, nullptr, 0, 0);           │
+  │   }                                                     │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ③ 编写注册文件             ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 文件: register_xxx.h                                   │
+  │ 接口: MK_DECLARE_OP                                    │
+  │   struct XxxOpArgs { XxxTilingData tilingData; };       │
+  │   MK_DECLARE_OP(xxx, 1);                               │
+  │                                                         │
+  │ 文件: register_xxx.cpp                                  │
+  │ 接口: defineXxxSchema + XxxTilingFunc + MK_DEFINE_OP   │
+  │   mk::SchemaBuilder defineXxxSchema() {                 │
+  │     auto op = schemaBuilder("xxx").inputs("x")          │
+  │               .outputs("y");                            │
+  │     op.output("y").like(op.input("x"));                │
+  │     op.coarse();                                        │
+  │     return op;                                          │
+  │   }                                                     │
+  │   vector<TileSize> XxxTilingFunc(                       │
+  │       const OpTilingContext &ctx, XxxOpArgs &opArgs) {  │
+  │     ctx.attrs.get<int64_t>("rank")  ◄── Python attrs   │
+  │     opArgs.tilingData.len = ...;                        │
+  │     return {mk::repeatedTile("y", {dim0, dim1})};       │
+  │   }                                                     │
+  │   MK_DEFINE_OP(xxx, XxxOpArgs, defineXxxSchema,         │
+  │     XxxTilingFunc,                                      │
+  │     {"xxx_kernel", "xxx",                               │
+  │      "./operators/xxx/op_kernel/xxx.cpp",               │
+  │      mk::TileOpTypeVector});                            │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ④ 编写 Python Wrapper     ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 文件: python/blockrt/ops/ascendc/xxx.py                │
+  │ 接口: KernelBundle + OpNode.from_capture               │
+  │                                                         │
+  │   _kernel_bundle = KernelBundle(                        │
+  │       kernel_fn=kernel_object_path("xxx"),             │
+  │       kernel_name="xxx_kernel",                        │
+  │       op_type=OpType.ELEMENTWISE,                      │
+  │       kernel_type=KernelType.AscendC_VEC,              │
+  │   )                                                     │
+  │   def _impl_xxx(x):                                     │
+  │       ctx = _get_capture_context()                      │
+  │       if ctx is not None:                               │
+  │           out = torch.empty_like(x)                     │
+  │           OpNode.from_capture(                          │
+  │               op_name="xxx", inputs=[x],                │
+  │               outputs=[out],                           │
+  │               kernel_bundle=_kernel_bundle,            │
+  │               attrs={'rank': 0, ...},                  │
+  │           )                                             │
+  │           return ctx.record(opnode)                     │
+  │       return blockrt_ops.xxx(x)  # eager                │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ⑤ 注册到 __init__.py      ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 文件: python/blockrt/ops/ascendc/__init__.py           │
+  │ 接口: ascendc_lib.define + ascendc_lib.impl            │
+  │                                                         │
+  │   ascendc_lib.define("xxx(Tensor x) -> Tensor")        │
+  │   from .xxx import _impl_xxx                            │
+  │   ascendc_lib.impl("xxx", _impl_xxx, "PrivateUse1")    │
+  │   __all__ += ["xxx"]                                    │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ⑥ 编译                    ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 命令:                                                   │
+  │   bash build.sh -p A5 -t Debug -c && bash install.sh   │
+  │                                                         │
+  │ 产出:                                                   │
+  │   output/examples/operators/xxx/xxx.o  (ccec 编译)     │
+  │   output/lib/blockrt_ops.so           (pybind11 链接)  │
+  └─────────────────────────────────────────────────────────┘
 ```
 
-推荐先使用 `op.coarse()` 打通功能，再逐步补充细粒度 tile 依赖语义。
+**Checklist：**
+
+| 步骤 | 文件 | 关键接口 | 产出 |
+|------|------|---------|------|
+| ① | `op_host/xxx_tiling.h` | 结构体定义 | `XxxTilingData` |
+| ② | `op_kernel/xxx.h` | 自定义计算函数 | `xxx_compute()` |
+| ② | `op_kernel/xxx.cpp` | 固定签名 wrapper | `xxx_kernel_impl()` + `xxx_kernel()` |
+| ③ | `register_xxx.h` | `MK_DECLARE_OP` | 前端算子声明 |
+| ③ | `register_xxx.cpp` | `defineXxxSchema` + `XxxTilingFunc` + `MK_DEFINE_OP` | Schema + Tiling + 注册 |
+| ④ | `ascendc/xxx.py` | `KernelBundle` + `OpNode.from_capture` | Python wrapper |
+| ⑤ | `ascendc/__init__.py` | `ascendc_lib.define` + `impl` | torch.ops 注册 |
+| ⑥ | build.sh | `ccec` + `gcc` | `.o` + `blockrt_ops.so` |
+
+> 推荐先用 `op.coarse()` 打通功能，再逐步补充细粒度 tile 依赖语义。
+
+---
+
+## 8.5 模型开发流程
+
+```
+模型开发者
+══════════
+
+  ① 初始化分布式环境
+  ┌─────────────────────────────────────────────────────────┐
+  │ 接口: dist.init_process_group + init_shemm             │
+  │                                                         │
+  │   dist.init_process_group(                              │
+  │       backend="hccl",                                  │
+  │       init_method="tcp://127.0.0.1:8087",              │
+  │       rank=rank, world_size=tp_size)                   │
+  │   init_shemm(rank, tp_size)  # 创建 shmem 堆            │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ② 加载权重                 ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 接口: 自定义 weight_loader                              │
+  │                                                         │
+  │   weights = load_weights(                               │
+  │       model_path, tp_size=tp_size,                      │
+  │       tp_rank=rank, device=device)                     │
+  │   model = MyModel(args, weights,                        │
+  │                   tp_size=tp_size, tp_rank=rank)        │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ③ 定义模型 (用算子组网)    ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 接口: torch.ops.mk_ascendc.*                           │
+  │                                                         │
+  │   class MyModel:                                        │
+  │       def forward(self, input_ids, positions, ...):     │
+  │           x = embedding(input_ids)                      │
+  │           for layer in self.layers:                     │
+  │               x = layer(x, ...)                          │
+  │           # 层内使用已注册的算子:                        │
+  │           #   torch.ops.mk_ascendc.matmul(x, w)        │
+  │           #   torch.ops.mk_ascendc.rms_norm(x, gamma)   │
+  │           #   torch.ops.mk_ascendc.allreduce(x)         │
+  │           #   torch.ops.mk_ascendc.all_gather(x)        │
+  │           #   torch.ops.mk_ascendc.swiglu(x)            │
+  │           #   ...                                        │
+  │           return x                                      │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ④ 捕获 DAG                 ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 接口: DAGCapture (上下文管理器)                          │
+  │                                                         │
+  │   with DAGCapture() as dag:                             │
+  │       output = model.forward(                           │
+  │           forward_batch_info,                           │
+  │           input_ids, positions, ...)                    │
+  │                                                         │
+  │   # dag._nodes = [OpNode, OpNode, ...]                 │
+  │   # 每个 OpNode 含 inputs/outputs/kernel_bundle/attrs  │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ⑤ 图编译                   ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 接口: dag.build(device_id=N)                            │
+  │                                                         │
+  │   runtime = dag.build(device_id=device_id)              │
+  │   # 内部流程:                                           │
+  │   #   MegakernelRuntime.build(dag)                      │
+  │   #     1. _compile_and_register_kernels()              │
+  │   #        └─ .o 已预编译; Triton 需注册 schema/tiling │
+  │   #     2. _extract_session_desc()                      │
+  │   #        └─ make_session_op_desc() → set_attrs()     │
+  │   #     3. create_session(desc)                         │
+  │   #     4. session.build()    ◄── 图编译 (C++)         │
+  │   #          ├─ 拓扑排序 OpNode                         │
+  │   #          ├─ 逐 op 调用 TilingFunc                   │
+  │   #          │    └─ ctx.attrs.get<int64_t>("rank")    │
+  │   #          │    └─ opArgs.tilingData.xxx = ...       │
+  │   #          ├─ 解析 tile 依赖                           │
+  │   #          ├─ 分配 block (aicoreBlockDim)             │
+  │   #          └─ 融合 → megakernel binary               │
+  └──────────────────────────┬──────────────────────────────┘
+                             │
+  ⑥ Launch + 执行            ▼
+  ┌─────────────────────────────────────────────────────────┐
+  │ 接口: runtime.run() → session.run(stream)               │
+  │                                                         │
+  │   runtime.run()                                         │
+  │   # 内部流程:                                           │
+  │   #   session.run(stream)        ◄── Launch            │
+  │   #     ├─ 启动 megakernel                              │
+  │   #     └─ 分发 tile 到各 AICore/AICPU block            │
+  │   #          └─ 每个 block 执行:                        │
+  │   #             xxx_kernel_impl(ios, args, tId, tCnt)  │
+  │   #               ios_ptr[0] → inData                  │
+  │   #               tiling_ptr->xxx → 参数               │
+  │   #               xxx_compute(in, out, ...)             │
+  │   #                 → DMA + 计算                         │
+  │   #                 → 结果写入 outData                  │
+  │                                                         │
+  │   torch.npu.synchronize()  # 等待完成                   │
+  └─────────────────────────────────────────────────────────┘
+```
+
+**模型开发 Checklist：**
+
+| 步骤 | 关键接口 | 说明 |
+|------|---------|------|
+| ① | `dist.init_process_group` + `init_shemm` | 初始化 HCCL + shmem 堆 |
+| ② | `load_weights` + `MyModel(...)` | 加载 TP 分片权重，创建模型 |
+| ③ | `torch.ops.mk_ascendc.*` | 用已注册算子组网 |
+| ④ | `with DAGCapture() as dag:` | 捕获前向图为 OpNode 列表 |
+| ⑤ | `dag.build(device_id=N)` → `session.build()` | 图编译：拓扑 + Tiling + 融合 |
+| ⑥ | `runtime.run()` → `session.run(stream)` | Launch megakernel，分发执行 |
+
+> **attrs 传递路径**：Python `attrs={...}` → `OpNode.from_capture` →
+> `make_session_op_desc` → `od.set_attrs(attrs)` →
+> C++ TilingFunc `ctx.attrs.get<int64_t>("key")` → `opArgs.tilingData.xxx` →
+> Kernel `tiling_ptr->xxx`。
+>
+> **eager 路径**：无 DAGCapture 时，`blockrt_ops.xxx(x)` (pybind11 直调)
+> 跳过 ④⑤⑥ 的 DAG/编译/launch 流程，直接执行 kernel。
+
+---
+
+## 9. Python 侧算子开发
+
+前面章节聚焦于 C++ 侧的 Schema、Tiling、Kernel 实现。本节介绍如何
+在 Python 侧编写算子封装（wrapper），将自定义算子注册到
+`torch.ops.mk_ascendc.*` 命名空间，并支持 DAG 捕获与 eager 两种执行模式。
+
+### 9.1 整体架构
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  模型代码 (model layer)                                 │
+│    x = torch.ops.mk_ascendc.allreduce(x)                │
+│         │                                               │
+│         ▼                                               │
+│  Python wrapper (allreduce.py)                         │
+│    ┌──────────────────────────────────────┐            │
+│    │  _get_capture_context()               │            │
+│    │  ├─ ctx is None → eager: pybind11 直调│            │
+│    │  └─ ctx active → OpNode.from_capture   │            │
+│    │                     → ctx.record()     │            │
+│    └──────────────────────────────────────┘            │
+│         │                                               │
+│    ╔═══════════╗                    ╔══════════════╗   │
+│    ║ DAGCapture║                    ║ pybind11 .so ║   │
+│    ║ _nodes[]  ║                    ║blockrt_ops   ║   │
+│    ╚═════╤═════╝                    ╚══════╤═══════╝   │
+│         │                                  │            │
+│         ▼                                  ▼            │
+│  MegakernelRuntime.build(dag)       C++ host wrapper    │
+│    → SessionDesc → session.run()     → 直接执行          │
+└─────────────────────────────────────────────────────────┘
+```
+
+核心设计：**每个算子有两种执行路径**——DAG 捕获模式下记录
+`OpNode`（不执行内核），eager 模式下通过 pybind11 直接调用 C++ host
+wrapper。
+
+### 9.2 算子注册：`ascendc_lib.define` / `ascendc_lib.impl`
+
+所有算子在 `python/blockrt/ops/ascendc/__init__.py` 中统一注册。
+
+**第一步：声明签名**（`Library.define`）：
+
+```python
+from torch.library import Library
+
+ascendc_lib = Library("mk_ascendc", "DEF")
+
+# 签名格式与 torch.library 一致
+ascendc_lib.define("allreduce(Tensor x) -> Tensor")
+ascendc_lib.define("abs(Tensor x) -> Tensor")
+ascendc_lib.define("matmul(Tensor x, Tensor y) -> Tensor")
+ascendc_lib.define("all_gather(Tensor x, int dim=0) -> Tensor")
+```
+
+**第二步：绑定实现**（`Library.impl`）：
+
+```python
+from .abs import _impl_abs
+from .allreduce import _impl_allreduce
+
+ascendc_lib.impl("abs", _impl_abs, "PrivateUse1")
+ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
+```
+
+- `"PrivateUse1"` 是 NPU 后端的 dispatch key。
+- 每个算子的实现函数（`_impl_*`）定义在独立的 Python 文件中
+  （`abs.py`、`allreduce.py` 等）。
+
+### 9.3 Python Wrapper 文件结构
+
+每个算子需要一个独立的 Python 文件，放置在
+`python/blockrt/ops/ascendc/` 目录下。
+
+#### 9.3.1 简单算子示例（`abs.py`）
+
+```python
+"""``abs`` — AscendC ewise abs.
+
+Under DAG capture records an ``OpNode`` with the pre-compiled kernel bundle.
+In eager mode calls the C++ host wrapper directly via pybind11.
+"""
+
+import torch
+from torch import Tensor
+
+from blockrt.opnode import OpNode
+from blockrt.opnode.kernel import KernelBundle
+from blockrt.opnode.types import KernelType, OpType
+from blockrt.ops.registry import _get_capture_context
+
+from blockrt.ops.ascendc import blockrt_ops
+from blockrt.constants import kernel_object_path
+
+# ── 预编译的 AscendC kernel .o 文件路径 ──────────────────────────
+_KERNEL_O = kernel_object_path("abs")       # → output/examples/operators/abs/abs.o
+_KERNEL_NAME = "abs"                        # 内核名称（与 C++ MK_DEFINE_OP 一致）
+
+# ── KernelBundle：内核描述符 ─────────────────────────────────────
+_kernel_bundle = KernelBundle(
+    kernel_fn=_KERNEL_O,                    # .o 文件路径
+    kernel_name=_KERNEL_NAME,               # 内核唯一名
+    op_type=OpType.ELEMENTWISE,            # 算子类型枚举
+    kernel_type=KernelType.AscendC_VEC,     # 内核类型（VEC/CUBE/MIX）
+)
+
+
+def _impl_abs(x: Tensor) -> Tensor:
+    """捕获感知的 AscendC abs。
+
+    - DAGCapture 活跃时：记录 OpNode，返回 placeholder 输出。
+    - eager 模式：通过 pybind11 直接调用 C++ host wrapper。
+    """
+    ctx = _get_capture_context()
+    if ctx is not None:
+        # 捕获模式：创建输出张量，记录 OpNode
+        out = torch.empty_like(x, dtype=x.dtype, device=x.device)
+        opnode = OpNode.from_capture(
+            op_name="abs",
+            inputs=[x],
+            outputs=[out],
+            kernel_bundle=_kernel_bundle,
+        )
+        return ctx.record(opnode)
+
+    # eager 模式：直接调用 C++ pybind11 函数
+    return blockrt_ops.abs(x)
+```
+
+#### 9.3.2 集合通信算子示例（`allreduce.py`）
+
+集合通信算子需要额外传递 `attrs`（rank、world_size 等）到 C++ 侧：
+
+```python
+import torch.distributed as dist
+from blockrt.opnode import OpNode
+from blockrt.opnode.kernel import KernelBundle
+from blockrt.opnode.types import KernelType, OpType
+from blockrt.ops.registry import _get_capture_context
+from blockrt.ops.ascendc import blockrt_ops
+from blockrt.constants import kernel_object_path
+
+_KERNEL_O = kernel_object_path("allreduce_shmem", "allreduce_kernel")
+_KERNEL_NAME = "mega_allreduce"
+
+_kernel_bundle = KernelBundle(
+    kernel_fn=_KERNEL_O,
+    kernel_name=_KERNEL_NAME,
+    op_type=OpType.UNKNOWN,
+    kernel_type=KernelType.AscendC_VEC,
+)
+
+
+def _impl_allreduce(x: torch.Tensor) -> torch.Tensor:
+    rank = dist.get_rank()
+    world_size = dist.get_world_size()
+    ctx = _get_capture_context()
+    if ctx is not None:
+        out = torch.empty_like(x)
+        opnode = OpNode.from_capture(
+            op_name="all_reduce",
+            inputs=[x],
+            outputs=[out],
+            kernel_bundle=_kernel_bundle,
+            attrs={'rank': rank, 'rank_size': world_size, 'use_shmem': 1},
+        )
+        return ctx.record(opnode)
+
+    # eager 模式直调
+    return blockrt_ops.allreduce_shmem(x, rank, world_size)
+```
+
+### 9.4 核心组件
+
+#### 9.4.1 `KernelBundle` — 内核描述符
+
+`KernelBundle` 是一个 dataclass，描述单个算子对应的内核元数据：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `kernel_fn` | `str` | 预编译 `.o` 文件路径（CMake/ccec 产物） |
+| `kernel_name` | `str` | 内核唯一名，需与 C++ `MK_DEFINE_OP` 一致 |
+| `op_type` | `OpType` | 算子类型枚举（`ELEMENTWISE`、`MATMUL`、`UNKNOWN`…） |
+| `kernel_type` | `KernelType` | 内核类型（`AscendC_VEC`、`AscendC_CUBE`、`AscendC_MIX`） |
+| `schema_fn` | `Callable` | Triton 算子专用，AscendC 算子不使用 |
+| `tiling_fn` | `Callable` | Triton 算子专用，AscendC 算子不使用 |
+
+> **注意**：`schema_fn` 和 `tiling_fn` 仅用于 Triton 内核。AscendC 算子
+> 的 Schema 和 Tiling 在 C++ 侧定义（见前面章节），Python 侧不需要
+> 设置这两个字段。
+
+`kernel_object_path` 工具函数根据算子名自动拼接 `.o` 路径：
+
+```python
+# blockrt/constants.py
+def kernel_object_path(op_name: str, object_name: str | None = None) -> str:
+    object_name = object_name if object_name is not None else op_name
+    return str(MEGA_KERNEL_HOME / "examples" / "operators" / op_name / f"{object_name}.o")
+# 示例: kernel_object_path("abs") → "output/examples/operators/abs/abs.o"
+# 示例: kernel_object_path("allreduce_shmem", "allreduce_kernel")
+#       → "output/examples/operators/allreduce_shmem/allreduce_kernel.o"
+```
+
+#### 9.4.2 `OpNode` — 操作节点
+
+`OpNode` 是计算图中的一个操作节点，在 DAG 捕获阶段创建：
+
+```python
+@dataclass
+class OpNode:
+    op_name: str               # 算子名（"all_reduce"、"abs"…）
+    inputs: List[Tensor]       # 输入张量引用
+    outputs: List[Tensor]      # 输出张量引用
+    kernel_bundle: KernelBundle  # 内核元数据
+    is_triton: bool = False    # 是否 Triton 内核
+    attrs: Dict[str, Any] = {} # 传递给 C++ 的额外属性
+    constexprs: dict = {}      # 编译时常量（Triton 专用）
+```
+
+**`OpNode.from_capture`** 工厂方法：
+
+```python
+opnode = OpNode.from_capture(
+    op_name="all_reduce",
+    inputs=[x],
+    outputs=[out],
+    kernel_bundle=_kernel_bundle,
+    attrs={'rank': 0, 'rank_size': 2, 'use_shmem': 1},
+)
+```
+
+`attrs` 字典会通过 `SessionOpDesc.set_attrs()` 转发给 C++ 侧，
+在 TilingFunc 中通过 `ctx.attrs.get<T>("key", default)` 读取：
+
+```cpp
+// C++ TilingFunc 中读取 attrs
+uint32_t rank = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank", 0));
+uint32_t rankSize = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank_size", 1));
+uint32_t useShmem = static_cast<uint32_t>(ctx.attrs.get<int64_t>("use_shmem", 0));
+```
+
+> **关键**：Python `attrs` 的值类型为 `int`，C++ 侧以 `int64_t` 读取后
+> `static_cast` 到目标类型。
+
+#### 9.4.3 `DAGCapture` — DAG 捕获上下文管理器
+
+`DAGCapture` 拦截 `torch.ops.mk_ascendc.*` 调用，将算子记录为
+`OpNode` 而非立即执行：
+
+```python
+from blockrt.runtime.tracer import DAGCapture
+
+with DAGCapture() as dag:
+    x = torch.ops.mk_ascendc.abs(x)
+    x = torch.ops.mk_ascendc.allreduce(x)
+    out = torch.ops.mk_ascendc.matmul(x, weight)
+
+# dag._nodes 包含 3 个 OpNode
+# 拓扑排序确保执行顺序正确
+sorted_nodes = dag.toposort()
+
+# 编译并创建运行时
+runtime = dag.build(device_id=0)
+runtime.run()
+```
+
+`DAGCapture` 使用 `contextvars.ContextVar` 实现线程安全：
+
+```python
+# blockrt/ops/registry.py
+_capture_ctx: contextvars.ContextVar[DAGCapture | None] = contextvars.ContextVar(
+    "dag_capture", default=None
+)
+
+def _get_capture_context() -> DAGCapture | None:
+    return _capture_ctx.get()
+```
+
+`DAGCapture.__enter__` 设置 ContextVar 为自身，`__exit__` 恢复原值。
+每个 Python wrapper 通过 `_get_capture_context()` 检查是否处于捕获模式。
+
+### 9.5 attrs 流转全链路
+
+```
+Python wrapper                    C++ TilingFunc
+─────────────                    ──────────────
+attrs={'rank': 0,         ───▶   ctx.attrs.get<int64_t>("rank", 0)
+       'rank_size': 2,           ctx.attrs.get<int64_t>("rank_size", 1)
+       'use_shmem': 1}           ctx.attrs.get<int64_t>("use_shmem", 0)
+       │
+       ▼
+OpNode.from_capture(attrs=...)   opArgs.tilingData.rank = rank;
+       │                         opArgs.tilingData.rankSize = rankSize;
+       ▼                         opArgs.tilingData.useShmem = useShmem;
+make_session_op_desc()
+       │
+       ▼
+SessionOpDesc.set_attrs(attrs)  ← C++ 侧统一接口
+```
+
+`OpNode.make_session_op_desc()` 构建 `SessionOpDesc` 时，
+通过 `od.set_attrs(self.attrs)` 将 attrs 传递给 C++ backend：
+
+```python
+# opnode.py — make_session_op_desc
+od = SessionOpDesc()
+od.op_type = self.op_reg_name
+od.inputIndices = [tensor_map[...] for t in self.inputs]
+od.outputIndices = [tensor_map[...] for t in self.outputs]
+if self.attrs:
+    od.set_attrs(self.attrs)   # ← attrs 传递点
+return od
+```
+
+### 9.6 构建与执行流程
+
+`MegakernelRuntime` 负责 DAG → Session → 执行的全流程：
+
+```
+DAGCapture                          MegakernelRuntime
+──────────                          ─────────────────
+with DAGCapture() as dag:
+    model_layers()                  build(dag):
+    → dag._nodes = [OpNode, ...]      1. _compile_and_register_kernels()
+                                        → AscendC .o 已预编译，跳过
+                                        → Triton 需 schema/tiling 注册
+dag.build(device_id=0)              2. _extract_session_desc()
+                                        → 为每个 OpNode 构建 SessionOpDesc
+                                        → 收集所有张量 → TensorDesc[]
+                                        → attrs → set_attrs()
+                                    3. create_session(desc)
+                                    4. session.build()
+
+                                    run():
+                                        session.run(stream)
+```
+
+### 9.7 新增算子 Checklist（Python 侧）
+
+开发一个新 AscendC 算子时，Python 侧需要完成以下步骤：
+
+1. **在 `__init__.py` 中声明签名**：
+
+   ```python
+   ascendc_lib.define("my_op(Tensor x, int flag=0) -> Tensor")
+   ```
+
+2. **创建 wrapper 文件** `python/blockrt/ops/ascendc/my_op.py`：
+
+   - 定义 `_KERNEL_O`（`.o` 路径）和 `_KERNEL_NAME`
+   - 构建 `_kernel_bundle = KernelBundle(...)`
+   - 实现 `_impl_my_op(x, flag)` 函数，支持捕获/eager 双模式
+   - 捕获模式：`OpNode.from_capture(...)` + `ctx.record(opnode)`
+   - eager 模式：`blockrt_ops.my_op(x, flag)`
+
+3. **在 `__init__.py` 中导入并绑定实现**：
+
+   ```python
+   from .my_op import _impl_my_op
+   ascendc_lib.impl("my_op", _impl_my_op, "PrivateUse1")
+   ```
+
+4. **添加到 `__all__`**：
+
+   ```python
+   __all__ = [..., "my_op"]
+   ```
+
+5. **（如需传递参数）在 C++ TilingFunc 中读取 attrs**：
+
+   ```cpp
+   uint32_t flag = static_cast<uint32_t>(ctx.attrs.get<int64_t>("flag", 0));
+   opArgs.tilingData.flag = flag;
+   ```
+
+### 9.8 Python 侧与 C++ 侧的对应关系
+
+| Python 侧 | C++ 侧 | 说明 |
+|-----------|--------|------|
+| `ascendc_lib.define("my_op(Tensor x) -> Tensor")` | `MK_DEFINE_OP(my_op, ...)` | 算子注册 |
+| `KernelBundle.kernel_name = "mega_my_op"` | `MK_DEFINE_OP` 第 1 参数 | 内核名称 |
+| `kernel_object_path("my_op_dir", "my_op_kernel")` | `MK_DEFINE_OP` 中的 kernel path | `.o` 文件 |
+| `OpNode.attrs={'rank': 0}` | `ctx.attrs.get<int64_t>("rank")` | 属性传递 |
+| `OpNode.inputs/outputs` | `SessionOpDesc.inputIndices/outputIndices` | 张量索引 |
+| `DAGCapture._nodes` | `SessionDesc.ops` | 操作列表 |
+| `MegakernelRuntime.build(dag)` | `create_session(desc)` + `session.build()` | 会话构建 |
+| `MegakernelRuntime.run()` | `session.run(stream)` | 会话执行 |
