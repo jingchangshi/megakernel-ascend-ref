@@ -23,20 +23,17 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
 std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     const OpTilingContext &ctx,
     GroupedMatmulOpArgs &opArgs) {
-    // X (inputs[0]) can be 2D [M, K] (up_gate: flat tokens from init_routing)
-    // or 3D [numExperts, M, K] (down: from swiglu output).
-    // In both cases, the kernel reads/writes data in 2D flat layout indexed by groupList.
-    // The 3D schema shape controls tile count and buffer allocation, not memory layout.
-    const size_t xRank = ctx.inputs[0].shape.size();
+    
+    int64_t totalM = ctx.inputs[0].shape[0];
+    int64_t numGroups = ctx.inputs[1].shape[0];
+    int64_t perM = totalM / numGroups;
 
-    opArgs.M = ctx.inputs[0].shape[0] / ctx.inputs[1].shape[0];
+    opArgs.M = static_cast<uint64_t>(totalM); 
     opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[1] * ctx.inputs[1].shape[4]);
     opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[2] * ctx.inputs[1].shape[3]);
-    
-    opArgs.numGroups = static_cast<uint64_t>(ctx.inputs[1].shape[0]);
+    opArgs.numGroups = static_cast<uint64_t>(numGroups);
 
-    auto outputShape = ctx.outputs[0].shape;
-    return {mk::repeatedTile("Y", {ctx.inputs[0].shape[0], opArgs.N}, ((ctx.inputs[1].shape[0] + 63) / 64))};
+    return {mk::repeatedTile("Y", {totalM, static_cast<int64_t>(opArgs.N)}, numGroups)};
 }
 
 MK_DEFINE_OP(tiled_grouped_matmul_w4a8,

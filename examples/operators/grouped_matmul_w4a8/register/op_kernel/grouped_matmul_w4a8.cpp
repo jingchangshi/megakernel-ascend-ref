@@ -61,7 +61,7 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     using ElementB = float8_e4m3_t;
     using ElementPrologueB = float4_e2m1x2_t;
     using ElementMxScale = float8_e8m0_t;
-    using ElementC = half;
+    using ElementC = bfloat16_t;
     using ElementBias = void;
 
     using ElementGroupList = int64_t;

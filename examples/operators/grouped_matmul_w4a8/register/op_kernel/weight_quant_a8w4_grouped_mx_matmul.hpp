@@ -356,7 +356,7 @@ public:
             }
             //AscendC::printf("gemm_op vec in , startLoopIdx = %d, coreLoops = %d\n", startLoopIdx,coreLoops);
 
-            for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += AscendC::GetBlockNum()) {
+            for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += coreNum) {
                 GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
                 GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
                 auto blockTensorB = GetTile(
