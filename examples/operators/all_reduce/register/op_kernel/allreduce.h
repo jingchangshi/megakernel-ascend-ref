@@ -12,7 +12,7 @@ constexpr size_t MB_SIZE = 1024 * 1024;
 constexpr size_t FLAG_TAIL_OFFSET = MB_SIZE;
 constexpr size_t FLAG_STRIDE = 16;      // 16个int组成一个64bit的cache
 constexpr size_t A3_UB_SIZE = 90 * 1024;
-// inData必须在本卡的shmem上
+// shmemPtr 为独立 workspace (ShmemRecyclable)，inData/outData 在普通 GM 上
 template<typename T>
 inline __aicore__ void CopyGMToGM(
     AscendC::GlobalTensor<T> dst,
@@ -93,8 +93,27 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     local_flag_value += 1;
     *local_flag_ptr = local_flag_value;
     dcci((__gm__ int32_t *)local_flag_ptr, SINGLE_CACHE_LINE, CACHELINE_OUT);
+    // Phase 0: tile 0 把 inData(GM) 拷贝到 shmemPtr(shmem workspace)
+    // 之后所有跨卡读取用 shmem_ptr(shmemPtr, i) 而非 shmem_ptr(inData, i)
+    {
+        __gm__ int32_t* ready_flag = flag_ptr + 2 * rankSize * FLAG_STRIDE;
+        if (i == 0) {
+            AscendC::GlobalTensor<T> gm_src;
+            gm_src.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(inData));
+            AscendC::GlobalTensor<T> shmem_dst;
+            shmem_dst.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(shmemPtr));
+            CopyGMToGM<T>(shmem_dst, gm_src, len, len);
+            AscendC::PipeBarrier<PIPE_ALL>();
+            *ready_flag = 1;
+            dcci((__gm__ int32_t*)ready_flag, SINGLE_CACHE_LINE, CACHELINE_OUT);
+            shmemx_signal_op(ready_flag, 1, ACLSHMEM_SIGNAL_SET, rank);
+        } else {
+            shmem_signal_wait_until(ready_flag, ACLSHMEM_CMP_EQ, 1);
+        }
+    }
+
     GM_ADDR interData = shmemPtr + len * sizeof(T);
-    __gm__ T* src_ptr = reinterpret_cast<__gm__ T*>(shmem_ptr(inData, i));
+    __gm__ T* src_ptr = reinterpret_cast<__gm__ T*>(shmem_ptr(shmemPtr, i));
     __gm__ T* dst_ptr = reinterpret_cast<__gm__ T*>(interData);
     AscendC::GlobalTensor<T> src;
     src.SetGlobalBuffer(src_ptr + rank * len / rankSize);
@@ -104,8 +123,9 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     if (i == rank) {
         CopyGMToGM(dst, src, len / rankSize, len / rankSize);
         shmemx_signal_op(local_wait_flag_ptr, local_flag_value, ACLSHMEM_SIGNAL_SET, rank);
-    } else {        // 其他core：先等第i个core的本地copy，再通知其他卡，等待其他卡的信号，再从其他卡搬运data
-        // ACLSHMEM_SIGNAL_wait_until(local_wait_flag_ptr, ACLSHMEM_CMP_EQ, local_flag_value);
+    } else {        // 其他core：先等第rank个core完成普通写，再通知其他卡，等待其他卡的信号，再从其他卡搬运data
+        // 等待 tile i==rank 完成本卡数据的普通写，避免 atomic add 被普通写覆盖
+        // shmem_signal_wait_until(local_wait_flag_ptr, ACLSHMEM_CMP_EQ, local_flag_value);
         shmemx_signal_op(local_flag_ptr, local_flag_value, ACLSHMEM_SIGNAL_SET, rank);
         // set第i卡的第rank个flag，
         set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;

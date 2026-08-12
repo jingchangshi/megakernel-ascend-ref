@@ -323,6 +323,9 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         })
         .def("get_device_ptr", [](mk::Session& s, const std::string& name) -> uint64_t {
             return reinterpret_cast<uint64_t>(s.getDevicePtr(name));
+        })
+        .def("set_shmem_memory", [](mk::Session& s, uint64_t shmemBase, size_t shmemSize) {
+            s.setShmemMemory(reinterpret_cast<void*>(shmemBase), shmemSize);
         });
 
     m.def("create_session", [](const mk::SessionDesc& desc) -> std::unique_ptr<mk::Session> {

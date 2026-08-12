@@ -44,12 +44,15 @@ public:
     void build();
     void run(uint64_t streamAddr);
     void* getDevicePtr(const std::string& tensorName);
+    void setShmemMemory(void* shmemBase, size_t shmemSize);
 
 private:
     void buildOpGraph();
     void buildReverseIndex();
 
     SessionDesc desc_;
+    void* shmemBasePtr_{nullptr};
+    size_t shmemSize_{0};
     std::unique_ptr<GraphBuilder> gb_;
     std::shared_ptr<LaunchPlan<>> plan_;
     std::shared_ptr<BufferManager<>> bufferMgr_;

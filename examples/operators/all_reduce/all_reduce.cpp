@@ -103,18 +103,12 @@ int main(int argc, char* argv[]) {
         std::cout << "  [WARN] " << elem_count << " % " << rankSize << " != 0, result may be incorrect" << std::endl;
     }
 
-    // inData 必须在 shmem 上（kernel 中同时用作 shmem 通信基址）
-    size_t dataBytes = elem_count * sizeof(uint16_t);
-    // y 放在 interData 区域之后
-    size_t outDataOffset = dataBytes + rankSize * (dataBytes / rankSize);
-
-    GraphTensor x = gb.tensor("x", {m, n}, DType::BF16).pool(MemoryPool::External)
-                        .addr(g_shmemPtr);
+    // x 放普通 GM (Persistent)，kernel 内部会拷贝到 shmem workspace
+    GraphTensor x = gb.tensor("x", {m, n}, DType::BF16).pool(MemoryPool::Persistent);
 
     mk::OpAttributes attrs;
     attrs.items["rank"] = static_cast<int64_t>(rank);
     attrs.items["rank_size"] = static_cast<int64_t>(rankSize);
-    attrs.items["use_shmem"] = static_cast<int64_t>(1);
 
     auto result = ops::all_reduce(attrs, x);
     int y_id = result.id();
@@ -148,18 +142,13 @@ int main(int argc, char* argv[]) {
         bufferManager.setShmemMemory(g_shmemPtr, static_cast<int>(localMemBlocks * BLOCK_MB_SIZE));
     }
     bufferManager.allocate();
-    // 设置 y (output) 的 External 地址到 shmem 上的空闲区域
-    {
-        void *yAddr = static_cast<uint8_t *>(g_shmemPtr) + outDataOffset;
-        bufferManager.updateTensorAddress(y_id, yAddr);
-    }
+    // y (Recyclable) 和 shmem_buf (ShmemRecyclable) 由框架自动分配
     bufferManager.bindOpHandles();
 
-    // ── H2D + 清零 flag 区域 ──
-    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync(g_shmemPtr, elem_count * sizeof(uint16_t),
-                            hostX.data(), elem_count * sizeof(uint16_t),
-                            ACL_MEMCPY_HOST_TO_DEVICE, stm));
-    // 清零 flag 区域 (99MB~100MB)
+    // ── H2D (x) + 清零 flag 区域 ──
+    // x 现在是 Persistent，由框架分配在普通 GM，用 copyToTensor 写入
+    bufferManager.copyToTensor("x", hostX.data());
+    // 清零 flag 区域 (workspace 基址 = g_shmemPtr, flag 在 +99MB)
     {
         const size_t flagOffset = 99 * ALLREDUCE_MB_SIZE;
         const size_t flagSize = 1 * ALLREDUCE_MB_SIZE;

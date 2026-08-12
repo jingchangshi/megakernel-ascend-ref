@@ -6,11 +6,10 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineAllGatherSchema() {
     using namespace mk;
-    auto op = schemaBuilder("all_gather").inputs("x", "allgather_ranks").outputs("y");
+    auto op = schemaBuilder("all_gather").inputs("x", "allgather_ranks").outputs("y").workspaces("shmem_buf");
     op.output("y").like(op.input("x")).shape({dim("x", 0), dim("x", 1) * dim("allgather_ranks", 0)}).poolHint(MemoryPool::External);
-    // op.outputTile("y")
-    //     .tileDims("m", "n")
-    //     .reads("x", {axismap::all(), axismap::all()});
+    // shmem_buf: 容纳一份数据拷贝 (1x 输入大小)，框架在 shmem 上自动分配
+    op.workspace("shmem_buf").like(op.input("x")).shape({dim("x", 0), dim("x", 1)}).poolHint(MemoryPool::ShmemRecyclable);
     op.coarse();
     op.skipPreDispatch();
     return op;
@@ -29,19 +28,16 @@ std::vector<mk::TileSize> AllGatherTilingFunc(
 
     uint32_t rank = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank", 0));
     uint32_t rankSize = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank_size", 1));
-    uint32_t useShmem = static_cast<uint32_t>(ctx.attrs.get<int64_t>("use_shmem", 0));
 
     opArgs.tilingData.len = len;
     opArgs.tilingData.rank = rank;
     opArgs.tilingData.rankSize = rankSize;
-    opArgs.tilingData.useShmem = useShmem;
     // dim0 is numTokens (batch * seqLen). Needed by the kernel to scatter
     // each rank's contiguous chunk into the token-major output layout
     // [numTokens, vocabSize] = [numTokens, dim1 * rankSize].
     opArgs.tilingData.numTokens = static_cast<uint32_t>(dim0);
 
-    std::vector<int64_t> sizes = {dim0, dim1};
-    return {{"y", sizes}};
+    return {mk::repeatedTile("y", {dim0, dim1}, rankSize)};
 }
 
 } // namespace mk::operators

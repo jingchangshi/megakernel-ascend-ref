@@ -76,6 +76,26 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
 
     local_flag_value += 1;
     *local_flag_ptr = local_flag_value;
+
+    // Phase 0: tile 0 把本卡 inData(GM) 拷贝到 shmemPtr(shmem workspace)
+    // 之后其他卡通过 shmem_ptr(shmemPtr, i) 读取本卡数据
+    {
+        __gm__ int32_t* ready_flag = flag_ptr + 2 * rankSize * AG_FLAG_STRIDE;
+        if (i == 0) {
+            AscendC::GlobalTensor<uint8_t> gm_src;
+            gm_src.SetGlobalBuffer(reinterpret_cast<__gm__ uint8_t*>(inData));
+            AscendC::GlobalTensor<uint8_t> shmem_dst;
+            shmem_dst.SetGlobalBuffer(reinterpret_cast<__gm__ uint8_t*>(shmemPtr));
+            ag_CopyGMToGM<uint8_t>(shmem_dst, gm_src, len, len);
+            AscendC::PipeBarrier<PIPE_ALL>();
+            *ready_flag = 1;
+            dcci((__gm__ int32_t*)ready_flag, SINGLE_CACHE_LINE, CACHELINE_OUT);
+            shmemx_signal_op(ready_flag, 1, ACLSHMEM_SIGNAL_SET, rank);
+        } else {
+            shmem_signal_wait_until(ready_flag, ACLSHMEM_CMP_EQ, 1);
+        }
+    }
+
     shmemx_signal_op(local_flag_ptr, local_flag_value, ACLSHMEM_SIGNAL_SET, rank);
 
     __gm__ int32_t* set_flag_ptr = flag_ptr + rank * AG_FLAG_STRIDE;
@@ -84,9 +104,9 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     shmem_signal_wait_until(wait_flag_ptr, ACLSHMEM_CMP_EQ, local_flag_value);
 
     // ---------------------------------------------------------------------------
-    // Bug fix: scatter rank-major input into token-major output.
+    // Scatter rank-major shmem data into token-major output.
     //
-    // Input  (inData, this rank's shmem chunk): [numTokens, vocabLocal] row-major,
+    // Input  (shmem_ptr(shmemPtr, i), rank i's shmem chunk): [numTokens, vocabLocal] row-major,
     //   laid out contiguously as
     //     token0[vocabLocal] | token1[vocabLocal] | ... | token(numTokens-1)[vocabLocal]
     //   total bytes = len.
@@ -106,7 +126,7 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
 
     AscendC::GlobalTensor<uint8_t> src;
     AscendC::GlobalTensor<uint8_t> dst;
-    __gm__ uint8_t* srcBase = reinterpret_cast<__gm__ uint8_t*>(shmem_ptr(inData, i));
+    __gm__ uint8_t* srcBase = reinterpret_cast<__gm__ uint8_t*>(shmem_ptr(shmemPtr, i));
     __gm__ uint8_t* dstBase = reinterpret_cast<__gm__ uint8_t*>(outData);
 
     for (uint32_t t = 0; t < numTokens; ++t) {

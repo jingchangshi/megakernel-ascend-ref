@@ -6,8 +6,11 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineAllReduceSchema() {
     using namespace mk;
-    auto op = schemaBuilder("all_reduce").inputs("x").outputs("y");
-    op.output("y").like(op.input("x")).shape({dim("x", 0), dim("x", 1)}).poolHint(MemoryPool::External); // 需要比输出*nrank*2的更大的buffer
+    auto op = schemaBuilder("all_reduce").inputs("x").outputs("y").workspaces("shmem_buf");
+    // y 放普通 GM，不再强制 shmem
+    op.output("y").like(op.input("x")).shape({dim("x", 0), dim("x", 1)}).poolHint(MemoryPool::Recyclable);
+    // shmem_buf: 容纳数据拷贝区 + interData 区 (2x 输入大小)，框架在 shmem 上自动分配
+    op.workspace("shmem_buf").like(op.input("x")).shape({dim("x", 0), dim("x", 1) * 2}).poolHint(MemoryPool::ShmemRecyclable);
     op.coarse();
     return op;
 }
@@ -24,12 +27,10 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
 
     uint32_t rank = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank", 0));
     uint32_t rankSize = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank_size", 1));
-    uint32_t useShmem = static_cast<uint32_t>(ctx.attrs.get<int64_t>("use_shmem", 0));
 
     opArgs.tilingData.len = len;
     opArgs.tilingData.rank = rank;
     opArgs.tilingData.rankSize = rankSize;
-    opArgs.tilingData.useShmem = useShmem;
 
     return {mk::repeatedTile("y", {dim0, dim1}, rankSize)};
 }

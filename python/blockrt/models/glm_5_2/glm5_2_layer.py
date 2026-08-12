@@ -82,14 +82,12 @@ class Glm52DenseMLP(nn.Module):
                 weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
                 weight_dtype=torch.uint8,
                 scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
-                isShmem=False,
             )
             self.up_proj = Linear(
                 hidden_size, ffn_size, quantized=True,
                 weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
                 weight_dtype=torch.uint8,
                 scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
-                isShmem=False,
             )
             down_k = ffn_size // tp_size
             self.down_proj = Linear(
@@ -97,7 +95,6 @@ class Glm52DenseMLP(nn.Module):
                 weight_shape=(hidden_size // 16, down_k // 32, 16, 32),
                 weight_dtype=torch.uint8,
                 scale_shape=(hidden_size, (down_k + 63) // 64, 2),
-                isShmem=True,
             )
 
         if tp_size > 1:

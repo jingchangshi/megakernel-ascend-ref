@@ -58,6 +58,9 @@ def init_shemm(
         raise ValueError(f"[ERROR] aclshmem_init failed with code {ret}")
     print(f"rank:{rank} init shemm success", flush=True)
 
+    shmem_tensor = create_shmem_tensor()
+    setattr(builtins, _SHMEM_KEY, shmem_tensor)
+
 
 def create_shmem_tensor():
     """Get the global shmem tensor.

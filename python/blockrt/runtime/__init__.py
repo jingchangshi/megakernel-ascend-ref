@@ -231,9 +231,15 @@ class MegakernelRuntime(BaseRuntime):
         self._nodes = list(dag._nodes) if hasattr(dag, "_nodes") else list(dag)
         self._compile_and_register_kernels()
         from ascendmk_rt import create_session
+        import builtins
 
         desc = self._extract_session_desc()
         self._session = create_session(desc)
+        shmem = getattr(builtins, "_mk_shmem_ptr", None)
+        if shmem is not None:
+            self._session.set_shmem_memory(
+                shmem.data_ptr(), shmem.numel() * shmem.element_size(),
+            )
         self._session.build()
 
     def run(self) -> None:
