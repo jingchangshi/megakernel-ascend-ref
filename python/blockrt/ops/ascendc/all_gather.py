@@ -44,9 +44,6 @@ def _impl_all_gather(
 
     Args:
         x: Input tensor.
-        rank: Current rank index.
-        world_size: Number of ranks (world size).
-        use_shmem: Whether to use shared memory.
         dim: Dimension along which to gather. Defaults to 0.
 
     Returns:
@@ -74,7 +71,7 @@ def _impl_all_gather(
             inputs=[x, allgather_ranks],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
-            attrs={'rank': rank, 'rank_size': world_size, 'use_shmem': 1},
+            attrs={'rank': rank, 'rank_size': world_size},
         )
         return ctx.record(opnode)
 

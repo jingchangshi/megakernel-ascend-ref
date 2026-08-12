@@ -80,6 +80,9 @@ void Session::build() {
     buildReverseIndex();
 
     bufferMgr_ = std::make_shared<BufferManager<>>(*plan_);
+    if (shmemBasePtr_ != nullptr) {
+        bufferMgr_->setShmemMemory(shmemBasePtr_, shmemSize_);
+    }
     bufferMgr_->allocate();
     bufferMgr_->bindOpHandles();
     plan_->DumpOpHandles();
@@ -102,6 +105,11 @@ void Session::run(uint64_t streamAddr) {
 
 void* Session::getDevicePtr(const std::string& tensorName) {
     return bufferMgr_->devicePtr(tensorName);
+}
+
+void Session::setShmemMemory(void* shmemBase, size_t shmemSize) {
+    shmemBasePtr_ = shmemBase;
+    shmemSize_ = shmemSize;
 }
 
 } // namespace mk

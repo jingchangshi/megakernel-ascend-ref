@@ -100,25 +100,16 @@ int main(int argc, char* argv[]) {
     int64_t n = 2048;
     size_t elem_count = static_cast<size_t>(m * n);
 
-    // inData 必须在 shmem 上（kernel 中同时用作 shmem 通信基址）
-    size_t dataBytes = elem_count * sizeof(uint16_t);
-    // output: [m * rankSize, n] → rankSize 倍输入大小
-    size_t outDataBytes = dataBytes * rankSize;
-    // y 放在 input 数据之后的空闲 shmem 区域
-    size_t outDataOffset = dataBytes + rankSize * (dataBytes / rankSize);
-
-    GraphTensor x = gb.tensor("x", {m, n}, DType::BF16).pool(MemoryPool::External)
-                        .addr(g_shmemPtr);
+    // x 放普通 GM (Persistent)，kernel 内部会拷贝到 shmem workspace
+    GraphTensor x = gb.tensor("x", {m, n}, DType::BF16).pool(MemoryPool::Persistent);
 
     // allgather_ranks tensor: [rankSize]
     GraphTensor allgather_ranks = gb.tensor("lmHead_allgather_ranks",
-        {static_cast<int64_t>(rankSize)}, DType::BF16).pool(MemoryPool::External)
-        .addr(static_cast<uint8_t*>(g_shmemPtr) + outDataOffset + outDataBytes);
+        {static_cast<int64_t>(rankSize)}, DType::BF16).pool(MemoryPool::Persistent);
 
     mk::OpAttributes attrs;
     attrs.items["rank"] = static_cast<int64_t>(rank);
     attrs.items["rank_size"] = static_cast<int64_t>(rankSize);
-    attrs.items["use_shmem"] = static_cast<int64_t>(1);
 
     auto result = ops::all_gather(attrs, x, allgather_ranks);
     int y_id = result.id();
@@ -152,17 +143,16 @@ int main(int argc, char* argv[]) {
         bufferManager.setShmemMemory(g_shmemPtr, static_cast<int>(localMemBlocks * BLOCK_MB_SIZE));
     }
     bufferManager.allocate();
-    // 设置 y (output) 的 External 地址到 shmem 上的空闲区域
-    {
-        void *yAddr = static_cast<uint8_t *>(g_shmemPtr) + outDataOffset;
-        bufferManager.updateTensorAddress(y_id, yAddr);
-    }
+    // 为 y (External) 分配 GM 缓冲并绑定
+    size_t outDataBytes = elem_count * sizeof(uint16_t) * rankSize;
+    void *yDevPtr = nullptr;
+    aclrtMalloc(&yDevPtr, outDataBytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    bufferManager.updateTensorAddress(y_id, yDevPtr);
+    // shmem_buf (ShmemRecyclable) 由框架在 shmem 上自动分配
     bufferManager.bindOpHandles();
 
-    // ── H2D + 清零 flag 区域 ──
-    MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync(g_shmemPtr, elem_count * sizeof(uint16_t),
-                            hostX.data(), elem_count * sizeof(uint16_t),
-                            ACL_MEMCPY_HOST_TO_DEVICE, stm));
+    // ── H2D (x) + 清零 flag 区域 ──
+    bufferManager.copyToTensor("x", hostX.data());
     // 清零 flag 区域 (99MB~100MB)
     {
         const size_t flagOffset = 99 * ALLGATHER_MB_SIZE;
@@ -209,6 +199,7 @@ int main(int argc, char* argv[]) {
     std::cout << "  [rank" << rank << "] " << (err == 0 ? "PASSED" : "FAILED") << std::endl;
 
     // ── 清理 ──
+    aclrtFree(yDevPtr);
     aclrtDestroyStream(stm);
     aclrtResetDevice(deviceId);
     simple_shmem_fini();

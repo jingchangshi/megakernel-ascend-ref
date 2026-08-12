@@ -10,6 +10,5 @@ struct AllReduceTilingData {
     uint32_t len;
     uint32_t rank;
     uint32_t rankSize;
-    uint32_t useShmem;
 };
 #endif //ALLREDUCE_TILING_H

@@ -62,7 +62,7 @@ public:
         }
     }
 
-    void setShmemMemory(void *shmemBase, int shmemSize)
+    void setShmemMemory(void *shmemBase, size_t shmemSize)
     {
         memoryState_.shmemBasePtr = shmemBase;
         memoryState_.shmemSize = shmemSize;

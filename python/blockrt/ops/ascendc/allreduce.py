@@ -20,7 +20,7 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
-_KERNEL_O = kernel_object_path("allreduce_shmem", "allreduce_kernel")
+_KERNEL_O = kernel_object_path("all_reduce")
 _KERNEL_NAME = "mega_allreduce"
 MB = 1024 * 1024
 
@@ -44,15 +44,15 @@ def _impl_allreduce(x: torch.Tensor) -> torch.Tensor:
     world_size = dist.get_world_size()
     ctx = _get_capture_context()
     if ctx is not None:
+        # 输入 x / 输出 out 均在普通 GM；shmem workspace 由 C++ schema 声明
+        # (.workspaces("shmem_buf").poolHint(ShmemRecyclable))，框架自动分配
         out = torch.empty_like(x)
-        # todo: use global buffer
-        from blockrt.dist.utils import create_shmem_tensor
         opnode = OpNode.from_capture(
             op_name="all_reduce",
             inputs=[x],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
-            attrs={'rank': rank, 'rank_size': world_size, 'use_shmem': 1},
+            attrs={'rank': rank, 'rank_size': world_size},
         )
         return ctx.record(opnode)
 
