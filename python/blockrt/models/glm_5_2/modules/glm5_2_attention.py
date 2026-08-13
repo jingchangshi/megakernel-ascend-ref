@@ -27,6 +27,7 @@ class MxFp8Linear(nn.Module):
             self,
             in_dim: int,
             out_dim: int,
+            trans_b: bool = False,
             isShmem: bool = False,
     ):
         super().__init__()
@@ -35,6 +36,7 @@ class MxFp8Linear(nn.Module):
         self.weight = nn.Parameter(torch.empty(out_dim, in_dim, dtype=torch.float8_e4m3fn), requires_grad=False)
         self.weight_scale = nn.Parameter(torch.empty(out_dim, in_dim // MX_BLOCK_SIZE, dtype=torch.uint8),
                                          requires_grad=False)
+        self.trans_b = trans_b
         self.isShmem = isShmem
 
     def preprocess_weights(self):
@@ -54,9 +56,12 @@ class MxFp8Linear(nn.Module):
         self.weight = nn.Parameter(torch.ops.npu.npu_format_cast(nz_mat, _NZ_FORMAT), requires_grad=False)
 
     def forward(self, x: torch.Tensor, x_scale: torch.Tensor) -> torch.Tensor:
-        if torch.ops.npu.get_npu_format(self.weight) != _NZ_FORMAT:
-            self.preprocess_weights()
-        return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale, self.isShmem)
+        if not self.trans_b:
+            if torch.ops.npu.get_npu_format(self.weight) != _NZ_FORMAT:
+                self.preprocess_weights()
+            return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale, self.isShmem)
+        else:
+            return ops.matmul_mxfp8_colmajor(x, self.weight, x_scale, self.weight_scale, self.isShmem)
 
 
 class RMSNormDynamicMxFp8(nn.Module):
@@ -159,6 +164,7 @@ class DSAIndexer(nn.Module):
         self.wq_b = MxFp8Linear(
             in_dim=self.q_lora_rank,
             out_dim=self.index_n_heads * self.index_head_dim,
+            trans_b=True
         )
         # wk: hidden_size → index_head_dim
         self.wk = Linear(self.hidden_size, self.index_head_dim, quantized=False)
@@ -304,7 +310,10 @@ class Glm52Attention(nn.Module):
         # ── Output projection ─────────────────────────────────────────────
         # o_proj: num_heads * v_head_dim → hidden_size
         self.o_proj = MxFp8Linear(
-            in_dim=self.num_heads * self.v_head_dim, out_dim=self.hidden_size, isShmem=self.world_size > 1
+            in_dim=self.num_heads * self.v_head_dim,
+            out_dim=self.hidden_size,
+            trans_b=True,
+            isShmem=self.world_size > 1
         )
 
         # ── DSA indexer ──

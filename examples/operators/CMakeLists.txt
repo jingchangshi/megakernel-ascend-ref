@@ -577,6 +577,8 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(moe_gating_topk)
     mk_add_example(matmulA5)
     mk_add_example(matmulA5_fp8)
+    mk_add_operator(matmulA5_fp8_2d cube)
+    mk_add_example(matmulA5_fp8_2d)
     mk_add_example(matmulA5_w4a8)
     mk_add_example(swiglu_group_quant)
     mk_add_example(rms_norm_rope_scatter)
