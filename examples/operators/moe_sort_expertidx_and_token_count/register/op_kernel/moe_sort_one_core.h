@@ -25,13 +25,13 @@
 #include "moe_common.h"
 #include "moe_sort_base.h"
 
-namespace MoeInitRoutingV3 {
+namespace MoeSortExpertIdxAndTokenCount {
 using namespace AscendC;
 
 class MoeSortOneCore : public MoeSortBase {
 public:
     __aicore__ inline MoeSortOneCore(){};
-    __aicore__ inline void Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow, GM_ADDR workspace, const MoeInitRoutingV3TilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles);
+    __aicore__ inline void Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow, GM_ADDR workspace, const MoeSortExpertIdxAndTokenCountTilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles);
     __aicore__ inline void Process(uint16_t tileId, uint16_t numTiles);
 
 private:
@@ -121,7 +121,7 @@ __aicore__ inline void MoeSortOneCore::CopyOut()
     sortDataCopyOutQueue.FreeTensor(outLocal);
 }
 
-__aicore__ inline void MoeSortOneCore::Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow, GM_ADDR workspace, const MoeInitRoutingV3TilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles)
+__aicore__ inline void MoeSortOneCore::Init(GM_ADDR expertForSourceRow, GM_ADDR sourceRow, GM_ADDR workspace, const MoeSortExpertIdxAndTokenCountTilingData *tilingData, TPipe *tPipe, uint16_t tileId, uint16_t numTiles)
 {
     this->tileLength = Align(tilingData->vbsComputeParamsOp.lastCorePerLoopElements, sizeof(int32_t));
     this->sortNum = Ceil(this->tileLength, ONE_REPEAT_SORT_NUM) * ONE_REPEAT_SORT_NUM;
@@ -162,5 +162,5 @@ __aicore__ inline void MoeSortOneCore::Process(uint16_t tileId, uint16_t numTile
     }
     // this->SyncAll();
 }
-} // namespace MoeInitRoutingV3
+} // namespace MoeSortExpertIdxAndTokenCount
 #endif // MOE_SORT_ONE_CORE_H
