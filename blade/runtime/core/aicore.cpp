@@ -69,6 +69,11 @@ inline [aicore] void syncCounter(__gm__ struct CounterSyncInfo *info)
 
 inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info)
 {
+#ifdef ENABLE_PLATFORM_A5
+    for (int i = 0; i < info->depCount; ++i) {
+        atomicAdd((__gm__ int32_t *)info->depList[i], -1);
+    }
+#else
     set_atomic_none();
     set_atomic_add();
     set_atomic_s32();
@@ -79,6 +84,7 @@ inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info)
         __asm__ __volatile__("");
     }
     set_atomic_none();
+#endif
 }
 
 using TritonFunc = void (*)(uint64_t, GM_ADDR, GM_ADDR, __gm__ int64_t *, int32_t, int32_t);
@@ -155,7 +161,6 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         }
 
         // 计数器同步: 自旋等自己的计数器归零
-#ifndef ENABLE_PLATFORM_A5
         __gm__ struct CounterSyncInfo *localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
         if (localSyncInfo != nullptr && localSyncInfo->skipPreDispatch == 0  && localSyncInfo->myCount > 0) {
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
@@ -171,7 +176,6 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         if (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 0) {
             set_cond(++lastCond);
         }
-#endif
 
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         uint64_t t1 = get_sys_cnt();
@@ -212,7 +216,6 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
 #endif
 
-#ifndef ENABLE_PLATFORM_A5
         // 通知: 对下游 tile 的计数器做 atomic_sub
         if (localSyncInfo != nullptr && localSyncInfo->depCount > 0) {
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
@@ -227,9 +230,6 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         if (localSyncInfo == nullptr || (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 1)) {
             set_cond(++lastCond);
         }
-#else
-        set_cond(++lastCond); // 下一个算子是非粗粒度依赖，cb调用不变
-#endif
     }
 
     lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
