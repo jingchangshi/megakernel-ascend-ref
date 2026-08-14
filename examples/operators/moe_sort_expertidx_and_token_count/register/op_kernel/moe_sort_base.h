@@ -23,7 +23,7 @@
 
 #include "kernel_operator.h"
 
-namespace MoeInitRoutingV3 {
+namespace MoeSortExpertIdxAndTokenCount {
 using namespace AscendC;
 
 class MoeSortBase {
@@ -57,12 +57,5 @@ protected:
     static constexpr int64_t DST_REP_STRIDE = 8;
 };
 
-__aicore__ inline void MoeSortBase::SyncAll()
-{
-    if (coreNum == 1) {
-        return;
-    }
-    AscendC::SyncAll();
-}
-} // namespace MoeInitRoutingV3
+} // namespace MoeSortExpertIdxAndTokenCount
 #endif // MOE_SORT_BASE_H
