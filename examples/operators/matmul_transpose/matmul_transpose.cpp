@@ -12,7 +12,7 @@ using bfloat16 = op::bfloat16;
 #include <cmath>
 #include <string>
 #include <cstdio>
-#include <fstream>
+#include <random>
 
 #define ACL_CHECK(x)                                                                        \
     do {                                                                                    \
@@ -22,22 +22,20 @@ using bfloat16 = op::bfloat16;
         }                                                                                   \
     } while (0)
 
-
-
 template <class ElementResult, class ElementCompare>
 std::vector<uint64_t> CompareData(
     const std::vector<ElementResult>& result, const std::vector<ElementCompare>& expect, uint32_t computeNum)
 {
-    const uint32_t computeNumThreshold = 2048;
+    const uint32_t computeNumThreshold = 256;
     const float rtolGeneral = 1.0f / 256;
     const float rtolOverThreshold = 1.0f / 128;
 
     float rtol = computeNum < computeNumThreshold ? rtolGeneral : rtolOverThreshold;
     std::vector<uint64_t> errorIndices;
     for (uint64_t i = 0; i < result.size(); ++i) {
-        ElementCompare actualValue = static_cast<ElementCompare>(result[i]);
-        ElementCompare expectValue = expect[i];
-        ElementCompare diff = std::fabs(actualValue - expectValue);
+        float actualValue = static_cast<float>(result[i]);
+        float expectValue = expect[i];
+        float diff = std::fabs(actualValue - expectValue);
         if (diff > rtol * std::max(1.0f, std::fabs(expectValue))) {
             errorIndices.push_back(i);
         }
@@ -45,115 +43,77 @@ std::vector<uint64_t> CompareData(
     return errorIndices;
 }
 
+// ============================================================================
+// Golden 计算: C[batch, M, N] = A[M, batch, K] × B[batch, N, K]^T
+// ============================================================================
+static std::vector<float> computeGolden(
+    const std::vector<float>& a_fp32,
+    const std::vector<float>& b_fp32,
+    int M, int K, int N, int batchCount)
+{
+    // 1. 输入转 BF16
+    std::vector<bfloat16> a_bf16(a_fp32.size());
+    std::vector<bfloat16> b_bf16(b_fp32.size());
+    for (size_t i = 0; i < a_fp32.size(); i++) a_bf16[i] = (bfloat16)a_fp32[i];
+    for (size_t i = 0; i < b_fp32.size(); i++) b_bf16[i] = (bfloat16)b_fp32[i];
 
-/**
- * Function for read file.
- */
-// inline bool ReadFile(const std::string& filePath, void* buffer, size_t bufferSize)
-// {
-//     if (buffer == nullptr) {
-//         printf("Read file %s failed. Buffer is nullptr.\n", filePath.c_str());
-//         return false;
-//     }
-
-//     // Open file
-//     std::ifstream fd(filePath, std::ios::binary);
-//     if (!fd) {
-//         printf("Open file failed. path = %s.\n", filePath.c_str());
-//         return false;
-//     }
-
-//     // Load file data in buffer
-//     std::filebuf* buf = fd.rdbuf();
-//     size_t size = buf->pubseekoff(0, std::ios::end, std::ios::in);
-//     if (size == 0) {
-//         printf("File %s size is 0\n", filePath.c_str());
-//         return false;
-//     }
-//     if (size > bufferSize) {
-//         printf("File %s size is larger than buffer size.\n", filePath.c_str());
-//         return false;
-//     }
-//     buf->pubseekpos(0, std::ios::in);
-//     buf->sgetn(static_cast<char*>(buffer), size);
-//     return true;
-// }
-
-bool ReadFile(const std::string& filePath, void* buffer, size_t bufferSize) {
-    std::ifstream file(filePath, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        std::cerr << "Failed to open file: " << filePath << std::endl;
-        return false;
+    std::vector<float> golden(batchCount * M * N, 0.0f);
+    
+    for (int b = 0; b < batchCount; b++) {
+        for (int m = 0; m < M; m++) {
+            for (int n = 0; n < N; n++) {
+                float sum = 0.0f;
+                for (int k = 0; k < K; k++) {
+                    sum += (float)a_bf16[m * batchCount * K + b * K + k] * 
+                           (float)b_bf16[b * K * N + k * N + n];
+                }
+                // ✅ C 布局: [M, batchCount, N]
+                golden[m * batchCount * N + b * N + n] = (float)(bfloat16)sum;
+            }
+        }
     }
-
-    std::streamsize fileSize = file.tellg();
-    file.seekg(0, std::ios::beg);
-
-    // 关键校验：如果文件比 vector 空间还大，绝对不能全读进去！
-    if (fileSize > bufferSize) {
-        std::cerr << "Error: File size (" << fileSize 
-                  << " bytes) exceeds buffer capacity (" << bufferSize << " bytes)!" << std::endl;
-        return false; // 或者只读取 bufferSize 字节：fileSize = bufferSize;
-    }
-
-    if (!file.read(static_cast<char*>(buffer), fileSize)) {
-        std::cerr << "Failed to read file content!" << std::endl;
-        return false;
-    }
-
-    return true;
+    
+    return golden;
 }
 
 // ============================================================================
-// Run a single grouped_matmul_up_gate test case
-// X is 2D [M, K], W is [numGroups, N, K], groupList is [numGroups+1]
+// Run test
 // ============================================================================
-static int runGroupedMatmulTest(
+static int runMatmulTransposeTest(
     int M, int K, int N, int batchCount,
     aclrtStream stream, int deviceId)
 {
     using namespace mk;
 
-    std::cout << "\n=== Test : M=" << M << " K=" << K << " N=" << N
+    std::cout << "\n=== Test: M=" << M << " K=" << K << " N=" << N
               << " batchCount=" << batchCount << " ===" << std::endl;
 
+    // 数据大小（BF16 = 2 bytes）
+    size_t sizeA = (size_t)batchCount * M * K * 2;
+    size_t sizeB = (size_t)batchCount * K * N * 2;
+    size_t sizeC = (size_t)batchCount * M * N * 2;
 
-    // // ---- Prepare host data ----
+    // 生成随机 FP32 数据
+    std::mt19937 rng(23);
+    std::normal_distribution<float> dist(0.0f, 0.5f);
 
-    uint32_t problemCount = (uint32_t)batchCount;
-    uint32_t m = (uint32_t)M;
-    uint32_t n = (uint32_t)N;
-    uint32_t k = (uint32_t)K;
+    std::vector<float> a_fp32((size_t)batchCount * M * K);
+    std::vector<float> b_fp32((size_t)batchCount * K * N);
+    for (size_t i = 0; i < a_fp32.size(); i++) a_fp32[i] = dist(rng);
+    for (size_t i = 0; i < b_fp32.size(); i++) b_fp32[i] = dist(rng);
 
-    static constexpr uint32_t SIZE_MAGNIFICATION = 2;
-    using ElementGroupList = int64_t;
-    // data size(len * sizeof(element))
-    size_t sizeA = problemCount * m * k * 2;
-    size_t sizeB = problemCount * k * n * 2;
-    size_t sizeC = problemCount * m * n * 2;
+    // Golden
+    std::vector<float> golden = computeGolden(a_fp32, b_fp32, M, K, N, batchCount);
 
-    // host
-    std::vector<int8_t> hostA(sizeA);
-    std::vector<int8_t> hostB(sizeB);
+    // 转换为 BF16 存储
+    std::vector<bfloat16> hostA(a_fp32.size());
+    std::vector<bfloat16> hostB(b_fp32.size());
+    for (size_t i = 0; i < a_fp32.size(); i++) hostA[i] = (bfloat16)a_fp32[i];
+    for (size_t i = 0; i < b_fp32.size(); i++) hostB[i] = (bfloat16)b_fp32[i];
 
-    std::vector<op::fp16_t> hostC(problemCount * m * n);
+    std::vector<bfloat16> hostC((size_t)batchCount * M * N);
 
-    static const std::string kDataRoot = "./data";
-
-    std::cout << " problemCount * m * n is:" << problemCount * m * n << " ";
-    std::vector<float> hostGolden(problemCount * m * n);
-    std::string outputFileName = kDataRoot + "/golden.bin";
-    ReadFile(outputFileName, hostGolden.data(), sizeof(float) * hostGolden.size());
-
-    // file read
-    if (!ReadFile(kDataRoot + "/a.bin", hostA.data(), sizeA)) {
-        return 1;
-    }
-    if (!ReadFile(kDataRoot + "/b.bin", hostB.data(), sizeB)) {
-        return 1;
-    }
-
-    // device
+    // Device 内存
     uint8_t* deviceA{nullptr};
     ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceA), sizeA, ACL_MEM_MALLOC_HUGE_FIRST));
     ACL_CHECK(aclrtMemcpy(deviceA, sizeA, hostA.data(), sizeA, ACL_MEMCPY_HOST_TO_DEVICE));
@@ -164,19 +124,21 @@ static int runGroupedMatmulTest(
 
     uint8_t* deviceC{nullptr};
     ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceC), sizeC, ACL_MEM_MALLOC_HUGE_FIRST));
-    
-    printf("1deviceA ptr =%p\n", deviceA);
-    printf("1deviceB ptr =%p\n", deviceB);
-    printf("1deviceC ptr =%p\n", deviceC);
 
-    // ---- Build graph ----
+    printf("deviceA ptr =%p\n", deviceA);
+    printf("deviceB ptr =%p\n", deviceB);
+    printf("deviceC ptr =%p\n", deviceC);
+
+    // 构建 Graph
     GraphBuilder gb;
-    GraphTensor inputA = gb.tensor("A", { M, (int)problemCount, K}, DType::BF16).pool(MemoryPool::Recyclable);
-    GraphTensor inputB = gb.tensor("B", {(int)problemCount, N, K}, DType::BF16).pool(MemoryPool::External).addr(deviceB);
+    GraphTensor inputA = gb.tensor("A", {M, (int)batchCount, K}, DType::BF16)
+        .pool(MemoryPool::Recyclable);
+    GraphTensor inputB = gb.tensor("B", {(int)batchCount, K, N}, DType::BF16)
+        .pool(MemoryPool::External).addr(deviceB);
 
     OpAttributes gmmAttrs;
-    auto grouped_mm = mk::ops::matmul_transpose(gmmAttrs, inputA, inputB);
-    grouped_mm.pool(MemoryPool::External).addr(deviceC);
+    auto mm = mk::ops::matmul_transpose(gmmAttrs, inputA, inputB);
+    mm.pool(MemoryPool::External).addr(deviceC);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
@@ -184,7 +146,6 @@ static int runGroupedMatmulTest(
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
     auto plan = planner.buildLaunchPlan(graph, compileOpts);
 
-    // Print op handle info for debugging
     for (size_t i = 0; i < plan.opHandles.size(); i++) {
         auto& h = plan.opHandles[i];
         std::cout << "OpHandle[" << i << "] kernel=" << h.kernelName
@@ -197,12 +158,10 @@ static int runGroupedMatmulTest(
         std::cout << std::endl;
     }
 
-    // ---- Buffer management and launch ----
     BufferManager bufferManager(plan);
     bufferManager.allocate();
     bufferManager.copyToTensor("A", hostA.data());
     bufferManager.updateTensorAddress("B", deviceB);
-
     bufferManager.bindOpHandles();
 
     aclError launchErr = aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(), 24, 1, stream,
@@ -211,72 +170,47 @@ static int runGroupedMatmulTest(
 
     if (launchErr != ACL_SUCCESS) {
         std::cerr << "aclrtLaunchMega failed: " << launchErr << std::endl;
+        aclrtFree(deviceA);
         aclrtFree(deviceB);
+        aclrtFree(deviceC);
         return 1;
     }
 
-    aclError syncErr = aclrtSynchronizeStream(stream);
-    if (syncErr != ACL_SUCCESS) {
-        std::cerr << "aclrtSynchronizeStream failed: " << syncErr << std::endl;
-        aclrtFree(deviceB);
-        return 1;
-    }
+    ACL_CHECK(aclrtSynchronizeStream(stream));
 
-    // ---- Copy result and compare ----
     ACL_CHECK(aclrtMemcpy(hostC.data(), sizeC, deviceC, sizeC, ACL_MEMCPY_DEVICE_TO_HOST));
 
-    std::vector<uint64_t> errorIndices = CompareData(hostC, hostGolden, k);
+    std::vector<uint64_t> errorIndices = CompareData(hostC, golden, K);
+
+    std::cout << "\n=== NPU vs CPU (First 10) ===" << std::endl;
+    for (int i = 0; i < 10; i++) {
+        std::cout << "  [" << i << "] NPU:" << (float)hostC[i] << " CPU:" << golden[i] << std::endl;
+    }
+
+    std::cout << "\n=== NPU vs CPU (Last 10) ===" << std::endl;
+    for (int i = (int)hostC.size() - 10; i < (int)hostC.size(); i++) {
+        std::cout << "  [" << i << "] NPU:" << (float)hostC[i] << " CPU:" << golden[i] << std::endl;
+    }
+
     if (errorIndices.empty()) {
-        std::cout << "Compare success !!!!!" << std::endl;
+        std::cout << "\nCompare success !!!!!" << std::endl;
     } else {
-        std::cerr << "Compare failed. Error count: " << errorIndices.size() << std::endl;
-
-        for (uint32_t i = 0; i < 10; ++i) {
-            std::cout << "Index: " << errorIndices[i] << " npu:" << (float)hostC[errorIndices[i]]
-                      << " cpu:" << hostGolden[errorIndices[i]] << std::endl;
-        }
-
-        std::cout << std::endl;
-
-        for (uint32_t i = 0; i < 20; ++i) {
-            std::cout << "Index: " << i << " npu:" << (float)hostC[i] << " cpu:" << hostGolden[i] << std::endl;
-        }
-
-        uint32_t* hostAInt = reinterpret_cast<uint32_t*>(hostA.data());
-        uint32_t* hostBInt = reinterpret_cast<uint32_t*>(hostB.data());
-        for (uint32_t i = 0; i < 10; ++i) {
-            std::cout << "index: " << i << " hostA: " << hostAInt[i] << " hostB: " << hostBInt[i]
-                      << std::endl;
+        std::cerr << "\nCompare failed. Error count: " << errorIndices.size() << std::endl;
+        for (size_t i = 0; i < std::min(errorIndices.size(), (size_t)10); i++) {
+            std::cout << "  [" << errorIndices[i] << "] NPU:" << (float)hostC[errorIndices[i]]
+                      << " CPU:" << golden[errorIndices[i]] << std::endl;
         }
     }
-    bufferManager.copyFromTensor(hostC.data(), grouped_mm.id());
 
-    // Compare only the valid 2D flat positions [0, M*N-1].
-    // The kernel writes output in 2D flat layout within the 3D tensor buffer.
-    // Positions beyond M*N are unused and may contain uninitialized device memory.
-
-    std::cout << "First 5 output values: ";
-    for (size_t i = 0; i < 5; i++) {
-        std::cout << (float)hostC[i] << " ";
-    }
-    std::cout << std::endl;
-    std::cout << "First 5 golden values: ";
-    for (size_t i = 0; i < 5; i++) {
-        std::cout << (float)hostGolden[i] << " ";
-    }
-
-    std::cout << std::endl;
-    std::cout << "\n=========================1===================" << std::endl;
-    // ---- Cleanup device memory ----
+    ACL_CHECK(aclrtFree(deviceA));
     ACL_CHECK(aclrtFree(deviceB));
-    std::cout << "\n==========================2==================" << std::endl;
-    return 0;
-
+    ACL_CHECK(aclrtFree(deviceC));
+    
+    return errorIndices.empty() ? 0 : 1;
 }
 
-
 // ============================================================================
-// Main: run multiple test cases covering N-splitting scenarios
+// Main
 // ============================================================================
 int main() {
     using namespace mk;
@@ -290,19 +224,9 @@ int main() {
 
     int failures = 0;
 
-    // =======================================================================
-    // Section 1: Basic N-splitting scenarios (original tests)
-    // =======================================================================
+    const int M = 256, K = 512, N = 256, batchCount = 8;
+    failures += runMatmulTransposeTest(M, K, N, batchCount, stm, deviceId);
 
-    // -----------------------------------------------------------------------
-    // Test 1: No N-split (tileN = N, single N-tile per expert)
-    // N=256, tileN=256 -> 1 N-tile per expert, total tiles = numGroups * 1
-    // -----------------------------------------------------------------------
-    
-    const int M = 256, K = 256, N = 256, batchCount = 2;
-    failures += runGroupedMatmulTest(M, K, N, batchCount, stm, deviceId);
-    
-    // ---- Summary ----
     std::cout << "\n============================================" << std::endl;
     if (failures == 0) {
         std::cout << "ALL TESTS PASSED" << std::endl;

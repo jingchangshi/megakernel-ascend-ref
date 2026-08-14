@@ -72,7 +72,7 @@ std::vector<mk::TileSize> GatherV2TilingFunc(
     int64_t ubBlockSize = 32;
     int64_t dtypeSize = 2;  
     int64_t BUFFER_NUM = 2;
-    int64_t INDICES_SIZE = 8192;
+     int64_t INDICES_SIZE = 8192;
     int64_t ubAviable = (ubSize - INDICES_SIZE) / ubBlockSize * ubBlockSize / dtypeSize / BUFFER_NUM;
 
     tilingData.needCoreNum = tailBlockFactor;

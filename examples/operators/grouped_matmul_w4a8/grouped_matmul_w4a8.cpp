@@ -500,10 +500,10 @@ static int runGroupedMatmulTest(
     GraphTensor groupListTensor = gb.tensor("groupList", {numGroups}, DType::I64)
         .pool(MemoryPool::External).addr(dGroupList);
     
-    GraphTensor scaleATensor = gb.tensor("scaleA", {M, K_blocks}, DType::FP8_E8M0)
+    GraphTensor scaleATensor = gb.tensor("scaleA", {M, K_blocks/2, 2}, DType::FP8_E8M0)
         .pool(MemoryPool::External).addr(dScaleA);
     
-    GraphTensor scaleBTensor = gb.tensor("scaleB", {numGroups, testData.N_pad, K_blocks}, DType::FP8_E8M0)
+    GraphTensor scaleBTensor = gb.tensor("scaleB", {numGroups, testData.N_pad, K_blocks/2, 2}, DType::FP8_E8M0)
         .pool(MemoryPool::External).addr(dScaleB);
 
     OpAttributes gmmAttrs;
