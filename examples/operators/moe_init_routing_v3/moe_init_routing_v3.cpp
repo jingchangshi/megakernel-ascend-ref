@@ -77,7 +77,7 @@ int main() {
 
     GraphTensor x = gb.tensor("x", {numTokens, hiddenSize}, DType::BF16).pool(MemoryPool::Recyclable);
     GraphTensor expertx = gb.tensor("expertIdx", {numTokens, k}, DType::I32).pool(MemoryPool::Recyclable);
-    GraphTensor workspace = gb.tensor("workspace", {numTokens * k * 2 + numExperts*2}, DType::I32).pool(MemoryPool::External).addr(workspacePtr);
+    GraphTensor workspace = gb.tensor("workspace", {8 * 1024 * 1024}, DType::I32).pool(MemoryPool::External).addr(workspacePtr);
 
     OpAttributes attrs;
     attrs.items["active_rows"] = std::vector<int64_t>{activeRows};
@@ -96,6 +96,7 @@ int main() {
     int64_t workspaceSize = numTokens * k * 1024 * 1024;
     int64_t expandXSize = numTokens * k * hiddenSize;
     int64_t expandedRowIdxSize = numTokens * k;
+    int64_t expertTokensCountOrCumsumSize = 256;
     int64_t expandedScaleSize = numTokens * k * hiddenSize / 32;
 
     std::vector<bfloat16> hostX(xSize);
@@ -103,14 +104,17 @@ int main() {
     std::vector<int32_t> hostWorkspace(workspaceSize);
     std::vector<fp8_e4m3fn_t> hostExpandedX(expandXSize);
     std::vector<int32_t> hostExpandedRowIdx(expandedRowIdxSize);
+    std::vector<int64_t> hostExpertTokensCountOrCumsum(expertTokensCountOrCumsumSize);
     std::vector<fp8_e8m0_t> hostExpandedScale(expandedScaleSize);
     std::vector<fp8_e4m3fn_t> hostExpandedXGolden(expandXSize);
     std::vector<int32_t> hostExpandedRowIdxGolden(expandedRowIdxSize);
+    std::vector<int64_t> hostExpertTokensCountOrCumsumGolden(expertTokensCountOrCumsumSize);
     std::vector<fp8_e8m0_t> hostExpandedScaleGolden(expandedScaleSize);
     ReadFile("/home/w30042267/megakernel/moe_golden_data/input_x_bf16.bin", hostX.data(), xSize*sizeof(bfloat16));
     ReadFile("/home/w30042267/megakernel/moe_golden_data/input_expertidx_int32.bin", hostExpertIdx.data(), expertIdxSize*sizeof(int32_t));
     ReadFile("/home/w30042267/megakernel/moe_golden_data/output1_expandedx_fp8.bin", hostExpandedXGolden.data(), expandXSize);
     ReadFile("/home/w30042267/megakernel/moe_golden_data/output2_expandedRowIdx_int32.bin", hostExpandedRowIdxGolden.data(), expandedRowIdxSize*sizeof(int32_t));
+    ReadFile("/home/w30042267/megakernel/moe_golden_data/output3_expertTokensCountOrCumsum_int64.bin", hostExpertTokensCountOrCumsumGolden.data(), expertTokensCountOrCumsumSize*sizeof(int64_t));
     ReadFile("/home/w30042267/megakernel/moe_golden_data/output4_expandedScale_fp8.bin", hostExpandedScaleGolden.data(), expandedScaleSize);
 
     // std::mt19937 rng(42);
@@ -141,11 +145,13 @@ int main() {
 
     int expanded_x_id = op_result.output(0);
     int expanded_row_idx_id = op_result.output(1);
-    int expanded_scale_id = op_result.output(2);
+    int expert_tokens_count_or_cumsum_id = op_result.output(2);
+    int expanded_scale_id = op_result.output(3);
 
     bufferManager.copyFromTensor(hostExpandedX.data(), op_result.output(0));
     bufferManager.copyFromTensor(hostExpandedRowIdx.data(), op_result.output(1));
-    bufferManager.copyFromTensor(hostExpandedScale.data(), op_result.output(2));
+    bufferManager.copyFromTensor(hostExpertTokensCountOrCumsum.data(), op_result.output(2));
+    bufferManager.copyFromTensor(hostExpandedScale.data(), op_result.output(3));
     std::cout << "=== MoeInitRoutingV3 Test Results ===" << std::endl;
     std::cout << "Shape: numTokens=" << numTokens << ", numExperts=" << numExperts
               << ", k=" << k << ", hiddenSize=" << hiddenSize << std::endl;
@@ -184,6 +190,23 @@ int main() {
     }
     else{
         std::cout << "Total hostExpandedRowIdx error count is " << err_cnt << std::endl;
+    }
+
+    err_cnt = 0;
+    for(uint32_t i = 0; i < hostExpertTokensCountOrCumsum.size(); ++i){
+        if(hostExpertTokensCountOrCumsum[i] != hostExpertTokensCountOrCumsumGolden[i]) {
+            if(err_cnt<256) {
+            std::cout << "err: " << i << ", " << (float)hostExpertTokensCountOrCumsum[i] << ", " << (float)hostExpertTokensCountOrCumsumGolden[i] << std::endl;
+            }
+            err_cnt++;
+        }
+    }
+
+    if(!err_cnt){
+        std::cout << "hostExpertTokensCountOrCumsum Successed" << std::endl;
+    }
+    else{
+        std::cout << "Total hostExpertTokensCountOrCumsum error count is " << err_cnt << std::endl;
     }
 
     err_cnt = 0;
