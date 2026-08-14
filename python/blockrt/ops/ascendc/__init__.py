@@ -82,6 +82,7 @@ ascendc_lib.define("dynamic_quant_v2(Tensor x) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("layer_norm_v4(Tensor x, Tensor normalized_shape, Tensor gamma, Tensor beta, float epsilon=1e-5) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("scatter_update(Tensor data, Tensor indices, Tensor updates) -> (Tensor)")
 ascendc_lib.define("matmul_transpose(Tensor a, Tensor b) -> Tensor")
+ascendc_lib.define("matmul_mxfp8_colmajor(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB, bool isShmem) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
@@ -120,6 +121,7 @@ from .dynamic_quant_v2 import _impl_dynamic_quant_v2  # noqa: E402
 from .layer_norm_v4 import _impl_layer_norm_v4  # noqa: E402
 from .scatter_update import _impl_scatter_update  # noqa: E402
 from .matmul_transpose import _impl_matmul_transpose  # noqa: E402
+from .matmul_mxfp8_colmajor import _impl_matmul_mxfp8_colmajor  # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -157,6 +159,7 @@ ascendc_lib.impl("dynamic_quant_v2", _impl_dynamic_quant_v2, "PrivateUse1")
 ascendc_lib.impl("layer_norm_v4", _impl_layer_norm_v4, "PrivateUse1")
 ascendc_lib.impl("scatter_update", _impl_scatter_update, "PrivateUse1")
 ascendc_lib.impl("matmul_transpose", _impl_matmul_transpose, "PrivateUse1")
+ascendc_lib.impl("matmul_mxfp8_colmajor", _impl_matmul_mxfp8_colmajor, "PrivateUse1")
 
 __all__ = [
     "blockrt_ops",
@@ -196,4 +199,5 @@ __all__ = [
     "layer_norm_v4",
     "scatter_update",
     "matmul_transpose",
+    "matmul_mxfp8_colmajor",
 ]
