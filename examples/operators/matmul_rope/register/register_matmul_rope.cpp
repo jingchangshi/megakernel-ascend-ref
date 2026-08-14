@@ -1,5 +1,6 @@
 #include "register_matmul_rope.h"
 #include "op_host/matmul_rope_tiling.h"
+#include "../../common/tile_metric.h"
 
 namespace mk::operators {
 /**
@@ -27,8 +28,9 @@ std::vector<mk::TileSize> MatmulRopeTilingFunc(
     tilingData.matmulN = ctx.inputs[1].shape[2];
     tilingData.matmulK = ctx.inputs[1].shape[1];
     tilingData.ropeK = ctx.inputs[2].shape[1];
-    tilingData.tBs = 1;
-    tilingData.tNumHead = 1;
+    auto tileInfo = tile2DMesh(tilingData.bs, tilingData.numHead, CORE_NUM);
+    tilingData.tBs = tilingData.bs / tileInfo.first;
+    tilingData.tNumHead = tilingData.numHead / tileInfo.second;
     tilingData.tMatmulN = tilingData.matmulN;
     return {
         TileSize{"Y", std::vector<int64_t>{tilingData.tBs, tilingData.tNumHead, tilingData.matmulN + tilingData.ropeK}},
