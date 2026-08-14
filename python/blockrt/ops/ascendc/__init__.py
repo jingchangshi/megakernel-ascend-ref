@@ -57,7 +57,8 @@ ascendc_lib.define("matmul_colmajor(Tensor x, Tensor y, int rankSize) -> Tensor"
 ascendc_lib.define("moe_compute_expert_tokens(Tensor sorted_experts, int num_experts) -> Tensor")
 ascendc_lib.define("moe_finalize_routing_v2(Tensor expanded_x, Tensor expanded_row_idx, Tensor skip1, Tensor skip2, Tensor bias, Tensor scales, Tensor expert_idx, Tensor user_ws) -> Tensor")
 ascendc_lib.define("moe_gating_topk_softmax(Tensor gating, int k=8) -> (Tensor, Tensor, Tensor)")
-ascendc_lib.define("moe_init_routing(Tensor x, Tensor expert_idx, Tensor workspace, int num_experts) -> (Tensor, Tensor, Tensor, Tensor)")
+ascendc_lib.define("moe_init_routing(Tensor x, Tensor expert_idx, Tensor expended_row_idx, Tensor sort_expert_and_token_count, int num_experts) -> (Tensor, Tensor)")
+ascendc_lib.define("moe_sort_expertidx_and_token_count(Tensor expert_idx, int num_experts) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor keyCache, Tensor valueCache, Tensor slotMapping, int kv_heads, int head_dim) -> (Tensor, Tensor)")
 ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
 ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache) -> (Tensor, Tensor)")
@@ -95,6 +96,7 @@ from .moe_compute_expert_tokens import _impl_moe_compute_expert_tokens  # noqa: 
 from .moe_finalize_routing_v2 import _impl_moe_finalize_routing_v2  # noqa: E402
 from .moe_gating_topk_softmax import _impl_moe_gating_topk_softmax  # noqa: E402
 from .moe_init_routing import _impl_moe_init_routing  # noqa: E402
+from .moe_sort_expertidx_and_token_count import _impl_moe_sort_expertidx_and_token_count
 from .reshape_and_cache_nd import _impl_reshape_and_cache_nd  # noqa: E402
 from .rms_norm import _impl_rms_norm  # noqa: E402
 from .rope import _impl_rope  # noqa: E402
@@ -131,6 +133,7 @@ ascendc_lib.impl("moe_compute_expert_tokens", _impl_moe_compute_expert_tokens, "
 ascendc_lib.impl("moe_finalize_routing_v2", _impl_moe_finalize_routing_v2, "PrivateUse1")
 ascendc_lib.impl("moe_gating_topk_softmax", _impl_moe_gating_topk_softmax, "PrivateUse1")
 ascendc_lib.impl("moe_init_routing", _impl_moe_init_routing, "PrivateUse1")
+ascendc_lib.impl("moe_sort_expertidx_and_token_count", _impl_moe_sort_expertidx_and_token_count, "PrivateUse1")
 ascendc_lib.impl("reshape_and_cache_nd", _impl_reshape_and_cache_nd, "PrivateUse1")
 ascendc_lib.impl("rms_norm", _impl_rms_norm, "PrivateUse1")
 ascendc_lib.impl("rope", _impl_rope, "PrivateUse1")
@@ -169,6 +172,7 @@ __all__ = [
     "moe_finalize_routing_v2",
     "moe_gating_topk_softmax",
     "moe_init_routing",
+    "moe_sort_expertidx_and_token_count",
     "reshape_and_cache_nd",
     "rms_norm",
     "rope",

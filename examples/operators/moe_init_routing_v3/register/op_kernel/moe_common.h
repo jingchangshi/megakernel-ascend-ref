@@ -220,42 +220,6 @@ __aicore__ inline void InitTilingData(const __gm__ uint8_t *tiling, MoeInitRouti
      const_data->activeNum = src->activeNum;
      const_data->expertCapacity = src->expertCapacity; 
 
-     // VBSComputeTilingData
-     const_data->vbsComputeParamsOp.needCoreNum = src->vbsComputeParamsOp.needCoreNum;
-     const_data->vbsComputeParamsOp.perCoreElements = src->vbsComputeParamsOp.perCoreElements;
-     const_data->vbsComputeParamsOp.perCoreLoops = src->vbsComputeParamsOp.perCoreLoops;
-     const_data->vbsComputeParamsOp.perCorePerLoopElements = src->vbsComputeParamsOp.perCorePerLoopElements;
-     const_data->vbsComputeParamsOp.perCoreLastLoopElements = src->vbsComputeParamsOp.perCoreLastLoopElements;
-     const_data->vbsComputeParamsOp.lastCoreElements = src->vbsComputeParamsOp.lastCoreElements;
-     const_data->vbsComputeParamsOp.lastCoreLoops = src->vbsComputeParamsOp.lastCoreLoops;
-     const_data->vbsComputeParamsOp.lastCorePerLoopElements = src->vbsComputeParamsOp.lastCorePerLoopElements;
-     const_data->vbsComputeParamsOp.lastCoreLastLoopElements = src->vbsComputeParamsOp.lastCoreLastLoopElements;
-     const_data->vbsComputeParamsOp.oneLoopMaxElements = src->vbsComputeParamsOp.oneLoopMaxElements;
-
-     // VMSMiddleComputeTilingData
-     const_data->vmsMiddleComputeParamsOp.needCoreNum = src->vmsMiddleComputeParamsOp.needCoreNum;
-
-     // SortOutComputeTilingData
-     const_data->sortOutComputeParamsOp.oneLoopMaxElements = src->sortOutComputeParamsOp.oneLoopMaxElements;
-
-     // GatherOutComputeTilingData srcToDstComputeParamsOp
-     const_data->srcToDstComputeParamsOp.needCoreNum = src->srcToDstComputeParamsOp.needCoreNum;
-     const_data->srcToDstComputeParamsOp.activateRows = src->srcToDstComputeParamsOp.activateRows;
-     const_data->srcToDstComputeParamsOp.perCoreRows = src->srcToDstComputeParamsOp.perCoreRows;
-     const_data->srcToDstComputeParamsOp.perCoreK = src->srcToDstComputeParamsOp.perCoreK;
-     const_data->srcToDstComputeParamsOp.perCorePerLoopK = src->srcToDstComputeParamsOp.perCorePerLoopK;
-     const_data->srcToDstComputeParamsOp.perCoreLastLoopK = src->srcToDstComputeParamsOp.perCoreLastLoopK;
-     const_data->srcToDstComputeParamsOp.perCorePerLoopRows = src->srcToDstComputeParamsOp.perCorePerLoopRows;
-     const_data->srcToDstComputeParamsOp.perCoreLastLoopRows = src->srcToDstComputeParamsOp.perCoreLastLoopRows;
-     const_data->srcToDstComputeParamsOp.lastCoreRows = src->srcToDstComputeParamsOp.lastCoreRows;
-     const_data->srcToDstComputeParamsOp.lastCoreK = src->srcToDstComputeParamsOp.lastCoreK;
-     const_data->srcToDstComputeParamsOp.lastCorePerLoopK = src->srcToDstComputeParamsOp.lastCorePerLoopK;
-     const_data->srcToDstComputeParamsOp.lastCoreLastLoopK = src->srcToDstComputeParamsOp.lastCoreLastLoopK;
-     const_data->srcToDstComputeParamsOp.lastCorePerLoopRows = src->srcToDstComputeParamsOp.lastCorePerLoopRows;
-     const_data->srcToDstComputeParamsOp.lastCoreLastLoopRows = src->srcToDstComputeParamsOp.lastCoreLastLoopRows;
-     const_data->srcToDstComputeParamsOp.maxColsOneLoop = src->srcToDstComputeParamsOp.maxColsOneLoop;
-     const_data->srcToDstComputeParamsOp.splitFlag = src->srcToDstComputeParamsOp.splitFlag;
-
      // GatherOutComputeTilingData gatherOutComputeParamsOp
      const_data->gatherOutComputeParamsOp.needCoreNum = src->gatherOutComputeParamsOp.needCoreNum;
      const_data->gatherOutComputeParamsOp.perCoreIndicesElements = src->gatherOutComputeParamsOp.perCoreIndicesElements;
@@ -272,17 +236,6 @@ __aicore__ inline void InitTilingData(const __gm__ uint8_t *tiling, MoeInitRouti
      const_data->gatherOutComputeParamsOp.activeNum = src->gatherOutComputeParamsOp.activeNum;
      const_data->gatherOutComputeParamsOp.xCopyInQueueBufferNum = src->gatherOutComputeParamsOp.xCopyInQueueBufferNum;
      const_data->gatherOutComputeParamsOp.useCompactGatherOutDropPad = src->gatherOutComputeParamsOp.useCompactGatherOutDropPad;
-
-     const_data->expertTokensCountParamsOp.needCoreNum = src->expertTokensCountParamsOp.needCoreNum;
-     const_data->expertTokensCountParamsOp.perCoreElements = src->expertTokensCountParamsOp.perCoreElements;
-     const_data->expertTokensCountParamsOp.lastCoreElements = src->expertTokensCountParamsOp.lastCoreElements;
-     const_data->expertTokensCountParamsOp.perCoreLoops = src->expertTokensCountParamsOp.perCoreLoops;
-     const_data->expertTokensCountParamsOp.perCorePerLoopElements = src->expertTokensCountParamsOp.perCorePerLoopElements;
-     const_data->expertTokensCountParamsOp.perCoreLastLoopElements = src->expertTokensCountParamsOp.perCoreLastLoopElements;
-     const_data->expertTokensCountParamsOp.lastCoreLoops = src->expertTokensCountParamsOp.lastCoreLoops;
-     const_data->expertTokensCountParamsOp.lastCorePerLoopElements = src->expertTokensCountParamsOp.lastCorePerLoopElements;
-     const_data->expertTokensCountParamsOp.lastCoreLastLoopElements = src->expertTokensCountParamsOp.lastCoreLastLoopElements;
-
  }
 } // namespace MoeInitRoutingV3
 #endif // MOE_COMMON_H
