@@ -116,11 +116,6 @@ add_dependencies(build_libmega build_kernel_host)
 set(AICPU_MANAGER_SRC ${MK_SOURCE_DIR}/blade/runtime/core/aicpu_manager.cpp)
 set(AICPU_MANAGER_LIB_PATH ${MEGA_KERNEL_BUILD_DIR}/libaicpu_manager.so)
 
-set(AICPU_MANAGER_GXX
-    "/home/gcc-10.3.0-home/bin/g++"
-    CACHE FILEPATH "Path to g++ 10.3.x for aicpu_manager"
-)
-
 if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
     set(AICPU_MANAGER_GXX
         "${AARCH64_CROSS_CXX}"
@@ -129,10 +124,25 @@ if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" 
     )
 endif()
 
-if (NOT EXISTS "${AICPU_MANAGER_GXX}")
-    message(FATAL_ERROR
-        "AICPU_MANAGER_GXX does not exist: ${AICPU_MANAGER_GXX}"
+if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    set(AICPU_MANAGER_GXX
+        "g++"
+        CACHE FILEPATH "Path to g++ for aicpu_manager"
+        FORCE
     )
+endif()
+
+
+if (DEFINED ENV{ENABLE_PLATFORM_A3} AND "$ENV{ENABLE_PLATFORM_A3}" STREQUAL "ON")
+    set(AICPU_MANAGER_GXX
+        "/home/gcc-10.3.0-home/bin/g++"
+        CACHE FILEPATH "Path to g++ 10.3.x for aicpu_manager"
+    )
+    if (NOT EXISTS "${AICPU_MANAGER_GXX}")
+        message(FATAL_ERROR
+            "AICPU_MANAGER_GXX does not exist: ${AICPU_MANAGER_GXX}"
+        )
+    endif()
 endif()
 
 add_custom_command(

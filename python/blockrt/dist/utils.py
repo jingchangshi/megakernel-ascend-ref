@@ -63,11 +63,14 @@ def init_shemm(
 
 
 def create_shmem_tensor():
-    """Get the global shmem tensor.
+    """Get the global shmem tensor (singleton).
 
-    Stored on ``builtins`` so it works regardless of the import path used
-    (``python.blockrt.dist.utils`` vs ``blockrt.dist.utils``).
+    On first call allocates a 100 MB shmem tensor and caches it on
+    ``builtins`` so that all subsequent callers reuse the same buffer.
     """
+    cached = getattr(builtins, _SHMEM_KEY, None)
+    if cached is not None:
+        return cached
     cur_dev = torch.npu.current_device()
     ptr = ash.aclshmem_create_tensor(
         [100 * 1024 * 1024],
@@ -78,5 +81,6 @@ def create_shmem_tensor():
         raise RuntimeError(
             "shmem not initialized. Call init_shemm() first."
         )
+    setattr(builtins, _SHMEM_KEY, ptr)
     print(f"shmem ptr {ptr.data_ptr():#x}", flush=True)
     return ptr
