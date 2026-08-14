@@ -36,7 +36,7 @@ std::vector<mk::TileSize> ScatterUpdateTilingFunc(
     uint32_t rowSize    = static_cast<uint32_t>(ctx.inputs[0].shape[1]);
     uint32_t updateRows = static_cast<uint32_t>(ctx.inputs[2].shape[0]);
     uint32_t indicesDim = static_cast<uint32_t>(ctx.inputs[1].shape[1]);
-    uint32_t numCores   = std::min(updateRows, 24u);
+    uint32_t numCores   = std::min(updateRows, 1u);
     uint32_t updateBlockRows = (updateRows + numCores - 1) / numCores;
 
     t.totalRows       = totalRows;
