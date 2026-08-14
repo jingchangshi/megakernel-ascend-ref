@@ -52,8 +52,10 @@ class Linear(nn.Module):
 
         if quantized:
             w_shape = weight_shape or (out_features, in_features)
+            w_shape1 = [i for i in w_shape]
+            w_shape1[0] = int(w_shape1[0] // 2) #FP8 与FP4x2的换算关系
             self.weight = nn.Parameter(
-                torch.empty(*w_shape, dtype=weight_dtype),
+                torch.empty(*w_shape1, dtype=weight_dtype),
                 requires_grad=False,
             )
             if scale_shape:

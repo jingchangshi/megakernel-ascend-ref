@@ -70,31 +70,32 @@ class Glm52DenseMLP(nn.Module):
         ffn_size = intermediate_size // 2
         if not quantized:
             # Column parallel: split output (N) dimension
-            self.up_proj = Linear(hidden_size, intermediate_size // tp_size, quantized=False)
+            self.gate_up_proj = Linear(hidden_size, intermediate_size // tp_size, quantized=False)
             # Row parallel: split input (K) dimension
-            self.down_proj = Linear(ffn_size // tp_size, hidden_size, quantized=False)
+            self.down_proj = Linear(ffn_size, hidden_size, quantized=False)
         else:
             # 4D NZ format: [N/16, K/32, 16, 32] for FP4 packed weights
             # Scales: [N, ceil(K/64), MX_SCALE_COPY_GROUP_NUM(=2)]
             gate_n = intermediate_size // tp_size  # Column parallel: split N
-            self.gate_proj = Linear(
-                hidden_size, ffn_size, quantized=True,
-                weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
+            # self.gate_proj = Linear(
+            #     hidden_size, ffn_size, quantized=True,
+            #     weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
+            #     weight_dtype=torch.uint8,
+            #     scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
+            # )
+            self.gate_up_proj = Linear(
+                hidden_size, gate_n, quantized=True,
+                weight_shape=(hidden_size // 32, gate_n * 2 // 16,  16, 32),
                 weight_dtype=torch.uint8,
-                scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
+                scale_shape=(gate_n * 2, hidden_size // 32 // 2, 2),
             )
-            self.up_proj = Linear(
-                hidden_size, ffn_size, quantized=True,
-                weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
-                weight_dtype=torch.uint8,
-                scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
-            )
-            down_k = ffn_size // tp_size
+            down_k = gate_n
+            # 输出大小因为allreduce，不要除以tp_size
             self.down_proj = Linear(
                 ffn_size, hidden_size, quantized=True,
-                weight_shape=(hidden_size // 16, down_k // 32, 16, 32),
+                weight_shape=(down_k // 32, hidden_size // 16, 16, 32),
                 weight_dtype=torch.uint8,
-                scale_shape=(hidden_size, (down_k + 63) // 64, 2),
+                scale_shape=(hidden_size, down_k // 32 // 2, 2),
             )
 
         if tp_size > 1:
@@ -105,9 +106,10 @@ class Glm52DenseMLP(nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         if self.quantized:
             return self._forward_quant(x)
-        gate_up = self.up_proj(x)
+        gate_up = self.gate_up_proj(x)
         x = torch.ops.mk_ascendc.swiglu(gate_up, dim=-1)
         out = self.down_proj(x)
+        print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
         return out
@@ -117,7 +119,7 @@ class Glm52DenseMLP(nn.Module):
         x_fp8, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(x)
 
         # Column parallel: each device produces [M, intermediate_size/tp]
-        up = self.up_proj(x_fp8, x_scale)  # [M, intermediate_size/tp]
+        up = self.gate_up_proj(x_fp8, x_scale)  # [M, intermediate_size/tp]
 
         # SwiGLU halves: [M, ffn_size/tp]
         x = torch.ops.mk_ascendc.swiglu(up)
@@ -125,6 +127,7 @@ class Glm52DenseMLP(nn.Module):
         h_fp8, h_scale = torch.ops.mk_ascendc.dynamic_mx_quant(x)
         # Row parallel: partial [M, hidden_size], then allreduce
         out = self.down_proj(h_fp8, h_scale)
+        print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
         return out
