@@ -46,7 +46,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     using ElementB = float8_e4m3_t;
     using ElementPrologueB = float4_e2m1x2_t;
     using ElementMxScale = float8_e8m0_t;
-    using ElementC = half;
+    using ElementC = bfloat16_t;
     using ElementBias = void;
     using ElementBiasType = std::conditional_t<std::is_void_v<ElementBias>, uint8_t, ElementBias>;
 

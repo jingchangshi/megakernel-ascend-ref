@@ -60,9 +60,9 @@ void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
 
     GemmCoord problemShape{m, n, k};
 
-    using ElementA = half;
-    using ElementB = half;
-    using ElementC = half;
+    using ElementA = bfloat16_t;
+    using ElementB = bfloat16_t;
+    using ElementC = bfloat16_t;
 
     using ElementGroupList = int64_t;
 
