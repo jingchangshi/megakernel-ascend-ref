@@ -47,8 +47,8 @@ struct Metrics {
   TaskStat tasks[AICORE_MAX_EVENT_NUMS];
 };
 
-#define COUNTER_DEP_MAX_NUM 128
-#define MY_COUNTER_MAX_NUM 5
+#define COUNTER_DEP_MAX_NUM 512
+#define MY_COUNTER_MAX_NUM 32
 
 // 同步信息: 每个 tile 一个 CounterSyncInfo
 // 同步: AI Core 自旋等待 *myCounter == 0
