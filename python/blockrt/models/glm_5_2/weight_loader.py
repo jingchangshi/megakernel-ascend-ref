@@ -159,8 +159,10 @@ class WeightLoader:
             # Glm52MoEExpert.down_proj -> W4A8GroupedLinear (is_gate_up=False)
             #   parameter: down_proj.weight       [E, hidden, intermediate]
             #   parameter: down_proj.weight_scale [E, hidden/block_size]
-            w13_weight_out = prefix + "up_proj.weight"
-            w13_scale_out  = prefix + "up_proj.weight_scale"
+            # w13_weight_out = prefix + "up_proj.weight"
+            # w13_scale_out  = prefix + "up_proj.weight_scale"
+            fused_w13_weight_out = prefix + "gate_up_proj.weight"
+            fused_w13_scale_out = prefix + "gate_up_proj.weight_scale"
             w2_weight_out  = prefix + "down_proj.weight"
             w2_scale_out   = prefix + "down_proj.weight_scale"
 
@@ -275,6 +277,7 @@ class WeightLoader:
             shared_gate_up_weight_scale = shared_gate_up_weight_scale.reshape([shared_gate_up_weight_scale.shape[0], shared_gate_up_weight_scale.shape[1] // 2, 2])
             shared_down_weight_scale = shared_down_weight_scale.reshape([shared_down_weight_scale.shape[0], shared_down_weight_scale.shape[1] // 2, 2])
 
+
             if tp_size > 1:
                 _n = fused_w13_weight_scale.shape[1] // tp_size
                 fused_w13_weight_scale = fused_w13_weight_scale[:, tp_rank * _n:(tp_rank + 1) * _n, :, :].clone()
@@ -285,8 +288,8 @@ class WeightLoader:
                 _n = shared_down_weight_scale.shape[1] // tp_size
                 shared_down_weight_scale = shared_down_weight_scale[:, tp_rank * _n:(tp_rank + 1) * _n, :].clone()
 
-            final_weight_dict[w13_weight_out] = fused_w13_weight.to(device)
-            final_weight_dict[w13_scale_out]  = fused_w13_weight_scale.to(device)
+            final_weight_dict[fused_w13_weight_out] = fused_w13_weight.to(device)
+            final_weight_dict[fused_w13_weight_out]  = fused_w13_weight_scale.to(device)
             final_weight_dict[w2_weight_out]  = fused_w2_weight.to(device)
             final_weight_dict[w2_scale_out]   = fused_w2_weight_scale.to(device)
             # print(f"{shared_up_weight_key=}")
@@ -403,29 +406,32 @@ def load_glm5_2_weights(
             for proj in ("gate_proj", "up_proj"):
                 w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
                 if w_key in weight_dict:
-                    w = weight_dict[w_key]
-                    n_part = w.shape[0] // tp_size
-                    weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
+                    w = weight_dict[w_key].permute(1,0)
+                    print(f"[gate_proj/up_proj]w{weight_dict[w_key].shape=}")
+                    n_part = w.shape[1] // tp_size
+                    weight_dict[w_key] = w[:,tp_rank * n_part:(tp_rank + 1) * n_part].clone()
+                print(f"[gate_proj/up_proj]{weight_dict[w_key].shape=}")
 
                 s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
                 if s_key in weight_dict:
                     s = weight_dict[s_key]
+                    print(f"[gate_proj/up_proj]s{weight_dict[s_key].shape=}")
                     n_part = s.shape[0] // tp_size
                     weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
+                print(f"[gate_proj/up_proj]{weight_dict[s_key].shape=}")
 
             w_key = f"model.layers.{layer_idx}.mlp.down_proj.weight"
             if w_key in weight_dict:
-                w = weight_dict[w_key]
-                k_part = w.shape[1] // tp_size
-                weight_dict[w_key] = w[:, tp_rank * k_part:(tp_rank + 1) * k_part].clone()
-                print(f"{weight_dict[w_key].shape=}")
+                w = weight_dict[w_key].permute(1,0)
+                k_part = w.shape[0] // tp_size
+                weight_dict[w_key] = w[tp_rank * k_part:(tp_rank + 1) * k_part].clone()        
 
             s_key = f"model.layers.{layer_idx}.mlp.down_proj.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 kg_part = s.shape[1] // tp_size
                 weight_dict[s_key] = s[:, tp_rank * kg_part:(tp_rank + 1) * kg_part].clone()
-                print(f"{weight_dict[s_key].shape=}")
+                
 
         # Expert & shared-expert TP split is done inside WeightLoader.load()
         # (early split after NZ format-cast) to avoid OOM from holding the
@@ -436,7 +442,26 @@ def load_glm5_2_weights(
     # The batchmatmul kernel needs 4D NZ format [N/16, K/32, 16, 32].
     # This matches what vLLM provides after its process_weights_after_loading.
     for layer_idx in range(n_dense):
-        for proj in ("gate_proj", "up_proj", "down_proj"):
+        gate_w = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight"]
+        up_w = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight"]
+        fused =  torch.empty([gate_w.shape[0], gate_w.shape[1] * 2], dtype=gate_w.dtype, device=gate_w.device)
+        fused[:,:gate_w.shape[1]] = gate_w
+        fused[:,gate_w.shape[1]:] = up_w
+        # print(f"{gate_w.shape=} {fused.shape=}", flush=True)
+        wkey = f"model.layers.{layer_idx}.mlp.gate_up_proj.weight"
+        weight_dict[wkey] = fused
+        print(f"[FUSED W] {wkey=} {fused.shape=}", flush=True)
+        gate_ws = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight_scale"]
+        up_ws = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight_scale"]
+        fused_s =  torch.empty([gate_ws.shape[0] * 2, gate_ws.shape[1]], dtype=gate_ws.dtype, device=gate_ws.device)
+        # print(f"{gate_ws.shape=} {fused.shape=}", flush=True)
+        fused_s[:gate_ws.shape[0],:] = gate_ws
+        fused_s[gate_ws.shape[0]:,:] = up_ws
+        s_key = f"model.layers.{layer_idx}.mlp.gate_up_proj.weight_scale"
+        weight_dict[s_key] = fused_s
+
+        print(f"[FUSED WS] {s_key=} {fused_s.shape=}", flush=True)
+        for proj in ("gate_up_proj", "down_proj"):
             w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
             if w_key in weight_dict:
                 w = weight_dict[w_key]
@@ -447,7 +472,7 @@ def load_glm5_2_weights(
                 )
                 # npu_format_cast keeps PyTorch shape 2D; manually reshape to 4D NZ.
                 n, k = w.shape
-                weight_dict[w_key] = w.view(n // 16, k // 32, 16, 32)
+                weight_dict[w_key] = w.view(n // 32, k // 16, 16, 32)
 
             # ── Scale: checkpoint [N, S] → kernel [N, ceil(K/64), 2] ────
             # The kernel's MX scale layout uses group_size=64 with
@@ -455,25 +480,27 @@ def load_glm5_2_weights(
             s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
-                # Activation K for each projection:
-                #   gate/up: hidden_size (not halved by dynamic_mx_quant, not TP-split)
-                #   down:    ffn_size // tp_size (row-parallel, split by TP + column-parallel cascade)
-                ffn_size = model_args.intermediate_size // 2
-                k_dim = (
-                    model_args.hidden_size
-                    if proj in ("gate_proj", "up_proj")
-                    else ffn_size // tp_size
-                )
-                n_groups_kernel = (k_dim + 63) // 64  # ceil(K / 64)
-                n_groups_ckpt = s.shape[-1]
+                # # Activation K for each projection:
+                # #   gate/up: hidden_size (not halved by dynamic_mx_quant, not TP-split)
+                # #   down:    ffn_size // tp_size (row-parallel, split by TP + column-parallel cascade)
+                # ffn_size = model_args.intermediate_size // 2
+                # k_dim = (
+                #     model_args.hidden_size
+                #     if proj in ("gate_proj", "up_proj")
+                #     else ffn_size // tp_size
+                # )
+                # n_groups_kernel = (k_dim + 63) // 64  # ceil(K / 64)
+                # n_groups_ckpt = s.shape[-1]
 
-                if n_groups_ckpt != n_groups_kernel:
-                    # Checkpoint stores finer-grained scales (e.g. group_size=16).
-                    # Merge adjacent groups via max (conservative for E8M0).
-                    factor = n_groups_ckpt // n_groups_kernel
-                    s = s.reshape(*s.shape[:-1], n_groups_kernel, factor).amax(dim=-1)
-
+                # if n_groups_ckpt != n_groups_kernel:
+                #     # Checkpoint stores finer-grained scales (e.g. group_size=16).
+                #     # Merge adjacent groups via max (conservative for E8M0).
+                #     factor = n_groups_ckpt // n_groups_kernel
+                #     s = s.reshape(*s.shape[:-1], n_groups_kernel, factor).amax(dim=-1)
+                print(f"[RESHAPE S]{s_key=} {s.shape=}", flush=True)
+                if len(s.shape) == 2:
+                    s = s.reshape(s.shape[0], s.shape[1] // 2, 2)
                 # Add MX scale copy group dimension: [N, ceil(K/64)] → [N, ceil(K/64), 2]
-                weight_dict[s_key] = s.unsqueeze(-1).expand(-1, -1, 2).clone()
+                weight_dict[s_key] = s#s.unsqueeze(-1).expand(-1, -1, 2).clone()
 
     return weight_dict

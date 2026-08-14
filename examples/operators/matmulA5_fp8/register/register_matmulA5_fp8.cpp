@@ -9,12 +9,14 @@ namespace mk::operators {
 static mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("MatmulA5_fp8").inputs("A", "B", "scaleA", "scaleB").outputs("C");
-    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("A", 1), dim("B", 2)});
+    op.output("C")
+    .dtype(DType::BF16)
+    .like(op.input("A")).shape({dim("A", 0), dim("A", 1), dim("B", 1)});
     // op.coarse();
     op.outputTile("C")
         .tileDims("b", "m", "n")
         .reads("A", {axismap::dim("b"), axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::all(), axismap::dim("n")});
+        .reads("B", {axismap::dim("b"), axismap::dim("n"), axismap::all()});
     return op;
 }
 
@@ -22,8 +24,8 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
     tilingData.M = ctx.inputs[0].shape[1];
-    tilingData.N = ctx.inputs[1].shape[2];
-    tilingData.K = ctx.inputs[1].shape[1];
+    tilingData.N = ctx.inputs[1].shape[1];
+    tilingData.K = ctx.inputs[1].shape[2];
     tilingData.batchCount = ctx.inputs[0].shape[0];
 
     // DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 256, 256, 128, tilingData.TM,tilingData.TN);

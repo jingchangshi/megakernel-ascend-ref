@@ -51,7 +51,7 @@ def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor) ->
     if ctx is not None:
         M, K = x.shape
         if w.ndim == 4:
-            N = w.shape[0] * w.shape[2]
+            N = w.shape[1] * w.shape[2]
         else:
             N = w.shape[0]
         out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
