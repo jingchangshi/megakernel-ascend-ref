@@ -215,7 +215,14 @@ class MoeInitRoutingTilingBase {
   void Tiling4GatherOutComputeSplitN();
   void Tiling4GatherOutComputeRow();
   void Tiling4GatherOutCompute();
+  void Tiling4SrcToDstCompute();
+  void Tiling4SortOutCompute();
+  void Tiling4ExpertTokensCountCompute();
+  void Tiling4VMSMiddleCompute();
+  void Tiling4VBSCompute();
   void Tiling4GatherOutMxQuant();
+  void Tinlig4VBSMultiCoreCompute(VBSComputeTilingData* tilingData);
+  void Tinlig4VBSOneCoreCompute(VBSComputeTilingData* tilingData);
   bool IsFullLoad();
   int64_t CalcMaxRowIdxPerLoopMxQuant(int64_t perLoopCols);
   void SetIndicesLoopParams4GatherOut(int64_t perLoopMaxIndicesElements);

@@ -5,12 +5,12 @@ import torch.nn as nn
 class MoeInitRouting(nn.Module):
     def __init__(self, num_experts = 256):
         super().__init__()
-        
+        self.workspace = None
         self.num_experts = num_experts
     def forward(self, x, expert_idx):
-        sort_expert_and_token_count, expanded_row_idx, expanded_expert_idx = torch.ops.mk_ascendc.moe_sort_expertidx_and_token_count(expert_idx, self.num_experts)
-        expended_x, expended_x_scale = torch.ops.mk_ascendc.moe_init_routing(x, expert_idx, expanded_row_idx, sort_expert_and_token_count, self.num_experts)
-        return expended_x, expanded_row_idx, expanded_expert_idx, expended_x_scale
+        if self.workspace is None:
+            self.workspace = torch.empty(x.numel() * 2 + self.num_experts * 2, dtype=torch.int32).npu()
+        return torch.ops.mk_ascendc.moe_init_routing(x, expert_idx, self.workspace, self.num_experts)
 
 class MoeGating(nn.Module):
     def __init__(self, prefix = "", topk = 8, dtype = torch.bfloat16, hidden_size = 2048, num_experts = 256, with_bias = False):

@@ -598,8 +598,6 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(moe_finalize_routing_v2)
     mk_add_operator(moe_init_routing_v3 vec)
     mk_add_example(moe_init_routing_v3)
-    mk_add_operator(moe_sort_expertidx_and_token_count vec)
-    mk_add_example(moe_sort_expertidx_and_token_count)
     mk_add_operator(abs vec)
     mk_add_example(abs)
     mk_add_operator(add vec)
