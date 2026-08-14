@@ -16,9 +16,10 @@ mkdir -p ${CUR_DIR}/data
 
 # 复制device侧profile原始数据到host侧
 #sshpass -p "${MK_DEVICE_OS_PASS}" scp -O -o StrictHostKeyChecking=no HwHiAiUser@${DEVICE_IP}:/tmp/raw_profile* ${CUR_DIR}/data/
-cp $1/hisi_logs/raw_profile* ${CUR_DIR}/data/ -rf
+cp $3/hisi_logs/raw_profile* ${CUR_DIR}/data/ -rf
 # 复制host侧profile原始数据（host本地生成，无需SCP，按PID分文件避免多实例冲突）
-for f in $1/hisi_logs/raw_host_profile*.data; do
+# for f in /tmp/raw_host_profile*.data; do
+for f in $3/hisi_logs/raw_host_profile*.data; do
     [ -f "$f" ] && cp "$f" ${CUR_DIR}/data/
 done
 

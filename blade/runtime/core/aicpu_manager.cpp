@@ -431,7 +431,6 @@ int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[256];
     sprintf(filename, "/var/log/npu/hisi_logs/raw_profile_aicore_%d.data", tid);
-    //sprintf(filename, "/tmp/raw_profile_aicore_%d.data", tid);
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
         return -1;
