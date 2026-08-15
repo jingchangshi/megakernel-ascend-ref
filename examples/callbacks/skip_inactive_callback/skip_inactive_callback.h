@@ -38,7 +38,7 @@ struct SkipInactiveCtx : CbCtxBase {
     bool isMoeExpertOp(uint32_t opId) const {
         if (opTypeIs(opId, "tiled_grouped_matmul_up_gate")) {
             return true;
-        } else if (opTypeIs(opId, "tiled_grouped_matmul_w4a8")) {
+        } else if (opTypeIs(opId, "tiled_grouped_matmul_gateup_w4a8")) {
             return true;
         }
         return false;

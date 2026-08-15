@@ -11,4 +11,5 @@ struct GroupedMatmulOpArgs {
 
 } // namespace mk::operators
 
-MK_DECLARE_OP(tiled_grouped_matmul_w4a8, 2);
+MK_DECLARE_OP(tiled_grouped_matmul_gateup_w4a8, 2);
+MK_DECLARE_OP(tiled_grouped_matmul_down_w4a8, 2);

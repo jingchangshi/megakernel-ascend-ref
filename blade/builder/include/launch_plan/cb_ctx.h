@@ -28,7 +28,7 @@ struct Tile {
 // 与 runtime/utils.h 中的 CounterSyncInfo 布局一致
 // 注意: 序列化时 myCounter/depList 存的是相对偏移(byte offset),
 // 在 AI CPU 侧 SetCounterSyncInfo 中修正为绝对地址
-#define COUNTER_DEP_MAX_NUM 128
+#define COUNTER_DEP_MAX_NUM 768
 #define MY_COUNTER_MAX_NUM 5
 
 struct __attribute__((aligned(64))) HostCounterSyncInfo {

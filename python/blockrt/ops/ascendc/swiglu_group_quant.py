@@ -55,7 +55,7 @@ def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, expert_depend: Tenso
                                   dtype=torch.float8_e8m0fnu, device=x.device)
         yOrigin = torch.empty(x.shape[0], int(x.shape[1] / 2),
                                   dtype=torch.bfloat16, device=x.device)
-        expert = torch.empty_like(expert_depend, device=x.device)
+        expert = torch.empty_like(expert_depend, dtype=torch.int64, device=x.device)
         opnode = OpNode.from_capture(
             op_name="swiglu_group_quant",
             inputs=[x, group_list, expert_depend],

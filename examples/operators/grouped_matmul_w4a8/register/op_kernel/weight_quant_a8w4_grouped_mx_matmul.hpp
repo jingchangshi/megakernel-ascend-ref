@@ -179,19 +179,15 @@ public:
     template <int32_t CORE_TYPE = g_coreType>
     CATLASS_DEVICE void operator()(Params const& params);
 
-    /// Executes one Matmul
+    /// Executes one Matmul — expert-parallel: each tile processes one expert
     template <>
     CATLASS_DEVICE void operator()<AscendC::AIC>(Params const& params)
     {
         BlockMmad blockMmad(resource);
 
-        // uint32_t coreIdx = AscendC::GetBlockIdx();
-        // uint32_t coreNum = AscendC::GetBlockNum();
+        uint32_t groupIdx = params.tileId;
+        if (groupIdx >= params.problemCount) return;
 
-        //version 1 only change coreIdx and coreNum
-        uint32_t coreIdx = params.tileId;
-        uint32_t coreNum = params.tileN;
-        // Represent the full gm
         AscendC::GlobalTensor<ElementA> gmA;
         gmA.SetGlobalBuffer((__gm__ ElementA*)params.ptrA);
 
@@ -201,104 +197,84 @@ public:
         AscendC::GlobalTensor<ElementGroupList> groupList;
         groupList.SetGlobalBuffer((__gm__ ElementGroupList*)params.ptrGroupList);
 
-        // Setting L2 Cache to Disable, data reads will bypass L2 Cache.
+        uint32_t currentCumsum = groupList.GetValue(groupIdx);
+        uint32_t prevCumsum = (groupIdx == 0) ? 0 : groupList.GetValue(groupIdx - 1);
+        uint32_t currentM = currentCumsum - prevCumsum;
+        if (currentM == 0) return;
+
+        int64_t totalM = static_cast<int64_t>(prevCumsum);
+
         if (CeilDiv(params.problemShape.n(), L1_TILE_N) == 1) {
             gmA.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
         }
 
         using GlobalTensorBiasType = std::conditional_t<std::is_void_v<ElementBias>, uint8_t, ElementBias>;
         AscendC::GlobalTensor<GlobalTensorBiasType> gmBias;
-
         auto layoutBias = tla::MakeLayout(params.problemShape.n());
 
-        int64_t gmGroupOffsetMxScaleA = 0;
-        int64_t gmGroupOffsetMxScaleB = 0;
         int64_t mxScaleAlignedK =
             static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(params.problemShape.k()) * MX_SCALE_COPY_GROUP_NUM);
+        int64_t gmGroupOffsetMxScaleA = static_cast<int64_t>(prevCumsum) * mxScaleAlignedK;
+        int64_t gmGroupOffsetMxScaleB = static_cast<int64_t>(groupIdx) * mxScaleAlignedK * params.problemShape.n();
 
-        int64_t totalM = 0;
-        uint32_t startCoreIdx = 0;
-
-        // Represent the full tensors
         auto tensorA = tla::MakeTensor(gmA, params.layoutA, Arch::PositionGM{});
         auto tensorC = tla::MakeTensor(gmC, params.layoutC, Arch::PositionGM{});
         auto tensorBias = tla::MakeTensor(gmBias, layoutBias, Arch::PositionGM{});
 
-        //AscendC::printf("gemm_op in , params.problemCount = %d\n", params.problemCount);
+        GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
+        auto tileM = GetTileM(currentM);
 
-        for (uint32_t groupIdx = 0; groupIdx < params.problemCount; ++groupIdx) {
-            uint32_t currentM = groupList.GetValue(groupIdx);
-            GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
+        auto layoutMxScaleA = tla::MakeMxScaleLayout<ElementMxScaleA, layout::RowMajor, false>(
+            inGroupProblemShape.m(), CeilDiv<MX_SCALE_GROUP_NUM>(inGroupProblemShape.k()));
 
-            auto tileM = GetTileM(currentM);
+        BlockScheduler matmulBlockScheduler(inGroupProblemShape, MakeCoord(tileM, L1_TILE_N));
+        uint32_t coreLoops = matmulBlockScheduler.GetCoreLoops();
 
-            auto layoutMxScaleA = tla::MakeMxScaleLayout<ElementMxScaleA, layout::RowMajor, false>(
-                inGroupProblemShape.m(), CeilDiv<MX_SCALE_GROUP_NUM>(inGroupProblemShape.k()));
+        AscendC::GlobalTensor<ElementMxScaleB> gmMxScaleB;
+        gmMxScaleB.SetGlobalBuffer((__gm__ ElementMxScaleB*)params.ptrMxScaleB + gmGroupOffsetMxScaleB);
 
-            BlockScheduler matmulBlockScheduler(inGroupProblemShape, MakeCoord(tileM, L1_TILE_N));
-            uint32_t coreLoops = matmulBlockScheduler.GetCoreLoops();
+        AscendC::GlobalTensor<ElementMxScaleA> gmMxScaleA;
+        gmMxScaleA.SetGlobalBuffer((__gm__ ElementMxScaleA*)params.ptrMxScaleA + gmGroupOffsetMxScaleA);
 
-            AscendC::GlobalTensor<ElementMxScaleB> gmMxScaleB;
-            gmMxScaleB.SetGlobalBuffer((__gm__ ElementMxScaleB*)params.ptrMxScaleB + gmGroupOffsetMxScaleB);
+        auto tensorMxScaleA = tla::MakeTensor(gmMxScaleA, layoutMxScaleA, Arch::PositionGM{});
+        auto tensorMxScaleB = tla::MakeTensor(gmMxScaleB, params.layoutMxScaleB, Arch::PositionGM{});
 
-            AscendC::GlobalTensor<ElementMxScaleA> gmMxScaleA;
-            gmMxScaleA.SetGlobalBuffer((__gm__ ElementMxScaleA*)params.ptrMxScaleA + gmGroupOffsetMxScaleA);
+        for (uint32_t loopIdx = 0; loopIdx < coreLoops; ++loopIdx) {
+            GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
+            GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
 
-            uint32_t startLoopIdx;
-            if (coreIdx < startCoreIdx) {
-                startLoopIdx = coreIdx + coreNum - startCoreIdx;
+            auto tensorBlockA = GetTile(
+                tensorA, tla::MakeCoord(totalM + blockCoord.m() * tileM, blockCoord.k() * L1_TILE_K),
+                tla::MakeShape(actualBlockShape.m(), actualBlockShape.k()));
+
+            auto tensorBlockC = GetTile(
+                tensorC, tla::MakeCoord(totalM + blockCoord.m() * tileM, blockCoord.n() * L1_TILE_N),
+                tla::MakeShape(actualBlockShape.m(), actualBlockShape.n()));
+
+            auto tensorBlockMxScaleA = GetTile(
+                tensorMxScaleA,
+                tla::MakeCoord(blockCoord.m() * tileM, blockCoord.k() * L1_TILE_K / MX_SCALE_GROUP_NUM),
+                tla::MakeShape(actualBlockShape.m(), CeilDiv<MX_SCALE_GROUP_NUM>(actualBlockShape.k())));
+
+            auto tensorBlockMxScaleB = GetTile(
+                tensorMxScaleB,
+                tla::MakeCoord(blockCoord.k() * L1_TILE_K / MX_SCALE_GROUP_NUM, blockCoord.n() * L1_TILE_N),
+                tla::MakeShape(CeilDiv<MX_SCALE_GROUP_NUM>(actualBlockShape.k()), actualBlockShape.n()));
+
+            if constexpr (std::is_void_v<ElementBias>) {
+                blockMmad(tensorBlockA, tensorBlockC, actualBlockShape, tensorBlockMxScaleA, tensorBlockMxScaleB);
             } else {
-                startLoopIdx = coreIdx - startCoreIdx;
+                auto tensorBlockBias = GetTile(
+                    tensorBias, tla::MakeCoord(blockCoord.n() * L1_TILE_N), tla::MakeShape(actualBlockShape.n()));
+                blockMmad(
+                    tensorBlockA, tensorBlockC, actualBlockShape, tensorBlockMxScaleA, tensorBlockMxScaleB,
+                    tensorBlockBias);
             }
-
-            auto tensorMxScaleA = tla::MakeTensor(gmMxScaleA, layoutMxScaleA, Arch::PositionGM{});
-            auto tensorMxScaleB = tla::MakeTensor(gmMxScaleB, params.layoutMxScaleB, Arch::PositionGM{});
-            //AscendC::printf("gemm_op in , startLoopIdx = %d, coreLoops = %d\n", startLoopIdx, coreLoops);
-            for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += coreNum) {
-                GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
-                GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
-
-                auto tensorBlockA = GetTile(
-                    tensorA, tla::MakeCoord(totalM + blockCoord.m() * tileM, blockCoord.k() * L1_TILE_K),
-                    tla::MakeShape(actualBlockShape.m(), actualBlockShape.k()));
-
-                auto tensorBlockC = GetTile(
-                    tensorC, tla::MakeCoord(totalM + blockCoord.m() * tileM, blockCoord.n() * L1_TILE_N),
-                    tla::MakeShape(actualBlockShape.m(), actualBlockShape.n()));
-
-                auto tensorBlockMxScaleA = GetTile(
-                    tensorMxScaleA,
-                    tla::MakeCoord(blockCoord.m() * tileM, blockCoord.k() * L1_TILE_K / MX_SCALE_GROUP_NUM),
-                    tla::MakeShape(actualBlockShape.m(), CeilDiv<MX_SCALE_GROUP_NUM>(actualBlockShape.k())));
-
-                auto tensorBlockMxScaleB = GetTile(
-                    tensorMxScaleB,
-                    tla::MakeCoord(blockCoord.k() * L1_TILE_K / MX_SCALE_GROUP_NUM, blockCoord.n() * L1_TILE_N),
-                    tla::MakeShape(CeilDiv<MX_SCALE_GROUP_NUM>(actualBlockShape.k()), actualBlockShape.n()));
-
-                if constexpr (std::is_void_v<ElementBias>) {
-                    blockMmad(tensorBlockA, tensorBlockC, actualBlockShape, tensorBlockMxScaleA, tensorBlockMxScaleB);
-                } else {
-                    auto tensorBlockBias = GetTile(
-                        tensorBias, tla::MakeCoord(blockCoord.n() * L1_TILE_N), tla::MakeShape(actualBlockShape.n()));
-                    blockMmad(
-                        tensorBlockA, tensorBlockC, actualBlockShape, tensorBlockMxScaleA, tensorBlockMxScaleB,
-                        tensorBlockBias);
-                }
-            }
-
-            totalM += inGroupProblemShape.m();
-
-            gmGroupOffsetMxScaleA += inGroupProblemShape.m() * mxScaleAlignedK;
-            gmGroupOffsetMxScaleB += mxScaleAlignedK * inGroupProblemShape.n();
-
-            startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
         }
-        //AscendC::printf("gemm_op in , before SynchronizeBlock");
+
         if constexpr (BlockMmad::DispatchPolicy::ASYNC) {
             blockMmad.template SynchronizeBlock<decltype(tensorC)>();
         }
-        //AscendC::printf("gemm_op in , after SynchronizeBlock");
 
         AscendC::PipeBarrier<PIPE_ALL>();
     }
@@ -311,65 +287,45 @@ public:
 
         BlockPrologue blockPrologue(prologueParams);
 
+        uint32_t groupIdx = params.tileId;
+        if (groupIdx >= params.problemCount) return;
+
         AscendC::GlobalTensor<ElementGroupList> groupList;
         groupList.SetGlobalBuffer((__gm__ ElementGroupList*)params.ptrGroupList);
 
-        // uint32_t coreIdx = AscendC::GetBlockIdx() / AscendC::GetSubBlockNum();
-        // uint32_t coreNum = AscendC::GetBlockNum();
+        uint32_t currentCumsum = groupList.GetValue(groupIdx);
+        uint32_t prevCumsum = (groupIdx == 0) ? 0 : groupList.GetValue(groupIdx - 1);
+        uint32_t currentM = currentCumsum - prevCumsum;
+        if (currentM == 0) return;
 
-        //version 1 only change coreIdx and coreNum
-        uint32_t coreIdx = params.tileId;
-        uint32_t coreNum = params.tileN;
+        int64_t gmGroupOffsetB = static_cast<int64_t>(groupIdx) *
+            static_cast<int64_t>(CeilDiv<2>(params.problemShape.k())) * params.problemShape.n();
 
+        AscendC::GlobalTensor<ElementPrologueB> gmB;
+        gmB.SetGlobalBuffer((__gm__ ElementPrologueB*)params.ptrB + gmGroupOffsetB);
+        auto tensorGmB = tla::MakeTensor(gmB, params.layoutPrologueB, Arch::PositionGM{});
 
-        int64_t gmGroupOffsetB = 0;
-        uint32_t startCoreIdx = 0;
+        GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
+        auto tileM = GetTileM(currentM);
+        BlockScheduler matmulBlockScheduler(inGroupProblemShape, MakeCoord(tileM, L1_TILE_N));
 
-        //AscendC::printf("gemm_op vec in , coreIdx = %d, params.problemCount = %d\n", coreIdx, params.problemCount);
-
-        for (uint32_t groupIdx = 0; groupIdx < params.problemCount; ++groupIdx) {
-            uint32_t currentM = groupList.GetValue(groupIdx);
-
-            // Represent the full gmB
-            AscendC::GlobalTensor<ElementPrologueB> gmB;
-            gmB.SetGlobalBuffer((__gm__ ElementPrologueB*)params.ptrB + gmGroupOffsetB);
-            auto tensorGmB = tla::MakeTensor(gmB, params.layoutPrologueB, Arch::PositionGM{});
-
-            GemmCoord inGroupProblemShape{currentM, params.problemShape.n(), params.problemShape.k()};
-            auto tileM = GetTileM(currentM);
-            BlockScheduler matmulBlockScheduler(inGroupProblemShape, MakeCoord(tileM, L1_TILE_N));
-
-            if (CeilDiv(currentM, tileM) == 1) {
-                gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
-            } else {
-                gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_NORMAL);
-            }
-
-            // veccore
-            uint32_t coreLoops = matmulBlockScheduler.GetCoreLoops();
-
-            uint32_t startLoopIdx;
-            if (coreIdx < startCoreIdx) {
-                startLoopIdx = coreIdx + coreNum - startCoreIdx;
-            } else {
-                startLoopIdx = coreIdx - startCoreIdx;
-            }
-            //AscendC::printf("gemm_op vec in , startLoopIdx = %d, coreLoops = %d\n", startLoopIdx,coreLoops);
-
-            for (uint32_t loopIdx = startLoopIdx; loopIdx < coreLoops; loopIdx += coreNum) {
-                GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
-                GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
-                auto blockTensorB = GetTile(
-                    tensorGmB, tla::MakeCoord(blockCoord.k() * L1_TILE_K, blockCoord.n() * L1_TILE_N),
-                    tla::MakeShape(actualBlockShape.k(), actualBlockShape.n()));
-                blockPrologue(blockTensorB, actualBlockShape, prologueParams);
-            }
-
-            gmGroupOffsetB += static_cast<int64_t>(CeilDiv<2>(inGroupProblemShape.k())) * inGroupProblemShape.n();
-            startCoreIdx = (startCoreIdx + coreLoops) % coreNum;
+        if (CeilDiv(currentM, tileM) == 1) {
+            gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_DISABLE);
+        } else {
+            gmB.SetL2CacheHint(AscendC::CacheMode::CACHE_MODE_NORMAL);
         }
-        
-        //AscendC::printf("gemm_op vec in , after loop");
+
+        uint32_t coreLoops = matmulBlockScheduler.GetCoreLoops();
+
+        for (uint32_t loopIdx = 0; loopIdx < coreLoops; ++loopIdx) {
+            GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
+            GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
+            auto blockTensorB = GetTile(
+                tensorGmB, tla::MakeCoord(blockCoord.k() * L1_TILE_K, blockCoord.n() * L1_TILE_N),
+                tla::MakeShape(actualBlockShape.k(), actualBlockShape.n()));
+            blockPrologue(blockTensorB, actualBlockShape, prologueParams);
+        }
+
         AscendC::PipeBarrier<PIPE_ALL>();
     }
 

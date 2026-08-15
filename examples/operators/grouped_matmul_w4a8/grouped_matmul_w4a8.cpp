@@ -509,7 +509,7 @@ static int runGroupedMatmulTest(
     OpAttributes gmmAttrs;
     gmmAttrs.items["num_experts"] = static_cast<int64_t>(numGroups);
 
-    auto grouped_mm = mk::ops::tiled_grouped_matmul_w4a8(
+    auto grouped_mm = mk::ops::tiled_grouped_matmul_gateup_w4a8(
         gmmAttrs, inputA, inputB, groupListTensor, scaleATensor, scaleBTensor);
     grouped_mm.output(0).pool(MemoryPool::External).addr(dC);
 
