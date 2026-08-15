@@ -893,23 +893,15 @@ mk::MErrorCode Qwen3Model::compilePlan()
 {
     try {
         mk::OpGraph graph = gb_->buildOpGraph();
-        const auto fixedOpNum =
-            static_cast<size_t>(preLayerOpNum_) + postLayerOpNum_;
-        layerOpNum_ = static_cast<uint32_t>(
-            (graph.ops.size() - fixedOpNum) /
-            static_cast<size_t>(numHiddenLayers_));
 
         mk::LaunchPlanner compiler;
         mk::CompileOptions compileOpts;
         compileOpts.mega_kernel_home = megaHome_;
         plan_ = std::make_shared<mk::LaunchPlan<mk::callbacks::SkipInactiveCtx>>(compiler.buildLaunchPlan<mk::callbacks::SkipInactiveCtx>(graph, compileOpts));
-        plan_->ctx.groupList = groupList_g_;
         plan_->ctx.numExperts = numExperts_;
         plan_->ctx.skipSteps = 2;
-        plan_->ctx.preLayerOpNum = preLayerOpNum_;
-        plan_->ctx.layerOpNum = layerOpNum_;
-        plan_->ctx.postLayerOpNum = postLayerOpNum_;
-        plan_->syncSerializedCbCtx();  // persist groupList device addr + numExperts into serialized blob
+        // groupListAddrs is auto-populated in build() after bindOpHandles()
+        // so that device addresses are resolved from the plan's opHandles.
 
     } catch (const std::exception& e) {
         mk_err("compilePlan EXCEPTION: %s", e.what());
@@ -1000,6 +992,11 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
         mk_err("bindOpHandles failed: %s", e.what());
         return mk::MErrorCode::ERR_GRAPH_BUILD_FAILED;
     }
+
+    // Persist ctx (including auto-populated groupListAddrs) into serialized blob.
+    // syncSerializedCbCtx() auto-extracts per-op groupList device addresses
+    // from opHandles io[2] of tiled_grouped_matmul_up_gate ops.
+    plan_->syncSerializedCbCtx();
 
     // Mark as built and cache the tiling key for reuse detection
     isBuilt_ = true;

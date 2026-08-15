@@ -511,7 +511,7 @@ static int runGroupedMatmulTest(
 
     auto grouped_mm = mk::ops::tiled_grouped_matmul_w4a8(
         gmmAttrs, inputA, inputB, groupListTensor, scaleATensor, scaleBTensor);
-    grouped_mm.pool(MemoryPool::External).addr(dC);
+    grouped_mm.output(0).pool(MemoryPool::External).addr(dC);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;

@@ -26,6 +26,15 @@ struct TileOpIoPlan {
     std::vector<int> workspaceTensorIds;
 };
 
+// SFINAE detector: whether Ctx implements a `prepare(CbCtxPrepareContext&)`
+// hook. Derived callback ctx types can implement prepare() to extract data
+// from the LaunchPlan's opHandles before serialization — e.g. pulling per-op
+// groupList device addresses so the callback is graph-driven rather than
+// requiring manual model code. CbCtxBase does NOT implement prepare(), so
+// the default path (LaunchPlan<CbCtxBase>) skips this entirely.
+//
+// CbCtxPrepareContext and has_prepare are defined after OpHandle below.
+
 struct OpHandle {
     static constexpr size_t kNameCapacity = 256;
     static constexpr size_t kIoCapacity = 32;
@@ -190,6 +199,23 @@ private:
     size_t tilingDataAlign_{alignof(std::max_align_t)};
 };
 
+// Context passed to Ctx::prepare() during syncSerializedCbCtx().  Gives the
+// callback read access to opHandles (for extracting device addresses) and a
+// writable scratch buffer for data that doesn't fit in the trivially-copyable
+// ctx struct (e.g. per-op address arrays).
+struct CbCtxPrepareContext {
+    const std::vector<OpHandle> &opHandles;
+    std::vector<uint8_t> &storage;  // opaque scratch buffer, callback-managed
+};
+
+template <typename T, typename = void>
+struct has_prepare : std::false_type {};
+
+template <typename T>
+struct has_prepare<T, std::void_t<decltype(std::declval<T &>().prepare(
+                          std::declval<CbCtxPrepareContext &>()))>>
+    : std::true_type {};
+
 template <class Ctx = CbCtxBase>
 struct LaunchPlan {
     static_assert(std::is_base_of_v<CbCtxBase, Ctx>, "Ctx must derive from CbCtxBase");
@@ -206,6 +232,12 @@ struct LaunchPlan {
     SerializedCbCtx serializedCbCtx;
     Ctx ctx{};
     bool serializedCtxIsTyped{std::is_same_v<Ctx, CbCtxBase>};
+
+    // Opaque scratch buffer for callback prepare hooks. When Ctx implements
+    // prepare(CbCtxPrepareContext&), it can use this storage to hold data
+    // that doesn't fit in the trivially-copyable ctx (e.g. per-op address
+    // arrays). Unused for Ctx types without prepare().
+    std::vector<uint8_t> cbCtxPrepareStorage_;
 
     int findTensorIdByName(std::string_view name) const
     {
@@ -280,6 +312,15 @@ struct LaunchPlan {
 
     void syncSerializedCbCtx()
     {
+        // Give the callback ctx a chance to extract data from the plan's
+        // opHandles before serialization. This is the hook that makes
+        // callback setup graph-driven: e.g. SkipInactiveCtx pulls per-op
+        // groupList addresses here, so no manual model code is needed.
+        // CbCtxBase does not implement prepare(), so the default path skips.
+        if constexpr (has_prepare<Ctx>::value) {
+            CbCtxPrepareContext pctx{opHandles, cbCtxPrepareStorage_};
+            ctx.prepare(pctx);
+        }
         serializedCbCtx.blob = ctx.serialize();
         serializedCtxIsTyped = true;
         bindCtxFromSerializedCbCtx();

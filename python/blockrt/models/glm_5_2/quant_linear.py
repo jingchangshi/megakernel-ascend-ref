@@ -206,7 +206,7 @@ class W4A8GroupedLinear(nn.Module):
         )
         self.num_experts = num_experts
 
-    def forward(self, x: Tensor, expert_idx: Tensor, x_scale: Tensor) -> Tensor:
+    def forward(self, x: Tensor, expert_idx: Tensor, x_scale: Tensor, ready_expert:Tensor) -> Tuple[Tensor,Tensor]:
         """Forward with grouped_matmul, dequantizing weights on the fly.
         TODO: Replace with ``grouped_matmul_mxfp8`` once available.
         """
@@ -214,4 +214,4 @@ class W4A8GroupedLinear(nn.Module):
         if x_scale is None:
             x_scale = torch.ones([x.shape[0], int(x.shape[1] / self.block_in), 2], dtype=torch.bfloat16).npu()
         
-        return torch.ops.mk_ascendc.grouped_matmul_w4a8(x, self.weight, expert_idx, x_scale, self.weight_scale, self.num_experts, self.num_experts, gate_up = self.is_gate_up)
+        return torch.ops.mk_ascendc.grouped_matmul_w4a8(x, self.weight, expert_idx, x_scale, self.weight_scale, ready_expert, self.num_experts, self.num_experts, gate_up = self.is_gate_up)

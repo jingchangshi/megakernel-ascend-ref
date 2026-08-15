@@ -70,6 +70,8 @@ class MegakernelRuntime(BaseRuntime):
         cache_root: Path | str | None = None,
         device_id: int = 0,
         callback: str | None = "libdefault_callback.so",
+        num_experts: int = 0,
+        skip_steps: int = 0,
     ) -> None:
         from blockrt.runtime.compiler.cache import GlobalKernelCache
 
@@ -84,6 +86,11 @@ class MegakernelRuntime(BaseRuntime):
         self._registered_schemas: set[str] = set()
         self._tensor_name_map: dict[int, str] = {}
         self._session = None
+        # SkipInactive callback params.  When num_experts != 0, the Session
+        # builds a LaunchPlan<SkipInactiveCtx> and the callback skips tiles
+        # of inactive experts.  0 = use default CbCtxBase (no skipping).
+        self._num_experts = num_experts
+        self._skip_steps = skip_steps
 
     # ── callback .so resolution ───────────────────────────────────────────
 
@@ -223,6 +230,8 @@ class MegakernelRuntime(BaseRuntime):
         desc.callbackLibPath = self._lib_so_path
         desc.aicoreBlockDim = _get_aicore_count(self.device_id)
         desc.aicpuBlockDim = 4
+        desc.numExperts = self._num_experts
+        desc.skipSteps = self._skip_steps
         return desc
 
     # ── build / run ───────────────────────────────────────────────────────

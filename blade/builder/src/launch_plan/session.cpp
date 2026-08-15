@@ -4,10 +4,13 @@
 #include <stdexcept>
 #include <iostream>
 
+#include "skip_inactive_callback.h"  // SkipInactiveCtx (for numExperts!=0 path)
+
 namespace mk {
 
 Session::Session(SessionDesc desc)
-    : desc_(std::move(desc)) {}
+    : desc_(std::move(desc)),
+      useSkipInactive_(desc_.numExperts != 0) {}
 
 Session::~Session() = default;
 
@@ -57,8 +60,13 @@ void Session::buildOpGraph() {
 
 void Session::buildReverseIndex() {
     tensorIdToOpIndices_.clear();
-    for (size_t opId = 0; opId < plan_->tileOpIoByOp.size(); ++opId) {
-        const auto& io = plan_->tileOpIoByOp[opId];
+    // tileOpIoByOp is identical across ctx types (same tile graph), so use
+    // whichever plan is active.
+    const auto &tileOpIoByOp = useSkipInactive_
+        ? std::static_pointer_cast<LaunchPlan<callbacks::SkipInactiveCtx>>(skipPlan_)->tileOpIoByOp
+        : plan_->tileOpIoByOp;
+    for (size_t opId = 0; opId < tileOpIoByOp.size(); ++opId) {
+        const auto& io = tileOpIoByOp[opId];
         for (int tid : io.inputTensorIds)
             tensorIdToOpIndices_[tid].push_back(opId);
         for (int tid : io.outputTensorIds)
@@ -75,22 +83,61 @@ void Session::build() {
     LaunchPlanner compiler;
     CompileOptions opts;
     opts.mega_kernel_home = desc_.megaKernelHome;
-    plan_ = std::make_shared<LaunchPlan<>>(compiler.buildLaunchPlan(graph, opts));
 
-    buildReverseIndex();
+    if (useSkipInactive_) {
+        // SkipInactiveCtx path: build LaunchPlan<SkipInactiveCtx>, set
+        // numExperts/skipSteps, then prepare() auto-extracts groupListAddrs.
+        auto skipPlan = std::make_shared<LaunchPlan<callbacks::SkipInactiveCtx>>(
+            compiler.buildLaunchPlan<callbacks::SkipInactiveCtx>(graph, opts));
+        skipPlan->ctx.numExperts = desc_.numExperts;
+        skipPlan->ctx.skipSteps = desc_.skipSteps;
+        skipPlan_ = skipPlan;
 
-    bufferMgr_ = std::make_shared<BufferManager<>>(*plan_);
-    if (shmemBasePtr_ != nullptr) {
-        bufferMgr_->setShmemMemory(shmemBasePtr_, shmemSize_);
+        buildReverseIndex();
+
+        auto skipBuf = std::make_shared<BufferManager<callbacks::SkipInactiveCtx>>(*skipPlan);
+        if (shmemBasePtr_ != nullptr) {
+            skipBuf->setShmemMemory(shmemBasePtr_, shmemSize_);
+        }
+        skipBuf->allocate();
+        skipBuf->bindOpHandles();
+        skipPlan->DumpOpHandles();
+        skipPlan->syncSerializedCbCtx();  // calls prepare() → populates groupListAddrs
+        skipBufferMgr_ = skipBuf;
+    } else {
+        // Default CbCtxBase path.
+        plan_ = std::make_shared<LaunchPlan<>>(compiler.buildLaunchPlan(graph, opts));
+
+        buildReverseIndex();
+
+        bufferMgr_ = std::make_shared<BufferManager<>>(*plan_);
+        if (shmemBasePtr_ != nullptr) {
+            bufferMgr_->setShmemMemory(shmemBasePtr_, shmemSize_);
+        }
+        bufferMgr_->allocate();
+        bufferMgr_->bindOpHandles();
+        plan_->DumpOpHandles();
+        plan_->syncSerializedCbCtx();
     }
-    bufferMgr_->allocate();
-    bufferMgr_->bindOpHandles();
-    plan_->DumpOpHandles();
 }
 
 void Session::run(uint64_t streamAddr) {
 
     aclrtStream stream = reinterpret_cast<aclrtStream>(streamAddr);
+    if (useSkipInactive_) {
+        auto skipPlan = std::static_pointer_cast<LaunchPlan<callbacks::SkipInactiveCtx>>(skipPlan_);
+        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(
+            skipPlan->opHandles.data(),
+            skipPlan->opHandles.size(),
+            desc_.aicoreBlockDim,
+            desc_.aicpuBlockDim,
+            stream,
+            desc_.callbackLibPath,
+            skipPlan->serializedCbCtx.data(),
+            skipPlan->serializedCbCtx.size(),
+            0));
+        return;
+    }
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(
         plan_->opHandles.data(),
         plan_->opHandles.size(),
@@ -104,6 +151,10 @@ void Session::run(uint64_t streamAddr) {
 }
 
 void* Session::getDevicePtr(const std::string& tensorName) {
+    if (useSkipInactive_) {
+        auto skipBuf = std::static_pointer_cast<BufferManager<callbacks::SkipInactiveCtx>>(skipBufferMgr_);
+        return skipBuf->devicePtr(tensorName);
+    }
     return bufferMgr_->devicePtr(tensorName);
 }
 

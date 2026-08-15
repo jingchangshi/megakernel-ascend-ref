@@ -148,10 +148,12 @@ endif()
 add_custom_command(
     OUTPUT ${AICPU_MANAGER_LIB_PATH}
     COMMAND ${AICPU_MANAGER_GXX}
+            #${AARCH64_CROSS_B_FLAGS}
             ${LIBMEGA_FLAGS}
             -march=armv8-a+nolse
             -mno-outline-atomics
             -shared
+            #-static-libstdc++ -static-libgcc
             ${LIBMEGA_EXTRA_FLAGS}
             -I${MK_SOURCE_DIR}/blade/builder/include
             -I${MK_SOURCE_DIR}/blade/runtime/include
