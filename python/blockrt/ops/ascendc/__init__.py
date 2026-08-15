@@ -63,7 +63,7 @@ ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor ke
 ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
 ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache) -> (Tensor, Tensor)")
 ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
-ascendc_lib.define("matmul_mxfp8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB, bool isShmem) -> Tensor")
+ascendc_lib.define("matmul_mxfp8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 ascendc_lib.define("matmul_rope(Tensor x, Tensor w, Tensor sin, Tensor cos) -> Tensor")
 ascendc_lib.define("rms_norm_dynamic_mxfp8(Tensor x, Tensor gamma, float epsilon=1e-5) -> (Tensor, Tensor)")
 ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Tensor cos, Tensor kvkrCache, Tensor cacheIndex, float epsilon=1e-5) -> Tensor")
@@ -82,7 +82,7 @@ ascendc_lib.define("dynamic_quant_v2(Tensor x) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("layer_norm_v4(Tensor x, Tensor normalized_shape, Tensor gamma, Tensor beta, float epsilon=1e-5) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("scatter_update(Tensor data, Tensor indices, Tensor updates) -> (Tensor)")
 ascendc_lib.define("matmul_transpose(Tensor a, Tensor b) -> Tensor")
-ascendc_lib.define("matmul_mxfp8_colmajor(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB, bool isShmem) -> Tensor")
+ascendc_lib.define("matmul_mxfp8_colmajor(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402

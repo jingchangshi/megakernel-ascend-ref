@@ -571,8 +571,12 @@ int fill_op_ctx_table(DevEnv &env, OpHandle oh[], size_t opLen, AicCtx *ctx,
         y.tiling_offset = static_cast<uint32_t>(args_start - ctx_base);
         y.type = OP_TYPE_CUBE + (static_cast<uint32_t>(x.kernel_type) & OP_TYPE_MASK);
         y.kernel_type = x.kernel_type;
-        if (y.args_offset + x.tilingDataSize > MEGA_MAX_AIC_CTX_SIZE) {
-            std::cerr << "MEGA Error: args_offset+tilingSize exceed MAX:" << MEGA_MAX_AIC_CTX_SIZE << std::endl;
+        size_t totalCtxSize = static_cast<size_t>(args_start - ctx_base) + x.tilingDataSize;
+        if (totalCtxSize > MEGA_MAX_AIC_CTX_SIZE) {
+            std::cerr << "MEGA Error: ctx buffer overflow at op " << i
+                      << ": cumulative size " << totalCtxSize
+                      << " > MEGA_MAX_AIC_CTX_SIZE " << MEGA_MAX_AIC_CTX_SIZE
+                      << " (tilingDataSize=" << x.tilingDataSize << ")" << std::endl;
             return -1;
         }
         memcpy_s(args_start, x.tilingDataSize, x.tilingData, x.tilingDataSize);
@@ -653,7 +657,11 @@ int setup_or_update_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t block
             return ret;
         }
 
-        MK_ASSERT(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, args_start - reinterpret_cast<char *>(ctx),
+        size_t totalCtxUsed = args_start - reinterpret_cast<char *>(ctx);
+        mk_info("[mega_init_ctx] totalCtxUsed=%zu bytes (%.2f MB), MEGA_MAX_AIC_CTX_SIZE=%zu bytes (%.2f MB), opLen=%zu\n",
+                totalCtxUsed, totalCtxUsed / (1024.0 * 1024.0),
+                (size_t)MEGA_MAX_AIC_CTX_SIZE, MEGA_MAX_AIC_CTX_SIZE / (1024.0 * 1024.0), opLen);
+        MK_ASSERT(0 == aclrtMemcpyAsync(env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ctx, totalCtxUsed,
                                             ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.ctxCopied = true;
     } else {

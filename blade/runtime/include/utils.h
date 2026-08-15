@@ -27,7 +27,7 @@ enum AicDfxSts{
 
 #define QUIT_OPCODE ((uint16_t)(-1))
 #define TASK_RING_SIZE 128
-#define MAX_BYTE_SIZE (16896)  // 每个ringbuffer最大空间占用
+#define MAX_BYTE_SIZE (168960)  // 每个ringbuffer最大空间占用
 #define NUM_RINGS 5      // 最多申请多少个ringbuffer
 
 #define AICORE_MAX_EVENT_NUMS 10000         // 每核最多纪录10000个profile数据
@@ -83,7 +83,7 @@ enum {
 struct __attribute__((aligned(64))) PreloadTaskInfo {
     uint16_t opId;
     int16_t tileId; // -1代表下发所有tile
-    uint16_t baseIndex; // 算子tile0对应的全局index
+    uint32_t baseIndex; // 算子tile0对应的全局index
     uint16_t tileCnt; 
     uint64_t valid = OLD_PRELOAD_INFO;
     __gm__ void* scoreboardBasePtr = nullptr; // 存储下发核的cid

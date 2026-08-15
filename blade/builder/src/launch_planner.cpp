@@ -241,6 +241,11 @@ static BuiltCbCtxData buildCbCtxData(
                     }
                 }
             }
+            if (info.depCount >= COUNTER_DEP_MAX_NUM) {
+                mk_err("[PID %d] depList overflow at tile %u (opId=%u): depCount=%u >= COUNTER_DEP_MAX_NUM=%d, truncating",
+                       pid, i, tile.opId, info.depCount, COUNTER_DEP_MAX_NUM);
+                break;
+            }
             info.depList[info.depCount++] = static_cast<uint64_t>(postTileId * 64);
         }
     }

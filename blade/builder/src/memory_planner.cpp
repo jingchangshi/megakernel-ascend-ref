@@ -447,7 +447,7 @@ static void greedyMatch(CoarseNode *consumerCoarseNode, const std::unordered_set
 static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g, CoarseNodePtr coarseNodeTree) {
     std::unordered_map<int, MemoryBlockPtr> tensorMemoryInfos;
     for (const auto &t : g.tensors) {
-        if (t.desc.poolHint != MemoryPool::Recyclable) {
+        if (t.desc.poolHint != MemoryPool::Recyclable && t.desc.poolHint != MemoryPool::ShmemRecyclable) {
             continue;
         }
         tensorMemoryInfos.insert(std::make_pair(t.id, std::make_shared<MemoryBlock>(t.desc.bytes(), t.id)));

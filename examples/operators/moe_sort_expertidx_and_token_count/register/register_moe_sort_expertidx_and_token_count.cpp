@@ -57,15 +57,15 @@ static inline void CopyTilingFromTileOps(
 
     dst.sortOutComputeParamsOp.oneLoopMaxElements = src.sortOutComputeParamsOp.oneLoopMaxElements;
 
-    dst.expertTokensCountParamsOp.needCoreNum = dst.expertTokensCountParamsOp.needCoreNum;
-    dst.expertTokensCountParamsOp.perCoreElements = dst.expertTokensCountParamsOp.perCoreElements;
-    dst.expertTokensCountParamsOp.lastCoreElements = dst.expertTokensCountParamsOp.lastCoreElements;
-    dst.expertTokensCountParamsOp.perCoreLoops = dst.expertTokensCountParamsOp.perCoreLoops;
-    dst.expertTokensCountParamsOp.perCorePerLoopElements = dst.expertTokensCountParamsOp.perCorePerLoopElements;
-    dst.expertTokensCountParamsOp.perCoreLastLoopElements = dst.expertTokensCountParamsOp.perCoreLastLoopElements;
-    dst.expertTokensCountParamsOp.lastCoreLoops = dst.expertTokensCountParamsOp.lastCoreLoops;
-    dst.expertTokensCountParamsOp.lastCorePerLoopElements = dst.expertTokensCountParamsOp.lastCorePerLoopElements;
-    dst.expertTokensCountParamsOp.lastCoreLastLoopElements = dst.expertTokensCountParamsOp.lastCoreLastLoopElements;
+    dst.expertTokensCountParamsOp.needCoreNum = src.expertTokensCountParamsOp.needCoreNum;
+    dst.expertTokensCountParamsOp.perCoreElements = src.expertTokensCountParamsOp.perCoreElements;
+    dst.expertTokensCountParamsOp.lastCoreElements = src.expertTokensCountParamsOp.lastCoreElements;
+    dst.expertTokensCountParamsOp.perCoreLoops = src.expertTokensCountParamsOp.perCoreLoops;
+    dst.expertTokensCountParamsOp.perCorePerLoopElements = src.expertTokensCountParamsOp.perCorePerLoopElements;
+    dst.expertTokensCountParamsOp.perCoreLastLoopElements = src.expertTokensCountParamsOp.perCoreLastLoopElements;
+    dst.expertTokensCountParamsOp.lastCoreLoops = src.expertTokensCountParamsOp.lastCoreLoops;
+    dst.expertTokensCountParamsOp.lastCorePerLoopElements = src.expertTokensCountParamsOp.lastCorePerLoopElements;
+    dst.expertTokensCountParamsOp.lastCoreLastLoopElements = src.expertTokensCountParamsOp.lastCoreLastLoopElements;
 
     dst.tilingkey = src.tilingkey;
 }
