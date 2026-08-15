@@ -24,7 +24,12 @@ class Glm52MegaKernel:
         with DAGCapture() as cap:
             self.outs = self.model.forward(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
         #print(f"{cap._nodes=}")
-        graph = cap.build(device_id=self.device_id)
+        num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
+        skip_steps = 2 if num_experts else 0  # up_gate → swiglu → down_proj: skip 2 on inactive
+        graph = cap.build(device_id=self.device_id,
+                          callback="libskip_inactive_callback.so",
+                          num_experts=num_experts,
+                          skip_steps=skip_steps)
         return graph
 
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):

@@ -15,11 +15,15 @@ using namespace AscendC;
 extern "C" __attribute__((noinline)) __aicore__ void swiglu_group_quant_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum)
 {
     // ios: input/output tensor pointers
+    // Input order: x, groupList, expert_depend
+    // Output order: y, yScale, yOrigin, expert
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)ios;
     GM_ADDR x = reinterpret_cast<GM_ADDR>(args_ptr[0]);
-    GM_ADDR y = reinterpret_cast<GM_ADDR>(args_ptr[1]);
-    GM_ADDR yScale = reinterpret_cast<GM_ADDR>(args_ptr[2]);
-    GM_ADDR yOrigin = reinterpret_cast<GM_ADDR>(args_ptr[3]);
+    GM_ADDR groupList = reinterpret_cast<GM_ADDR>(args_ptr[1]);
+    // expert_depend (args_ptr[2]) is unused at device side — used only for tile-graph dependencies
+    GM_ADDR y = reinterpret_cast<GM_ADDR>(args_ptr[3]);
+    GM_ADDR yScale = reinterpret_cast<GM_ADDR>(args_ptr[4]);
+    GM_ADDR yOrigin = reinterpret_cast<GM_ADDR>(args_ptr[5]);
 
     // args: tiling data
     __gm__ SwigluGroupQuantTilingData* params = (__gm__ SwigluGroupQuantTilingData*) args;
@@ -52,7 +56,7 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_group_quant_impl(__g
     TPipe tPipe;
     
     SwigluGroupQuant::SwigluMxQuantPerf<bfloat16_t, FP8E4M3, FP8E8M0, false> op;
-    op.Init(x, nullptr, nullptr, y, yScale, yOrigin, &tiling, &tPipe, tileIdx, tileNum);
+    op.Init(x, nullptr, groupList, y, yScale, yOrigin, &tiling, &tPipe, tileIdx, tileNum);
     op.Process(tileIdx, tileNum);
 }
 

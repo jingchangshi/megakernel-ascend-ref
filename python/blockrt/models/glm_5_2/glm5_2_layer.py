@@ -164,7 +164,12 @@ class Glm52MoESharedExpert(nn.Module):
     def forward(self, hidden_states: Tensor) -> Tensor:
         hidden_states, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(hidden_states)
         hidden_states = self.gate_up_proj(hidden_states, x_scale)
-        expanded_x, expanded_x_scale, _ = self.activ(hidden_states)
+        # Shared expert: no MoE routing, use a single-group group_list covering all rows
+        # and a dummy expert_depend of size 1.
+        M = hidden_states.shape[0]
+        group_list = torch.tensor([M], dtype=torch.int64, device=hidden_states.device)
+        expert_depend = torch.tensor([1], dtype=torch.int64, device=hidden_states.device)
+        expanded_x, expanded_x_scale, _, _ = self.activ(hidden_states, group_list, expert_depend)
         expanded_x = self.down_proj(expanded_x, expanded_x_scale)
         return expanded_x
 
@@ -196,9 +201,10 @@ class Glm52MoEExpert(nn.Module):
         expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
         # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
-        expandedXOut = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale)
-        expandedXOut, expandedXOutScale, expandedXOutOri_ = self.activ(expandedXOut)
-        expandedXOut = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale)
+        expandedXOut, ready_expert = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, expertTokensCountOrCumsumOut)
+        # Pass group_list (expertTokensCountOrCumsumOut) and expert_depend (ready_expert) for expert-based tiling
+        expandedXOut, expandedXOutScale, expandedXOutOri_, ready_expert = self.activ(expandedXOut, expertTokensCountOrCumsumOut, ready_expert)
+        expandedXOut, ready_expert_ = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale, ready_expert)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
         x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expert_idx_out, topk_out)
         return x_out

@@ -115,7 +115,12 @@ int main() {
     int64_t quantMode = 1;
     int64_t coreNum = 1;
     double clampLimit = 0.0;
+    int64_t numGroups = 1;  // single expert for test
     GraphTensor x = gb.tensor("x", {row, col}, DType::BF16).pool(MemoryPool::Recyclable);
+    // groupList: cumsum of per-expert row counts. Single expert with all rows.
+    GraphTensor groupList = gb.tensor("groupList", {numGroups}, DType::I64);
+    // expert_depend: dummy dependency signal from previous op.
+    GraphTensor expertDepend = gb.tensor("expert_depend", {numGroups}, DType::I64);
 
     OpAttributes attrs;
     attrs.items["hasWeight"] = static_cast<int64_t>(hasWeight);
@@ -124,7 +129,7 @@ int main() {
     attrs.items["coreNum"] = static_cast<int64_t>(coreNum);
     attrs.items["clampLimit"] = static_cast<double>(clampLimit);
 
-    auto op_result = ops::swiglu_group_quant(attrs, x);
+    auto op_result = ops::swiglu_group_quant(attrs, x, groupList, expertDepend);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner compiler;
@@ -154,6 +159,12 @@ int main() {
     BufferManager bufferManager(plan);
     bufferManager.allocate();
     bufferManager.copyToTensor("x", hostX.data());
+    // Set groupList: single expert covering all rows (cumsum = [row])
+    std::vector<int64_t> hostGroupList = {row};
+    bufferManager.copyToTensor("groupList", hostGroupList.data());
+    // Set expert_depend: dummy signal (all ones)
+    std::vector<int64_t> hostExpertDepend = {1};
+    bufferManager.copyToTensor("expert_depend", hostExpertDepend.data());
     bufferManager.bindOpHandles();
 
     aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),

@@ -145,15 +145,19 @@ void CalcDAndRowFactorTiling(int64_t dStep, int64_t ubSize, int64_t splitFactor,
     SetRowLoopTiling(tilingData);
 }
 
-SwigluGroupQuantTilingData DoOpTiling(int64_t row, int64_t col, int64_t hasWeight, float clampLimit, int64_t ubSize, int64_t quantMode, int64_t coreNum)
+SwigluGroupQuantTilingData DoOpTiling(int64_t row, int64_t col, int64_t hasWeight, float clampLimit, int64_t ubSize, int64_t quantMode, int64_t coreNum, int64_t numGroups)
 {
     SwigluGroupQuantTilingData tilingData;
     int64_t minRowPerCore = 1;
     int64_t splitD = col / 2;
     int64_t splitFactor = quantMode == MX_QUANT ? PER_MX_FP16 : PER_BLOCK_FP16; // 32
-    int64_t rowOfFormerBlock = CeilDiv(row, coreNum);
-    int64_t usedCoreNum = std::min(CeilDiv(row, rowOfFormerBlock), coreNum);
-    int64_t rowOfTailBlock = row - (usedCoreNum - 1) * rowOfFormerBlock;
+    // For expert-based tiling: each expert is one tile, so we use numGroups as the
+    // tile count. The kernel reads per-expert row ranges from groupList at runtime.
+    int64_t usedCoreNum = numGroups;
+    // rowOfFormerBlock is used as the upper bound for rowFactor binary search.
+    // Use total row count since any single expert may have up to all rows.
+    int64_t rowOfFormerBlock = row;
+    int64_t rowOfTailBlock = row;
     int64_t rowFactor = std::min(rowOfFormerBlock, minRowPerCore);
     int64_t dStep = REPEAT_SIZE / B16_BYTES;
     int64_t rowLoopOfFormerBlock = CeilDiv(rowOfFormerBlock, rowFactor);
@@ -173,12 +177,17 @@ SwigluGroupQuantTilingData DoOpTiling(int64_t row, int64_t col, int64_t hasWeigh
     CalcDAndRowFactorTiling(dStep, ubSize, splitFactor, hasWeight, tilingData);
     tilingData.clampLimit = clampLimit;
     tilingData.hasClampLimit = 0;
-    // tilingData.hasClampLimit = clampLimit != DEFAULT_CLAMP_LIMIT;
-    tilingData.g = 0;
+    // Expert-based tiling: g = numGroups (number of experts)
+    tilingData.g = numGroups;
     tilingData.ubSize = ubSize;
-    tilingData.gLoop = 0;
-    tilingData.gFactor = 0;
-    tilingData.tailGFactor = 0;
+    // gLoop/gFactor/tailGFactor: params for copying groupList from GM to UB
+    // Each int64_t is 8 bytes; align to 32 bytes => 4 elements per block
+    constexpr int64_t G_ALIGN = BLOCK_SIZE / B32_BYTES; // 32/4 = 8, but int64=8B => 32/8=4
+    tilingData.gFactor = std::max(G_ALIGN, static_cast<int64_t>(4));
+    tilingData.gLoop = CeilDiv(numGroups, tilingData.gFactor);
+    tilingData.tailGFactor = (numGroups % tilingData.gFactor == 0)
+        ? tilingData.gFactor
+        : (numGroups % tilingData.gFactor);
     tilingData.coreNum = usedCoreNum;
     return tilingData;
 }

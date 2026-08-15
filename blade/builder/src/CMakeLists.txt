@@ -93,8 +93,8 @@ set(MK_CALLBACK_COMMON_INCLUDES
 set(CB_SRC "${CMAKE_CURRENT_SOURCE_DIR}/launch_plan/callback.cpp")
 set(CB_TARGET "default_callback")
 
-if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" AND NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-    message(STATUS "Cross-compiling ${CB_TARGET} for aarch64 (A5 x86 host)")
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+    message(STATUS "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)")
 
     get_filename_component(CB_SRC_ABS "${CB_SRC}" ABSOLUTE)
     set(CB_SO_PATH "${CMAKE_CURRENT_BINARY_DIR}/lib${CB_TARGET}.so")
@@ -106,14 +106,16 @@ if(DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON" 
     add_custom_command(
         OUTPUT ${CB_SO_PATH}
         COMMAND "${AARCH64_CROSS_CXX}"
+                #${AARCH64_CROSS_B_FLAGS}
                 -O2 -fPIC -shared -std=c++17
+                #-static-libstdc++ -static-libgcc
                 ${LIBMEGA_EXTRA_FLAGS}
                 ${CB_INC_FLAGS}
                 ${CB_SRC_ABS}
                 -o ${CB_SO_PATH}
         DEPENDS ${CB_SRC_ABS}
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "Cross-compiling ${CB_TARGET} for aarch64 (A5 x86 host)"
+        COMMENT "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)"
         VERBATIM
     )
 
@@ -141,3 +143,61 @@ else()
         LIBRARY DESTINATION ${MK_OUTPUT_DIR}
     )
 endif()
+
+
+function(mk_add_callback CB_NAME)
+    set(CB_SRC "${MK_SOURCE_DIR}/examples/callbacks/${CB_NAME}/${CB_NAME}.cpp")
+    set(CB_TARGET "${CB_NAME}")
+
+    foreach(inc ${MK_CALLBACK_COMMON_INCLUDES})
+        list(APPEND CB_INC_FLAGS "-I${inc}")
+    endforeach()
+    if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
+        message(STATUS "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)")
+
+        get_filename_component(CB_SRC_ABS "${CB_SRC}" ABSOLUTE)
+        set(CB_SO_PATH "${CMAKE_CURRENT_BINARY_DIR}/lib${CB_TARGET}.so")
+        add_custom_command(
+            OUTPUT ${CB_SO_PATH}
+            COMMAND "${AARCH64_CROSS_CXX}"
+                    #${AARCH64_CROSS_B_FLAGS}
+                    -O2 -fPIC -shared -std=c++17
+                    #-static-libstdc++ -static-libgcc
+                    ${LIBMEGA_EXTRA_FLAGS}
+                    ${CB_INC_FLAGS}
+                    ${CB_SRC_ABS}
+                    -o ${CB_SO_PATH}
+            DEPENDS ${CB_SRC_ABS}
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            COMMENT "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)"
+            VERBATIM
+        )
+
+        add_custom_target(build_${CB_TARGET} ALL
+            DEPENDS ${CB_SO_PATH}
+        )
+
+        install(FILES ${CB_SO_PATH}
+            DESTINATION ${MK_OUTPUT_DIR}
+        )
+    else()
+        add_library(${CB_TARGET} SHARED ${CB_SRC})
+
+        target_compile_options(${CB_TARGET}
+            PRIVATE
+                -O2
+        )
+
+        target_include_directories(${CB_TARGET}
+            PRIVATE
+                ${MK_CALLBACK_COMMON_INCLUDES}
+        )
+
+        install(TARGETS ${CB_TARGET}
+            LIBRARY DESTINATION ${MK_OUTPUT_DIR}
+        )
+    endif()
+endfunction()
+
+mk_add_callback(print_callback)
+mk_add_callback(skip_inactive_callback)

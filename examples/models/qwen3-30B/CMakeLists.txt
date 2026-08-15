@@ -16,8 +16,17 @@ file(GLOB_RECURSE SOURCE_FILES
     "${MK_SOURCE_DIR}/examples/models/qwen3-30B/qwen3_model.cpp"
 )
 
+# skip_inactive_prepare.cpp provides SkipInactiveCtx::prepare(), which is
+# instantiated by LaunchPlan<SkipInactiveCtx>::syncSerializedCbCtx() via SFINAE
+# (has_prepare).  qwen3_model.cpp calls syncSerializedCbCtx() directly, so the
+# symbol must be available at link time.  buildGraph.so compiles this file for
+# the blockrt/glm5 path, but mega_pybind and qwen3_30B_mk bypass buildGraph,
+# so they must compile it themselves.
+set(SKIP_INACTIVE_PREPARE_SRC
+    "${MK_SOURCE_DIR}/blade/builder/src/launch_plan/skip_inactive_prepare.cpp")
+
 # add_executable(${TARGET_NAME} ${SOURCE_FILES})
-add_library(${TARGET_NAME} SHARED ${SOURCE_FILES})
+add_library(${TARGET_NAME} SHARED ${SOURCE_FILES} ${SKIP_INACTIVE_PREPARE_SRC})
 
 # 编译选项
 target_compile_options(${TARGET_NAME} PRIVATE
@@ -104,7 +113,7 @@ install(TARGETS ${TARGET_NAME}
     DESTINATION "${MK_OUTPUT_DIR}/examples/models/qwen3-30B"
 )
 
-pybind11_add_module(mega_pybind service.cpp qwen3_model.cpp common/communication.cpp)
+pybind11_add_module(mega_pybind service.cpp qwen3_model.cpp common/communication.cpp ${SKIP_INACTIVE_PREPARE_SRC})
 
 # 确保包含 Python 头文件目录
 target_include_directories(mega_pybind PRIVATE

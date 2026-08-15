@@ -31,8 +31,9 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     __gm__ uint8_t *deviceGroupList = (__gm__ uint8_t*)(ios_ptr[2]); 
     __gm__ uint8_t *deviceMxScaleA = (__gm__ uint8_t*)(ios_ptr[3]); 
     __gm__ uint8_t *deviceMxScaleB = (__gm__ uint8_t*)(ios_ptr[4]); 
-    // __gm__ uint8_t *deviceBias = (__gm__ uint8_t*)(ios_ptr[5]); 
-    __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[5]); 
+    __gm__ uint8_t *expert_depend = (__gm__ uint8_t*)(ios_ptr[5]); // unused
+    __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[6]);
+    __gm__ uint8_t *expert = (__gm__ uint8_t*)(ios_ptr[7]); // unused
 
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; 
     uint32_t m = (uint32_t)(args_ptr[0]); 

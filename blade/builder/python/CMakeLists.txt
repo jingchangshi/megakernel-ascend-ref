@@ -10,6 +10,7 @@ set(LIBBUILDGRAPH_INCLUDE_DIR
     -I${MK_SOURCE_DIR}/blade/builder/include
     -I${MK_SOURCE_DIR}/blade/runtime/include
     -I${MK_SOURCE_DIR}/examples/callbacks
+    -I${MK_SOURCE_DIR}/examples/callbacks/skip_inactive_callback
     -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
 )
 
@@ -17,6 +18,7 @@ set(LIBBUILDGRAPH_PATH ${CMAKE_CURRENT_BINARY_DIR}/libbuildGraph.so)
 
 add_library(buildGraph SHARED
     ${MK_SOURCE_DIR}/blade/builder/src/launch_plan/session.cpp
+    ${MK_SOURCE_DIR}/blade/builder/src/launch_plan/skip_inactive_prepare.cpp
 )
 
 if (SUPPORTS_MNO_OUTLINE_ATOMICS)
@@ -58,6 +60,7 @@ target_include_directories(ascendmk_rt PRIVATE
     ${MK_SOURCE_DIR}/blade/builder/include
     ${MK_SOURCE_DIR}/blade/runtime/include
     ${MK_SOURCE_DIR}/examples/callbacks
+    ${MK_SOURCE_DIR}/examples/callbacks/skip_inactive_callback
     ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
     ${ASCEND_TOOLKIT_HOME}/tools/tikicpulib/lib/include
     ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/experiment/msprof

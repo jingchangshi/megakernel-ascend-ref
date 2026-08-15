@@ -40,10 +40,14 @@ public:
         scaleGm.SetGlobalBuffer((__gm__ T2*)scale);
 
         pipe->InitBufPool(tBufPool, tilingData->ubSize);
-        ProcessGroupIndexTiling(groupIndex, tilingData, tBufPool, groupIndexQue, groupIndexSumBuf, groupIndexGm,
-                                groupSumLocal, hasGroupIndex_, usedCoreNums, rowOfFormerBlock, rowOfTailBlock,
-                                rowLoopOfFormerBlock, rowLoopOfTailBlock, tailRowFactorOfFormerBlock,
-                                tailRowFactorOfTailBlock, tileIdx, tileNum);
+
+        // Expert-based tiling: set up groupList GM buffer.
+        // tileIdx = expert index, usedCoreNums = numGroups (stored in tilingData->g).
+        if (groupIndex != nullptr) {
+            hasGroupIndex_ = true;
+            groupIndexGm.SetGlobalBuffer((__gm__ int64_t*)groupIndex);
+        }
+        usedCoreNums = tilingData->g;
 
         if (weight != nullptr) {
             hasWeight_ = true;
@@ -85,17 +89,45 @@ public:
         if (tileIdx >= usedCoreNums) {
             return;
         }
-        int64_t curBlockIdx = tileIdx;
-        int64_t rowOuterLoop = (curBlockIdx == usedCoreNums - 1) ? rowLoopOfTailBlock : rowLoopOfFormerBlock;
-        int64_t tailRowFactor = (curBlockIdx == usedCoreNums - 1) ? tailRowFactorOfTailBlock :
-                                                                    tailRowFactorOfFormerBlock;
-        int64_t x0GmBaseOffset = curBlockIdx * rowOfFormerBlock * tilingData->d;
+
+        // Expert-based tiling: tileIdx = expert index.
+        // Read per-expert row range from groupList (cumsum array).
+        int64_t expertIdx = static_cast<int64_t>(tileIdx);
+        int64_t startRow = 0;
+        int64_t rowOfExpert = 0;
+        if (hasGroupIndex_) {
+            int64_t endRow = 0;
+            if (expertIdx == 0) {
+                endRow = groupIndexGm.GetValue(0);
+            } else {
+                startRow = groupIndexGm.GetValue(expertIdx - 1);
+                endRow = groupIndexGm.GetValue(expertIdx);
+            }
+            rowOfExpert = endRow - startRow;
+        } else {
+            // Fallback: no groupList, process all rows as a single block
+            rowOfExpert = tilingData->bs;
+        }
+
+        if (rowOfExpert <= 0) {
+            return;  // Empty expert, skip
+        }
+
+        // Compute per-expert loop parameters
+        int64_t rowLoopOfExpert = CeilDiv(rowOfExpert, tilingData->rowFactor);
+        int64_t tailRowFactorOfExpert = (rowOfExpert % tilingData->rowFactor == 0)
+            ? tilingData->rowFactor
+            : (rowOfExpert % tilingData->rowFactor);
+
+        // Base offsets use startRow (expert's row offset in the concatenated tensor)
+        int64_t x0GmBaseOffset = startRow * tilingData->d;
         int64_t x1GmBaseOffset = x0GmBaseOffset + tilingData->splitD;
-        int64_t yGmBaseOffset = curBlockIdx * rowOfFormerBlock * tilingData->splitD;
-        int64_t scaleGmBaseOffset = curBlockIdx * rowOfFormerBlock * tilingData->scaleCol;
-        int64_t weightGmBaseOffset = curBlockIdx * rowOfFormerBlock;
-        for (int64_t rowOuterIdx = 0; rowOuterIdx < rowOuterLoop; rowOuterIdx++) {
-            int64_t curRowFactor = (rowOuterIdx == rowOuterLoop - 1) ? tailRowFactor : tilingData->rowFactor;
+        int64_t yGmBaseOffset = startRow * tilingData->splitD;
+        int64_t scaleGmBaseOffset = startRow * tilingData->scaleCol;
+        int64_t weightGmBaseOffset = startRow;
+
+        for (int64_t rowOuterIdx = 0; rowOuterIdx < rowLoopOfExpert; rowOuterIdx++) {
+            int64_t curRowFactor = (rowOuterIdx == rowLoopOfExpert - 1) ? tailRowFactorOfExpert : tilingData->rowFactor;
             // copy in weight
             if (hasWeight_) {
                 weightLocal = weightQue.template AllocTensor<float>();
@@ -175,7 +207,7 @@ public:
 
                 // copy yOrigin to gm
                 if constexpr (outputOrigin) {
-                    int64_t yOriginGmBaseOffset = curBlockIdx * rowOfFormerBlock * tilingData->splitD;
+                    int64_t yOriginGmBaseOffset = startRow * tilingData->splitD;
                     yOriginQue.template EnQue(yOriginLocal);
                     yOriginLocal = yOriginQue.template DeQue<T0>();
                     CopyOut(yOriginLocal,

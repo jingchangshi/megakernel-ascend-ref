@@ -34,6 +34,12 @@ struct SessionDesc {
     std::string callbackLibPath;
     uint32_t aicpuBlockDim{4};
     uint32_t aicoreBlockDim{24};
+    // SkipInactive callback params.  When numExperts != 0, Session::build()
+    // constructs a LaunchPlan<SkipInactiveCtx> and populates these fields so
+    // the callback can skip tiles of inactive experts.  When 0 (default),
+    // Session uses the plain CbCtxBase path.
+    uint32_t numExperts{0};
+    uint32_t skipSteps{0};
 };
 
 class Session {
@@ -54,8 +60,18 @@ private:
     void* shmemBasePtr_{nullptr};
     size_t shmemSize_{0};
     std::unique_ptr<GraphBuilder> gb_;
+
+    // LaunchPlan / BufferManager are templated on the callback ctx type.
+    // When desc_.numExperts != 0 we use SkipInactiveCtx; otherwise CbCtxBase.
+    // Type-erased here (shared_ptr<void>); concrete type known only in
+    // session.cpp where the SkipInactiveCtx header is included.
+    // For the CbCtxBase path, plan_/bufferMgr_ hold the concrete objects.
     std::shared_ptr<LaunchPlan<>> plan_;
     std::shared_ptr<BufferManager<>> bufferMgr_;
+    // SkipInactiveCtx variant — opaque; cast in session.cpp.
+    std::shared_ptr<void> skipPlan_;
+    std::shared_ptr<void> skipBufferMgr_;
+    bool useSkipInactive_{false};
 
     std::vector<int> descIdxToGraphId_;
     std::unordered_map<int, std::vector<size_t>> tensorIdToOpIndices_;

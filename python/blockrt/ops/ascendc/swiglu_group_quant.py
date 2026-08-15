@@ -30,12 +30,21 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_swiglu_group_quant(x: Tensor, dim: int = -1, expert_num: int = 256, block_in: int = 32) -> tuple[Tensor, Tensor, Tensor]:
-    """Capture-aware AscendC swiglu.
+def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, expert_depend: Tensor, dim: int = -1, expert_num: int = 256, block_in: int = 32) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+    """Capture-aware AscendC swiglu with expert-based tiling.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
       carrying ``mega_swiglu`` and returns a placeholder output.
     - In eager mode: calls the C++ host wrapper via pybind11.
+
+    Args:
+        x:            Activation  [M, 2*D] BF16 (gate + up concatenated).
+        group_list:   Expert cumsum row counts [num_experts] int64 — determines
+                      per-expert row boundaries for expert-based tiling.
+        expert_depend: Expert dependency signal from previous op [num_experts].
+        dim:          Dimension to split for SwiGLU (default -1).
+        expert_num:   Number of experts (default 256).
+        block_in:     MX quant block size (default 32).
     """
     dim2 = 2
     ctx = _get_capture_context()
@@ -46,12 +55,13 @@ def _impl_swiglu_group_quant(x: Tensor, dim: int = -1, expert_num: int = 256, bl
                                   dtype=torch.float8_e8m0fnu, device=x.device)
         yOrigin = torch.empty(x.shape[0], int(x.shape[1] / 2),
                                   dtype=torch.bfloat16, device=x.device)
+        expert = torch.empty_like(expert_depend, device=x.device)
         opnode = OpNode.from_capture(
             op_name="swiglu_group_quant",
-            inputs=[x],
-            outputs=[y, yScale, yOrigin],
+            inputs=[x, group_list, expert_depend],
+            outputs=[y, yScale, yOrigin, expert],
             kernel_bundle=_kernel_bundle,
         )
         return ctx.record(opnode)
 
-    return blockrt_ops.swiglu_group_quant(x)
+    return blockrt_ops.swiglu_group_quant(x, group_list, expert_depend)

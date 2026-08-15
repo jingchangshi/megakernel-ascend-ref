@@ -8,4 +8,4 @@ using SwigluGroupQuantOpArgs = SwigluGroupQuantTilingData;
 
 } // namespace mk::operators
 
-MK_DECLARE_OP(swiglu_group_quant, 3);
+MK_DECLARE_OP(swiglu_group_quant, 4);
