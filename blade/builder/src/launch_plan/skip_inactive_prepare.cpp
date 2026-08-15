@@ -39,8 +39,8 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
     for (size_t opId = 0; opId < opHandles.size(); ++opId) {
         const char *opType = opTypeAt(static_cast<uint32_t>(opId));
         bool isUpGate = opTypeIs(static_cast<uint32_t>(opId), "tiled_grouped_matmul_up_gate");
-        bool isW4A8 = opTypeIs(static_cast<uint32_t>(opId), "tiled_grouped_matmul_w4a8");
-        if (isUpGate || isW4A8) {
+        bool isUpGateW4A8 = opTypeIs(static_cast<uint32_t>(opId), "tiled_grouped_matmul_gateup_w4a8");
+        if (isUpGate || isUpGateW4A8) {
             addrs[opId] = reinterpret_cast<uint64_t>(opHandles[opId].io[2]);
             mk_err("[skip_inactive.prepare] opId=%zu type=%s kernel=%s io[2]=0x%016llx → addrs[%zu]=0x%016llx",
                    opId, opType, opHandles[opId].kernelName,

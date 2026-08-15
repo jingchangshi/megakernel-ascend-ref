@@ -36,10 +36,13 @@ class Glm52MegaKernel:
         graph_cache_key = compute_graph_cache_key(forward_batch_info, input_ids)
         graph = self.model_cache.get_graph(graph_cache_key)
         if graph is None:
-            print("[forward]rebuild graph")
+            print("[forward]rebuild graph", flush = True)
             graph = self.__capture(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
+            self.model_cache.insert_graph(graph_cache_key, graph)
+            torch.npu.synchronize()
+            print("[forward]cached graph", flush=True)
         else:
-            print("[forward]use exist graph")
+            print("[forward]use exist graph", flush=True)
         # run内部直接获取并使用当前stream
         graph.run()
         return self.outs
