@@ -179,7 +179,7 @@ static BuiltCbCtxData buildCbCtxData(
             opIsMix[opIdx] = 1;
         }
     }
-    // 构建阶段使用紧凑格式 (nodeCount)，末尾展开为 nodeCount*128
+    // 构建阶段使用紧凑格式 (nodeCount)，末尾展开为 nodeCount*16
     storage.countersBuf.assign(nodeCount, 0);
     for (const auto &e : tg.edges) {
         if (e.origin == EdgeOrigin::Hidden) {
@@ -213,10 +213,10 @@ static BuiltCbCtxData buildCbCtxData(
         for (const uint32_t prevTileId : prevTiles) {
             uint32_t prevOpId = storage.tilesBuf[prevTileId].opId;
             if (prevOpId == UINT16_MAX) {
-                info.myCounter[info.myCount++] = static_cast<uint64_t>(prevTileId * COUNTER_INTERVAL);
+                info.myCounter[info.myCount++] = static_cast<uint64_t>(prevTileId * 64);
             } else {
                 if (!hasMySelf) {
-                    info.myCounter[info.myCount++] = static_cast<uint64_t>(i * COUNTER_INTERVAL);
+                    info.myCounter[info.myCount++] = static_cast<uint64_t>(i * 64);
                     hasMySelf = true;
                 }
             }
@@ -241,7 +241,7 @@ static BuiltCbCtxData buildCbCtxData(
                     }
                 }
             }
-            info.depList[info.depCount++] = static_cast<uint64_t>(postTileId * COUNTER_INTERVAL);
+            info.depList[info.depCount++] = static_cast<uint64_t>(postTileId * 64);
         }
     }
 
@@ -255,22 +255,22 @@ static BuiltCbCtxData buildCbCtxData(
             + ", myCounter=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(info.myCounter[j] / COUNTER_INTERVAL);
+            depStr += std::to_string(info.myCounter[j] / 64);
         };
         depStr += "], depList=[";
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(info.depList[j] / COUNTER_INTERVAL);
+            depStr += std::to_string(info.depList[j] / 64);
         }
         depStr += "], myCounterValue=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(storage.countersBuf[info.myCounter[j] / COUNTER_INTERVAL]);
+            depStr += std::to_string(storage.countersBuf[info.myCounter[j] / 64]);
         };
         depStr += "], depListValue=[";
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(storage.countersBuf[info.depList[j] / COUNTER_INTERVAL]);
+            depStr += std::to_string(storage.countersBuf[info.depList[j] / 64]);
         };
         depStr += "]";
 
@@ -287,7 +287,7 @@ static BuiltCbCtxData buildCbCtxData(
             uint32_t srcOpId = storage.tilesBuf[i].opId;
             uint32_t decrement = (srcOpId != UINT16_MAX && opIsMix[srcOpId]) ? 3 : 1;
             for (uint32_t j = 0; j < info.depCount; ++j) {
-                uint32_t dst = static_cast<uint32_t>(info.depList[j] / COUNTER_INTERVAL);
+                uint32_t dst = static_cast<uint32_t>(info.depList[j] / 64);
                 remainCounters[dst] -= decrement;
             }
         }
@@ -296,13 +296,13 @@ static BuiltCbCtxData buildCbCtxData(
         std::vector<bool> checked(nodeCount, false);
         for (uint32_t i = 0; i < nodeCount; ++i) {
             for (int idx = 0; idx < storage.counterSyncInfoBuf[i].myCount; idx++) {
-                uint32_t counterSlot = static_cast<uint32_t>(storage.counterSyncInfoBuf[i].myCounter[idx] / COUNTER_INTERVAL);
+                uint32_t counterSlot = static_cast<uint32_t>(storage.counterSyncInfoBuf[i].myCounter[idx] / 64);
                 if (counterSlot >= nodeCount || checked[counterSlot]) continue;
                 checked[counterSlot] = true;
                 int32_t val = remainCounters[counterSlot];
                 if (val != 0) {
                     const auto &tile = storage.tilesBuf[counterSlot];
-                    mk_err("[PID %d] VALIDATION FAILED: myCounter/512=%d (opId=%d, tileId=%d, globalTileId=%d), remainCounters=%d (expected 0)",
+                    mk_err("[PID %d] VALIDATION FAILED: myCounter/64=%d (opId=%d, tileId=%d, globalTileId=%d), remainCounters=%d (expected 0)",
                            pid, counterSlot, tile.opId, tile.tileId, counterSlot, val);
                     allZero = false;
                 }
@@ -314,11 +314,11 @@ static BuiltCbCtxData buildCbCtxData(
     }
 #endif
 
-    // 展开 countersBuf 为 nodeCount*128 格式，满足运行时 cacheline 对齐要求
+    // 展开 countersBuf 为 nodeCount*16 格式，满足运行时 cacheline 对齐要求
     {
-        std::vector<int32_t> expanded(nodeCount * COUNTER_INTERVAL / sizeof(int32_t), 0);
+        std::vector<int32_t> expanded(nodeCount * 16, 0);
         for (uint32_t i = 0; i < nodeCount; ++i) {
-            expanded[i * COUNTER_INTERVAL / sizeof(int32_t)] = storage.countersBuf[i];
+            expanded[i * 16] = storage.countersBuf[i];
         }
         storage.countersBuf = std::move(expanded);
     }
