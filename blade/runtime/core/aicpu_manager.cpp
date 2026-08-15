@@ -141,7 +141,7 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 
 #ifdef ENABLE_PROFILE
     const char *cleanup_cmd =
-        "rm -rf /var/log/npu/hisi_logs/mega_pk_lyh_log2.log"
+        "rm -rf /var/log/npu/hisi_logs/mega_pk_log.log"
         " /var/log/npu/hisi_logs/raw_profile_*.data"
         " /var/log/npu/hisi_logs/raw_profile_aicore_*.data";
     FILE *cfp = popen(cleanup_cmd, "r");
@@ -153,7 +153,7 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
     }
 #endif
 
-    std::string device_log_path = "/var/log/npu/hisi_logs/mega_pk_lyh_log2.log";
+    std::string device_log_path = "/var/log/npu/hisi_logs/mega_pk_log.log";
     mk_logger_init_with_path(device_log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
