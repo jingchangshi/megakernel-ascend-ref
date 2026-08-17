@@ -57,7 +57,7 @@ class ToJSONConverter:
                         if pos != -1:
                             op_id = int(kvs["name"][:pos])
                             if len(self._op_names) > op_id:
-                                kvs["name"] = self._op_names[op_id] + kvs["name"]
+                                kvs["name"] = self._op_names[op_id] + "_" + kvs["name"]
                         kvs["ts"] = int(kvs["ts"]) / self._aicore_time_factor
                         kvs["dur"] = int(kvs["dur"]) / self._aicore_time_factor
                         aicore_ids.add(kvs["tid"])
