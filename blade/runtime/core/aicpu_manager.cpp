@@ -24,6 +24,8 @@
 #include <chrono>
 #include <sched.h>
 
+#include "securec.h"
+
 #include "logger.h"
 #include "securec.h"
 #include "utils.h"
@@ -1207,9 +1209,6 @@ extern "C" int testFunc(void* _args)
                 g_thread_has_ide_aiv[i].value = true;
             }
         }
-    }
-    if (!tid) {
-        memset(g_mix_counter, 0, MIX_COUNTER_SIZE);
     }
     pthread_barrier_wait(&g_barrier);
     PROFILE_END_L(prepare, LOG_LEVEL_0, curTid)

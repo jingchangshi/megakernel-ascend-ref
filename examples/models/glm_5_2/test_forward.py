@@ -88,12 +88,14 @@ def main():
     forward_batch_info.index_k_scale_buffer = torch.empty(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
 
     print(f"[rank {rank}] {input_ids.shape=}", flush=True)
-    for i in range(1) :
+    for i in range(0, 5) :
         output = glm5_mega.forward(
             forward_batch_info, input_ids, positions,
             intermediate_tensors, inputs_embeds,
         )
         torch.npu.synchronize()
+        print(f"[rank {rank}] {output.shape=}", flush=True)
+        print(f"[rank {rank}] {output=}", flush=True)
     print(f"[rank {rank}] {output.shape=}", flush=True)
     print(f"[rank {rank}] {output=}", flush=True)
 

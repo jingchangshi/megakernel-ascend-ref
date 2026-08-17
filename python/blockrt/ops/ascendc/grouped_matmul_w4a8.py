@@ -73,7 +73,7 @@ def _impl_grouped_matmul_w4a8(
         out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
         expert = torch.empty_like(group_list, device=x.device)
         opnode = OpNode.from_capture(
-            op_name="tiled_grouped_matmul_w4a8",
+            op_name="tiled_grouped_matmul_gateup_w4a8" if gate_up else "tiled_grouped_matmul_down_w4a8",
             inputs=[x, w, group_list, scale_a, scale_b, expert_depend],
             outputs=[out, expert],
             kernel_bundle=_kernel_bundle,

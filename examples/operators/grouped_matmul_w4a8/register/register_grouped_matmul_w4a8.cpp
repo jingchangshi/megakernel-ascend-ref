@@ -6,7 +6,28 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
     using namespace mk;
-    auto op = schemaBuilder("tiled_grouped_matmul_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "expert_depend").outputs("Y", "expert");
+    auto op = schemaBuilder("tiled_grouped_matmul_gateup_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "expert_depend").outputs("Y", "expert");
+    op.output("Y")
+         .like(op.input("X"))
+         .dtype(DType::BF16)
+         .shape({dim("X", 0), dim("W", 2) * dim("W", 3)});
+    op.output("expert")
+         .like(op.input("groupList"))
+         .shape({dim("groupList", 0)});
+    op.outputTile("Y")
+        .tileDims("em", "h")
+        //.reads("X", {axismap::all(), axismap::all()})
+        .reads("W", {axismap::all(), axismap::all(), axismap::all(), axismap::all(), axismap::all()});
+    op.outputTile("expert")
+        .tileDims("e")
+        .reads("expert_depend", {axismap::dim("e")});
+    op.skipPreDispatch();
+    return op;
+}
+
+mk::SchemaBuilder defineGroupedMatmulDownSchema() {
+    using namespace mk;
+    auto op = schemaBuilder("tiled_grouped_matmul_down_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "expert_depend").outputs("Y", "expert");
     op.output("Y")
          .like(op.input("X"))
          .dtype(DType::BF16)
@@ -19,11 +40,11 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
     // conservative dependencies (consumer op depends on all producer tiles).
     op.outputTile("Y")
         .tileDims("em", "h")
-        .reads("X", {axismap::all(), axismap::all()})
+        //.reads("X", {axismap::all(), axismap::all()})
         .reads("W", {axismap::all(), axismap::all(), axismap::all(), axismap::all(), axismap::all()});
     op.outputTile("expert")
         .tileDims("e")
-        .reads("expert_depend", {axismap::all()});
+        .reads("expert_depend", {axismap::dim("e")});
     return op;
 }
 
@@ -45,7 +66,7 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     };
 }
 
-MK_DEFINE_OP(tiled_grouped_matmul_w4a8,
+MK_DEFINE_OP(tiled_grouped_matmul_gateup_w4a8,
     mk::operators::GroupedMatmulOpArgs,
     mk::operators::defineGroupedMatmulUpGateSchema,
     mk::operators::GroupedMatmulTilingFunc,
@@ -54,4 +75,12 @@ MK_DEFINE_OP(tiled_grouped_matmul_w4a8,
     }
 );
 
+MK_DEFINE_OP(tiled_grouped_matmul_down_w4a8,
+    mk::operators::GroupedMatmulOpArgs,
+    mk::operators::defineGroupedMatmulDownSchema,
+    mk::operators::GroupedMatmulTilingFunc,
+    {
+        "tiled_grouped_matmul_w4a8", "grouped_matmul_w4a8", "./operators/grouped_matmul_w4a8/kernel/grouped_matmul_w4a8.cpp", mk::TileOpTypeMix,
+    }
+);
 }
