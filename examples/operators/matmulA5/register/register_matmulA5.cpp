@@ -10,11 +10,12 @@ static mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("MatmulA5").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
-    // op.coarse();
-    op.outputTile("C")
-        .tileDims("m", "n")
-        .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::dim("n")});
+    op.coarse();
+    // todo, due to reshape
+    // op.outputTile("C")
+    //     .tileDims("m", "n")
+    //     .reads("A", {axismap::dim("m"), axismap::all()})
+    //     .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 
