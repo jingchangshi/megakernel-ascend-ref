@@ -1,14 +1,15 @@
 #include "tile_graph_builder_private.h"
 
+#include <algorithm>
+#include <functional>
 #include <iostream>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <algorithm>
-#include <map>
-#include <set>
 #include "logger.h"
 
 namespace mk {
@@ -17,6 +18,99 @@ struct Interval {
     int64_t lo{0};
     int64_t hi{0};
 };
+
+struct LinearRun {
+    int64_t begin{0};
+    int64_t end{0}; // exclusive
+};
+
+using PhysicalRegion = std::vector<LinearRun>;
+
+// Convert a logical row-major hyper-rectangle into exact linear storage runs.
+// A tile that only covers part of an inner dimension can produce multiple
+// disjoint runs even when the underlying tensor is contiguous.
+static bool lowerRowMajorRegion(
+    const std::vector<int64_t> &shape,
+    const std::vector<Interval> &box,
+    PhysicalRegion &runs) {
+    runs.clear();
+    if (shape.size() != box.size()) {
+        return false;
+    }
+    if (shape.empty()) {
+        runs.push_back(LinearRun{0, 1});
+        return true;
+    }
+
+    std::vector<Interval> clipped(box.size());
+    for (size_t axis = 0; axis < shape.size(); ++axis) {
+        if (shape[axis] < 0) {
+            return false;
+        }
+        if (shape[axis] == 0) {
+            return true;
+        }
+        clipped[axis].lo = std::max<int64_t>(0, box[axis].lo);
+        clipped[axis].hi = std::min<int64_t>(shape[axis] - 1, box[axis].hi);
+        if (clipped[axis].hi < clipped[axis].lo) {
+            return true;
+        }
+    }
+
+    std::vector<int64_t> strides(shape.size(), 1);
+    for (size_t axis = shape.size() - 1; axis > 0; --axis) {
+        strides[axis - 1] = strides[axis] * shape[axis];
+    }
+
+    // The right-most partially covered dimension starts each contiguous run.
+    // Fully covered trailing dimensions are folded into that run.
+    size_t runAxis = shape.size() - 1;
+    while (runAxis > 0 && clipped[runAxis].lo == 0 &&
+           clipped[runAxis].hi == shape[runAxis] - 1) {
+        --runAxis;
+    }
+
+    std::function<void(size_t, int64_t)> enumerateOuterAxes =
+        [&](size_t axis, int64_t baseOffset) {
+            if (axis == runAxis) {
+                const int64_t begin = baseOffset +
+                                      clipped[runAxis].lo * strides[runAxis];
+                const int64_t end = baseOffset +
+                                    (clipped[runAxis].hi + 1) * strides[runAxis];
+                if (!runs.empty() && begin <= runs.back().end) {
+                    runs.back().end = std::max(runs.back().end, end);
+                } else {
+                    runs.push_back(LinearRun{begin, end});
+                }
+                return;
+            }
+            for (int64_t index = clipped[axis].lo;; ++index) {
+                enumerateOuterAxes(
+                    axis + 1, baseOffset + index * strides[axis]);
+                if (index == clipped[axis].hi) {
+                    return;
+                }
+            }
+        };
+    enumerateOuterAxes(0, 0);
+    return true;
+}
+
+static bool physicalRegionsOverlap(
+    const PhysicalRegion &lhs, const PhysicalRegion &rhs) {
+    size_t i = 0;
+    size_t j = 0;
+    while (i < lhs.size() && j < rhs.size()) {
+        if (lhs[i].end <= rhs[j].begin) {
+            ++i;
+        } else if (rhs[j].end <= lhs[i].begin) {
+            ++j;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
 
 std::vector<OpEdge> buildOpEdges(OpGraph &g, std::map<int, std::set<int>> hideOps) {
     std::unordered_map<int, int> producer;
@@ -89,7 +183,6 @@ static void connectFull(uint32_t srcStart, uint32_t srcCount,
 }
 
 static bool intervalOverlap(const Interval &a, const Interval &b) {
-    // Empty intervals (hi < lo) never overlap
     if (a.hi < a.lo || b.hi < b.lo) {
         return false;
     }
@@ -278,6 +371,7 @@ static bool buildEdgesForSharedTensor(
     const OpTileMeta &consMeta,
     const OutputTileMeta &consOutMeta,
     const InputRegionMap &consumerRegion,
+    const std::vector<int64_t> &producerTensorShape,
     const std::vector<int64_t> &inputTensorShape,
     std::vector<TileEdge> &outEdges,
     uint64_t maxEdges) {
@@ -285,34 +379,69 @@ static bool buildEdgesForSharedTensor(
         return true;
     }
 
-    // Precompute all producer write regions
-    std::vector<std::vector<Interval>> producerRegions(prodOutMeta.tileCount);
+    // Keep the existing logical-axis comparison for the common case where
+    // both uses see the same shape. Only reshape edges need storage-coordinate
+    // lowering because their logical axes are not directly comparable.
+    const bool isReshaped = producerTensorShape != inputTensorShape;
+    std::vector<std::vector<Interval>> producerLogicalRegions(
+        prodOutMeta.tileCount);
     for (uint32_t t = 0; t < prodOutMeta.tileCount; ++t) {
-        producerRegions[t] = computeWriteRegion(prodOutMeta, t);
+        producerLogicalRegions[t] = computeWriteRegion(prodOutMeta, t);
+        if (producerLogicalRegions[t].size() != producerTensorShape.size()) {
+            return false;
+        }
     }
 
-    // Precompute all consumer read regions
-    std::vector<std::vector<Interval>> consumerRegions(consOutMeta.tileCount);
+    std::vector<std::vector<Interval>> consumerLogicalRegions(
+        consOutMeta.tileCount);
     for (uint32_t t = 0; t < consOutMeta.tileCount; ++t) {
-        consumerRegions[t] = computeReadRegion(
+        consumerLogicalRegions[t] = computeReadRegion(
             consOutMeta, t, consumerRegion, inputTensorShape);
+        if (consumerLogicalRegions[t].size() != inputTensorShape.size()) {
+            return false;
+        }
+    }
+
+    std::vector<PhysicalRegion> producerPhysicalRegions;
+    std::vector<PhysicalRegion> consumerPhysicalRegions;
+    if (isReshaped) {
+        producerPhysicalRegions.resize(prodOutMeta.tileCount);
+        for (uint32_t t = 0; t < prodOutMeta.tileCount; ++t) {
+            if (!lowerRowMajorRegion(
+                    producerTensorShape, producerLogicalRegions[t],
+                    producerPhysicalRegions[t])) {
+                return false;
+            }
+        }
+        consumerPhysicalRegions.resize(consOutMeta.tileCount);
+        for (uint32_t t = 0; t < consOutMeta.tileCount; ++t) {
+            if (!lowerRowMajorRegion(
+                    inputTensorShape, consumerLogicalRegions[t],
+                    consumerPhysicalRegions[t])) {
+                return false;
+            }
+        }
     }
 
     uint64_t edgeCount = 0;
     for (uint32_t c = 0; c < consOutMeta.tileCount; ++c) {
         for (uint32_t p = 0; p < prodOutMeta.tileCount; ++p) {
-            const auto &pRegion = producerRegions[p];
-            const auto &cRegion = consumerRegions[c];
-            // Determine overlap rank: use minimum of the two
-            size_t rank = std::min(pRegion.size(), cRegion.size());
-            bool overlap = (rank > 0);
-            for (size_t axis = 0; axis < rank; ++axis) {
-                if (!intervalOverlap(pRegion[axis], cRegion[axis])) {
-                    overlap = false;
-                    break;
+            bool overlaps = false;
+            if (isReshaped) {
+                overlaps = physicalRegionsOverlap(
+                    producerPhysicalRegions[p], consumerPhysicalRegions[c]);
+            } else {
+                overlaps = !producerLogicalRegions[p].empty();
+                for (size_t axis = 0;
+                     axis < producerLogicalRegions[p].size(); ++axis) {
+                    if (!intervalOverlap(producerLogicalRegions[p][axis],
+                            consumerLogicalRegions[c][axis])) {
+                        overlaps = false;
+                        break;
+                    }
                 }
             }
-            if (overlap) {
+            if (overlaps) {
                 TileEdge edge;
                 edge.src = prodMeta.tileStart + prodOutMeta.tileStart + p;
                 edge.dst = consMeta.tileStart + consOutMeta.tileStart + c;
@@ -335,12 +464,6 @@ void buildTileGraphEdges(OpGraph &g,
     const TileGraphBuildOptions &opts) {
     std::map<int, std::set<int>> hideOps;
     auto opEdges = buildOpEdges(g, hideOps);
-
-    // Build a map from tensor id to its shape for read region computation
-    std::unordered_map<int, std::vector<int64_t>> tensorShapeById;
-    for (const auto &tensor : g.tensors) {
-        tensorShapeById[tensor.id] = tensor.desc.shape;
-    }
 
     for (const auto &oe : opEdges) {
         if (oe.src < 0 || oe.dst < 0) {
@@ -394,9 +517,9 @@ void buildTileGraphEdges(OpGraph &g,
                         }
                         anyShared = true;
 
-                        auto it = tensorShapeById.find(consTensorId);
-                        const std::vector<int64_t> &inputShape =
-                            (it != tensorShapeById.end()) ? it->second : std::vector<int64_t>{};
+                        const auto &producerShape = prodOut.dimExtents;
+                        const auto &inputShape = resolveOpInputShape(
+                            g, cons_op, static_cast<size_t>(idx));
 
                         std::vector<TileEdge> binding_edges;
                         if (!buildEdgesForSharedTensor(
@@ -405,6 +528,7 @@ void buildTileGraphEdges(OpGraph &g,
                                 cons_meta,
                                 consOut,
                                 consRegion,
+                                producerShape,
                                 inputShape,
                                 binding_edges,
                                 opts.max_full_edges)) {

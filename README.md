@@ -217,6 +217,34 @@ mk::dumpTileGraph(plan.tileGraph, std::cout, opts);
 plan.ctx.totalTiles = 0;
 ```
 
+也可以将默认已完成 Tile Graph 优化的 `plan.tileGraph` 按 Op 粒度导出为
+Graphviz DOT：
+
+```cpp
+#include <fstream>
+
+// 保留 opGraph 可在节点上同时显示 Op 的 name/type。
+auto opGraph = graph;
+auto plan = planner.buildLaunchPlan<mk::callbacks::PrintCtx>(opGraph);
+
+std::ofstream dotFile("tile_graph.dot");
+mk::TileGraphDotOptions dotOpts;
+dotOpts.showHiddenEdges = true;
+mk::dumpTileGraphDot(opGraph, plan.tileGraph, dotFile, dotOpts);
+```
+
+```bash
+dot -Tsvg tile_graph.dot -o tile_graph.svg
+```
+
+DOT 视图会将普通 Tile 按 `opId` 聚合，节点上显示 `opName` ，
+并在边上标识 `precision`、`conservative` 和 `hidden` 语义及被聚合的
+Tile 边数。
+虚节点不按其共同的 `UINT16_MAX` opId 聚合，而是使用 Tile Graph 中的全局
+node index 作为实例标识，因此多个虚节点及其连边会分别展示。若只有
+`LaunchPlan`，也可调用 `mk::dumpTileGraphDot(plan.tileGraph, dotFile, dotOpts)`，
+此时节点仅显示 opId 和 Tile 数。
+
 ### 4. 准备数据与显存管理
 
 显存管理由 `BufferManager` 负责，包括显存分配、数据拷贝与地址更新等操作，主要接口如下：

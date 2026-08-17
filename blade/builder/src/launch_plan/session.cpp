@@ -3,8 +3,10 @@
 #include <acl/acl.h>
 #include <stdexcept>
 #include <iostream>
+#include <fstream>
 
 #include "skip_inactive_callback.h"  // SkipInactiveCtx (for numExperts!=0 path)
+#include "tiling/tile_graph_debug.h"
 
 namespace mk {
 
@@ -84,6 +86,8 @@ void Session::build() {
     CompileOptions opts;
     opts.mega_kernel_home = desc_.megaKernelHome;
 
+    std::ofstream dotFile("optimized_tile_graph.dot");
+
     if (useSkipInactive_) {
         // SkipInactiveCtx path: build LaunchPlan<SkipInactiveCtx>, set
         // numExperts/skipSteps, then prepare() auto-extracts groupListAddrs.
@@ -104,6 +108,8 @@ void Session::build() {
         skipPlan->DumpOpHandles();
         skipPlan->syncSerializedCbCtx();  // calls prepare() → populates groupListAddrs
         skipBufferMgr_ = skipBuf;
+
+        dumpTileGraphDot(graph, skipPlan->tileGraph, dotFile);
     } else {
         // Default CbCtxBase path.
         plan_ = std::make_shared<LaunchPlan<>>(compiler.buildLaunchPlan(graph, opts));
@@ -118,6 +124,8 @@ void Session::build() {
         bufferMgr_->bindOpHandles();
         plan_->DumpOpHandles();
         plan_->syncSerializedCbCtx();
+
+        dumpTileGraphDot(graph, plan_->tileGraph, dotFile);
     }
 }
 

@@ -81,6 +81,9 @@ struct OpGraph {
 std::vector<TensorDesc> resolveOpInputDescs(
     const OpGraph &graph, const OpNode &op);
 
+const Shape &resolveOpInputShape(
+    const OpGraph &graph, const OpNode &op, size_t inputIndex);
+
 struct FusionOptions {
     uint32_t numCores{24};
 };
