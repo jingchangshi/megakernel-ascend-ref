@@ -39,6 +39,18 @@ void pushUnique(std::vector<int> &values, std::unordered_set<int> &seen, int val
 
 GraphBuilder::GraphBuilder() = default;
 
+const Shape &resolveOpInputShape(
+    const OpGraph &graph, const OpNode &op, size_t inputIndex)
+{
+    if (inputIndex >= op.inputs.size()) {
+        throw std::out_of_range("op input index out of range");
+    }
+    if (inputIndex < op.inputShapes.size()) {
+        return op.inputShapes[inputIndex];
+    }
+    return graph.tensor(op.inputs[inputIndex]).desc.shape;
+}
+
 std::vector<TensorDesc> resolveOpInputDescs(
     const OpGraph &graph, const OpNode &op)
 {
@@ -46,8 +58,9 @@ std::vector<TensorDesc> resolveOpInputDescs(
     descs.reserve(op.inputs.size());
     for (size_t i = 0; i < op.inputs.size(); ++i) {
         TensorDesc desc = graph.tensor(op.inputs[i]).desc;
-        if (i < op.inputShapes.size()) {
-            desc.shape = op.inputShapes[i];
+        const Shape &inputShape = resolveOpInputShape(graph, op, i);
+        if (desc.shape != inputShape) {
+            desc.shape = inputShape;
             desc.stride = TensorDesc::defaultStride(desc.shape, desc.layout);
         }
         descs.push_back(std::move(desc));
