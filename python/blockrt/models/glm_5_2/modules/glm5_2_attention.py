@@ -28,7 +28,6 @@ class MxFp8Linear(nn.Module):
             in_dim: int,
             out_dim: int,
             trans_b: bool = False,
-            isShmem: bool = False,
     ):
         super().__init__()
         self.in_dim = in_dim
@@ -37,7 +36,6 @@ class MxFp8Linear(nn.Module):
         self.weight_scale = nn.Parameter(torch.empty(out_dim, in_dim // MX_BLOCK_SIZE, dtype=torch.uint8),
                                          requires_grad=False)
         self.trans_b = trans_b
-        self.isShmem = isShmem
 
     def preprocess_weights(self):
         block_size = (32, 16)
@@ -59,9 +57,9 @@ class MxFp8Linear(nn.Module):
         if not self.trans_b:
             if torch.ops.npu.get_npu_format(self.weight) != _NZ_FORMAT:
                 self.preprocess_weights()
-            return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale, self.isShmem)
+            return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale)
         else:
-            return ops.matmul_mxfp8_colmajor(x, self.weight, x_scale, self.weight_scale, self.isShmem)
+            return ops.matmul_mxfp8_colmajor(x, self.weight, x_scale, self.weight_scale)
 
 
 class RMSNormDynamicMxFp8(nn.Module):
@@ -313,7 +311,6 @@ class Glm52Attention(nn.Module):
             in_dim=self.num_heads * self.v_head_dim,
             out_dim=self.hidden_size,
             trans_b=True,
-            isShmem=self.world_size > 1
         )
 
         # ── DSA indexer ──

@@ -63,8 +63,6 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
-    std::cout<<"mnk!!!!!! is:"<<tilingData.M<<tilingData.N<<tilingData.K<<std::endl;
-    std::cout<<"sizes!!!!!! is:"<<static_cast<int64_t>(tilingData.TM)<<static_cast<int64_t>(tilingData.TN)<<std::endl;
     return {{"C", sizes}};
 }
 

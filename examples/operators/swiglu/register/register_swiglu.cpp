@@ -112,7 +112,7 @@ static void ComputeSwigluTilingArgs2D(const OpTilingContext& ctx, TileOps::SwiGl
     // opArgs.fields[5] = fullTilingData.basicColLen;
     // opArgs.fields[6] = fullTilingData.dataType;
     // opArgs.fields[7] = static_cast<uint64_t>(inputShape[0]);  // numGroups = expertNum
-    printf("3 tilingData->rowLen %d, tilingData->colLen %d\n", opArgs.rowLen, opArgs.colLen);
+
 }
 
 

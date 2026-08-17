@@ -33,7 +33,6 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
                                   static_cast<int64_t>(tilingData.M), 
                                   static_cast<int64_t>(tilingData.N)};
 
-    std::cout<<"mnk!!!!!! is:"<<tilingData.M<<tilingData.N<<tilingData.K<<tilingData.batchCount<<std::endl;
     return {{"C", sizes}};
 }
 

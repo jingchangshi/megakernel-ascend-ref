@@ -82,5 +82,6 @@ def create_shmem_tensor():
             "shmem not initialized. Call init_shemm() first."
         )
     setattr(builtins, _SHMEM_KEY, ptr)
-    print(f"shmem ptr {ptr.data_ptr():#x}", flush=True)
+    ptr.zero_()
+    print(f"shmem ptr {ptr.data_ptr():#x} (zeroed)", flush=True)
     return ptr
