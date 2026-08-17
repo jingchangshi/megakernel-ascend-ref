@@ -29,6 +29,7 @@ mk::SchemaBuilder defineGroupedMatmulDownSchema() {
     auto op = schemaBuilder("tiled_grouped_matmul_down_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "expert_depend").outputs("Y", "expert");
     op.output("Y")
          .like(op.input("X"))
+         .dtype(DType::BF16)
          .shape({dim("X", 0), dim("W", 2) * dim("W", 3)});
     op.output("expert")
          .like(op.input("groupList"))

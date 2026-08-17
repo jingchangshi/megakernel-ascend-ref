@@ -19,7 +19,6 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
-from blockrt.dist.utils import create_shmem_tensor
 
 _KERNEL_O = kernel_object_path("matmul_mxfp8")
 _KERNEL_NAME = "mega_matmul_mxfp8"
@@ -33,7 +32,7 @@ _kernel_bundle = KernelBundle(
 
 
 def _impl_matmul_mxfp8(
-        A: Tensor, B: Tensor, dequantScaleA: Tensor, dequantScaleB: Tensor, isShmem: bool
+        A: Tensor, B: Tensor, dequantScaleA: Tensor, dequantScaleB: Tensor
 ) -> Tensor:
     """Capture-aware AscendC matmul (mxfp8 inputs).
 
@@ -47,11 +46,7 @@ def _impl_matmul_mxfp8(
     if ctx is not None:
         if A.ndim != 2 or B.ndim != 4:
             raise ValueError("A must be 2D and B must be 4D(nz).")
-        if isShmem:
-            shmem = create_shmem_tensor()
-            out = shmem[:A.shape[0] * B.shape[0] * B.shape[-1]].reshape(A.shape[0], B.shape[0] * B.shape[-1])
-        else:
-            out = torch.empty((A.shape[0], B.shape[0] * B.shape[-1]), dtype=torch.float32, device=A.device)
+        out = torch.empty((A.shape[0], B.shape[0] * B.shape[-1]), dtype=torch.float32, device=A.device)
         opnode = OpNode.from_capture(
             op_name="matmul_mxfp8",
             inputs=[A, B, dequantScaleA, dequantScaleB],

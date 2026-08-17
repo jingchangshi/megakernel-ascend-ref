@@ -24,6 +24,8 @@
 #include <chrono>
 #include <sched.h>
 
+#include "securec.h"
+
 #include "logger.h"
 #include "securec.h"
 #include "utils.h"
@@ -815,10 +817,11 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
     }
 }
 
-// 使用MIX_COUNTER_SIZE(65536)个计数器，
-// 根据算子opid和tileid计算 hindex = opId<<12 + tileId，
-// 这种hash计算方法可以保证同时运行16个算子，每个算子tile数不超过4096时无hash冲突
-#define MIX_COUNTER_SIZE 65536
+// 使用MIX_COUNTER_SIZE个计数器，
+// 根据算子opid和tileid计算 hindex = (opId << OP_ID_SHIFT_BITS) + tileId，
+// MIX_COUNTER_SIZE=524288(2^19), OP_ID_SHIFT_BITS=6 → 8192个op槽位, 每槽64个tile
+// 保证opId < 8192时无hash冲突
+#define MIX_COUNTER_SIZE 524288
 #define OP_ID_SHIFT_BITS 6
 uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 
@@ -893,7 +896,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
         if (likely(g_lctx.opCtx[task.opId].type != OP_TYPE_MIX)) {
             processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
         } else {
-            uint16_t hindex = (task.opId << OP_ID_SHIFT_BITS) + task.tileId;
+            uint32_t hindex = (static_cast<uint32_t>(task.opId) << OP_ID_SHIFT_BITS) + task.tileId;
             g_mix_counter[hindex]++;
             if (g_mix_counter[hindex] == 1 + g_lctx.vdc) {
                 g_mix_counter[hindex] = 0;
@@ -1206,6 +1209,9 @@ extern "C" int testFunc(void* _args)
                 g_thread_has_ide_aiv[i].value = true;
             }
         }
+    }
+    if (!tid) {
+        memset_s(g_mix_counter, MIX_COUNTER_SIZE, 0, MIX_COUNTER_SIZE);
     }
     pthread_barrier_wait(&g_barrier);
     PROFILE_END_L(prepare, LOG_LEVEL_0, curTid)
