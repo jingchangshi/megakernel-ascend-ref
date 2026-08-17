@@ -30,7 +30,7 @@ def main():
     parser = argparse.ArgumentParser(description="GLM5.2 forward test")
     parser.add_argument("--tp_size", type=int, default=1, help="Tensor parallelism degree")
     parser.add_argument("--rank", type=int, default=0, help="Rank within TP group")
-    parser.add_argument("--device_id", type=int, default=None,
+    parser.add_argument("--device_id", type=int, default=3,
                         help="NPU device ID (defaults to rank %% available_devices)")
     args = parser.parse_args()
 

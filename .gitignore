@@ -6,8 +6,11 @@ CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 Makefile
+2026*/
 
 # Compiled objects
+*.dot
+*.svg
 *.o
 *.obj
 *.a
