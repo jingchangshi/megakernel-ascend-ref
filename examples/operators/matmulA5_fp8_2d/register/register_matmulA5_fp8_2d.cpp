@@ -10,11 +10,12 @@ static mk::SchemaBuilder defineMatmulFP8TransBSchema() {
     using namespace mk;
     auto op = schemaBuilder("Ascend950_fp8_mx_matmul").inputs("A", "B", "scaleA", "scaleB").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 0)});
-    // op.coarse();
-    op.outputTile("C")
-        .tileDims("m", "n")
-        .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::dim("n"), axismap::all()});
+    op.coarse();
+    // todo, due to reshape
+    // op.outputTile("C")
+    //     .tileDims("m", "n")
+    //     .reads("A", {axismap::dim("m"), axismap::all()})
+    //     .reads("B", {axismap::dim("n"), axismap::all()});
     return op;
 }
 

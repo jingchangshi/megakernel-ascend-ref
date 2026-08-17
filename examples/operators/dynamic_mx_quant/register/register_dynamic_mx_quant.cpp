@@ -175,12 +175,14 @@ mk::SchemaBuilder defineDynamicMxQuantSchema() {
         .layout(LayoutTag::RowMajor)
         .shape({dim("x", 0), scaleDim, cst(2)})
         .poolHint(MemoryPool::Recyclable);
-    op.outputTile("y")
-        .tileDims("m", "n")
-        .reads("x", {axismap::dim("m"), axismap::all()});
-    op.outputTile("scale")
-        .tileDims("m", "s", "two")
-        .reads("x", {axismap::dim("m"), axismap::all()});
+    op.coarse();
+    // todo, due to reshape
+    // op.outputTile("y")
+    //     .tileDims("m", "n")
+    //     .reads("x", {axismap::dim("m"), axismap::all()});
+    // op.outputTile("scale")
+    //     .tileDims("m", "s", "two")
+    //     .reads("x", {axismap::dim("m"), axismap::all()});
     return op;
 }
 
