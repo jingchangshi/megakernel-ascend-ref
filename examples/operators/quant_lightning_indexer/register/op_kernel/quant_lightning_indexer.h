@@ -48,8 +48,14 @@ public:
 
         AscendC::TPipe pipe;
         InitConstInfo(tiling);
-        InitActualSeqLen(tiling);
+        InitActualSeqLen(params, tiling);
         InitTileRange(tiling, tileId);
+        // Tiles past a runtime-short query sequence have no work.  Return
+        // before allocating cross-core events; otherwise the unconditional
+        // event drain below would wait for credits that were never produced.
+        if (!this->splitCoreInfo.isCoreEnable) {
+            return;
+        }
         InitKernel(params, &pipe);
         Base::Process();
         DrainSecondaryVectorFlags();
@@ -110,19 +116,40 @@ private:
         this->constInfo.setL2DisableFlag = true;
     }
 
-    __aicore__ inline void InitActualSeqLen(__gm__ QLITilingData *tiling)
+    __aicore__ inline void InitActualSeqLen(
+        const QuantLightningIndexerMkParams &params,
+        __gm__ QLITilingData *tiling)
     {
-        this->constInfo.actualLenQDims = tiling->actualSeqQNum;
-        this->constInfo.actualLenDims = tiling->actualSeqKNum;
-        if (this->constInfo.actualLenQDims > 0) {
+        // Sequence lengths are runtime data.  Prefer the input tensors so a
+        // captured graph can be replayed with different request lengths.
+        // The copies embedded in tiling data remain as a compatibility
+        // fallback for legacy callers that pass null length tensors.
+        if (params.actualSeqLengthsQ != nullptr) {
+            this->constInfo.actualLenQDims = this->constInfo.batchSize;
             this->actualSeqLengthsGmQ.SetGlobalBuffer(
-                (__gm__ uint32_t *)tiling->actualSeqQ,
+                (__gm__ uint32_t *)params.actualSeqLengthsQ,
                 this->constInfo.actualLenQDims);
+        } else {
+            this->constInfo.actualLenQDims = tiling->actualSeqQNum;
+            if (this->constInfo.actualLenQDims > 0) {
+                this->actualSeqLengthsGmQ.SetGlobalBuffer(
+                    (__gm__ uint32_t *)tiling->actualSeqQ,
+                    this->constInfo.actualLenQDims);
+            }
         }
-        if (this->constInfo.actualLenDims > 0) {
+
+        if (params.actualSeqLengthsK != nullptr) {
+            this->constInfo.actualLenDims = this->constInfo.batchSize;
             this->actualSeqLengthsGm.SetGlobalBuffer(
-                (__gm__ uint32_t *)tiling->actualSeqK,
+                (__gm__ uint32_t *)params.actualSeqLengthsK,
                 this->constInfo.actualLenDims);
+        } else {
+            this->constInfo.actualLenDims = tiling->actualSeqKNum;
+            if (this->constInfo.actualLenDims > 0) {
+                this->actualSeqLengthsGm.SetGlobalBuffer(
+                    (__gm__ uint32_t *)tiling->actualSeqK,
+                    this->constInfo.actualLenDims);
+            }
         }
     }
 
@@ -135,11 +162,22 @@ private:
         uint32_t gS1Idx = localTileId / tiling->n2Size;
         uint32_t n2Idx = localTileId % tiling->n2Size;
         uint32_t bN2Idx = bIdx * tiling->n2Size + n2Idx;
-        uint32_t actualSeqQ = tiling->actualSeqQ[bIdx];
-        uint32_t actualSeqK = tiling->actualSeqK[bIdx];
+        uint32_t actualSeqQ = this->GetActualSeqLen(
+            bIdx,
+            this->constInfo.actualLenQDims,
+            this->constInfo.isAccumSeqS1,
+            this->actualSeqLengthsGmQ,
+            this->constInfo.qSeqSize);
+        uint32_t actualSeqK = this->GetActualSeqLen(
+            bIdx,
+            this->constInfo.actualLenDims,
+            this->constInfo.isAccumSeqS2,
+            this->actualSeqLengthsGm,
+            this->constInfo.kSeqSize);
 
         this->splitCoreInfo.isCoreEnable =
-            gS1Idx * this->constInfo.s1BaseSize < actualSeqQ;
+            gS1Idx * this->constInfo.s1BaseSize < actualSeqQ ||
+            (actualSeqQ == 0 && gS1Idx == 0);
         this->splitCoreInfo.isLD = false;
         this->splitCoreInfo.bN2Start = bN2Idx;
         this->splitCoreInfo.bN2End = bN2Idx;

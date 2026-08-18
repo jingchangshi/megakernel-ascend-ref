@@ -655,9 +655,12 @@ bool RunCase(const TestCase &testCase, aclrtStream stream, uint32_t aiCoreNum)
         static_cast<int32_t>(testCase.actualSeqK0),
         static_cast<int32_t>(std::min<int64_t>(1536, testCase.s2Size))};
     const std::vector<int64_t> actualSeqQAttr = {S1_SIZE, S1_SIZE};
+    // Deliberately stale static fallback: batch 1's runtime tensor below is
+    // shorter.  This verifies that graph execution uses the tensor value,
+    // rather than baking these attributes into the kernel behavior.
     const std::vector<int64_t> actualSeqKAttr = {
-        testCase.actualSeqK0,
-        std::min<int64_t>(1536, testCase.s2Size)};
+        testCase.s2Size,
+        testCase.s2Size};
 
     bool isPageAttention = testCase.keyLayout == "PA_BSND";
     int64_t maxBlockNumPerBatch = isPageAttention
