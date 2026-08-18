@@ -415,12 +415,9 @@ std::vector<mk::TileSize> QuantLightningIndexerTilingFunc(
     FillActualSeq(tilingData.actualSeqK, tilingData.actualSeqKNum,
                   actualSeqKAttr, bSize, s2Size, "actual_seq_lengths_key");
 
-    for (uint32_t bIdx = 0; bIdx < bSize; ++bIdx) {
-        if (tilingData.actualSeqQ[bIdx] != s1Size) {
-            throw std::runtime_error(
-                "QuantLightningIndexer MK fixed-S1 path requires every actual_seq_lengths_query value to equal Q_S.");
-        }
-    }
+    // Runtime length tensors are authoritative.  The embedded values above
+    // are only used by legacy callers that provide null tensor addresses, so
+    // do not require static attributes to match the fixed S1 allocation.
     uint32_t s1TileNum = (s1Size + s1BaseSize - 1) / s1BaseSize;
     uint64_t totalTileNum = static_cast<uint64_t>(bSize) * s1TileNum * n2Size;
     if (totalTileNum > std::numeric_limits<uint16_t>::max()) {

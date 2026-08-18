@@ -217,13 +217,18 @@ __aicore__ inline uint32_t QuantLightningIndexerKernel<QLIT>::GetActualSeqLen(ui
                                                              GlobalTensor<uint32_t> &actualSeqLengthsGm,
                                                              uint32_t defaultSeqLen)
 {
+    uint32_t actualSeqLen;
     if (actualLenDims == 0) {
-        return defaultSeqLen;
+        actualSeqLen = defaultSeqLen;
     } else if (isAccumSeq && bIdx > 0) {
-        return actualSeqLengthsGm.GetValue(bIdx) - actualSeqLengthsGm.GetValue(bIdx - 1);
+        actualSeqLen = actualSeqLengthsGm.GetValue(bIdx) - actualSeqLengthsGm.GetValue(bIdx - 1);
     } else {
-        return actualSeqLengthsGm.GetValue(bIdx);
+        actualSeqLen = actualSeqLengthsGm.GetValue(bIdx);
     }
+    // BSND lengths are per-batch values.  Clamp malformed/negative (when
+    // reinterpreted as uint32_t) runtime data to the allocated sequence
+    // extent so it can never drive an out-of-bounds Q/K or block-table read.
+    return isAccumSeq ? actualSeqLen : Min(actualSeqLen, defaultSeqLen);
 }
 
 template <typename QLIT>
