@@ -1,6 +1,7 @@
 #include "register_matmul_transpose.h"
 
 #include "blade.h"
+#include "../../common/tile_metric.h"
 
 namespace mk::operators {
 
@@ -31,10 +32,17 @@ std::vector<mk::TileSize> MatmulTransposeTilingFunc(
     opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[2]);
     opArgs.numBatchs = static_cast<uint64_t>(ctx.inputs[1].shape[0]);
 
-    auto outputShape = ctx.outputs[0].shape;
-    return {mk::TileSize{"Y", std::vector<int64_t>{static_cast<int64_t>(opArgs.M), 
-                                                   static_cast<int64_t>(opArgs.numBatchs), 
-                                                   static_cast<int64_t>(opArgs.N)}}};
+    constexpr uint64_t maxCoreNum = static_cast<uint64_t>(CORE_NUM);
+    constexpr uint64_t tileM = 128;
+    constexpr uint64_t tileN = 256;
+    uint64_t totalTiles = opArgs.numBatchs * ((opArgs.M + tileM - 1) / tileM) *
+                          ((opArgs.N + tileN - 1) / tileN);
+    uint64_t coreNum = totalTiles < maxCoreNum ? totalTiles : maxCoreNum;
+
+    return {mk::repeatedTile("Y", {static_cast<int64_t>(opArgs.M),
+                                   static_cast<int64_t>(opArgs.numBatchs),
+                                   static_cast<int64_t>(opArgs.N)},
+                             static_cast<int64_t>(coreNum))};
 }
 
 MK_DEFINE_OP(matmul_transpose,
