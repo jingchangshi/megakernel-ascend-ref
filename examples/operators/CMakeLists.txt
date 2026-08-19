@@ -596,6 +596,7 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(moe_token_unpermute)
     mk_add_operator(cumsum vec)
     mk_add_example(cumsum)
+    mk_add_operator(compact_active_experts vec)
     mk_add_operator(moe_finalize_routing_v2 vec)
     mk_add_example(moe_finalize_routing_v2)
     mk_add_operator(moe_init_routing_v3 vec)

@@ -78,7 +78,17 @@ std::pair<bool, uint32_t> StarTopologyReducer::checkAndFuse(OpGraph &g, TileGrap
     if (preOpIds.size() == 1) {
         return {edgeSrcs.size() < (edgeSrcs.size() * edgeDsts.size()), 1};
     }
-    return { (edgeSrcs.size() + edgeDsts.size()) < (edgeSrcs.size() * edgeDsts.size()), 0};
+    // The total-edge heuristic rejects a 1->N fanout because inserting a
+    // virtual node changes N edges into N+1. Still reduce it: the hot AICore
+    // completion path updates one virtual counter instead of N destination
+    // counters. tileId=0 keeps the normal scoreboard join for consumers with
+    // multiple producer ops.
+    const bool reduceSingleSourceFanout =
+        edgeSrcs.size() == 1 && edgeDsts.size() > 1;
+    const bool reduceTotalEdges =
+        (edgeSrcs.size() + edgeDsts.size()) <
+        (edgeSrcs.size() * edgeDsts.size());
+    return {reduceSingleSourceFanout || reduceTotalEdges, 0};
 }
 
 void StarTopologyReducer::buildOutTensor2Op(OpGraph &g) {

@@ -50,6 +50,18 @@ struct hasTileReady<Policy, Ctx,
         std::declval<const std::vector<uint32_t> &>(), std::declval<std::vector<uint32_t> &>(),
         std::declval<std::vector<uint32_t> &>()))>> : std::true_type {};
 
+// Optional event hook for policies that derive a sparse ready set directly
+// from a completed producer instead of expanding all static outgoing edges.
+template <class Policy, class Ctx, class = void>
+struct hasPostTileComplete : std::false_type {};
+
+template <class Policy, class Ctx>
+struct hasPostTileComplete<Policy, Ctx,
+    std::void_t<decltype(Policy::postTileComplete(
+        std::declval<Ctx &>(), std::declval<int>(),
+        std::declval<const std::vector<int> &>(),
+        std::declval<std::vector<uint32_t> &>()))>> : std::true_type {};
+
 template <class Ctx>
 Ctx g_ctx;
 template <class Ctx>
@@ -174,6 +186,12 @@ inline void seedReadyGlobals(Runtime &runtime, int opId, const std::vector<int> 
     if (opId == -1) {
         collectInitialReady<Ctx>(runtime.readyTiles);
         return;
+    }
+    if constexpr (hasPostTileComplete<Policy, Ctx>::value) {
+        if (Policy::postTileComplete(
+                g_ctx<Ctx>, opId, tileIds, runtime.readyTiles)) {
+            return;
+        }
     }
     collectPostReady<Ctx>(opId, tileIds, runtime.readyTiles);
 }
