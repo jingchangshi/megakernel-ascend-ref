@@ -828,11 +828,11 @@ uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 void handleDispatchedTasks(TileCallback cb) {
     PROFILE_BEGIN_L(handleDispatchedTasks, LOG_LEVEL_3)
     auto &ti = g_lctx.tInfo[curTid];
-    if (__atomic_load_n(&(ti.dispatchSignal), __ATOMIC_ACQUIRE) == 0) {
+    if (__atomic_load_n(&(ti.dispatchSignal), __ATOMIC_RELAXED) == 0) {
         return;
     }
     cb(nullptr, -2, {}, 0, curTid, g_lctx.cpuDim);
-    __atomic_store_n(&(ti.dispatchSignal), 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&(ti.dispatchSignal), 0, __ATOMIC_RELAXED);
     PROFILE_END_L(handleDispatchedTasks, LOG_LEVEL_3, curTid)
 }
 
@@ -861,12 +861,17 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
 
     PROFILE_BEGIN_L(readCond, LOG_LEVEL_2)
     uint64_t cond = getReg(ci.globalBlockID, SOC_AIC_SC_REG_COND_SPR_0_REG);
-    uint64_t dataMainBase = getReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG);
     PROFILE_END_L(readCond, LOG_LEVEL_2, curTid)
 
     if (cond == ci.finishedIdx) {
         return 0;
     }
+
+    if (cond < ci.finishedIdx) {
+        mk_err("mega error, cond < finishedIdx. cid %d, cond %lu, finishIdx %lu\n", cid, cond, ci.finishedIdx);
+        return 0;
+    }
+
     mk_debug("checkComplete: curTid=%d cid=%d cond=%d ci.finishedIdx=%d\n", curTid, cid, cond, ci.finishedIdx);
 
     auto& tInfo = g_lctx.tInfo[ci.threadID];
@@ -884,9 +889,19 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
         }
     }
     if (cid < g_lctx.blockDim) {
-        tInfo.runningAic -= finishCnt;
+        if (tInfo.runningAic >= finishCnt) {
+            tInfo.runningAic -= finishCnt;
+        } else {
+            mk_err("mega error, cond > finishedIdx. cid %d, cond %lu, finishIdx %lu runningAic %lu\n",
+                cid, cond, ci.finishedIdx, tInfo.runningAic);
+        }
     } else {
-        tInfo.runningAiv -= finishCnt;
+        if (tInfo.runningAiv >= finishCnt) {
+            tInfo.runningAiv -= finishCnt;
+        } else {
+            mk_err("mega error, cond > finishedIdx. cid %d, cond %lu, finishIdx %lu, runningAiv %lu\n",
+                cid, cond, ci.finishedIdx, tInfo.runningAiv);
+        }
     }
 
     PROFILE_BEGIN_L(getTileTask, LOG_LEVEL_2)
@@ -978,9 +993,9 @@ extern "C" int notifyDispatch(int requireThreadId)
 {
     for (size_t i = 0; i < g_lctx.tInfo.size(); ++i) {
         if (i == requireThreadId) {
-            __atomic_store_n(&(g_lctx.tInfo[i].dispatchSignal), 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&(g_lctx.tInfo[i].dispatchSignal), 0, __ATOMIC_RELAXED);
         } else {
-            __atomic_store_n(&(g_lctx.tInfo[i].dispatchSignal), 1, __ATOMIC_RELEASE);
+            __atomic_store_n(&(g_lctx.tInfo[i].dispatchSignal), 1, __ATOMIC_RELAXED);
         }
     }
     return 0;
