@@ -1,66 +1,95 @@
-"""``allreduce`` — AscendC shared-memory ring allreduce.
+"""A5 AscendC matmul with dtype-based kernel dispatch.
 
 Under DAG capture records an ``OpNode`` with the pre-compiled kernel bundle.
 In eager mode calls the C++ host wrapper directly via pybind11.
 """
 
-from typing import List
 import math
 
 import torch
-from torch import Tensor
-import torch.distributed as dist
 
 from blockrt.opnode import OpNode
 from blockrt.opnode.kernel import KernelBundle
 from blockrt.opnode.types import KernelType, OpType
 from blockrt.ops.registry import _get_capture_context
-from pathlib import Path
-
 from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
 _KERNEL_O = kernel_object_path("matmulA5")
-_KERNEL_NAME = "tiled_matmulA5"
 
 
-_kernel_bundle = KernelBundle(
+_BF16_KERNEL_BUNDLE = KernelBundle(
     kernel_fn=_KERNEL_O,
-    kernel_name=_KERNEL_NAME,
+    kernel_name="tiled_matmulA5",
+    op_type=OpType.MATMUL,
+    kernel_type=KernelType.AscendC_CUBE,
+)
+
+_F32_BF16_KERNEL_BUNDLE = KernelBundle(
+    kernel_fn=_KERNEL_O,
+    kernel_name="tiled_matmulA5_f32_bf16",
     op_type=OpType.MATMUL,
     kernel_type=KernelType.AscendC_CUBE,
 )
 
 
+def _select_matmul_variant(A: torch.Tensor, B: torch.Tensor):
+    signature = (A.dtype, B.dtype)
+    if signature == (torch.bfloat16, torch.bfloat16):
+        return "matmulA5", _BF16_KERNEL_BUNDLE, torch.bfloat16
+    if signature == (torch.float32, torch.float32):
+        return "matmulA5_f32_bf16", _F32_BF16_KERNEL_BUNDLE, torch.bfloat16
+    raise RuntimeError(
+        "matmul supports only BF16 x BF16 -> BF16 and "
+        f"FP32 x FP32 -> BF16, got {A.dtype} x {B.dtype}"
+    )
+
+
 def _impl_matmul(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
-    """Capture-aware AscendC allreduce.
+    """Capture-aware A5 matmul.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
-      carrying ``mega_allreduce`` and returns a placeholder output.
+      carrying the selected A5 kernel and returns a placeholder output.
     - In eager mode: calls the C++ host wrapper via pybind11.
     """
+    if A.ndim < 1 or B.ndim != 2:
+        raise RuntimeError(
+            "matmul requires A: n-D (..., K), B: 2-D (K, N), "
+            f"got {A.shape}, {B.shape}"
+        )
+    if A.device != B.device:
+        raise RuntimeError(
+            f"matmul requires A and B on the same device, got {A.device} and {B.device}"
+        )
+    if not A.is_contiguous() or not B.is_contiguous():
+        raise RuntimeError("matmul requires contiguous A and B")
+
+    op_name, kernel_bundle, out_dtype = _select_matmul_variant(A, B)
     ctx = _get_capture_context()
-    
-    #todo: 这里A, B的layout要跟C++对齐
+
+    if ctx is None and A.dtype == torch.float32:
+        raise RuntimeError(
+            "FP32 x FP32 -> BF16 matmul is supported only under DAGCapture; "
+            "the legacy AscendC eager launcher does not support this kernel ABI"
+        )
+
     if ctx is not None:
         if A.ndim == 1:
-            M = A.shape[0]
-            K = 1
+            M = 1
+            K = A.shape[0]
         else:
             M, K = math.prod(A.shape[:-1]), A.shape[-1]
         N = B.shape[1]
-        # out = torch.empty((M, B.shape[0]), dtype=A.dtype, device=A.device)
-        out = torch.empty((M, B.shape[1]), dtype=A.dtype, device=A.device)
-        assert(K == B.shape[0])
+        if K != B.shape[0]:
+            raise RuntimeError(f"matmul inner dim mismatch: {K} vs {B.shape[0]}")
+        out = torch.empty((M, N), dtype=out_dtype, device=A.device)
         A_2d = A.view(M, K)
-        print(f"[_impl_matmul]  {A_2d.size()=} {B.size()=} {out.size()=} {A_2d.data_ptr()=} {B.data_ptr()=} {out.data_ptr()=}")
         opnode = OpNode.from_capture(
-            #! note: 这个opName与MK DEFINE OP 对齐, _KERNEL_NAME与实现对齐.
-            op_name="matmulA5",
+            op_name=op_name,
             inputs=[A_2d, B],
             outputs=[out],
-            kernel_bundle=_kernel_bundle,
+            kernel_bundle=kernel_bundle,
         )
         ctx.record(opnode)
         return out.view(M, N)

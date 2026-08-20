@@ -1,6 +1,7 @@
 #include "register_matmulA5.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 extern "C" {__attribute__((weak)) void *__dso_handle = nullptr;}
 
@@ -16,6 +17,20 @@ static mk::SchemaBuilder defineMatmulSchema() {
     //     .tileDims("m", "n")
     //     .reads("A", {axismap::dim("m"), axismap::all()})
     //     .reads("B", {axismap::all(), axismap::dim("n")});
+    return op;
+}
+
+static mk::SchemaBuilder defineMatmulF32Bf16Schema() {
+    using namespace mk;
+    auto op = schemaBuilder("MatmulA5F32Bf16").inputs("A", "B").outputs("C");
+    op.output("C")
+        .like(op.input("A"))
+        .dtype(DType::BF16)
+        .shape({dim("A", 0), dim("B", 1)});
+    op.outputTile("C")
+        .tileDims("m", "n")
+        .reads("A", {axismap::dim("m"), axismap::all()})
+        .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 
@@ -65,6 +80,17 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
     return {{"C", sizes}};
+}
+
+static std::vector<mk::TileSize> MatmulF32Bf16TilingFunc(
+    const OpTilingContext &ctx,
+    MatmulOpArgs &tilingData) {
+    if (ctx.inputs.size() != 2 || ctx.outputs.size() != 1 ||
+        ctx.inputs[0].dtype != DType::F32 || ctx.inputs[1].dtype != DType::F32 ||
+        ctx.outputs[0].dtype != DType::BF16) {
+        throw std::runtime_error("matmulA5_f32_bf16 requires F32,F32 -> BF16");
+    }
+    return MatmulTilingFunc(ctx, tilingData);
 }
 
 static std::vector<mk::TileSize> MatmulQKVTilingFunc(
@@ -187,6 +213,18 @@ MK_DEFINE_OP(matmul_lmheadA5,
         "tiled_matmul_columnmajorA5",
         "matmulA5",
         "./operators/matmul/kernel/matmulA5.cpp",
+        MK_KernelType::CUBE,
+    }
+);
+
+MK_DEFINE_OP(matmulA5_f32_bf16,
+    mk::operators::MatmulOpArgs,
+    mk::operators::defineMatmulF32Bf16Schema,
+    mk::operators::MatmulF32Bf16TilingFunc,
+    {
+        "tiled_matmulA5_f32_bf16",
+        "matmulA5",
+        "./operators/matmulA5/kernel/matmulA5.cpp",
         MK_KernelType::CUBE,
     }
 );
