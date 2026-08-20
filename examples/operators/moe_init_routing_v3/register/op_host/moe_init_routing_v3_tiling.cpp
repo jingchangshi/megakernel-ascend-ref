@@ -242,6 +242,21 @@ TilingStatus MoeInitRoutingTilingBase::DoOpTiling()
     moeInitRoutingV3TilingData.gatherFirstFullload = 0;
     moeInitRoutingV3TilingData.activeNum = n_ * k_;
     moeInitRoutingV3TilingData.expertCapacity = 0;
+    // 专家参数：kernel 依赖 actualExpertNum 计算 expertTotalCount 的读取偏移并据此
+    // 决定 needCoreNum_（actualExpertNum=0 会让核空转、输出全 0）。从类默认值写入，
+    // 保持一致。rowIdxType=1(SCATTER)：从 expandedRowIdx 读每行源索引。
+    moeInitRoutingV3TilingData.expertNum = expertNum;
+    moeInitRoutingV3TilingData.actualExpertNum = expertNum;
+    moeInitRoutingV3TilingData.expertStart = expertStart;
+    moeInitRoutingV3TilingData.expertEnd = expertEnd;
+    moeInitRoutingV3TilingData.rowIdxType = rowIdxType;
+    moeInitRoutingV3TilingData.expertTokensNumType = expertTokensNumType;
+    moeInitRoutingV3TilingData.expertTokensNumFlag = expertTokensNumFlag;
+    // CalcMaxRowIdxPerLoopMxQuant 依赖 availUbSize_ 计算每循环可容纳的行索引数；
+    // 若不设置（保持 0），其返回负数 -> Tiling4GatherOutMxQuant 提前 return，
+    // colsLoops/perLoopCols/lastLoopCols 保持 0 -> kernel 的列循环不执行 -> 输出全 0。
+    // 与 moe_sort 的 DoOpTiling 一致：availUbSize_ = ubSize - SIMT_DCACHE_SIZE。
+    availUbSize_ = aicoreParams_.ubSize - SIMT_DCACHE_SIZE;
     sortLoopMaxElement = (aicoreParams_.ubSize - aivNum * ONE_BLOCK_BYTE) / (NUM_FOUR * NUM_TWO * NUM_FOUR) /
                          SORT32_ALIGN_ELEMENT * SORT32_ALIGN_ELEMENT;
     Tiling4GatherOutMxQuant();

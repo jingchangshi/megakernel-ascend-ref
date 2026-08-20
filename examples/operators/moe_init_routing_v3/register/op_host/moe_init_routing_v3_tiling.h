@@ -30,27 +30,6 @@ const static int64_t MX_QUANT_BLOCK_SIZE = 32LL;
 const static int64_t MXFPX_SCALE_BLOCK_SIZE = 64LL;
 
 #pragma pack(1)
-struct GatherOutComputeTilingData {
-    int64_t needCoreNum = 0;
-    int64_t activateRows = 0;
-    int64_t perCoreRows = 0;
-    int64_t perCoreK = 0;
-    int64_t perCorePerLoopK = 0;
-    int64_t perCoreLastLoopK = 0;
-    int64_t perCorePerLoopRows = 0;
-    int64_t perCoreLastLoopRows = 0;
-    int64_t lastCoreRows = 0;
-    int64_t lastCoreK = 0;
-    int64_t lastCorePerLoopK = 0;
-    int64_t lastCoreLastLoopK = 0;
-    int64_t lastCorePerLoopRows = 0;
-    int64_t lastCoreLastLoopRows = 0;
-    int64_t maxColsOneLoop = 0;
-    int64_t splitFlag = 0;
-};
-#pragma pack()
-
-#pragma pack(1)
 struct MoeV3Arch35GatherOutComputeTilingData {
     int64_t needCoreNum{0};
     int64_t perCoreIndicesElements{0};
@@ -67,47 +46,6 @@ struct MoeV3Arch35GatherOutComputeTilingData {
     int64_t activeNum{0};
     int64_t xCopyInQueueBufferNum{2};
     int64_t useCompactGatherOutDropPad{0};
-};
-#pragma pack()
-
-#pragma pack(1)
-struct SortOutComputeTilingData {
-    int64_t oneLoopMaxElements = 0;
-};
-#pragma pack()
-
-#pragma pack(1)
-struct VMSMiddleComputeTilingData {
-    int64_t needCoreNum = 0;
-};
-#pragma pack()
-
-#pragma pack(1)
-struct VBSComputeTilingData {
-    int64_t needCoreNum = 0;
-    int64_t perCoreElements = 0;
-    int64_t perCoreLoops = 0;
-    int64_t perCorePerLoopElements = 0;
-    int64_t perCoreLastLoopElements = 0;
-    int64_t lastCoreElements = 0;
-    int64_t lastCoreLoops = 0;
-    int64_t lastCorePerLoopElements = 0;
-    int64_t lastCoreLastLoopElements = 0;
-    int64_t oneLoopMaxElements = 0;
-};
-#pragma pack()
-
-#pragma pack(1)
-struct MoeExpertTokensCountTilingData {
-    int64_t needCoreNum = 0;
-    int64_t perCoreElements = 0;
-    int64_t lastCoreElements = 0;
-    int64_t perCoreLoops = 0;
-    int64_t perCorePerLoopElements = 0;
-    int64_t perCoreLastLoopElements = 0;
-    int64_t lastCoreLoops = 0;
-    int64_t lastCorePerLoopElements = 0;
-    int64_t lastCoreLastLoopElements = 0;
 };
 #pragma pack()
 
@@ -141,12 +79,7 @@ struct MoeInitRoutingV3TilingData {
     int64_t gatherFirstFullload = 0;
     int64_t activeNum = 0;
     int64_t expertCapacity = 0;
-    VBSComputeTilingData vbsComputeParamsOp;
-    VMSMiddleComputeTilingData vmsMiddleComputeParamsOp;
-    SortOutComputeTilingData sortOutComputeParamsOp;
-    GatherOutComputeTilingData srcToDstComputeParamsOp;
     MoeV3Arch35GatherOutComputeTilingData gatherOutComputeParamsOp;
-    MoeExpertTokensCountTilingData expertTokensCountParamsOp;
     int64_t tilingkey = 0;
 };
 #pragma pack()
