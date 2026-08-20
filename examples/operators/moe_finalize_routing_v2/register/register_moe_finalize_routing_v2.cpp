@@ -1,6 +1,7 @@
 #include "register_moe_finalize_routing_v2.h"
 #include "op_host/moe_finalize_routing_v2_tiling.h"
 #include "blade.h"
+#include <acl/acl.h>
 
 namespace mk::operators {
 
@@ -17,6 +18,20 @@ static inline ::TileOps::DataType ConvertDType(DType dtype) {
         default:
             return ::TileOps::DataType::BF16;
     }
+}
+
+static inline int64_t GetHardwareAiCoreNum() {
+    constexpr int64_t FALLBACK_CORE_NUM = 20;
+    int32_t deviceId = 0;
+    int64_t coreNum = 0;
+    if (aclrtGetDevice(&deviceId) != ACL_SUCCESS) {
+        return FALLBACK_CORE_NUM;
+    }
+    if (aclrtGetDeviceInfo(static_cast<uint32_t>(deviceId), ACL_DEV_ATTR_AICORE_CORE_NUM, &coreNum) != ACL_SUCCESS ||
+        coreNum <= 0) {
+        return FALLBACK_CORE_NUM;
+    }
+    return coreNum;
 }
 
 } // namespace TileOpsHelper
@@ -129,7 +144,7 @@ std::vector<mk::TileSize> MoeFinalizeRoutingV2TilingFunc(
     inputShapes.outShape = {outputShape.begin(), outputShape.end()};
 
     ::TileOps::DataType dataType = TileOpsHelper::ConvertDType(ctx.inputs[0].dtype);
-    int64_t tileNums = 20;
+    int64_t tileNums = TileOpsHelper::GetHardwareAiCoreNum();
     int64_t ubSize = 16 * 1024;
 
     ::TileOps::MoeFinalizeRoutingV2TilingData fullTiling;
@@ -166,9 +181,20 @@ std::vector<mk::TileSize> MoeFinalizeRoutingV2TilingFunc(
     tilingData.dropPadMode = fullTiling.dropPadMode;
     tilingData.scalesIsNull = fullTiling.scalesIsNull;
     tilingData.workSpaceSize = fullTiling.workSpaceSize;
+    tilingData.nHParallelMode = fullTiling.nHParallelMode;
+    tilingData.scalesDataType = static_cast<int64_t>(TileOpsHelper::ConvertDType(ctx.inputs[5].dtype));
 
     int64_t hiddenDim = ctx.outputs[0].shape.size() > 1 ? ctx.outputs[0].shape[1] : 1;
     int64_t coreNum = fullTiling.usedCoreNum;
+    if (fullTiling.nHParallelMode != 0) {
+        // Multiple cores write disjoint H slices of the same physical token
+        // rows.  A regular {1, H} partition would create only N tasks and
+        // defeat N x H parallelism when N is small, so repeat the full output
+        // tile once per scheduled core.  Dependencies remain conservative:
+        // downstream consumers wait for every repeated producer tile.
+        int64_t tokenNum = ctx.outputs[0].shape.size() > 0 ? ctx.outputs[0].shape[0] : 1;
+        return {mk::repeatedTile("y", {tokenNum, hiddenDim}, coreNum)};
+    }
     std::vector<mk::TileSize> tiles;
     for (int64_t i = 0; i < coreNum; i++) {
         tiles.push_back(mk::TileSize{"y", std::vector<int64_t>{1, hiddenDim}});

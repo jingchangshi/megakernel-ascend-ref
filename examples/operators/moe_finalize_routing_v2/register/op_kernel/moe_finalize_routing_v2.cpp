@@ -97,6 +97,9 @@ inline __aicore__ void InitTilingData(const __gm__ MoeFinalizeRoutingV2TilingDat
     tilingdata.skip1IsNull = p_tilingdata->skip1IsNull;
     tilingdata.dropPadMode = p_tilingdata->dropPadMode;
     tilingdata.scalesIsNull = p_tilingdata->scalesIsNull;
+    tilingdata.workSpaceSize = p_tilingdata->workSpaceSize;
+    tilingdata.nHParallelMode = p_tilingdata->nHParallelMode;
+    tilingdata.scalesDataType = p_tilingdata->scalesDataType;
 }
 
 inline __aicore__ bool TilingKeyIs(MoeFinalizeRoutingV2TilingData& tilingData, int64_t tilingKey)
@@ -204,10 +207,24 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
                 i);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_V2)) {
-        MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, true> op(tilingData, pipe);
-        op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
-                i);
+#ifdef ENABLE_PLATFORM_A5
+        if (tilingData.scalesDataType == static_cast<int64_t>(DataType::FLOAT)) {
+            MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, float, true> op(tilingData, pipe);
+            op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
+                    userWS, i);
+            op.Process(i);
+        } else {
+            MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, true> op(tilingData, pipe);
+            op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
+                    userWS, i);
+            op.Process(i);
+        }
+#else
+        MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, true> op(tilingData, pipe);
+        op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
+                userWS, i);
         op.Process(i);
+#endif
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_DB_ALL_BIAS_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDbAllBias<float, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
@@ -301,11 +318,24 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
                 i);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_V2_WITHOUT_BIAS)) {
-        MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, false> op(tilingData, pipe);
-        op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
-                i);
-        //return;
+#ifdef ENABLE_PLATFORM_A5
+        if (tilingData.scalesDataType == static_cast<int64_t>(DataType::FLOAT)) {
+            MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, float, false> op(tilingData, pipe);
+            op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
+                    userWS, i);
+            op.Process(i);
+        } else {
+            MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, false> op(tilingData, pipe);
+            op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
+                    userWS, i);
+            op.Process(i);
+        }
+#else
+        MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, false> op(tilingData, pipe);
+        op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
+                userWS, i);
         op.Process(i);
+#endif
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_DB_ALL_BIAS_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDbAllBias<float, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,

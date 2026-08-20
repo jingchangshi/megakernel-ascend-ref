@@ -24,7 +24,7 @@ namespace MoeFinalizeRoutingV2 {
 
 using namespace AscendC;
 
-template <typename T, const bool ISBIASEXIST>
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
 class MoeFinalizeRoutingV2Bf16Cuth {
 public:
     __aicore__ inline MoeFinalizeRoutingV2Bf16Cuth(
@@ -43,6 +43,9 @@ private:
     __aicore__ inline void CopyOut(int64_t nLoopIdx, int64_t bias, int64_t dataLen);
     __aicore__ inline int64_t AlignmentProcess(int64_t param);
     __aicore__ inline int64_t PadProcessT(int64_t param);
+    __aicore__ inline int64_t ScaleAlignmentProcess(int64_t param);
+    __aicore__ inline int64_t PadProcessScale(int64_t param);
+    __aicore__ inline float ScaleToFloat(ScaleT value);
 
 private:
     TPipe &pipe_;
@@ -69,7 +72,7 @@ private:
     GlobalTensor<T> gmSkip1_;
     GlobalTensor<T> gmSkip2_;
     GlobalTensor<T> gmBias_;
-    GlobalTensor<T> gmScales_;
+    GlobalTensor<ScaleT> gmScales_;
     GlobalTensor<int32_t> gmExpandedSrcToDstRow_;
     GlobalTensor<int32_t> gmExpertForSourceRow_;
     GlobalTensor<T> gmOut_;
@@ -81,8 +84,10 @@ private:
     int64_t inputScalesAndExpertIdx_{0};
     int64_t outputIdx_{0};
     int64_t curCoreHandleNumPerLoop_{0};
+    int64_t currentTokenIdx_{0};
 
     const int64_t onceAlgnNum_{ONE_BLK_SIZE / static_cast<int64_t>(sizeof(T))};
+    const int64_t scaleOnceAlgnNum_{ONE_BLK_SIZE / static_cast<int64_t>(sizeof(ScaleT))};
 
     bool isPadNormalH_ = false;
     bool isPadUnnormalH_ = false;
@@ -95,20 +100,42 @@ private:
     uint16_t rightPaddingKInt32_ = 0;
 };
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline int64_t MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::AlignmentProcess(int64_t param)
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline int64_t MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::AlignmentProcess(int64_t param)
 {
     return (param + onceAlgnNum_ - 1) / onceAlgnNum_ * onceAlgnNum_;
 }
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline int64_t MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::PadProcessT(int64_t param)
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline int64_t MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::PadProcessT(int64_t param)
 {
     return  onceAlgnNum_ - param % onceAlgnNum_;
 }
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CkechColAlignment()
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline int64_t MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::ScaleAlignmentProcess(int64_t param)
+{
+    return (param + scaleOnceAlgnNum_ - 1) / scaleOnceAlgnNum_ * scaleOnceAlgnNum_;
+}
+
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline int64_t MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::PadProcessScale(int64_t param)
+{
+    return scaleOnceAlgnNum_ - param % scaleOnceAlgnNum_;
+}
+
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline float MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::ScaleToFloat(ScaleT value)
+{
+    if constexpr (IsSameType<ScaleT, float>::value) {
+        return value;
+    } else {
+        return ToFloat(value);
+    }
+}
+
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::CkechColAlignment()
 {
     if (tilingData_.normalH * sizeof(T) % ONE_BLK_SIZE) {
         isPadNormalH_ = true;
@@ -120,9 +147,9 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CkechColAli
         rightPaddingUnnormalH_ = PadProcessT(tilingData_.unnormalH);
     }
 
-    if (tilingData_.K * sizeof(T) % ONE_BLK_SIZE) {
+    if (tilingData_.K * sizeof(ScaleT) % ONE_BLK_SIZE) {
         isPadK_ = true;
-        rightPaddingK_ = PadProcessT(tilingData_.K);
+        rightPaddingK_ = PadProcessScale(tilingData_.K);
     }
 
    if (tilingData_.K * INT32_BYTES % ONE_BLK_SIZE) {
@@ -131,13 +158,17 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CkechColAli
     }
 }
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Init(GM_ADDR expandedPermutedRows,
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::Init(GM_ADDR expandedPermutedRows,
     GM_ADDR expandedSrcToDstRow, GM_ADDR skip1,GM_ADDR skip2,
     GM_ADDR bias, GM_ADDR scales, GM_ADDR expertForSourceRow, GM_ADDR out,
     GM_ADDR workspace,uint16_t tileIdx)
 {
-    if (tileIdx + 1 == tilingData_.usedCoreNum) {
+    const bool nHParallel = tilingData_.nHParallelMode != 0;
+    if (nHParallel) {
+        // Each loop handles exactly one (token, H-slice) task.
+        curCoreHandleNumPerLoop_ = 1;
+    } else if (tileIdx + 1 == tilingData_.usedCoreNum) {
         curCoreHandleNumPerLoop_ = tilingData_.tailCoreHandleNumPerLoop;
     } else {
         curCoreHandleNumPerLoop_ = tilingData_.normalCoreHandleNumPerLoop;
@@ -146,27 +177,32 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Init(GM_ADD
     CkechColAlignment();
 
     // gmInput分核 && 输入偏移量初始化
-    inputSkipIdx_ = tileIdx * tilingData_.normalCoreHandleNum * tilingData_.H;
+    inputSkipIdx_ = nHParallel ? 0 : tileIdx * tilingData_.normalCoreHandleNum * tilingData_.H;
+    const int64_t skipBufferSize = nHParallel ? tilingData_.totalRowNum * tilingData_.H :
+        tilingData_.normalCoreHandleNum * tilingData_.H;
     if (tilingData_.skip1IsNull == 0) {
-        gmSkip1_.SetGlobalBuffer((__gm__ T *)skip1 + inputSkipIdx_, tilingData_.normalCoreHandleNum * tilingData_.H);
+        gmSkip1_.SetGlobalBuffer((__gm__ T *)skip1 + inputSkipIdx_, skipBufferSize);
     }
     pipe_.InitBuffer(skip1Queue_, 1, tilingData_.normalCoreHandleNumPerLoop * AlignmentProcess(tilingData_.normalH) * sizeof(T));
     if (tilingData_.skip2IsNull == 0) {
-        gmSkip2_.SetGlobalBuffer((__gm__ T *)skip2 + inputSkipIdx_, tilingData_.normalCoreHandleNum * tilingData_.H);
+        gmSkip2_.SetGlobalBuffer((__gm__ T *)skip2 + inputSkipIdx_, skipBufferSize);
         pipe_.InitBuffer(skip2Queue_, 1, tilingData_.normalCoreHandleNumPerLoop * AlignmentProcess(tilingData_.normalH) * sizeof(T));
         pipe_.InitBuffer(skip2CastBuf_, tilingData_.normalCoreHandleNumPerLoop * AlignmentProcess(tilingData_.normalH) * sizeof(float));
     }
 
-    inputScalesAndExpertIdx_ = tileIdx * tilingData_.normalCoreHandleNum * tilingData_.K;
+    inputScalesAndExpertIdx_ = nHParallel ? 0 : tileIdx * tilingData_.normalCoreHandleNum * tilingData_.K;
+    const int64_t routeBufferSize = nHParallel ? tilingData_.totalRowNum * tilingData_.K :
+        tilingData_.normalCoreHandleNum * tilingData_.K;
     if (tilingData_.scalesIsNull == 0) {
-        gmScales_.SetGlobalBuffer((__gm__ T *)scales + inputScalesAndExpertIdx_, tilingData_.normalCoreHandleNum * tilingData_.K);
-        pipe_.InitBuffer(scalesQueue_, BUFFER_NUM, tilingData_.normalCoreHandleNumPerLoop * AlignmentProcess(tilingData_.K) * sizeof(T));
+        gmScales_.SetGlobalBuffer((__gm__ ScaleT *)scales + inputScalesAndExpertIdx_, routeBufferSize);
+        pipe_.InitBuffer(scalesQueue_, BUFFER_NUM,
+            tilingData_.normalCoreHandleNumPerLoop * ScaleAlignmentProcess(tilingData_.K) * sizeof(ScaleT));
     }
 
     gmExpandedSrcToDstRow_.SetGlobalBuffer((__gm__ int32_t *)expandedSrcToDstRow, tilingData_.totalRowNum * tilingData_.K);
 
-    outputIdx_ = tileIdx * tilingData_.normalCoreHandleNum * tilingData_.H;
-    gmOut_.SetGlobalBuffer((__gm__ T *)out + outputIdx_, tilingData_.normalCoreHandleNum * tilingData_.H);
+    outputIdx_ = nHParallel ? 0 : tileIdx * tilingData_.normalCoreHandleNum * tilingData_.H;
+    gmOut_.SetGlobalBuffer((__gm__ T *)out + outputIdx_, skipBufferSize);
 
     gmExpandedPermutedRows_.SetGlobalBuffer((__gm__ T *)expandedPermutedRows, tilingData_.totalRowNum * tilingData_.K * tilingData_.H);
     
@@ -177,7 +213,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Init(GM_ADD
         pipe_.InitBuffer(biasCastBuf0_, AlignmentProcess(tilingData_.normalH) * sizeof(float));
         pipe_.InitBuffer(biasCastBuf1_, AlignmentProcess(tilingData_.normalH) * sizeof(float));
         gmExpertForSourceRow_.SetGlobalBuffer((__gm__ int32_t *)expertForSourceRow + inputScalesAndExpertIdx_,
-                                tilingData_.normalCoreHandleNum * tilingData_.K);
+                                routeBufferSize);
         pipe_.InitBuffer(expertForSourceRowQueue_, BUFFER_NUM,
                         tilingData_.normalCoreHandleNumPerLoop * Int32AlignmentProcess(tilingData_.K) * sizeof(int32_t));
     }
@@ -199,13 +235,15 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Init(GM_ADD
     pipe_.InitBuffer(expandedPermutedRowsCastBuf1_, AlignmentProcess(tilingData_.normalH) * sizeof(float));
 }
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CopyIn(int64_t nLoopIdx, int64_t bias, int64_t dataLen,
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::CopyIn(int64_t nLoopIdx, int64_t bias, int64_t dataLen,
     bool isPadH, int64_t rightPaddingH)
 {
-    LocalTensor<T> scalesLocal;
+    const int64_t tokenInBuffer = tilingData_.nHParallelMode != 0 ? currentTokenIdx_ :
+        nLoopIdx / (tilingData_.hSliceNum + 1);
+    LocalTensor<ScaleT> scalesLocal;
     if (tilingData_.scalesIsNull == 0) {
-        scalesLocal = scalesQueue_.AllocTensor<T>();
+        scalesLocal = scalesQueue_.AllocTensor<ScaleT>();
     }
     LocalTensor<int32_t> expertForSourceRowLocal;
     if constexpr (ISBIASEXIST) {
@@ -225,21 +263,21 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CopyIn(int6
     DataCopyPadParams padParamsSkip{isPadH, 0, static_cast<uint8_t>(rightPaddingH), 0};
     if (tilingData_.skip1IsNull == 0) {
 #ifndef __CCE_KT_TEST__
-        DataCopyPad(skip1Local, gmSkip1_[nLoopIdx / (tilingData_.hSliceNum + 1) * tilingData_.H + bias], copyParamsSkip, padParamsSkip);
+        DataCopyPad(skip1Local, gmSkip1_[tokenInBuffer * tilingData_.H + bias], copyParamsSkip, padParamsSkip);
 #endif
     }
     if (tilingData_.skip2IsNull == 0) {
 #ifndef __CCE_KT_TEST__
-        DataCopyPad(skip2Local, gmSkip2_[nLoopIdx / (tilingData_.hSliceNum + 1) * tilingData_.H + bias], copyParamsSkip, padParamsSkip);
+        DataCopyPad(skip2Local, gmSkip2_[tokenInBuffer * tilingData_.H + bias], copyParamsSkip, padParamsSkip);
 #endif
     }
 
     // ---------------------------- [Scales] -------------------------------
     if (tilingData_.scalesIsNull == 0) {
-        DataCopyParams copyParamsScales{1, static_cast<uint16_t>(tilingData_.K * sizeof(T)), 0, 0};
+        DataCopyParams copyParamsScales{1, static_cast<uint16_t>(tilingData_.K * sizeof(ScaleT)), 0, 0};
         DataCopyPadParams padParamsScales{isPadK_, 0, static_cast<uint8_t>(rightPaddingK_), 0};
 #ifndef __CCE_KT_TEST__
-        DataCopyPad(scalesLocal, gmScales_[nLoopIdx / (tilingData_.hSliceNum + 1) * tilingData_.K], copyParamsScales, padParamsScales);
+        DataCopyPad(scalesLocal, gmScales_[tokenInBuffer * tilingData_.K], copyParamsScales, padParamsScales);
 #endif
     }
     // ---------------------------- [Expert] -------------------------------
@@ -247,7 +285,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CopyIn(int6
         DataCopyParams copyParamsExpert{1, static_cast<uint16_t>(tilingData_.K * sizeof(int32_t)), 0, 0};
         DataCopyPadParams padParamsExpert{isPadKInt32_, 0, static_cast<uint8_t>(rightPaddingKInt32_), 0};
 #ifndef __CCE_KT_TEST__
-        DataCopyPad(expertForSourceRowLocal, gmExpertForSourceRow_[nLoopIdx / (tilingData_.hSliceNum + 1) * tilingData_.K],
+        DataCopyPad(expertForSourceRowLocal, gmExpertForSourceRow_[tokenInBuffer * tilingData_.K],
             copyParamsExpert, padParamsExpert);
 #endif
     }
@@ -267,14 +305,16 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CopyIn(int6
     }
 }
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int64_t nLoopIdx, int64_t bias, int64_t dataLen,
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::Compute(int64_t nLoopIdx, int64_t bias, int64_t dataLen,
     bool isPadH, int64_t rightPaddingH, uint16_t tileIdx)
 {
+    const int64_t tokenIndex = tilingData_.nHParallelMode != 0 ? currentTokenIdx_ :
+        nLoopIdx / (tilingData_.hSliceNum + 1) + tileIdx * tilingData_.normalCoreHandleNum;
     LocalTensor<T> outLocal = outQueue_.AllocTensor<T>();
-    LocalTensor<T> scalesLocal;
+    LocalTensor<ScaleT> scalesLocal;
     if (tilingData_.scalesIsNull == 0) {
-        scalesLocal = scalesQueue_.DeQue<T>();
+        scalesLocal = scalesQueue_.DeQue<ScaleT>();
     }
     LocalTensor<float> skip1CastUb = skip1CastBuf_.Get<float>();
     LocalTensor<T> skip1Local;
@@ -332,10 +372,9 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int
         wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
         int64_t expandedSrcToDstRowIndexDb0 = 0; 
         if (tilingData_.dropPadMode == MODE_VALUE_0 || tilingData_.dropPadMode == MODE_VALUE_1) {
-            expandedSrcToDstRowIndexDb0 = nLoopIdx / (tilingData_.hSliceNum + 1) + PARALLEL_NUM * i * tilingData_.totalRowNum + tileIdx * tilingData_.normalCoreHandleNum;
+            expandedSrcToDstRowIndexDb0 = tokenIndex + PARALLEL_NUM * i * tilingData_.totalRowNum;
         } else if (tilingData_.dropPadMode == MODE_VALUE_2 || tilingData_.dropPadMode == MODE_VALUE_3) {
-            expandedSrcToDstRowIndexDb0 = nLoopIdx / (tilingData_.hSliceNum + 1) * tilingData_.K + PARALLEL_NUM * i + 
-                                            tileIdx * tilingData_.normalCoreHandleNum * tilingData_.K;
+            expandedSrcToDstRowIndexDb0 = tokenIndex * tilingData_.K + PARALLEL_NUM * i;
         }
         int64_t expandedPermutedRowsIndexDb0 = gmExpandedSrcToDstRow_.GetValue(expandedSrcToDstRowIndexDb0);
         set_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
@@ -348,7 +387,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int
         }
         float scalesValDb0 = 1.0;
         if (tilingData_.scalesIsNull == 0) {
-            scalesValDb0 = ToFloat(scalesLocal.GetValue(PARALLEL_NUM * i));
+            scalesValDb0 = ScaleToFloat(scalesLocal.GetValue(PARALLEL_NUM * i));
         }
         set_flag(PIPE_S, PIPE_MTE2, EVENT_ID2);
 
@@ -356,10 +395,9 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int
         wait_flag(PIPE_V, PIPE_S, EVENT_ID1);
         int64_t expandedSrcToDstRowIndexDb1 = 0;
         if (tilingData_.dropPadMode == MODE_VALUE_0 || tilingData_.dropPadMode == MODE_VALUE_1) {
-            expandedSrcToDstRowIndexDb1 = nLoopIdx / (tilingData_.hSliceNum + 1) + (PARALLEL_NUM * i + 1) * tilingData_.totalRowNum + tileIdx * tilingData_.normalCoreHandleNum;
+            expandedSrcToDstRowIndexDb1 = tokenIndex + (PARALLEL_NUM * i + 1) * tilingData_.totalRowNum;
         } else if (tilingData_.dropPadMode == MODE_VALUE_2 || tilingData_.dropPadMode == MODE_VALUE_3) {
-            expandedSrcToDstRowIndexDb1 = nLoopIdx / (tilingData_.hSliceNum + 1) * tilingData_.K + (PARALLEL_NUM * i + 1) + 
-                                            tileIdx * tilingData_.normalCoreHandleNum * tilingData_.K;
+            expandedSrcToDstRowIndexDb1 = tokenIndex * tilingData_.K + (PARALLEL_NUM * i + 1);
         }
         int64_t expandedPermutedRowsIndexDb1 = gmExpandedSrcToDstRow_.GetValue(expandedSrcToDstRowIndexDb1);
         set_flag(PIPE_S, PIPE_MTE2, EVENT_ID1);
@@ -372,7 +410,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int
         }
         float scalesValDb1 = 1.0;
         if (tilingData_.scalesIsNull == 0) {
-            scalesValDb1 = ToFloat(scalesLocal.GetValue(PARALLEL_NUM * i + 1));
+            scalesValDb1 = ScaleToFloat(scalesLocal.GetValue(PARALLEL_NUM * i + 1));
         }
         set_flag(PIPE_S, PIPE_MTE2, EVENT_ID3);
 
@@ -478,10 +516,10 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int
         wait_flag(PIPE_V, PIPE_S, EVENT_ID0);
         int64_t expandedSrcToDstRowIndexDb0 = 0; 
         if (tilingData_.dropPadMode == MODE_VALUE_0 || tilingData_.dropPadMode == MODE_VALUE_1) {
-            expandedSrcToDstRowIndexDb0 = nLoopIdx / (tilingData_.hSliceNum + 1) + (tilingData_.K - 1) * tilingData_.totalRowNum + tileIdx * tilingData_.normalCoreHandleNum;
+            expandedSrcToDstRowIndexDb0 = tokenIndex + (tilingData_.K - 1) * tilingData_.totalRowNum;
         } else if (tilingData_.dropPadMode == MODE_VALUE_2 || tilingData_.dropPadMode == MODE_VALUE_3) {
 
-            expandedSrcToDstRowIndexDb0 = nLoopIdx / (tilingData_.hSliceNum + 1) + (tilingData_.K - 1) * tilingData_.totalRowNum + tileIdx * tilingData_.normalCoreHandleNum;
+            expandedSrcToDstRowIndexDb0 = tokenIndex * tilingData_.K + (tilingData_.K - 1);
         }
         int64_t expandedPermutedRowsIndexDb0 = gmExpandedSrcToDstRow_.GetValue(expandedSrcToDstRowIndexDb0);
         set_flag(PIPE_S, PIPE_MTE2, EVENT_ID0);
@@ -493,7 +531,7 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int
         }
         float scalesValDb0 = 1.0;
         if (tilingData_.scalesIsNull == 0) {
-            scalesValDb0 = ToFloat(scalesLocal.GetValue(tilingData_.K - 1));
+            scalesValDb0 = ScaleToFloat(scalesLocal.GetValue(tilingData_.K - 1));
         }
         set_flag(PIPE_S, PIPE_MTE2, EVENT_ID2);
 
@@ -570,24 +608,50 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Compute(int
     }
 }
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::CopyOut(int64_t nLoopIdx, int64_t bias, int64_t dataLen)
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::CopyOut(int64_t nLoopIdx, int64_t bias, int64_t dataLen)
 {
+    const int64_t tokenInBuffer = tilingData_.nHParallelMode != 0 ? currentTokenIdx_ :
+        nLoopIdx / (tilingData_.hSliceNum + 1);
     LocalTensor<T> outLocal = outQueue_.DeQue<T>();
     DataCopyParams copyParams{1, static_cast<uint16_t>(dataLen * sizeof(T)), 0, 0};
     wait_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
 #ifndef __CCE_KT_TEST__
-    DataCopyPad(gmOut_[nLoopIdx / (tilingData_.hSliceNum + 1) * tilingData_.H + bias], outLocal, copyParams);
+    DataCopyPad(gmOut_[tokenInBuffer * tilingData_.H + bias], outLocal, copyParams);
 #endif
     outQueue_.FreeTensor(outLocal);
 }
 
-template <typename T, const bool ISBIASEXIST>
-__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ISBIASEXIST>::Process(uint16_t tileIdx)
+template <typename T, typename ScaleT, const bool ISBIASEXIST>
+__aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::Process(uint16_t tileIdx)
 {
     if (tileIdx >= tilingData_.usedCoreNum) {
         return;
     }
+    if (tilingData_.nHParallelMode != 0) {
+        const int64_t hSliceCount = tilingData_.hSliceNum + 1;
+        const int64_t totalTaskCount = tilingData_.totalRowNum * hSliceCount;
+        const int64_t tasksPerCore = totalTaskCount / tilingData_.usedCoreNum;
+        const int64_t remainder = totalTaskCount % tilingData_.usedCoreNum;
+        const int64_t taskCount = tasksPerCore + (tileIdx < remainder ? 1 : 0);
+        const int64_t taskBegin = tileIdx * tasksPerCore + (tileIdx < remainder ? tileIdx : remainder);
+
+        for (int64_t taskOffset = 0; taskOffset < taskCount; ++taskOffset) {
+            const int64_t taskIndex = taskBegin + taskOffset;
+            currentTokenIdx_ = taskIndex / hSliceCount;
+            const int64_t hSliceIndex = taskIndex % hSliceCount;
+            const bool isNormalH = hSliceIndex < tilingData_.hSliceNum;
+            const int64_t bias = hSliceIndex * tilingData_.normalH;
+            const int64_t dataLen = isNormalH ? tilingData_.normalH : tilingData_.unnormalH;
+            const int64_t rightPaddingH = isNormalH ? rightPaddingNormalH_ : rightPaddingUnnormalH_;
+            const bool isPadH = isNormalH ? isPadNormalH_ : isPadUnnormalH_;
+            CopyIn(taskIndex, bias, dataLen, isPadH, rightPaddingH);
+            Compute(taskIndex, bias, dataLen, isPadH, rightPaddingH, tileIdx);
+            CopyOut(taskIndex, bias, dataLen);
+        }
+        return;
+    }
+
     int64_t loopCount = tilingData_.normalCoreLoopNum;
     if ((tileIdx + 1) == tilingData_.usedCoreNum) {
         loopCount = tilingData_.tailCoreLoopNum;
