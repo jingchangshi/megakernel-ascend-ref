@@ -76,6 +76,7 @@ ascendc_lib.define("add(Tensor x1, Tensor x2) -> Tensor")
 ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("swiglu_group_quant(Tensor x, Tensor group_list, Tensor expert_depend, int dim=-1, int expert_num=256, int block_in=32) -> (Tensor, Tensor,Tensor,Tensor)")
 ascendc_lib.define("cumsum(Tensor x) -> Tensor")
+ascendc_lib.define("compact_active_experts(Tensor expert_counts) -> Tensor")
 ascendc_lib.define("matmul_w4a8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB, bool upGate=False) -> Tensor")
 ascendc_lib.define("abs(Tensor x) -> Tensor")
 ascendc_lib.define("dynamic_quant_v2(Tensor x) -> (Tensor, Tensor, Tensor)")
@@ -115,6 +116,7 @@ from .moe_gating_topk import _impl_moe_gating_topk  # noqa: E402
 from .batchmatmul import _impl_batchmatmul  # noqa: E402
 from .swiglu_group_quant import _impl_swiglu_group_quant  #   # noqa: E402
 from .cumsum import _impl_cumsum  #   # noqa: E402
+from .compact_active_experts import _impl_compact_active_experts # noqa: E402
 from .matmul_w4a8 import _impl_matmul_w4a8  #   # noqa: E402
 from .abs import _impl_abs  #   # noqa: E402
 from .dynamic_quant_v2 import _impl_dynamic_quant_v2  # noqa: E402
@@ -153,6 +155,7 @@ ascendc_lib.impl("moe_gating_topk", _impl_moe_gating_topk, "PrivateUse1")
 ascendc_lib.impl("swiglu_group_quant", _impl_swiglu_group_quant, "PrivateUse1")
 ascendc_lib.impl("batchmatmul", _impl_batchmatmul, "PrivateUse1")
 ascendc_lib.impl("cumsum", _impl_cumsum, "PrivateUse1")
+ascendc_lib.impl("compact_active_experts", _impl_compact_active_experts, "PrivateUse1")
 ascendc_lib.impl("matmul_w4a8", _impl_matmul_w4a8, "PrivateUse1")
 ascendc_lib.impl("abs", _impl_abs, "PrivateUse1")
 ascendc_lib.impl("dynamic_quant_v2", _impl_dynamic_quant_v2, "PrivateUse1")
@@ -193,6 +196,7 @@ __all__ = [
     "swiglu_group_quant",
     "batchmatmul",
     "cumsum",
+    "compact_active_experts",
     "matmul_w4a8",
     "abs",
     "dynamic_quant_v2",

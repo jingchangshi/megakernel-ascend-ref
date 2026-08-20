@@ -22,7 +22,7 @@ from blockrt.models.glm_5_2.quant_linear import W4A8Linear, W4A8GroupedLinear
 from blockrt.models.glm_5_2.moe import *
 from blockrt.models.glm_5_2.communicator import AllReduce
 from blockrt.models.glm_5_2.activation import SwigluGroupQuant
-from blockrt.models.glm_5_2.elementwise import Add, Cumsum, Abs
+from blockrt.models.glm_5_2.elementwise import Add, Cumsum, Abs, CompactActiveExperts
 
 # ============================================================================
 
@@ -196,13 +196,17 @@ class Glm52MoEExpert(nn.Module):
         self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, 16, False)
         self.finalize_routing = MoeFinalizeRouting()
         self.compute_expert_tokens = Cumsum()
+        self.compact_active_experts = CompactActiveExperts()
 
     def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor) -> Tensor:
         expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
-        # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
+        # cumsum and active-expert compaction are independent consumers of the
+        # raw count vector, so the graph can execute them in parallel.
+        activeExperts = self.compact_active_experts(expertTokensCountOrCumsumOut)
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
-        expandedXOut, ready_expert = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, expertTokensCountOrCumsumOut)
+        expandedXOut, ready_expert = self.up_proj(
+            expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, activeExperts)
         # Pass group_list (expertTokensCountOrCumsumOut) and expert_depend (ready_expert) for expert-based tiling
         expandedXOut, expandedXOutScale, expandedXOutOri_, ready_expert_swiglu = self.activ(expandedXOut, expertTokensCountOrCumsumOut, ready_expert)
         expandedXOut, ready_expert_ = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale, ready_expert_swiglu)
@@ -314,4 +318,3 @@ class Glm52DecoderLayer(nn.Module):
         hidden_state = self.mlp(hidden_state)
 
         return hidden_state, residual, topk_indices
-

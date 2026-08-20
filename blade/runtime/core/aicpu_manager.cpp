@@ -822,7 +822,7 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
 // MIX_COUNTER_SIZE=524288(2^19), OP_ID_SHIFT_BITS=6 → 8192个op槽位, 每槽64个tile
 // 保证opId < 8192时无hash冲突
 #define MIX_COUNTER_SIZE 524288
-#define OP_ID_SHIFT_BITS 6
+#define OP_ID_SHIFT_BITS 8
 uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 
 void handleDispatchedTasks(TileCallback cb) {
