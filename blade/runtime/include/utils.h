@@ -39,11 +39,13 @@ struct TaskStat {
     int32_t reserved;
     int64_t execStart;
     int64_t execEnd;
+    int64_t align[5]; // Cacheline 对齐
 };
 
 struct Metrics {
   int64_t taskCount;
   int64_t isMetricStop;
+  int64_t align[6];  // Cacheline 对齐
   TaskStat tasks[AICORE_MAX_EVENT_NUMS];
 };
 
