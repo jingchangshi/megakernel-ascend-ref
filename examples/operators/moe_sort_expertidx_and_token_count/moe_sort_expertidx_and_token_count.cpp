@@ -12,44 +12,14 @@ struct MoeSortExpertIdxAndTokenCountOpArgs;
 #include <vector>
 #include <cmath>
 #include <random>
+#include <algorithm>
 #include <cstdio>
-#include <fstream>
 #include "bfloat16.h"
 using bfloat16 = op::bfloat16;
 #include "fp8.h"
 using namespace std;
 using fp8_e4m3fn_t = fp8_e4m3;
 using fp8_e8m0_t = fp8_e8m0;
-
-bool ReadFile(const string &filePath, void *buffer, size_t bufferSize)
-{
-    if (buffer == nullptr) {
-        printf("Read file %s failed. Buffer is nullptr.\n", filePath.c_str());
-        return false;
-    }
-
-    // Open file
-    ifstream fd(filePath, ios::binary);
-    if (!fd) {
-        printf("Open file failed. path = %s.\n", filePath.c_str());
-        return false;
-    }
-
-    // Load file data in buffer
-    filebuf *buf = fd.rdbuf();
-    size_t size = buf->pubseekoff(0, ios::end, ios::in);
-    if (size == 0) {
-        printf("File %s size is 0\n", filePath.c_str());
-        return false;
-    }
-    if (size > bufferSize) {
-        printf("File %s size is larger than buffer size.\n", filePath.c_str());
-        return false;
-    }
-    buf->pubseekpos(0, ios::in);
-    buf->sgetn(static_cast<char *>(buffer), size);
-    return true;
-}
 
 int main() {
     using namespace mk;
@@ -70,14 +40,18 @@ int main() {
     int64_t activeRows = numTokens;
     int64_t expandedLen = numTokens * k;
 
-    GraphTensor x = gb.tensor("x", {numTokens, hiddenSize}, DType::BF16).pool(MemoryPool::Recyclable);
+    // 注意: schema 只声明 1 个输入 expertIdx。此前测试误把一个从不写入的 x
+    // (bf16) 当作输入传入，导致 op 的 ios 变成长度 5 的
+    // [x, expertIdx, out0, out1, out2]，而 kernel 按固定下标读
+    // [0]=expertIdx、[1..3]=outputs，于是 ios[0] 读到 x 的垃圾内存，结果全错。
+    // 这里只传入真正的输入 expertIdx。
     GraphTensor expertx = gb.tensor("expertIdx", {numTokens, k}, DType::I32).pool(MemoryPool::Recyclable);
 
     OpAttributes attrs;
     attrs.items["active_rows"] = std::vector<int64_t>{activeRows};
 
     auto op_result = gb.addOpWithShapeInfer("moe_sort_expertidx_and_token_count", "moe_sort_expertidx_and_token_count",
-        {x.id(), expertx.id()}, attrs);
+        {expertx.id()}, attrs);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner compiler;
@@ -85,23 +59,39 @@ int main() {
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
     LaunchPlan plan = compiler.buildLaunchPlan(graph, compileOpts);
 
-    int64_t xSize = numTokens * hiddenSize;
     int64_t expertIdxSize = numTokens * k;
-    int64_t workspaceSize = numTokens * k * 2 + 256 * 2;
     int64_t expandedRowIdxSize = numTokens * k;
     int64_t expertTokensCountOrCumsumSize = 256;
 
-    std::vector<bfloat16> hostX(xSize);
     std::vector<int32_t> hostExpertIdx(expertIdxSize);
-    std::vector<int32_t> hostWorkspace(workspaceSize);
     std::vector<int32_t> hostExpandedRowIdx(expandedRowIdxSize);
-    std::vector<int64_t> hostExpertTokensCountOrCumsum(expertTokensCountOrCumsumSize);
+    std::vector<int64_t> hostExpertTokensCountOrCumsum(expertTokensCountOrCumsumSize, 0);
+    // 生成输入数据：每个 token 随机分配一个 expert id (0 ~ numExperts-1)
+    std::mt19937 rng(42);
+    std::uniform_int_distribution<int32_t> dist(0, static_cast<int32_t>(numExperts) - 1);
+    for (int64_t i = 0; i < expertIdxSize; ++i) {
+        hostExpertIdx[i] = dist(rng);
+    }
+
+    // 构造 golden：按 (expert id, 原始索引) 稳定升序排序 (stable_sort 保证同 expert 内按原始 token 索引升序)
+    std::vector<int64_t> order(expertIdxSize);
+    for (int64_t i = 0; i < expertIdxSize; ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) {
+        if (hostExpertIdx[a] != hostExpertIdx[b]) return hostExpertIdx[a] < hostExpertIdx[b];
+        return a < b;
+    });
+
     std::vector<int32_t> hostExpandedRowIdxGolden(expandedRowIdxSize);
-    std::vector<int64_t> hostExpertTokensCountOrCumsumGolden(expertTokensCountOrCumsumSize);
-    ReadFile("/home/w30042267/megakernel/moe_golden_data/input_x_bf16.bin", hostX.data(), xSize*sizeof(bfloat16));
-    ReadFile("/home/w30042267/megakernel/moe_golden_data/input_expertidx_int32.bin", hostExpertIdx.data(), expertIdxSize*sizeof(int32_t));
-    ReadFile("/home/w30042267/megakernel/moe_golden_data/output2_expandedRowIdx_int32.bin", hostExpandedRowIdxGolden.data(), expandedRowIdxSize*sizeof(int32_t));
-    ReadFile("/home/w30042267/megakernel/moe_golden_data/output3_expertTokensCountOrCumsum_int64.bin", hostExpertTokensCountOrCumsumGolden.data(), expertTokensCountOrCumsumSize*sizeof(int64_t));
+    for (int64_t d = 0; d < expertIdxSize; ++d) {
+        hostExpandedRowIdxGolden[d] = static_cast<int32_t>(order[d]);
+    }
+
+    std::vector<int64_t> hostExpertTokensCountOrCumsumGolden(expertTokensCountOrCumsumSize, 0);
+    for (int64_t i = 0; i < expertIdxSize; ++i) {
+        if (hostExpertIdx[i] >= 0 && hostExpertIdx[i] < numExperts) {
+            hostExpertTokensCountOrCumsumGolden[hostExpertIdx[i]]++;
+        }
+    }
 
     BufferManager bufferManager(plan);
     bufferManager.allocate();
@@ -109,12 +99,12 @@ int main() {
     bufferManager.bindOpHandles();
 
     aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),
-                    28, 1, stm,
+                    24, 1, stm,
                     compileOpts.mega_kernel_home + "/libprint_callback.so",
                     plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0);
 
     aclrtSynchronizeStream(stm);
-
+    std::cout << "=== aclrtSynchronizeStream done ===" << std::endl;
 
     int expanded_row_idx_id = op_result.output(1);
     int expert_tokens_count_or_cumsum_id = op_result.output(2);
