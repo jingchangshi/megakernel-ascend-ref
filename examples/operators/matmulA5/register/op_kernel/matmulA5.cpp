@@ -83,7 +83,7 @@ __attribute__((noinline)) __aicore__ void tiled_matmulA5_run(
 
     using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
-    MatmulKernel::Params params{
+    typename MatmulKernel::Params params{
             problemShape, 
             (uint32_t)tId, (uint32_t)tCnt, 
             deviceA, layoutA, 
