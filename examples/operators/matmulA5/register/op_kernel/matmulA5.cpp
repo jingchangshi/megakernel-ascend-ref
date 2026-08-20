@@ -19,9 +19,9 @@ extern "C" __attribute__((noinline)) __aicore__ unsigned int div(unsigned int a,
     return (a + b - 1) / b;
 }
 
-extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
+template <class ElementA, class ElementB, class ElementC>
+__attribute__((noinline)) __aicore__ void tiled_matmulA5_run(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
-    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -37,9 +37,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
 
     GemmCoord problemShape{m, n, k};
 
-    using ElementA = bfloat16_t;
-    using ElementB = bfloat16_t;
-    using ElementC = bfloat16_t;
     // if no bias, set ElementBias to void
     using ElementBias = void;
 
@@ -86,7 +83,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
 
     using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
-    MatmulKernel::Params params{
+    typename MatmulKernel::Params params{
             problemShape, 
             (uint32_t)tId, (uint32_t)tCnt, 
             deviceA, layoutA, 
@@ -97,9 +94,26 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
     matmulOp(params);
 }
 
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+){
+    tiled_matmulA5_run<bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+}
+
 extern "C" __global__ __aicore__ void tiled_matmulA5(){
     __gm__ uint8_t* null_ptr = nullptr;
     tiled_matmulA5_impl(null_ptr, nullptr, 0, 0);
+}
+
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_impl(
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+){
+    tiled_matmulA5_run<float, float, bfloat16_t>(ios, args, tId, tCnt);
+}
+
+extern "C" __global__ __aicore__ void tiled_matmulA5_f32_bf16(){
+    __gm__ uint8_t* null_ptr = nullptr;
+    tiled_matmulA5_f32_bf16_impl(null_ptr, nullptr, 0, 0);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_impl(

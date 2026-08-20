@@ -62,4 +62,5 @@ namespace mk::ops {
 
 
 MK_DECLARE_OP(matmulA5, 1);
+MK_DECLARE_OP(matmulA5_f32_bf16, 1);
 MK_DECLARE_OP(matmul_lmheadA5, 1);
