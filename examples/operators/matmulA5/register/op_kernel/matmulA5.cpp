@@ -15,13 +15,44 @@
 using namespace Catlass;
 using namespace tla;
 
-extern "C" __attribute__((noinline)) __aicore__ unsigned int div(unsigned int a, unsigned int b) {
-    return (a + b - 1) / b;
-}
 
-template <class ElementA, class ElementB, class ElementC>
-__attribute__((noinline)) __aicore__ void tiled_matmulA5_run(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+// N大 K小 (TN=256, TK=128)
+template<typename LayoutTagB>
+struct L1ConfigLargeN {
+    static constexpr uint32_t TN = 256;
+    static constexpr uint32_t TK = 128;
+    static constexpr uint32_t L0K = 32;
+    using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
+};
+
+// N小 K大 (TN=32, TK=1024)
+template<typename LayoutTagB>
+struct L1ConfigLargeK {
+    static constexpr uint32_t TN = 32;
+    static constexpr uint32_t TK = 1024;
+    static constexpr uint32_t L0K = 512;
+    using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
+};
+
+// 平衡 (TN=128, TK=256)
+template<typename LayoutTagB>
+struct L1ConfigBalanced {
+    static constexpr uint32_t TN = 128;
+    static constexpr uint32_t TK = 128;
+    static constexpr uint32_t L0K = 32;
+    using L1TileShape = Shape<Int<128>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<128>, Int<TN>, Int<L0K>>;
+};
+
+
+template<typename LayoutTagB, typename L1Config, class ElementA, class ElementB, class ElementC>
+__aicore__ inline void tiled_matmul_impl(
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -32,23 +63,18 @@ __attribute__((noinline)) __aicore__ void tiled_matmulA5_run(
     uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
     uint32_t k = (uint32_t)(args_ptr[2]);
-    // uint32_t tm = (uint32_t)(args_ptr[3]);
-    // uint32_t tn = (uint32_t)(args_ptr[4]);
 
     GemmCoord problemShape{m, n, k};
 
-    // if no bias, set ElementBias to void
     using ElementBias = void;
-
     using ElementBiasType = std::conditional_t<std::is_void_v<ElementBias>, uint8_t, ElementBias>;
 
     using LayoutTagA = layout::RowMajor;
-    using LayoutTagB = layout::RowMajor;
     using LayoutTagC = layout::RowMajor;
-    LayoutTagA tagA = LayoutTagA::MakeLayout<ElementA>(m, k);
-    LayoutTagB tagB = LayoutTagB::MakeLayout<ElementB>(k, n);
-    LayoutTagC tagC = LayoutTagC::MakeLayout<ElementC>(m, n);
-
+    
+    LayoutTagA tagA = LayoutTagA::template MakeLayout<ElementA>(m, k);
+    LayoutTagB tagB = LayoutTagB::template MakeLayout<ElementB>(k, n);
+    LayoutTagC tagC = LayoutTagC::template MakeLayout<ElementC>(m, n);
 
     using ArchTag = Arch::Ascend950;
     constexpr bool enableUnitFlag = true;
@@ -59,11 +85,13 @@ __attribute__((noinline)) __aicore__ void tiled_matmulA5_run(
     constexpr uint32_t l1BStages = 2;
     constexpr uint32_t l0AStages = 2;
     constexpr uint32_t l0BStages = 2;
+    
     using DispatchPolicy = Gemm::MmadPingpong<
-        ArchTag, enableUnitFlag, useHF32, l0CStages, enableL1Resident, l1AStages, l1BStages, l0AStages, l0BStages>;
+        ArchTag, enableUnitFlag, useHF32, l0CStages, enableL1Resident, 
+        l1AStages, l1BStages, l0AStages, l0BStages>;
 
-    using L1TileShape = Shape<Int<256>, Int<256>, Int<128>>;
-    using L0TileShape = Shape<Int<256>, Int<256>, Int<32>>;
+    using L1TileShape = typename L1Config::L1TileShape;
+    using L0TileShape = typename L1Config::L0TileShape;
 
     auto layoutA = tla::MakeLayout<ElementA, LayoutTagA>(m, k);
     auto layoutB = tla::MakeLayout<ElementB, LayoutTagB>(k, n);
@@ -75,29 +103,30 @@ __attribute__((noinline)) __aicore__ void tiled_matmulA5_run(
         DispatchPolicy, L1TileShape, L0TileShape, ElementA, ElementB, ElementC, ElementBias, TileCopy>;
     using BlockEpilogue = void;
 
-    // Swizzle offset is 3 and direction is 1.
     using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 1>;
 
-    // kernel level
     using MatmulKernel = Gemm::Kernel::BasicMatmulTla<BlockMmad, BlockEpilogue, BlockScheduler>;
-
     using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
     typename MatmulKernel::Params params{
-            problemShape, 
-            (uint32_t)tId, (uint32_t)tCnt, 
-            deviceA, layoutA, 
-            deviceB, layoutB, 
-            deviceC, layoutC};
+        problemShape, 
+        (uint32_t)tId, (uint32_t)tCnt, 
+        deviceA, layoutA, 
+        deviceB, layoutB, 
+        deviceC, layoutC
+    };
 
     MatmulKernel matmulOp;
     matmulOp(params);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
 ){
-    tiled_matmulA5_run<bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+    tiled_matmul_impl<layout::RowMajor, L1ConfigLargeN<layout::RowMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
 }
 
 extern "C" __global__ __aicore__ void tiled_matmulA5(){
@@ -105,107 +134,69 @@ extern "C" __global__ __aicore__ void tiled_matmulA5(){
     tiled_matmulA5_impl(null_ptr, nullptr, 0, 0);
 }
 
-extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+//  LargeN (N大, K小)
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_largeN(
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
 ){
-    tiled_matmulA5_run<float, float, bfloat16_t>(ios, args, tId, tCnt);
+    tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeN<layout::ColumnMajor>,bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
 }
 
-extern "C" __global__ __aicore__ void tiled_matmulA5_f32_bf16(){
-    __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmulA5_f32_bf16_impl(null_ptr, nullptr, 0, 0);
+// LargeK (N小, K大)
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_largeK(
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
+){
+    tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeK<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+}
+
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_balanced(
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
+){
+    tiled_matmul_impl<layout::ColumnMajor, L1ConfigBalanced<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
-    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
 ){
-    __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
-    __gm__ uint8_t *deviceA = (__gm__ uint8_t*)(ios_ptr[0]);
-    __gm__ uint8_t *deviceB = (__gm__ uint8_t*)(ios_ptr[1]);
-    __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[2]);
-
-    uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
-    uint32_t k = (uint32_t)(args_ptr[2]);
-    // uint32_t tm = (uint32_t)(args_ptr[3]);
-    // uint32_t tn = (uint32_t)(args_ptr[4]);
-
-    //AscendC::printf("deviceA ptr =%p\n", (void*)ios_ptr[0]);
-    //AscendC::printf("deviceB ptr =%p\n", (void*)ios_ptr[1]);
-    //AscendC::printf("deviceC ptr =%p\n", (void*)ios_ptr[2]);
-
-    //AscendC::printf("m ptr =%d\n", m);
-    //AscendC::printf("n ptr =%d\n", n);
-    //AscendC::printf("k ptr =%d\n", k);
-
-    //AscendC::printf("tId ptr =%d\n", tId);
-    //AscendC::printf("tCnt ptr =%d\n", tCnt);
-
-    GemmCoord problemShape{m, n, k};
-
-    using ElementA = bfloat16_t;
-    using ElementB = bfloat16_t;
-    using ElementC = bfloat16_t;
-    // if no bias, set ElementBias to void
-    using ElementBias = void;
-
-    using ElementBiasType = std::conditional_t<std::is_void_v<ElementBias>, uint8_t, ElementBias>;
-
-    using LayoutTagA = layout::RowMajor;
-    using LayoutTagB = layout::ColumnMajor;
-    using LayoutTagC = layout::RowMajor;
-    LayoutTagA tagA = LayoutTagA::MakeLayout<ElementA>(m, k);
-    LayoutTagB tagB = LayoutTagB::MakeLayout<ElementB>(k, n);
-    LayoutTagC tagC = LayoutTagC::MakeLayout<ElementC>(m, n);
-
-
-    using ArchTag = Arch::Ascend950;
-    constexpr bool enableUnitFlag = true;
-    constexpr bool useHF32 = false;
-    constexpr bool enableL1Resident = false;
-    constexpr uint32_t l0CStages = 1;
-    constexpr uint32_t l1AStages = 2;
-    constexpr uint32_t l1BStages = 2;
-    constexpr uint32_t l0AStages = 2;
-    constexpr uint32_t l0BStages = 2;
-    using DispatchPolicy = Gemm::MmadPingpong<
-        ArchTag, enableUnitFlag, useHF32, l0CStages, enableL1Resident, l1AStages, l1BStages, l0AStages, l0BStages>;
-
-    using L1TileShape = Shape<Int<256>, Int<256>, Int<128>>;
-    using L0TileShape = Shape<Int<256>, Int<256>, Int<32>>;
-
-    auto layoutA = tla::MakeLayout<ElementA, LayoutTagA>(m, k);
-    auto layoutB = tla::MakeLayout<ElementB, LayoutTagB>(k, n);
-    auto layoutC = tla::MakeLayout<ElementC, LayoutTagC>(m, n);
-
-    using TileCopy = Gemm::Tile::PackedTileCopyTla<
-        ArchTag, ElementA, LayoutTagA, ElementB, LayoutTagB, ElementC, LayoutTagC, ElementBias>;
-    using BlockMmad = Gemm::Block::BlockMmadTla<
-        DispatchPolicy, L1TileShape, L0TileShape, ElementA, ElementB, ElementC, ElementBias, TileCopy>;
-    using BlockEpilogue = void;
-
-    // Swizzle offset is 3 and direction is 1.
-    using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 1>;
-
-    // kernel level
-    using MatmulKernel = Gemm::Kernel::BasicMatmulTla<BlockMmad, BlockEpilogue, BlockScheduler>;
-
-    using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
-
-    MatmulKernel::Params params{
-            problemShape, 
-            (uint32_t)tId, (uint32_t)tCnt, 
-            deviceA, layoutA, 
-            deviceB, layoutB, 
-            deviceC, layoutC};
-
-    MatmulKernel matmulOp;
-    matmulOp(params);
+    uint32_t k = (uint32_t)(args_ptr[2]);  
+    
+    if (n <= 256 && k >= 2048) {
+        // N小 K大：使用 LargeK 
+        tiled_matmul_columnmajorA5_largeK(ios, args, tId, tCnt);
+    } else if (n > 256 && k < 2048) {
+        // N大 K小：使用 LargeN 
+        tiled_matmul_columnmajorA5_largeN(ios, args, tId, tCnt);
+    } else {
+        // 平衡：使用 Balanced 
+        tiled_matmul_columnmajorA5_balanced(ios, args, tId, tCnt);
+    }
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul_columnmajorA5(){
     __gm__ uint8_t* null_ptr = nullptr;
     tiled_matmul_columnmajorA5_impl(null_ptr, nullptr, 0, 0);
+}
+
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_impl(
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+){
+    tiled_matmul_impl<layout::RowMajor, L1ConfigBalanced<layout::RowMajor>,float, float, bfloat16_t>(ios, args, tId, tCnt);
+}
+ 
+extern "C" __global__ __aicore__ void tiled_matmulA5_f32_bf16(){
+    __gm__ uint8_t* null_ptr = nullptr;
+    tiled_matmulA5_f32_bf16_impl(null_ptr, nullptr, 0, 0);
 }

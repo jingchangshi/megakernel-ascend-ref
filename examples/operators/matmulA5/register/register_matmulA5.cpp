@@ -121,10 +121,15 @@ static std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[0];
     tilingData.K = ctx.inputs[1].shape[1];
-    TilingStrategyLmHead(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
-    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
-
-    return {{"C", sizes}};
+    uint64_t totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 128 - 1)/ 128);
+    if (tilingData.N <= 256 && tilingData.K >= 2048) {
+        totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 32 - 1)/ 32);
+    } else if (tilingData.N > 256 && tilingData.K < 2048) {
+        totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 256 - 1)/ 256);
+    }
+    return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
+                                   static_cast<int64_t>(tilingData.N)},
+                             static_cast<int64_t>(totalTiles))};
 }
 
 static mk::SchemaBuilder defineMatmulQkvSchema() {
@@ -156,14 +161,11 @@ static mk::SchemaBuilder defineMatmulLmHeadSchema() {
     auto op = schemaBuilder("matmul_lmhead").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 0)});
     op.coarse();
-    // op.outputTile("C")
-    //     .tileDims("m", "n")
-    //     .reads("A", {axismap::dim("m"), axismap::all()})
-    //     .reads("B", {axismap::all(), axismap::dim("n")});
     return op;
 }
 
 } // namespace mk::operators
+
 
 MK_DEFINE_OP(matmulA5,
     mk::operators::MatmulOpArgs,
