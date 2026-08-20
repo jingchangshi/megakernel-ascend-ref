@@ -396,6 +396,11 @@ void MoeFinalizeRoutingTilingV2::GetTilingData(MoeFinalizeRoutingV2TilingData& t
     tilingData.scalesIsNull = scalesIsNull_;
     tilingData.dropPadMode = dropPadMode_;
     tilingData.workSpaceSize = WORKSPACE_SIZE_V2;
+    tilingData.nHParallelMode = nHParallelMode_;
+    // Standalone tiling callers do not provide a separate scales dtype.  Keep
+    // the historical same-as-activation behavior; the operator registration
+    // path overwrites this with the actual input[5] dtype.
+    tilingData.scalesDataType = static_cast<int64_t>(dataType_);
 }
 
 void MoeFinalizeRoutingTilingV2::CutH()
@@ -445,6 +450,19 @@ void MoeFinalizeRoutingTilingV2::CutH()
     tailCoreLoopNum_ = (tailCoreHandleNumPerLoop_ == 0) ? 0 : tailCoreHandleNum_ * (hSliceNum_ + 1);
     // 尾核，尾Loop需要处理的skip1行数
     tailCoreHandleNumTailLoop_ = tailCoreHandleNumPerLoop_;
+
+    // GLM decode on A5 uses the generic BF16 CutH kernel (K=8, H=6144).
+    // Keep A3 on its original token-only schedule: Qwen A3 also has BF16/K=8
+    // decode shapes, but the c220 path has different runtime characteristics.
+#ifdef ENABLE_PLATFORM_A5
+    const int64_t hSliceCount = hSliceNum_ + 1;
+    if (dataType_ == DataType::BF16 &&
+        k_ != UNROLL_TIMES_WITH_K2_V2 && k_ != UNROLL_TIMES_WITH_K4_V2 &&
+        totalRowNum_ < totalCoreNum_ && hSliceCount > 1) {
+        nHParallelMode_ = 1;
+        usedCoreNum_ = min(totalRowNum_ * hSliceCount, totalCoreNum_);
+    }
+#endif
 }
 
 GraphStatus MoeFinalizeRoutingTilingV2::LoadHKAndCalcTiling()

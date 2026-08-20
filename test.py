@@ -166,7 +166,7 @@ def run_megakernel(torch, op: str, rows: int, cols: int, out_cols: int) -> None:
 
 def run_ascendc_megakernel(
     torch, op: str, rows: int, cols: int, out_cols: int,
-    atol: float, rtol: float, device_id: int,
+    atol: float, rtol: float, device_id: int, dtype: str,
 ) -> None:
     import blockrt  # noqa: F401
     import blockrt.ops.ascendc  # noqa: F401
@@ -179,19 +179,22 @@ def run_ascendc_megakernel(
     if op == "matmul":
         if out_cols <= 0:
             raise ValueError("out-cols must be positive")
-        host_input = (torch.randn(rows, cols) * 0.1).to(torch.bfloat16)
-        host_weight = (
-            torch.randn(out_cols, cols) * 0.1
-        ).to(torch.bfloat16)
+        input_dtype = torch.float32 if dtype == "fp32" else torch.bfloat16
+        host_input = (torch.randn(rows, cols) * 0.1).to(input_dtype)
+        host_weight = (torch.randn(cols, out_cols) * 0.1).to(input_dtype)
         device_input = host_input.to("npu")
-        # The kernel sees [K, N] column-major. Row-major [N, K] weight storage
-        # has the same physical byte order, so only the tensor view changes.
-        device_weight = host_weight.to("npu").view(cols, out_cols)
-        reference = host_input.float() @ host_weight.float().transpose(0, 1)
+        device_weight = host_weight.to("npu")
+        reference = (host_input.float() @ host_weight.float()).to(torch.bfloat16).float()
 
         with DAGCapture() as capture:
             output = torch.ops.mk_ascendc.matmul(device_input, device_weight)
-        expected_node = ("Matmul", "tiled_matmul")
+        expected_node = (
+            ("matmulA5_f32_bf16", "tiled_matmulA5_f32_bf16")
+            if dtype == "fp32"
+            else ("matmulA5", "tiled_matmulA5")
+        )
+        if output.dtype != torch.bfloat16:
+            raise RuntimeError(f"AscendC matmul output must be BF16, got {output.dtype}")
     else:
         host_input = (torch.randn(rows, cols) * 0.1).to(torch.bfloat16)
         host_gamma = (1.0 + torch.randn(cols) * 0.05).to(torch.bfloat16)
@@ -259,6 +262,7 @@ def main() -> int:
     parser.add_argument("--out-cols", type=int, default=512)
     parser.add_argument("--atol", type=float, default=1e-2)
     parser.add_argument("--rtol", type=float, default=1e-2)
+    parser.add_argument("--dtype", choices=("bf16", "fp32"), default="bf16")
     parser.add_argument("--device-id", type=int, default=int(os.environ.get("DEVICE_ID", "0")))
     parser.add_argument("--diagnose", action="store_true")
     args = parser.parse_args()
@@ -281,7 +285,7 @@ def main() -> int:
     if args.backend == "ascendc":
         run_ascendc_megakernel(
             torch, args.op, args.rows, args.cols, args.out_cols,
-            args.atol, args.rtol, args.device_id,
+            args.atol, args.rtol, args.device_id, args.dtype,
         )
         return 0
 

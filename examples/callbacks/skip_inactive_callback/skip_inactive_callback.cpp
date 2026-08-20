@@ -57,7 +57,109 @@ void tileReadyOfMoE(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uint64_t *, u
 
 std::vector<tileReadyImpl> tileReadyImpls{tileReadyOfMoE};
 
+void propagateInactiveExperts(
+    mk::callbacks::SkipInactiveCtx &ctx,
+    uint32_t gmmOpId,
+    uint32_t inactiveExperts) {
+    if (inactiveExperts == 0 || ctx.numExperts == 0) {
+        return;
+    }
+    const uint32_t moeDownOp = gmmOpId + ctx.skipSteps;
+    if (moeDownOp >= ctx.opCount) {
+        mk_err("[compact_active] invalid downstream op: gmm=%u skipSteps=%u opCount=%u",
+               gmmOpId, ctx.skipSteps, ctx.opCount);
+        return;
+    }
+
+    const uint32_t downTilesPerExpert =
+        ctx.ops[moeDownOp].totalTiles / ctx.numExperts;
+    const int32_t completedDownTiles = static_cast<int32_t>(
+        inactiveExperts * downTilesPerExpert);
+    const uint32_t downTile0Index = ctx.ops[moeDownOp].baseIndex;
+    const auto &downTile0 = ctx.tiles[downTile0Index];
+    const auto *tos = ctx.edges + downTile0.offset;
+    for (uint32_t i = 0; i < downTile0.count; ++i) {
+        atomic_add(ctx.scoreboardProgress + tos[i], completedDownTiles);
+    }
+}
+
 struct SkipInactivePolicy {
+    static bool postTileComplete(
+        mk::callbacks::SkipInactiveCtx &ctx,
+        int producerOpId,
+        const std::vector<int> &tileIds,
+        std::vector<uint32_t> &readyTiles) {
+        (void)tileIds;
+        if (producerOpId < 0 || static_cast<uint32_t>(producerOpId) >= ctx.opCount ||
+            !ctx.gmmByProducer || !ctx.producerParticipates || !ctx.gmmReadyCount) {
+            return false;
+        }
+
+        const uint32_t producer = static_cast<uint32_t>(producerOpId);
+        const uint32_t gmmOpId = ctx.gmmByProducer[producer];
+        if (gmmOpId == UINT32_MAX || gmmOpId >= ctx.opCount ||
+            ctx.producerParticipates[producer] == 0) {
+            return false;
+        }
+
+        // init-routing, cumsum and compact are all single-tile producers in
+        // this path. Intercept all three static fanouts and open the active
+        // expert gate only after the third completion event.
+        const uint8_t completed = __atomic_add_fetch(
+            ctx.gmmReadyCount + gmmOpId, static_cast<uint8_t>(1),
+            __ATOMIC_ACQ_REL);
+        if (completed < mk::callbacks::SkipInactiveCtx::kDispatchProducerCount) {
+            return true;
+        }
+        if (completed > mk::callbacks::SkipInactiveCtx::kDispatchProducerCount) {
+            mk_err("[compact_active] producer completion overflow gmm=%u count=%u",
+                   gmmOpId, static_cast<uint32_t>(completed));
+            __atomic_store_n(ctx.gmmReadyCount + gmmOpId, 0, __ATOMIC_RELEASE);
+            return true;
+        }
+
+        const auto address = ctx.activeExpertAddrs[gmmOpId];
+        auto *activeExperts = reinterpret_cast<const int32_t *>(address);
+        if (!activeExperts) {
+            mk_err("[compact_active] null active list for gmm op %u", gmmOpId);
+            __atomic_store_n(ctx.gmmReadyCount + gmmOpId, 0, __ATOMIC_RELEASE);
+            return true;
+        }
+
+        const int32_t activeCountValue = activeExperts[0];
+        if (activeCountValue < 0 ||
+            static_cast<uint32_t>(activeCountValue) > ctx.numExperts) {
+            mk_err("[compact_active] invalid activeCount=%d for gmm op %u",
+                   activeCountValue, gmmOpId);
+            __atomic_store_n(ctx.gmmReadyCount + gmmOpId, 0, __ATOMIC_RELEASE);
+            return true;
+        }
+
+        const uint32_t activeCount = static_cast<uint32_t>(activeCountValue);
+        const uint32_t tilesPerExpert =
+            ctx.ops[gmmOpId].totalTiles / ctx.numExperts;
+        readyTiles.reserve(activeCount * tilesPerExpert);
+        for (uint32_t i = 0; i < activeCount; ++i) {
+            const int32_t expertValue = activeExperts[i + 1];
+            if (expertValue < 0 ||
+                static_cast<uint32_t>(expertValue) >= ctx.numExperts) {
+                mk_err("[compact_active] invalid expert id=%d at index=%u",
+                       expertValue, i);
+                continue;
+            }
+            const uint32_t expert = static_cast<uint32_t>(expertValue);
+            const uint32_t first =
+                ctx.ops[gmmOpId].baseIndex + expert * tilesPerExpert;
+            for (uint32_t tile = 0; tile < tilesPerExpert; ++tile) {
+                readyTiles.push_back(first + tile);
+            }
+        }
+
+        propagateInactiveExperts(ctx, gmmOpId, ctx.numExperts - activeCount);
+        __atomic_store_n(ctx.gmmReadyCount + gmmOpId, 0, __ATOMIC_RELEASE);
+        return true;
+    }
+
     static void tileReady(mk::callbacks::SkipInactiveCtx &ctx,
         const std::vector<uint32_t> &readyTiles,
         std::vector<uint32_t> &launchTiles, std::vector<uint32_t> &completeTiles) {
@@ -77,16 +179,8 @@ struct SkipInactivePolicy {
             tileReadyImpls[tile.tileReadyImplIndex](ctx, cache, opId, index, launchTiles, completeNum);
         }
         if (completeNum > 0) {
-            // GMM-Down and Final-Routing are coarse-matching.
-            auto moeDownOp = opId + ctx.skipSteps;
-            auto tilesPerExpert = (ctx.numExperts > 0) ? (ctx.ops[moeDownOp].totalTiles / ctx.numExperts) : 1;
-            completeNum = completeNum / cache.second * tilesPerExpert;
-            auto moeDownTile0Index = ctx.ops[moeDownOp].baseIndex;
-            auto &moeDownTile0 = ctx.tiles[moeDownTile0Index];
-            auto tos = ctx.edges + moeDownTile0.offset;
-            for (uint32_t i = 0; i < moeDownTile0.count; ++i) {
-                atomic_add(ctx.scoreboardProgress + tos[i], completeNum);
-            }
+            const uint32_t inactiveExperts = completeNum / cache.second;
+            propagateInactiveExperts(ctx, opId, inactiveExperts);
         }
     }
 };
