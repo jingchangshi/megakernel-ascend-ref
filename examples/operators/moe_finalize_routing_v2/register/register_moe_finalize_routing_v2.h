@@ -37,6 +37,8 @@ struct MoeFinalizeRoutingV2OpArgs {
     int64_t dropPadMode = 0;
     int64_t scalesIsNull = 0;
     int64_t workSpaceSize = 0;
+    int64_t nHParallelMode = 0;
+    int64_t scalesDataType = 0;
 };
 
 } // namespace mk::operators

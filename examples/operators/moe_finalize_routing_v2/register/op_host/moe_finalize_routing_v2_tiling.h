@@ -121,6 +121,13 @@ struct MoeFinalizeRoutingV2TilingData {
     int64_t dropPadMode;
     int64_t scalesIsNull;
     int64_t workSpaceSize;
+    // Decode optimization for the generic BF16 CutH kernel.  When enabled,
+    // tiles are distributed over the flattened (token, H-slice) space
+    // instead of assigning all H slices of a token to one core.
+    int64_t nHParallelMode;
+    // DataType enum value for scales.  The activation/output dtype and routing
+    // weight dtype are independent (GLM uses BF16 activations + FP32 scales).
+    int64_t scalesDataType;
 };
 
 // REGISTER_TILING_DATA_CLASS(MoeFinalizeRoutingV2, MoeFinalizeRoutingV2TilingData)
@@ -192,6 +199,7 @@ private:
     bool isOptimizedCutH_{false};
     int64_t scalesIsNull_{0};
     int64_t dropPadMode_{0};
+    int64_t nHParallelMode_{0};
 };
 GraphStatus Tiling4MoeFinalizeRoutingV2(MoeFinalizeRoutingV2InputShapes inputs,
                                         MoeFinalizeRoutingV2TilingData &tilingData,
