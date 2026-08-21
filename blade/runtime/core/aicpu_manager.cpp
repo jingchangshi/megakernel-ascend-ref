@@ -1225,9 +1225,6 @@ extern "C" int testFunc(void* _args)
             }
         }
     }
-    if (!tid) {
-        memset_s(g_mix_counter, MIX_COUNTER_SIZE, 0, MIX_COUNTER_SIZE);
-    }
     pthread_barrier_wait(&g_barrier);
     PROFILE_END_L(prepare, LOG_LEVEL_0, curTid)
     mk_info("barrier done");
