@@ -179,7 +179,7 @@ class W4A8GroupedLinear(nn.Module):
         out_features: int,
         block_in: int = 32,
         block_out: int = 16,
-        is_gate_up: bool = False,
+        is_gate_up: bool = False
     ):
         super().__init__()
         self.num_experts = num_experts
@@ -188,25 +188,9 @@ class W4A8GroupedLinear(nn.Module):
         self.block_in = block_in
         self.block_out = block_out
         self.is_gate_up = is_gate_up
-
-        actual_out = out_features * 2 if is_gate_up else out_features
-        self.weight = nn.Parameter(
-            torch.empty([num_experts, (in_features // block_in) if is_gate_up else (in_features // block_in // 2), 
-                out_features // block_out, block_out, block_in], dtype=torch.uint8),
-            requires_grad=False,
-        )
-        # Scale blocks must cover the FULL (possibly fused) output dimension.
-        # When is_gate_up=True the weight has actual_out = 2*out_features rows,
-        # so n_blocks must use actual_out — otherwise the scale shape (e.g.
-        # [E, 64]) won't match the concatenated gate+up scale (e.g. [E, 128]).
-        n_blocks = (actual_out + block_out - 1) // block_out
-        self.weight_scale = nn.Parameter(
-            torch.empty([num_experts, actual_out , in_features // block_in // 2, 2], dtype=torch.uint8),
-            requires_grad=False,
-        )
         self.num_experts = num_experts
 
-    def forward(self, x: Tensor, expert_idx: Tensor, x_scale: Tensor, ready_expert:Tensor) -> Tuple[Tensor,Tensor]:
+    def forward(self, x: Tensor, expert_idx: Tensor, x_scale: Tensor, ready_expert:Tensor,weight:Tensor,weight_scale:Tensor) -> Tuple[Tensor,Tensor]:
         """Forward with grouped_matmul, dequantizing weights on the fly.
         TODO: Replace with ``grouped_matmul_mxfp8`` once available.
         """
@@ -214,4 +198,4 @@ class W4A8GroupedLinear(nn.Module):
         if x_scale is None:
             x_scale = torch.ones([x.shape[0], int(x.shape[1] / self.block_in), 2], dtype=torch.bfloat16).npu()
         
-        return torch.ops.mk_ascendc.grouped_matmul_w4a8(x, self.weight, expert_idx, x_scale, self.weight_scale, ready_expert, self.num_experts, self.num_experts, gate_up = self.is_gate_up)
+        return torch.ops.mk_ascendc.grouped_matmul_w4a8(x, weight, expert_idx, x_scale, weight_scale, ready_expert, self.num_experts, self.num_experts, gate_up = self.is_gate_up)

@@ -49,7 +49,8 @@ class OpNode:
 
     Runtime-populated field:
 
-    * ``layer_id`` — model layer index (set before ``build()``).
+    * ``layer_id`` — stage label (e.g. ``"layer0"`` / ``"embed"``) stamped
+      during capture (set before ``build()``).
     """
 
     # ── Core fields (capture phase) ────────────────────────────────────────
@@ -61,7 +62,10 @@ class OpNode:
     attrs: Dict[str, Any] = field(default_factory=dict)
 
     # ── Runtime state fields ───────────────────────────────────────────────
-    # layer_id: int = 0
+    # layer_id tags which model region produced this node as a *stage label*
+    # (see ``blockrt.ops.registry._layer_id_ctx``): ``"layer0"``, ``"embed"``,
+    # ``"final_norm"``, ``"lm_head"``, ...  An empty string means "untagged".
+    layer_id: str = ""
     constexprs: dict = field(default_factory=dict)
     _op_reg_name_cache: str | None = field(default=None, repr=False)
     # ── Derived properties (always from kernel_bundle) ─────────────────────

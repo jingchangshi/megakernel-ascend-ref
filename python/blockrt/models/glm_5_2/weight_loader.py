@@ -161,10 +161,10 @@ class WeightLoader:
             #   parameter: down_proj.weight_scale [E, hidden/block_size]
             # w13_weight_out = prefix + "up_proj.weight"
             # w13_scale_out  = prefix + "up_proj.weight_scale"
-            fused_w13_weight_out = prefix + "gate_up_proj.weight"
-            fused_w13_scale_out = prefix + "gate_up_proj.weight_scale"
-            w2_weight_out  = prefix + "down_proj.weight"
-            w2_scale_out   = prefix + "down_proj.weight_scale"
+            fused_w13_weight_out = prefix + "w13_weight"
+            fused_w13_scale_out = prefix + "w13_weight_scale"
+            w2_weight_out  = prefix + "w2_weight"
+            w2_scale_out   = prefix + "w2_weight_scale"
 
             gw0 = weight_dict[prefix + "0.gate_proj.weight"]
             uw0 = weight_dict[prefix + "0.up_proj.weight"]
@@ -289,7 +289,7 @@ class WeightLoader:
                 shared_down_weight_scale = shared_down_weight_scale[:, tp_rank * _n:(tp_rank + 1) * _n, :].clone()
 
             final_weight_dict[fused_w13_weight_out] = fused_w13_weight.to(device)
-            final_weight_dict[fused_w13_weight_out]  = fused_w13_weight_scale.to(device)
+            final_weight_dict[fused_w13_scale_out]  = fused_w13_weight_scale.to(device)
             final_weight_dict[w2_weight_out]  = fused_w2_weight.to(device)
             final_weight_dict[w2_scale_out]   = fused_w2_weight_scale.to(device)
             # print(f"{shared_up_weight_key=}")
@@ -443,7 +443,7 @@ def load_glm5_2_weights(
     # This matches what vLLM provides after its process_weights_after_loading.
     for layer_idx in range(n_dense):
         gate_w = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight"]
-        up_w = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight"]
+        up_w = weight_dict[f"model.layers.{layer_idx}.mlp.up_proj.weight"]
         fused =  torch.empty([gate_w.shape[0], gate_w.shape[1] * 2], dtype=gate_w.dtype, device=gate_w.device)
         fused[:,:gate_w.shape[1]] = gate_w
         fused[:,gate_w.shape[1]:] = up_w
@@ -452,7 +452,7 @@ def load_glm5_2_weights(
         weight_dict[wkey] = fused
         print(f"[FUSED W] {wkey=} {fused.shape=}", flush=True)
         gate_ws = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight_scale"]
-        up_ws = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight_scale"]
+        up_ws = weight_dict[f"model.layers.{layer_idx}.mlp.up_proj.weight_scale"]
         fused_s =  torch.empty([gate_ws.shape[0] * 2, gate_ws.shape[1]], dtype=gate_ws.dtype, device=gate_ws.device)
         # print(f"{gate_ws.shape=} {fused.shape=}", flush=True)
         fused_s[:gate_ws.shape[0],:] = gate_ws
@@ -465,6 +465,7 @@ def load_glm5_2_weights(
             w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
             if w_key in weight_dict:
                 w = weight_dict[w_key]
+                #少一次转置(加快速度，结果不进行精度对比)
                 w = torch_npu.npu_format_cast(
                     w, 29,
                     customize_dtype=torch.float8_e4m3fn,
@@ -472,8 +473,11 @@ def load_glm5_2_weights(
                 )
                 # npu_format_cast keeps PyTorch shape 2D; manually reshape to 4D NZ.
                 n, k = w.shape
-                weight_dict[w_key] = w.view(n // 32, k // 16, 16, 32)
-
+                # quick fix
+                if proj == "gate_up_proj":
+                    weight_dict[w_key] = w.view(model_args.hidden_size // 32 // 2, -1, 16, 32)
+                else:
+                    weight_dict[w_key] = w.view(k // 32 // tp_size, n // 16 * tp_size, 16, 32)
             # ── Scale: checkpoint [N, S] → kernel [N, ceil(K/64), 2] ────
             # The kernel's MX scale layout uses group_size=64 with
             # MX_SCALE_COPY_GROUP_NUM=2 copies per group for vectorized access.

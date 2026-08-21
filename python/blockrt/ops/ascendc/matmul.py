@@ -95,3 +95,4 @@ def _impl_matmul(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
         return out.view(M, N)
 
     return blockrt_ops.matmul(A, B)
+

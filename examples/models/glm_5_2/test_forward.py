@@ -32,7 +32,10 @@ def main():
     parser.add_argument("--rank", type=int, default=0, help="Rank within TP group")
     parser.add_argument("--device_id", type=int, default=3,
                         help="NPU device ID (defaults to rank %% available_devices)")
+    parser.add_argument("--dump", type=bool, default=False, help="Dump layer outputs")
     args = parser.parse_args()
+
+    dump_enable = tp_size = args.dump
 
     tp_size = args.tp_size
     rank = args.rank
@@ -47,7 +50,7 @@ def main():
     # ── Distributed init ─────────────────────────────────────────────────
     dist.init_process_group(
         backend="hccl",
-        init_method="tcp://127.0.0.1:8087",
+        init_method="tcp://127.0.0.1:4343",
         rank=rank,
         world_size=tp_size,
     )
@@ -55,6 +58,7 @@ def main():
 
     # ── Load weights (TP2 splits weights by rank) ───────────────────────
     modle_args = ModelArgsGLM5()
+    num_layers = modle_args.num_hidden_layers
 
     glm52_weight = load_glm5_2_weights(
         MODEL_PATH,
@@ -76,16 +80,33 @@ def main():
     forward_batch_info = ForwardBatchInfo
     forward_batch_info.mla_cos_cache = torch.empty((NUM_TOKENS, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
     forward_batch_info.mla_sin_cache = torch.empty((NUM_TOKENS, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
-    forward_batch_info.k_cache = torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+    # k_cache / v_cache: per-layer lists (ForwardBatchInfo.k_cache: list[Tensor]).
+    # Each layer's Glm52Attention.prepare_attn indexes k_cache[self.layer_id].
+    forward_batch_info.k_cache = [
+        torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+        for _ in range(num_layers)
+    ]
+    forward_batch_info.v_cache = [
+        torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+        for _ in range(num_layers)
+    ]
     forward_batch_info.slot_mapping = torch.arange(4, 4 + NUM_TOKENS, 1).reshape(NUM_TOKENS, 1).to(torch.int64).npu()
-    forward_batch_info.index_cos_sin_cache = torch.empty((128, 128), dtype=torch.bfloat16).npu()
+    forward_batch_info.index_cos_sin_cache = torch.empty((NUM_TOKENS, 128), dtype=torch.bfloat16).npu()
     forward_batch_info.q_seq_len = torch.from_numpy(np.array([NUM_TOKENS])).to(torch.int32).npu()
     forward_batch_info.kv_seq_len = torch.from_numpy(np.array([4 + NUM_TOKENS])).to(torch.int32).npu()
     block_table = np.zeros((1, BLOCK_NUM), dtype=np.int32) - 1
     block_table[0, 0] = 0
     forward_batch_info.block_tables = torch.from_numpy(block_table).npu()
-    forward_batch_info.index_k_buffer = torch.empty(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
-    forward_batch_info.index_k_scale_buffer = torch.empty(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
+    # index_k_buffer / index_k_scale_buffer: per-layer lists (ForwardBatchInfo
+    # fields are list[Tensor]).  DSAIndexer.forward indexes by self.layer_id.
+    forward_batch_info.index_k_buffer = [
+        torch.empty(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
+        for _ in range(num_layers)
+    ]
+    forward_batch_info.index_k_scale_buffer = [
+        torch.empty(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
+        for _ in range(num_layers)
+    ]
 
     print(f"[rank {rank}] {input_ids.shape=}", flush=True)
     for i in range(0, 5) :
@@ -96,8 +117,8 @@ def main():
         torch.npu.synchronize()
         print(f"[rank {rank}] {output.shape=}", flush=True)
         print(f"[rank {rank}] {output=}", flush=True)
-    print(f"[rank {rank}] {output.shape=}", flush=True)
-    print(f"[rank {rank}] {output=}", flush=True)
+    if dump_enable:
+        glm5_mega.dump_layer_outputs("./mk_dump")
 
 
 if __name__ == "__main__":

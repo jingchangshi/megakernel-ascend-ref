@@ -45,7 +45,7 @@ def _impl_matmul_mxfp8(
     ctx = _get_capture_context()
     if ctx is not None:
         if A.ndim != 2 or B.ndim != 4:
-            raise ValueError("A must be 2D and B must be 4D(nz).")
+            raise ValueError(f"A must be 2D and B must be 4D(nz). A.dim is ${A.ndim}, shape is ${A.shape}, B.dim is ${B.ndim}, shape is ${B.shape}")
         out = torch.empty((A.shape[0], B.shape[0] * B.shape[-1]), dtype=torch.float32, device=A.device)
         opnode = OpNode.from_capture(
             op_name="matmul_mxfp8",
@@ -56,3 +56,4 @@ def _impl_matmul_mxfp8(
         return ctx.record(opnode)
 
     return blockrt_ops.matmul_mxfp8(A, B, dequantScaleA, dequantScaleB)
+
