@@ -198,7 +198,14 @@ class MegakernelRuntime(BaseRuntime):
             if tid in self._tensor_map:
                 continue
             name = f"{node.op_name}_{count}_input{j}"
-            addr = 0 if tid in output_ids else t.data_ptr()
+            # Always bind the Python-side NPU data_ptr as the External address.
+            # Previously this was `0 if tid in output_ids else t.data_ptr()`,
+            # which let C++ allocate divergent memory for intermediate tensors
+            # whenever capture order was non-topological (consumer registered
+            # before producer).  Since the output loop already registers every
+            # produced tensor as External with t.data_ptr(), inputs must use the
+            # same address to keep Python dump <-> C++ kernel I/O consistent.
+            addr = t.data_ptr()
             self._add_tensor(t, name, addr, tensors, tensor_names, tensor_addrs)
 
     def _add_tensor(

@@ -35,6 +35,8 @@ from blockrt.models.glm_5_2.glm5_2_layer import Glm52DecoderLayer
 from blockrt.models.glm_5_2.layernorm import RMSNorm
 from blockrt.models.glm_5_2.model_args import ForwardBatchInfo, ModelArgsGLM5
 from blockrt.models.glm_5_2.linear import ParallelLinear
+from blockrt.models.glm_5_2.communicator import AllReduce
+from blockrt.ops.registry import _set_layer_id, _reset_layer_id
 
 
 # ============================================================================
@@ -44,14 +46,57 @@ from blockrt.models.glm_5_2.linear import ParallelLinear
 class Embedding(nn.Module):
     """Token embedding via gather."""
 
-    def __init__(self, vocab_size: int, hidden_size: int):
+    def __init__(self, vocab_size: int, hidden_size: int, tp_size=1, tp_rank=0):
         super().__init__()
-        self.weight = nn.Parameter(
-            torch.empty(vocab_size, hidden_size, dtype=torch.bfloat16),
+        self.tp_size = tp_size
+        self.tp_rank = tp_rank
+        self.global_vocab_size = vocab_size
+        self.local_vocab_size = vocab_size // tp_size
+
+        self.vocab_start = (
+            tp_rank * self.local_vocab_size
         )
 
+        self.vocab_end = (
+            self.vocab_start
+            + self.local_vocab_size
+        )
+
+        self.weight = nn.Parameter(
+            torch.empty(self.local_vocab_size, hidden_size, dtype=torch.bfloat16),
+        )
+
+        if tp_size > 1:
+            self.all_reduce = AllReduce()
+
     def forward(self, indices: Tensor) -> Tensor:
-        return torch.ops.mk_ascendc.gather_v2(self.weight, indices)
+        # 判断当前rank负责哪些token
+        mask = (
+            (indices >= self.vocab_start)
+            &
+            (indices < self.vocab_end)
+        )
+        # 转 local index
+        local_indices = (
+            indices - self.vocab_start
+        )
+        # 防止越界
+        local_indices = torch.where(
+            mask,
+            local_indices,
+            torch.zeros_like(local_indices)
+        )
+        output = torch.ops.mk_ascendc.gather_v2(
+            self.weight,
+            local_indices
+        )
+        # 非本rank token清零
+        output = output * mask.unsqueeze(-1)
+
+        if self.tp_size > 1:
+            output = self.all_reduce(output)
+        return output
+
 
 # ============================================================================
 #  Inner transformer body — corresponds to vLLM's DeepseekV2Model.
@@ -70,8 +115,8 @@ class _Glm52ModelCore(nn.Module):
         self.tp_size = tp_size
         self.tp_rank = tp_rank
         self.embed_tokens = Embedding(
-            model_args.vocab_size, model_args.hidden_size,
-        )
+            model_args.vocab_size, model_args.hidden_size, 1, 0,
+        ) # 算子补全前embedding不开启多TP
         self.norm = RMSNorm(
             model_args.hidden_size, model_args.rms_norm_eps, dtype=torch.bfloat16,
         )
@@ -97,10 +142,16 @@ class _Glm52ModelCore(nn.Module):
             hidden_states = intermediate_tensors["hidden_states"]
             residual = intermediate_tensors["residual"]
         else:
-            hidden_states = (
-                inputs_embeds if inputs_embeds is not None
-                else self.embed_tokens(input_ids)
-            )
+            # Tag the embedding lookup so its captured op is grouped under the
+            # "embed" stage for dumping (not a decoder layer).
+            _embed_token = _set_layer_id("embed")
+            try:
+                hidden_states = (
+                    inputs_embeds if inputs_embeds is not None
+                    else self.embed_tokens(input_ids)
+                )
+            finally:
+                _reset_layer_id(_embed_token)
             residual = None
 
         topk_indices = None
@@ -109,7 +160,12 @@ class _Glm52ModelCore(nn.Module):
                 forward_batch_info, positions, hidden_states, residual, topk_indices
             )
 
-        hidden_states, _ = self.norm(hidden_states, residual)
+        # Tag the final RMSNorm under the "final_norm" stage.
+        _norm_token = _set_layer_id("final_norm")
+        try:
+            hidden_states, _ = self.norm(hidden_states, residual)
+        finally:
+            _reset_layer_id(_norm_token)
         return hidden_states
 
 
@@ -176,4 +232,10 @@ class Glm52MegaModel(nn.Module):
             forward_batch_info, input_ids, positions,
             intermediate_tensors, inputs_embeds,
         )
-        return self.lm_head(hidden_states)
+        # Tag the LM head under the "lm_head" stage for dumping.
+        _lm_token = _set_layer_id("lm_head")
+        try:
+            return self.lm_head(hidden_states)
+        finally:
+            _reset_layer_id(_lm_token)
+
