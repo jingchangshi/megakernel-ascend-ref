@@ -11,7 +11,7 @@ from typing import Any
 
 import torch
 
-from blockrt.ops.registry import _capture_ctx
+from blockrt.ops.registry import _capture_ctx, _get_layer_id
 from blockrt.opnode import OpNode, _resolve_tensor_id
 
 __all__ = ["DAGCapture"]
@@ -58,6 +58,9 @@ class DAGCapture:
             输出张量（单数返回 tensor，多个返回 tuple）。
         """
         self._nodes.append(node)
+        # Stamp the decoder-layer id from the active context so captured
+        # nodes can be grouped per-layer for dumping.
+        node.layer_id = _get_layer_id()
         outputs = node.outputs
         if len(outputs) == 1:
             return outputs[0]

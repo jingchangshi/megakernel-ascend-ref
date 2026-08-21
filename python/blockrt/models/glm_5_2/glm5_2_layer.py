@@ -23,6 +23,7 @@ from blockrt.models.glm_5_2.moe import *
 from blockrt.models.glm_5_2.communicator import AllReduce
 from blockrt.models.glm_5_2.activation import SwigluGroupQuant
 from blockrt.models.glm_5_2.elementwise import Add, Cumsum, Abs, CompactActiveExperts
+from blockrt.ops.registry import _set_layer_id, _reset_layer_id
 
 # ============================================================================
 
@@ -191,8 +192,30 @@ class Glm52MoEExpert(nn.Module):
         down_out_features = model_args.hidden_size
 
         self.init_routing = MoeInitRouting()
+        actual_out = up_out_features * 2
+        block_in = 32
+        block_out = 16
+        self.w13_weight = nn.Parameter(
+            torch.empty([num_experts, (up_in_features // block_in), 
+                up_out_features // block_out, block_out, block_in], dtype=torch.uint8),
+            requires_grad=False,
+        )
+        self.w13_weight_scale = nn.Parameter(
+            torch.empty([num_experts, actual_out , up_in_features // block_in // 2, 2], dtype=torch.uint8),
+            requires_grad=False,
+        )
         self.up_proj = W4A8GroupedLinear(num_experts, up_in_features, up_out_features, 32, 16, True)
         self.activ = SwigluGroupQuant(-1, model_args.num_experts_per_tok)
+        actual_out = down_out_features
+        self.w2_weight = nn.Parameter(
+            torch.empty([num_experts, (down_in_features // block_in // 2), 
+                down_out_features // block_out, block_out, block_in], dtype=torch.uint8),
+            requires_grad=False,
+        )
+        self.w2_weight_scale = nn.Parameter(
+            torch.empty([num_experts, actual_out , down_in_features // block_in // 2, 2], dtype=torch.uint8),
+            requires_grad=False,
+        )
         self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, 16, False)
         self.finalize_routing = MoeFinalizeRouting()
         self.compute_expert_tokens = Cumsum()
@@ -201,15 +224,15 @@ class Glm52MoEExpert(nn.Module):
     def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor) -> Tensor:
         expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
-        # cumsum and active-expert compaction are independent consumers of the
+        # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
         # raw count vector, so the graph can execute them in parallel.
         activeExperts = self.compact_active_experts(expertTokensCountOrCumsumOut)
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
-        expandedXOut, ready_expert = self.up_proj(
-            expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, activeExperts)
+        # gate_up分别由expertTokensCountOrCumsumOut/activeExperts引入对Cumsum/CompactActiveExperts的依赖
+        expandedXOut, ready_expert = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, activeExperts, self.w13_weight, self.w13_weight_scale)
         # Pass group_list (expertTokensCountOrCumsumOut) and expert_depend (ready_expert) for expert-based tiling
         expandedXOut, expandedXOutScale, expandedXOutOri_, ready_expert_swiglu = self.activ(expandedXOut, expertTokensCountOrCumsumOut, ready_expert)
-        expandedXOut, ready_expert_ = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale, ready_expert_swiglu)
+        expandedXOut, ready_expert_ = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale, ready_expert_swiglu, self.w2_weight, self.w2_weight_scale)
         x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expert_idx_out, topk_out)
         return x_out
 
@@ -301,20 +324,26 @@ class Glm52DecoderLayer(nn.Module):
             )
 
     def forward(self, forward_batch_info:ForwardBatchInfo, positions, hidden_state, residual, prev_topk_indices=None):
-        # ① input_layernorm: 对输入做 RMSNorm + residual 融合
-        #    第一层 residual=None 用单独 RMSNorm; 后续层用融合 AddRmsNorm
-        hidden_state, residual = self.input_layernorm(hidden_state, residual)
+        # Tag all ops captured inside this layer with a ``layer{N}`` stage label
+        # so their output tensors can be dumped per-layer after ``graph.run()``.
+        _layer_token = _set_layer_id(f"layer{self.layer_idx}")
+        try:
+            # ① input_layernorm: 对输入做 RMSNorm + residual 融合
+            #    第一层 residual=None 用单独 RMSNorm; 后续层用融合 AddRmsNorm
+            hidden_state, residual = self.input_layernorm(hidden_state, residual)
 
-        hidden_state, topk_indices = self.self_attn(
-            forward_batch_info,
-            hidden_state,
-            prev_topk_indices=prev_topk_indices,
-        )
+            hidden_state, topk_indices = self.self_attn(
+                forward_batch_info,
+                hidden_state,
+                prev_topk_indices=prev_topk_indices,
+            )
 
-        # ③ post_attention_layernorm: 对注意力输出做 RMSNorm + residual 融合
-        hidden_state, residual = self.post_attention_layernorm(hidden_state, residual)
+            # ③ post_attention_layernorm: 对注意力输出做 RMSNorm + residual 融合
+            hidden_state, residual = self.post_attention_layernorm(hidden_state, residual)
 
-        # ④ mlp: 前馈网络 (Dense MLP 或 MoE)
-        hidden_state = self.mlp(hidden_state)
+            # ④ mlp: 前馈网络 (Dense MLP 或 MoE)
+            hidden_state = self.mlp(hidden_state)
 
-        return hidden_state, residual, topk_indices
+            return hidden_state, residual, topk_indices
+        finally:
+            _reset_layer_id(_layer_token)
