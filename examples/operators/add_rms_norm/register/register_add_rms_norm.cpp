@@ -50,6 +50,11 @@ std::vector<mk::TileSize> AddRmsNormTilingFunc(
         dType = 2;  // TENSOR_DTYPE_BF16
     } else if (ctx.inputs[0].dtype == DType::F32) {
         dType = 1;  // TENSOR_DTYPE_FLOAT
+    } else {
+        throw std::runtime_error("[AddRmsNormTilingFunc]ctx.inputs[0].dtype unsupport");
+    }
+    if (ctx.inputs[0].dtype != ctx.inputs[1].dtype) {
+        throw std::runtime_error("[AddRmsNormTilingFunc]ctx.inputs[0].dtype != ctx.inputs[1].dtype err");
     }
 
     AddRmsNormForwardTilingData fullTiling;

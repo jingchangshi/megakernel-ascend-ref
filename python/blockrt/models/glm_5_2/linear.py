@@ -138,7 +138,7 @@ class GateLinear(nn.Module):
         self,
         in_features: int,
         out_features: int,
-        weight_dtype = torch.bfloat16
+        weight_dtype = torch.float32
     ):
         super().__init__()
         self.in_features = in_features
@@ -154,4 +154,4 @@ class GateLinear(nn.Module):
         x: Tensor,
         scale: Optional[Tensor] = None,
     ) -> Tensor:
-        return torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
+        return torch.ops.mk_ascendc.matmul_f32_bf16(x, self.weight)

@@ -26,23 +26,14 @@ _BF16_KERNEL_BUNDLE = KernelBundle(
     kernel_type=KernelType.AscendC_CUBE,
 )
 
-_F32_BF16_KERNEL_BUNDLE = KernelBundle(
-    kernel_fn=_KERNEL_O,
-    kernel_name="tiled_matmulA5_f32_bf16",
-    op_type=OpType.MATMUL,
-    kernel_type=KernelType.AscendC_CUBE,
-)
-
 
 def _select_matmul_variant(A: torch.Tensor, B: torch.Tensor):
     signature = (A.dtype, B.dtype)
     if signature == (torch.bfloat16, torch.bfloat16):
         return "matmulA5", _BF16_KERNEL_BUNDLE, torch.bfloat16
-    if signature == (torch.float32, torch.float32):
-        return "matmulA5_f32_bf16", _F32_BF16_KERNEL_BUNDLE, torch.bfloat16
     raise RuntimeError(
-        "matmul supports only BF16 x BF16 -> BF16 and "
-        f"FP32 x FP32 -> BF16, got {A.dtype} x {B.dtype}"
+        "matmul supports only BF16 x BF16 -> BF16, "
+        f"got {A.dtype} x {B.dtype}"
     )
 
 
@@ -67,12 +58,6 @@ def _impl_matmul(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
 
     op_name, kernel_bundle, out_dtype = _select_matmul_variant(A, B)
     ctx = _get_capture_context()
-
-    if ctx is None and A.dtype == torch.float32:
-        raise RuntimeError(
-            "FP32 x FP32 -> BF16 matmul is supported only under DAGCapture; "
-            "the legacy AscendC eager launcher does not support this kernel ABI"
-        )
 
     if ctx is not None:
         if A.ndim == 1:

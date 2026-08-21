@@ -46,7 +46,7 @@ def _impl_rms_norm(x: Tensor, gamma: Tensor, epsilon: float = 1e-5) -> Tensor:
                 f"AscendC rms_norm expects gamma shape [{x.shape[1]}], "
                 f"got {tuple(gamma.shape)}"
             )
-        out = torch.empty_like(x)
+        out = torch.empty_like(x, dtype=x.dtype)
         opnode = OpNode.from_capture(
             op_name="rms_norm",
             inputs=[x, gamma],
