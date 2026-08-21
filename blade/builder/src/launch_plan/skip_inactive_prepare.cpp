@@ -32,7 +32,7 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
     const auto &opHandles = pctx.opHandles;
     auto &storage = pctx.storage;
 
-    mk_err("[skip_inactive.prepare] BEGIN opHandles.size=%zu ctx.opCount=%u ctx.numExperts=%u ctx.skipSteps=%u",
+    mk_debug("[skip_inactive.prepare] BEGIN opHandles.size=%zu ctx.opCount=%u ctx.numExperts=%u ctx.skipSteps=%u",
            opHandles.size(), opCount, numExperts, skipSteps);
 
     const size_t count = opHandles.size();
@@ -65,7 +65,7 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
             if (isUpGateW4A8) {
                 activeAddrs[opId] = reinterpret_cast<uint64_t>(opHandles[opId].io[5]);
             }
-            mk_err("[skip_inactive.prepare] opId=%zu type=%s kernel=%s io[2]=0x%016llx → addrs[%zu]=0x%016llx",
+            mk_debug("[skip_inactive.prepare] opId=%zu type=%s kernel=%s io[2]=0x%016llx → addrs[%zu]=0x%016llx",
                    opId, opType, opHandles[opId].kernelName,
                    static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(opHandles[opId].io[2])),
                    opId, static_cast<unsigned long long>(addrs[opId]));
@@ -114,7 +114,7 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
             gmmForProducer[initRoutingOp] != invalid ||
             gmmForProducer[cumsumOp] != invalid ||
             gmmForProducer[compactOp] != invalid) {
-            mk_err("[skip_inactive.prepare] active dispatch disabled gmm=%zu init=%u cumsum=%u compact=%u",
+            mk_debug("[skip_inactive.prepare] active dispatch disabled gmm=%zu init=%u cumsum=%u compact=%u",
                    gmmOp, initRoutingOp, cumsumOp, compactOp);
             continue;
         }
@@ -126,14 +126,14 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         producerParticipatesData[cumsumOp] = 1;
         producerParticipatesData[compactOp] = 1;
 
-        mk_err("[skip_inactive.prepare] active dispatch gmm=%zu init=%u cumsum=%u compact=%u",
+        mk_debug("[skip_inactive.prepare] active dispatch gmm=%zu init=%u cumsum=%u compact=%u",
                gmmOp, initRoutingOp, cumsumOp, compactOp);
     }
     groupListAddrs = addrs;
     activeExpertAddrs = activeAddrs;
     gmmByProducer = gmmForProducer;
     producerParticipates = producerParticipatesData;
-    mk_err("[skip_inactive.prepare] END moeOpCount=%u groupListAddrs=%p storage.size=%zu",
+    mk_debug("[skip_inactive.prepare] END moeOpCount=%u groupListAddrs=%p storage.size=%zu",
            moeOpCount, static_cast<const void *>(groupListAddrs), storage.size());
 }
 
