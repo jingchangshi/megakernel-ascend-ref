@@ -2,6 +2,7 @@
 
 #include <string>
 #include <ostream>
+#include <cstdint>
 
 #ifndef __CCE_AICORE__
 #define __gm__
