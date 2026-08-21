@@ -20,8 +20,10 @@ class MoeGating(nn.Module):
         assert(topk == 8)
         self.e_score_correction_bias = None
         if with_bias:
+            # router_logits is FP32 (matmul_f32_bf16), and moe_gating_topk
+            # requires FP32 bias/workspace, so allocate the bias in FP32.
             self.e_score_correction_bias = nn.Parameter(
-                torch.empty(num_experts, dtype = dtype)
+                torch.empty(num_experts, dtype = torch.float32)
             )
         self.workspace = None
         # self.in_features = hidden_size
@@ -34,12 +36,12 @@ class MoeGating(nn.Module):
 
     def forward(self, x):
         if self.workspace is None:
-            self.workspace = torch.empty_like(x)
-        elif (self.workspace.shape != x.shape) or (self.workspace.dtype != x.dtype):
-            self.workspace = torch.empty_like(x)
+            self.workspace = torch.empty(x.shape, dtype = torch.float32, device = x.device)
+        elif (self.workspace.shape != x.shape) or (self.workspace.dtype != torch.float32):
+            self.workspace = torch.empty(x.shape, dtype = torch.float32, device = x.device)
         if self.e_score_correction_bias is None:
-            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
-        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
+            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = torch.float32, device = x.device)
+        router_logits = torch.ops.mk_ascendc.matmul_f32_bf16(x, self.weight)
         topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_logits, self.e_score_correction_bias, self.workspace)
         return topk_out, expert_idx_out, norm_out
 

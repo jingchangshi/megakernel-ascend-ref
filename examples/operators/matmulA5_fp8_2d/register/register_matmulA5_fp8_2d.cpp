@@ -9,7 +9,7 @@ namespace mk::operators {
 static mk::SchemaBuilder defineMatmulFP8TransBSchema() {
     using namespace mk;
     auto op = schemaBuilder("Ascend950_fp8_mx_matmul").inputs("A", "B", "scaleA", "scaleB").outputs("C");
-    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 0)});
+    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 0)}).dtype(DType::BF16);
     op.coarse();
     // todo, due to reshape
     // op.outputTile("C")

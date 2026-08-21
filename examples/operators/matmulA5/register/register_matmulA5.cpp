@@ -22,11 +22,12 @@ static mk::SchemaBuilder defineMatmulSchema() {
 
 static mk::SchemaBuilder defineMatmulF32Bf16Schema() {
     using namespace mk;
+    // MoE router / gate: A=[M,K](BF16) x B=[N,K](BF16, column-major) -> C=[M,N](FP32)
     auto op = schemaBuilder("MatmulA5F32Bf16").inputs("A", "B").outputs("C");
     op.output("C")
         .like(op.input("A"))
-        .dtype(DType::BF16)
-        .shape({dim("A", 0), dim("B", 1)});
+        .dtype(DType::F32)
+        .shape({dim("A", 0), dim("B", 0)});
     op.outputTile("C")
         .tileDims("m", "n")
         .reads("A", {axismap::dim("m"), axismap::all()})
@@ -85,12 +86,19 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
 static std::vector<mk::TileSize> MatmulF32Bf16TilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
+    // MoE router / gate contract: BF16 A x BF16 B (column-major) -> FP32 C.
     if (ctx.inputs.size() != 2 || ctx.outputs.size() != 1 ||
-        ctx.inputs[0].dtype != DType::F32 || ctx.inputs[1].dtype != DType::F32 ||
-        ctx.outputs[0].dtype != DType::BF16) {
-        throw std::runtime_error("matmulA5_f32_bf16 requires F32,F32 -> BF16");
+        ctx.inputs[0].dtype != DType::BF16 || ctx.inputs[1].dtype != DType::BF16 ||
+        ctx.outputs[0].dtype != DType::F32) {
+        throw std::runtime_error("matmulA5_f32_bf16 requires BF16,BF16 -> FP32");
     }
-    return MatmulTilingFunc(ctx, tilingData);
+    // B is the router weight [N, K] stored column-major, so N = B.shape[0], K = B.shape[1].
+    tilingData.M = ctx.inputs[0].shape[0];
+    tilingData.N = ctx.inputs[1].shape[0];
+    tilingData.K = ctx.inputs[1].shape[1];
+    DefaultTilingStrategy(tilingData.M, tilingData.N, tilingData.K, 16, 16, 1024, tilingData.TM, tilingData.TN);
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
+    return {{"C", sizes}};
 }
 
 static std::vector<mk::TileSize> MatmulQKVTilingFunc(

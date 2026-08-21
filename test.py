@@ -179,7 +179,12 @@ def run_ascendc_megakernel(
     if op == "matmul":
         if out_cols <= 0:
             raise ValueError("out-cols must be positive")
-        input_dtype = torch.float32 if dtype == "fp32" else torch.bfloat16
+        if dtype == "fp32":
+            raise RuntimeError(
+                "generic `matmul` no longer supports FP32 inputs; "
+                "FP32 routing is handled by `matmul_f32_bf16` (gate) instead"
+            )
+        input_dtype = torch.bfloat16
         host_input = (torch.randn(rows, cols) * 0.1).to(input_dtype)
         host_weight = (torch.randn(cols, out_cols) * 0.1).to(input_dtype)
         device_input = host_input.to("npu")
@@ -188,11 +193,7 @@ def run_ascendc_megakernel(
 
         with DAGCapture() as capture:
             output = torch.ops.mk_ascendc.matmul(device_input, device_weight)
-        expected_node = (
-            ("matmulA5_f32_bf16", "tiled_matmulA5_f32_bf16")
-            if dtype == "fp32"
-            else ("matmulA5", "tiled_matmulA5")
-        )
+        expected_node = ("matmulA5", "tiled_matmulA5")
         if output.dtype != torch.bfloat16:
             raise RuntimeError(f"AscendC matmul output must be BF16, got {output.dtype}")
     else:

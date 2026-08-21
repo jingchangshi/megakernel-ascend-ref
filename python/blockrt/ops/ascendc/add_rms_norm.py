@@ -45,7 +45,8 @@ def _impl_add_rms_norm(
     if ctx is not None:
         out = torch.empty_like(x1)
         rstd = torch.empty(x1.shape[:-1], dtype=x1.dtype, device=x1.device)
-        residual = torch.empty_like(x1)
+        assert(x1.dtype == x2.dtype)
+        residual = torch.empty_like(x1, dtype=x1.dtype)
         opnode = OpNode.from_capture(
             op_name="add_rms_norm",
             inputs=[x1, x2, gamma],

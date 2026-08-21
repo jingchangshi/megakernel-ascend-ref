@@ -172,7 +172,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t n = (uint32_t)(args_ptr[1]);
     uint32_t k = (uint32_t)(args_ptr[2]);  
-    
+    // uint32_t tm = (uint32_t)(args_ptr[3]);
     if (n <= 256 && k >= 2048) {
         // N小 K大：使用 LargeK 
         tiled_matmul_columnmajorA5_largeK(ios, args, tId, tCnt);
@@ -193,7 +193,7 @@ extern "C" __global__ __aicore__ void tiled_matmul_columnmajorA5(){
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
-    tiled_matmul_impl<layout::RowMajor, L1ConfigBalanced<layout::RowMajor>,float, float, bfloat16_t>(ios, args, tId, tCnt);
+    tiled_matmul_impl<layout::RowMajor, L1ConfigBalanced<layout::RowMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
 }
  
 extern "C" __global__ __aicore__ void tiled_matmulA5_f32_bf16(){
