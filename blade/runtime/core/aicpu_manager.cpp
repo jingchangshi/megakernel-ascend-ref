@@ -43,6 +43,7 @@ bool g_aicore_profile_file_initialized[MAX_CPU_DIM] = {false};
 bool g_profile_enabled = false;
 int g_profile_filter_level = LOG_LEVEL_0;
 thread_local uint64_t g_current_graph_id = 0;
+bool aiv = false;
 #if MEGAKERNEL_KO_ENABLE
 const char *g_ko_filename = "/dev/aic-pt";
 #endif
@@ -557,7 +558,8 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     const uint32_t segCidCnt = perThreadCnt * (1 + vdc);
     const uint32_t segSize = (segCidCnt * 4u + 63u) & ~63u;  // 每核 4 字节, 64B 对齐
     //handshake aic
-    int HSCnt = 0;
+    int start_idx = aiv? totalDim : 0;
+    int HSCnt = start_idx;
     mk_info("start handshake, totalHSCnt %d, totalCnt %d", totalHSCnt, totalCnt);
     set_aic_id_arg arg;
     for (; HSCnt < totalHSCnt;) {
@@ -881,6 +883,10 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     // PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_0)
     PROFILE_BEGIN_L(writeTask, LOG_LEVEL_2)
     auto& ci = g_lctx.coreInfo[cid];
+    if (ci.al == nullptr) {
+        mk_info("doLaunch: skip cid=%u (al==NULL, core never handshook)", cid);
+        return 0;
+    }
     // threadID 与后续计数器在同一 cacheline 内，先取到寄存器避免下面 g_thread_has_ide_* 再次从结构体加载 ci.threadID。
     const uint16_t threadID = ci.threadID;
     g_lctx.fastCoreInfo_RunningTaskCnt[cid]++;
@@ -1512,6 +1518,9 @@ extern "C" int testFunc(void* _args)
 {
     mk_debug("testFunc start");
     auto args = (AicpuCtxArgs*)_args;
+    // AIVEC=1 MIX=2
+    ::aiv = (args->kernel_type == 1);
+    // AIVEC
     auto ctx = (AicCtx*)args->ctx;
     INIT_PROFILE(args->aicpuDim, (ctx->profileFlags & MEGA_PROFILE_AICPU) != 0, ctx->profileFilterLevel)
     SET_PROFILE_GRAPH_ID(args->graphId)
@@ -1567,7 +1576,7 @@ extern "C" int testFunc(void* _args)
             kernel_launch_barrier_.init(args->aicpuDim);
             g_lctx.blockDim = totalDim;
             g_lctx.cpuDim = totalThread;
-            g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
+            g_lctx.vdc = aiv? 1 : ctx->aivCnt / ctx->aicCnt;
             g_lctx.opCtx = ctx->opCtx;
             g_lctx.condBase = static_cast<int32_t*>(args->condRegion);
             MK_ASSERT(g_lctx.condBase != nullptr);
@@ -1947,14 +1956,16 @@ extern "C" int testFunc(void* _args)
     while (quitCnt < myCnt) {
         quitCnt = 0;
         for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
-            const auto& x = *g_lctx.coreInfo[bid].al;
-            if ((__atomic_load_n(&x.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) == STAGE_QUIT) {
+            auto* xAl = g_lctx.coreInfo[bid].al;
+            if (xAl == nullptr ||
+                (__atomic_load_n(&xAl->dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) == STAGE_QUIT) {
                 quitCnt++;
             }
             const uint32_t vecBase = totalDim + bid * vdc;
             for (uint32_t sbid = 0; sbid < vdc; ++sbid) {
-                const auto& v = *g_lctx.coreInfo[vecBase + sbid].al;
-                if ((__atomic_load_n(&v.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) == STAGE_QUIT) {
+                auto* vAl = g_lctx.coreInfo[vecBase + sbid].al;
+                if (vAl == nullptr ||
+                    (__atomic_load_n(&vAl->dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) == STAGE_QUIT) {
                     quitCnt++;
                 }
             }
@@ -2003,12 +2014,18 @@ extern "C" int testFunc(void* _args)
     }
     if (!tid) {
         for (uint32_t i = 0; i < totalHSCnt; i++) {
-            auto& ci = g_lctx.coreInfo[i];
-            setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
+            auto& x = al[i];
+            if (g_lctx.coreInfo[x.globalBlockID].al == nullptr) {
+                continue;
+            }
+            setReg32(x.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
         }
         mb();
         for (uint32_t i = 0; i < totalHSCnt; i++) {
             auto& x = al[i];
+            if (g_lctx.coreInfo[x.globalBlockID].al == nullptr) {
+                continue;
+            }
             __atomic_store_n(&x.dfxSts, STAGE_QUIT_ACK, __ATOMIC_RELEASE);
         }
 

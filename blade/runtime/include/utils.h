@@ -436,6 +436,7 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
     // these fields preserves offsets consumed by older AICPU manager binaries.
     void *profileEvents = nullptr;
     uint64_t *profileCounts = nullptr;
+    uint32_t kernel_type;
 };
 
 struct set_aic_id_arg {
