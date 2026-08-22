@@ -53,22 +53,60 @@ inline [aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
-inline [aicore] void syncCounter(__gm__ struct CounterSyncInfo *info)
+inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
 {
-    int curIdx = 0;
-    int32_t ret;
-    while (curIdx < info->myCount) {
-        __asm__ __volatile__(""); //  防止编译器优化dcci
-        dcci((__gm__ int32_t *)(info->myCounter[curIdx]), SINGLE_CACHE_LINE, CACHELINE_OUT);
-        __asm__ __volatile__("");
-        if ((ret = *(info->myCounter[curIdx])) == 0) {
-            curIdx++;
-        }
+    const int count = info->myCount;
+    bool pending[MY_COUNTER_MAX_NUM];
+    for (int i = 0; i < count; i++) {
+        pending[i] = true;
     }
+    int pendingCount = count;
+
+    int loopCnt = 0;
+    while (pendingCount > 0) {
+#ifdef ENABLE_PLATFORM_A5
+        for (int i = 0; i < count; i++) {
+            if (pending[i]) {
+                int32_t ret = AscendC::ReadGmByPassDCache(
+                    (__gm__ int32_t *)(info->myCounter[i]));
+                if (ret == 0) {
+                    pending[i] = false;
+                    pendingCount--;
+                }
+            }
+        }
+#else
+        for (int i = 0; i < count; i++) {
+            if (pending[i]) {
+                __asm__ __volatile__("");
+                dcci((__gm__ int32_t *)(info->myCounter[i]),
+                     SINGLE_CACHE_LINE, CACHELINE_OUT);
+                __asm__ __volatile__("");
+            }
+        }
+
+        for (int i = 0; i < count; i++) {
+            if (pending[i]) {
+                int32_t ret = *(info->myCounter[i]);
+                if (ret == 0) {
+                    pending[i] = false;
+                    pendingCount--;
+                }
+            }
+        }
+#endif
+        loopCnt++;
+    }
+    return true;
 }
 
 inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info)
 {
+#ifdef ENABLE_PLATFORM_A5
+    for (int i = 0; i < info->depCount; ++i) {
+        atomicAdd((__gm__ int32_t *)info->depList[i], -1);
+    }
+#else
     set_atomic_none();
     set_atomic_add();
     set_atomic_s32();
@@ -79,6 +117,7 @@ inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info)
         __asm__ __volatile__("");
     }
     set_atomic_none();
+#endif
 }
 
 using TritonFunc = void (*)(uint64_t, GM_ADDR, GM_ADDR, __gm__ int64_t *, int32_t, int32_t);
@@ -119,10 +158,18 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
     }
 
     SetStatus(lctx, STAGE_READY);
-    uint64_t lastCond = 0, idx;
+    uint64_t lastCond = 0, curCond = 0, idx, lastIdx;
+    // ringIdx 专门用于 ring queue 读取索引，与 lastCond 解耦：
+    // lastCond 仅作为 set_cond 参数通知 CPU 侧 checkComplete；
+    // 预通知模式下每个 tile 有 2 次 setCond（预通知 + 真完成），
+    // 若复用 lastCond 索引 ring 会导致读位置越界/错位。
+    uint64_t ringIdx = 0;
     uint32_t lastDMB = 0, preloadFlag = 0;
-    TaskEle ele;
 
+    __gm__ struct CounterSyncInfo *localSyncInfo = nullptr;
+
+    TaskEle ele;
+    TaskEle lastEle;
     SetStatus(lctx, STAGE_START_LOOP);
     uint64_t dataMainBaseVal = 0;
     do {
@@ -132,12 +179,22 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
     set_atomic_none();
     while (true) {
+#ifdef LOAD_BALANCE
+        if (ringIdx == lastDMB) {
+            __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
+            lastDMB = (uint32_t)dataMainBaseVal;
+            continue;
+        }
+        idx = ringIdx % TASK_RING_SIZE;
+        ringIdx++;
+#else
         if (lastCond == lastDMB) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
             lastDMB = (uint32_t)dataMainBaseVal;
             continue;
         }
         idx = lastCond % TASK_RING_SIZE;
+#endif
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
         ele.opId = lctx->ring[idx].opId;
         ele.tileId = lctx->ring[idx].tileId;
@@ -154,25 +211,26 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
             preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
         }
 
+// 预下发poll: 轮询前向依赖算子是否满足
+#if defined(ENABLE_PRE_DISPATCH)
         // 计数器同步: 自旋等自己的计数器归零
-#ifndef ENABLE_PLATFORM_A5
         __gm__ struct CounterSyncInfo *localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
         if (localSyncInfo != nullptr && localSyncInfo->skipPreDispatch == 0  && localSyncInfo->myCount > 0) {
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
             uint64_t t0 = get_sys_cnt();
 #endif
-            syncCounter(localSyncInfo);
+            bool isReady = syncCounter(localSyncInfo);
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-            AddMetricStatistic(metrics, ele.opId, ele.tileId, t0);
+            if (isReady) {
+                AddMetricStatistic(metrics, ele.opId, 8888, t0);
+            }
 #endif
         }
-
         // 提前通知 AI CPU 做下一批调度
         if (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 0) {
             set_cond(++lastCond);
         }
 #endif
-
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         uint64_t t1 = get_sys_cnt();
 #endif
@@ -211,8 +269,15 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
         AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
 #endif
-
-#ifndef ENABLE_PLATFORM_A5
+// 预下发notify: 消减后向算子依赖数量
+#if defined(ENABLE_PRE_DISPATCH)
+#ifdef LOAD_BALANCE
+        set_cond(++lastCond);
+#else
+        if (localSyncInfo == nullptr || (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 1)) {
+            set_cond(++lastCond);
+        }
+#endif
         // 通知: 对下游 tile 的计数器做 atomic_sub
         if (localSyncInfo != nullptr && localSyncInfo->depCount > 0) {
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
@@ -220,15 +285,11 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
 #endif
             notifyDownstream(localSyncInfo);
 #if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-            AddMetricStatistic(metrics, ele.opId, ele.tileId, t2);
+            AddMetricStatistic(metrics, ele.opId, 9999, t2);
 #endif
         }
-
-        if (localSyncInfo == nullptr || (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 1)) {
-            set_cond(++lastCond);
-        }
 #else
-        set_cond(++lastCond); // 下一个算子是非粗粒度依赖，cb调用不变
+        set_cond(++lastCond);
 #endif
     }
 

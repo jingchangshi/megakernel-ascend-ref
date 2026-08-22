@@ -140,8 +140,13 @@ inline void collectInitialReady(std::vector<uint32_t> &readyTiles) {
 
 template <class Ctx>
 inline void satisfyOutgoing(int tileGlobal, std::vector<uint32_t> &readyTiles, bool bringTile) {
-    const auto &tile = g_ctx<Ctx>.tiles[tileGlobal];
-    auto tos = g_ctx<Ctx>.edges + tile.offset;
+    const auto *tiles = g_ctx<Ctx>.tiles;
+    const auto *edges = g_ctx<Ctx>.edges;
+    const auto totalTileCount = g_ctx<Ctx>.totalTileCount;
+    const int *scoreboard = g_scoreboard<Ctx>;
+    int32_t *scoreboardProgress = g_scoreboardProgress<Ctx>;
+    const auto &tile = tiles[tileGlobal];
+    auto tos = edges + tile.offset;
     if (bringTile) {
         readyTiles.reserve(readyTiles.size() + tile.count);
         readyTiles.insert(readyTiles.end(), tos, tos + tile.count);
@@ -149,18 +154,17 @@ inline void satisfyOutgoing(int tileGlobal, std::vector<uint32_t> &readyTiles, b
     }
     for (uint32_t i = 0; i < tile.count; ++i) {
         auto to = tos[i];
-        if (to >= g_ctx<Ctx>.totalTileCount) {
+        if (to >= totalTileCount) {
             continue;
         }
-        const int target = g_scoreboard<Ctx>[to];
-        auto v = atomic_add(g_scoreboardProgress<Ctx> + to, 1);
-        if (v == target) {
-            if (g_ctx<Ctx>.tiles[to].opId != UINT16_MAX) {
+        const int target = scoreboard[to];
+        if (target == 1 || target == atomic_add(g_scoreboardProgress<Ctx> + to, 1)) {
+        	if (tiles[to].opId != UINT16_MAX) {
                 readyTiles.push_back(to);
             } else {
-                satisfyOutgoing<Ctx>(to, readyTiles, g_ctx<Ctx>.tiles[to].tileId == 1);
+                satisfyOutgoing<Ctx>(to, readyTiles, tiles[to].tileId == 1);
             }
-            g_scoreboardProgress<Ctx>[to] = 0;
+            scoreboardProgress[to] = 0;
         }
     }
 }
@@ -200,24 +204,30 @@ inline void seedReadyGlobals(Runtime &runtime, int opId, const std::vector<int> 
 template <class Policy, class Ctx>
 inline void prepareOpsForBatch(std::vector<uint32_t> &readyTiles) {
     if constexpr (hasOpPrepare<Policy, Ctx>::value) {
+        auto *opPrepared = g_opPrepared<Ctx>.data();
+        const auto opPreparedSize = g_opPrepared<Ctx>.size();
+        const auto *tiles = g_ctx<Ctx>.tiles;
+        const auto *ops = g_ctx<Ctx>.ops;
+        const auto Finished = static_cast<uint8_t>(OpPrepareStatus::Finished);
+        const auto Running = static_cast<uint8_t>(OpPrepareStatus::Running);
         for (const auto &index : readyTiles) {
-            const auto &tile = g_ctx<Ctx>.tiles[index];
-            if (tile.opId >= g_opPrepared<Ctx>.size()) {
+            const auto opId = tiles[index].opId;
+            if (opId >= opPreparedSize) {
                 continue;
             }
-            if (g_ctx<Ctx>.ops[tile.opId].opPrepareImplIndex == -1) {
+            if (ops[opId].opPrepareImplIndex == -1) {
                 continue;
             }
-            if (__atomic_load_n(g_opPrepared<Ctx>.data() + tile.opId, __ATOMIC_ACQUIRE) == static_cast<uint8_t>(OpPrepareStatus::Finished)) {
+            if (__atomic_load_n(opPrepared + opId, __ATOMIC_ACQUIRE) == Finished) {
                 continue;
             }
             auto expected = static_cast<uint8_t>(OpPrepareStatus::Waiting);
-            auto desired = static_cast<uint8_t>(OpPrepareStatus::Running);
-            if (__atomic_compare_exchange_n(g_opPrepared<Ctx>.data() + tile.opId, &expected, desired, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-                Policy::opPrepare(tile.opId, g_ctx<Ctx>);
-                __atomic_store_n(g_opPrepared<Ctx>.data() + tile.opId, static_cast<uint8_t>(OpPrepareStatus::Finished), __ATOMIC_RELEASE);
+            auto desired = Running;
+            if (__atomic_compare_exchange_n(opPrepared + opId, &expected, desired, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+                Policy::opPrepare(opId, g_ctx<Ctx>);
+                __atomic_store_n(opPrepared + opId, Finished, __ATOMIC_RELEASE);
             } else {
-                while (__atomic_load_n(g_opPrepared<Ctx>.data() + tile.opId, __ATOMIC_ACQUIRE) != static_cast<uint8_t>(OpPrepareStatus::Finished)) {
+                while (__atomic_load_n(opPrepared + opId, __ATOMIC_ACQUIRE) != Finished) {
                     std::this_thread::yield();
                 }
             }
@@ -239,13 +249,16 @@ inline void runTileReadyPolicy(Runtime &runtime) {
 template <class Policy, class Ctx>
 inline void launch(Runtime &runtime) {
     // dispatchLaunchTiles(runtime.launchTiles);
+    const auto *tiles = g_ctx<Ctx>.tiles;
+    const auto *ops = g_ctx<Ctx>.ops;
+    const auto *counterSyncInfo = g_ctx<Ctx>.counterSyncInfo;
     for (auto &index : runtime.launchTiles) {
         // p_debug("begin to launch %d-%d", tile.opId, tile.tileId);
-        const auto &tile = g_ctx<Ctx>.tiles[index];
+        const auto &tile = tiles[index];
         const auto opId = tile.opId;
         const auto tileId = tile.tileId;
-        lazyTileLaunch(opId, tileId, g_ctx<Ctx>.ops[opId].totalTiles, nullptr,
-                     (void *)(&(g_ctx<Ctx>.counterSyncInfo[g_ctx<Ctx>.ops[opId].baseIndex + tileId])));
+        lazyTileLaunch(opId, tileId, ops[opId].totalTiles, nullptr,
+                     (void *)(&(counterSyncInfo[ops[opId].baseIndex + tileId])));
     }
     runtime.launchTiles.clear();
 }
@@ -288,7 +301,7 @@ inline void handleDispatchedReadyTiles(int threadId, int totalThread) {
         if constexpr (hasTileReady<Policy, Ctx>::value) {
             Policy::tileReady(g_ctx<Ctx>, runtime.readyTiles, runtime.launchTiles, runtime.completeTiles);
         } else {
-            runtime.launchTiles = runtime.readyTiles;
+            runtime.launchTiles.swap(runtime.readyTiles);
         }
     }
     runtime.readyTiles.clear();
@@ -300,9 +313,11 @@ inline void handleDispatchedReadyTiles(int threadId, int totalThread) {
 
 template <class  Policy, class  Ctx>
 inline void handleDispatchedLaunchTiles(int threadId, int totalThread) {
+    const auto &runtimes = g_runtimes<Ctx>;
+    const int numRuntimes = static_cast<int>(runtimes.size());
     int launchTileNum = 0;
-    for (auto &gRuntime : g_runtimes<Ctx>) {
-        launchTileNum += static_cast<int>(gRuntime.launchTiles.size());
+    for (int i = 0; i < numRuntimes; ++i) {
+        launchTileNum += static_cast<int>(runtimes[i].launchTiles.size());
     }
     int mean = launchTileNum / totalThread;
     int remain = launchTileNum % totalThread;
@@ -311,17 +326,31 @@ inline void handleDispatchedLaunchTiles(int threadId, int totalThread) {
     if (startIndex == endIndex) {
         return;
     }
+    const auto *tiles = g_ctx<Ctx>.tiles;
+    const auto *ops = g_ctx<Ctx>.ops;
+    const auto *counterSyncInfo = g_ctx<Ctx>.counterSyncInfo;
     int index = 0;
-    for (auto &gRuntime : g_runtimes<Ctx>) {
-        for (auto tileIndex : gRuntime.launchTiles) {
-            if (index >= startIndex && index < endIndex) {
-                const auto &tile = g_ctx<Ctx>.tiles[tileIndex];
-                const auto opId = tile.opId;
-                const auto tileId = tile.tileId;
-                dispatchTask(opId, tileId, g_ctx<Ctx>.ops[opId].totalTiles, nullptr,
-                             (void *)(&(g_ctx<Ctx>.counterSyncInfo[g_ctx<Ctx>.ops[opId].baseIndex + tileId])));
-            }
-            ++index;
+    for (int i = 0; i < numRuntimes; ++i) {
+        const auto &tilesVec = runtimes[i].launchTiles;
+        const int sz = static_cast<int>(tilesVec.size());
+        const int runtimeEnd = index + sz;
+        if (runtimeEnd <= startIndex) {
+            index = runtimeEnd;
+            continue;
+        }
+        const int localStart = startIndex > index ? (startIndex - index) : 0;
+        const int localEnd = endIndex - index < sz ? (endIndex - index) : sz;
+        for (int li = localStart; li < localEnd; ++li) {
+            const auto tileIndex = tilesVec[li];
+            const auto &tile = tiles[tileIndex];
+            const auto opId = tile.opId;
+            const auto tileId = tile.tileId;
+            dispatchTask(opId, tileId, ops[opId].totalTiles, nullptr,
+                         (void *)(&(counterSyncInfo[ops[opId].baseIndex + tileId])));
+        }
+        index = runtimeEnd;
+        if (index >= endIndex) {
+            break;
         }
     }
 }
@@ -330,9 +359,11 @@ template <class  Policy, class  Ctx>
 inline void handleDispatchedCompleteTiles(Runtime &runtime, int threadId, int totalThread) {
     runtime.readyTiles.clear();
     runtime.completeTiles.clear();
+    const auto &runtimes = g_runtimes<Ctx>;
+    const int numRuntimes = static_cast<int>(runtimes.size());
     int completeTileNum = 0;
-    for (auto &gRuntime : g_runtimes<Ctx>) {
-        completeTileNum += static_cast<int>(gRuntime.completeTiles.size());
+    for (int i = 0; i < numRuntimes; ++i) {
+        completeTileNum += static_cast<int>(runtimes[i].completeTiles.size());
     }
     int mean = completeTileNum / totalThread;
     int remain = completeTileNum % totalThread;
@@ -342,12 +373,22 @@ inline void handleDispatchedCompleteTiles(Runtime &runtime, int threadId, int to
         return;
     }
     int index = 0;
-    for (auto &gRuntime : g_runtimes<Ctx>) {
-        for (auto tileIndex : gRuntime.completeTiles) {
-            if (index >= startIndex && index < endIndex) {
-                satisfyOutgoing<Ctx>(tileIndex, runtime.readyTiles, false);
-            }
-            ++index;
+    for (int i = 0; i < numRuntimes; ++i) {
+        const auto &tiles = runtimes[i].completeTiles;
+        const int sz = static_cast<int>(tiles.size());
+        const int runtimeEnd = index + sz;
+        if (runtimeEnd <= startIndex) {
+            index = runtimeEnd;
+            continue;
+        }
+        const int localStart = startIndex > index ? (startIndex - index) : 0;
+        const int localEnd = endIndex - index < sz ? (endIndex - index) : sz;
+        for (int li = localStart; li < localEnd; ++li) {
+            satisfyOutgoing<Ctx>(tiles[li], runtime.readyTiles, false);
+        }
+        index = runtimeEnd;
+        if (index >= endIndex) {
+            break;
         }
     }
     prepareOpsForBatch<Policy, Ctx>(runtime.readyTiles);
@@ -371,6 +412,15 @@ inline void drainReadyBatches(Runtime &runtime, int opId, int threadId, int tota
         handleDispatchedReadyTiles<Policy, Ctx>(threadId, totalThread);
         handleDispatchedLaunchTiles<Policy, Ctx>(threadId, totalThread);
         handleDispatchedCompleteTiles<Policy, Ctx>(runtime, threadId, totalThread);
+        // Keep the shared Runtime vectors and dispatch state alive until every
+        // AICPU callback has finished consuming this round.  Without this
+        // barrier the initiator can publish a new round while peers are still
+        // reading the previous one.
+        __atomic_fetch_add(&(g_dispatchInfo<Ctx>.finishId), 1, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&(g_dispatchInfo<Ctx>.finishId), __ATOMIC_ACQUIRE) != totalThread) {
+            std::this_thread::yield();
+        }
+        g_dispatchInfo<Ctx>.dispatchRuntime = nullptr;
         __atomic_store_n(&(detail::g_dispatchInfo<Ctx>.status), static_cast<uint8_t>(detail::OpPrepareStatus::Waiting), __ATOMIC_RELEASE);
     } else {
         do {
@@ -399,9 +449,17 @@ int runPolicyCallback(
         detail::drainReadyBatches<Policy, Ctx>(runtime, opId, threadId, totalThread);
     } else {
         // process dispatched tasks.
+        // 本分支只被非发起线程进入: notifyDispatch(requireThreadId) 只对 i != requireThreadId
+        // 的线程置 dispatchSignal=1, 发起线程自身 dispatchSignal=0 故不会进 opId==-2。
         detail::handleDispatchedReadyTiles<Policy, Ctx>(threadId, totalThread);
         detail::handleDispatchedLaunchTiles<Policy, Ctx>(threadId, totalThread);
         detail::handleDispatchedCompleteTiles<Policy, Ctx>(runtime, threadId, totalThread);
+        // 非发起线程处理完后只需递增 finishId 让发起线程观察到 totalThread 即可,
+        // 自身无需自旋等待: 它不重置任何 dispatch 状态, 也不会在同一轮内再次进入。
+        // 发起线程在 drainReadyBatches 中自旋到 finishId==totalThread 后才 reset status/dispatchRuntime,
+        // 所以这里的 fetch_add(RELEASE) 保证本线程对 runtime 向量的所有读已完成, 发起线程看到
+        // finishId==totalThread 时即可安全回收。移除非发起线程的自旋省去每轮一次 yield 空转。
+        __atomic_fetch_add(&(detail::g_dispatchInfo<Ctx>.finishId), 1, __ATOMIC_RELEASE);
     }
 
     (void)tileCount;

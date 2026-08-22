@@ -29,7 +29,6 @@ mk::SchemaBuilder defineAddRmsNormSchema() {
         .reads("x1", {axismap::dim("m"), axismap::all()})
         .reads("x2", {axismap::dim("m"), axismap::all()});
 
-
     return op;
 }
 

@@ -179,7 +179,6 @@ static BuiltCbCtxData buildCbCtxData(
             opIsMix[opIdx] = 1;
         }
     }
-    // 构建阶段使用紧凑格式 (nodeCount)，末尾展开为 nodeCount*16
     storage.countersBuf.assign(nodeCount, 0);
     for (const auto &e : tg.edges) {
         if (e.origin == EdgeOrigin::Hidden) {
@@ -213,40 +212,45 @@ static BuiltCbCtxData buildCbCtxData(
         for (const uint32_t prevTileId : prevTiles) {
             uint32_t prevOpId = storage.tilesBuf[prevTileId].opId;
             if (prevOpId == UINT16_MAX) {
-                info.myCounter[info.myCount++] = static_cast<uint64_t>(prevTileId * 64);
+                info.myCounter[info.myCount++] = static_cast<uint64_t>(prevTileId * COUNTER_INTERVAL);
             } else {
                 if (!hasMySelf) {
-                    info.myCounter[info.myCount++] = static_cast<uint64_t>(i * 64);
+                    info.myCounter[info.myCount++] = static_cast<uint64_t>(i * COUNTER_INTERVAL);
                     hasMySelf = true;
                 }
             }
         }
         const auto &postTiles = tileToPostTiles[i];
         for (const uint32_t postTileId : postTiles) {
-            if (info.nextTileSkipPreDispatch == 0) {
-                uint32_t dstOpId = storage.tilesBuf[postTileId].opId;
-                const bool isDstVirtualNode = dstOpId == UINT16_MAX;
-                if (isDstVirtualNode) {
-                    const auto &postTiles = tileToPostTiles[postTileId];
-                    for (const uint32_t postTileId : postTiles) {
-                        dstOpId = storage.tilesBuf[postTileId].opId;
-                        if (g.ops[dstOpId].skipPreDispatch) {
-                            info.nextTileSkipPreDispatch = 1;
-                            break;
-                        }
-                    }
-                } else{
-                    if (g.ops[dstOpId].skipPreDispatch) {
+            bool curTileSkip = false;
+            uint32_t dstOpId = storage.tilesBuf[postTileId].opId;
+            const bool isDstVirtualNode = dstOpId == UINT16_MAX;
+            if (isDstVirtualNode) {
+                // 如果是虚拟节点, 进一步看虚拟节点的后向依赖op是不是skip
+                const auto &nextPostTiles = tileToPostTiles[postTileId];
+                for (const uint32_t nextPostTileId : nextPostTiles) {
+                    uint32_t nextDstOpId = storage.tilesBuf[nextPostTileId].opId;
+                    if (g.ops[nextDstOpId].skipPreDispatch) {
                         info.nextTileSkipPreDispatch = 1;
+                        curTileSkip = true;
+                        break;
                     }
                 }
+            } else{
+                if (g.ops[dstOpId].skipPreDispatch) {
+                    info.nextTileSkipPreDispatch = 1;
+                    curTileSkip = true;
+                }
+            }
+            if (curTileSkip) {
+                continue;
             }
             if (info.depCount >= COUNTER_DEP_MAX_NUM) {
                 mk_err("[PID %d] depList overflow at tile %u (opId=%u): depCount=%u >= COUNTER_DEP_MAX_NUM=%d, truncating",
                        pid, i, tile.opId, info.depCount, COUNTER_DEP_MAX_NUM);
                 break;
             }
-            info.depList[info.depCount++] = static_cast<uint64_t>(postTileId * 64);
+            info.depList[info.depCount++] = static_cast<uint64_t>(postTileId * COUNTER_INTERVAL);
         }
     }
 
@@ -260,22 +264,22 @@ static BuiltCbCtxData buildCbCtxData(
             + ", myCounter=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(info.myCounter[j] / 64);
+            depStr += std::to_string(info.myCounter[j] / COUNTER_INTERVAL);
         };
         depStr += "], depList=[";
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(info.depList[j] / 64);
+            depStr += std::to_string(info.depList[j] / COUNTER_INTERVAL);
         }
         depStr += "], myCounterValue=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(storage.countersBuf[info.myCounter[j] / 64]);
+            depStr += std::to_string(storage.countersBuf[info.myCounter[j] / COUNTER_INTERVAL]);
         };
         depStr += "], depListValue=[";
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(storage.countersBuf[info.depList[j] / 64]);
+            depStr += std::to_string(storage.countersBuf[info.depList[j] / COUNTER_INTERVAL]);
         };
         depStr += "]";
 
@@ -292,7 +296,7 @@ static BuiltCbCtxData buildCbCtxData(
             uint32_t srcOpId = storage.tilesBuf[i].opId;
             uint32_t decrement = (srcOpId != UINT16_MAX && opIsMix[srcOpId]) ? 3 : 1;
             for (uint32_t j = 0; j < info.depCount; ++j) {
-                uint32_t dst = static_cast<uint32_t>(info.depList[j] / 64);
+                uint32_t dst = static_cast<uint32_t>(info.depList[j] / COUNTER_INTERVAL);
                 remainCounters[dst] -= decrement;
             }
         }
@@ -301,14 +305,14 @@ static BuiltCbCtxData buildCbCtxData(
         std::vector<bool> checked(nodeCount, false);
         for (uint32_t i = 0; i < nodeCount; ++i) {
             for (int idx = 0; idx < storage.counterSyncInfoBuf[i].myCount; idx++) {
-                uint32_t counterSlot = static_cast<uint32_t>(storage.counterSyncInfoBuf[i].myCounter[idx] / 64);
+                uint32_t counterSlot = static_cast<uint32_t>(storage.counterSyncInfoBuf[i].myCounter[idx] / COUNTER_INTERVAL);
                 if (counterSlot >= nodeCount || checked[counterSlot]) continue;
                 checked[counterSlot] = true;
                 int32_t val = remainCounters[counterSlot];
                 if (val != 0) {
                     const auto &tile = storage.tilesBuf[counterSlot];
-                    mk_err("[PID %d] VALIDATION FAILED: myCounter/64=%d (opId=%d, tileId=%d, globalTileId=%d), remainCounters=%d (expected 0)",
-                           pid, counterSlot, tile.opId, tile.tileId, counterSlot, val);
+                    mk_err("[PID %d] VALIDATION FAILED: myCounter/%d=%d (opId=%d, tileId=%d, globalTileId=%d), remainCounters=%d (expected 0)",
+                           pid, COUNTER_INTERVAL, counterSlot, tile.opId, tile.tileId, counterSlot, val);
                     allZero = false;
                 }
             }
@@ -318,15 +322,6 @@ static BuiltCbCtxData buildCbCtxData(
         }
     }
 #endif
-
-    // 展开 countersBuf 为 nodeCount*16 格式，满足运行时 cacheline 对齐要求
-    {
-        std::vector<int32_t> expanded(nodeCount * 16, 0);
-        for (uint32_t i = 0; i < nodeCount; ++i) {
-            expanded[i * 16] = storage.countersBuf[i];
-        }
-        storage.countersBuf = std::move(expanded);
-    }
     return storage;
 }
 

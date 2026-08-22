@@ -18,8 +18,9 @@ from blockrt.models.glm_5_2.weight_loader import load_glm5_2_weights
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
 import numpy as np
+import time
 
-MODEL_PATH = "/mnt/weights/GLM-5-mxw4a8-mtp/"
+MODEL_PATH = "/mnt/share/weights/GLM-5-mxw4a8-mtp/"
 NUM_TOKENS = 8
 ROPE_HEAD_DIM = 64
 BLOCK_NUM = 128
@@ -65,7 +66,7 @@ def main():
     # ── Distributed init ─────────────────────────────────────────────────
     dist.init_process_group(
         backend="hccl",
-        init_method="tcp://127.0.0.1:4343",
+        init_method="tcp://127.0.0.1:8884",
         rank=rank,
         world_size=tp_size,
     )
@@ -150,12 +151,16 @@ def main():
     print(f"[rank {rank}] {input_ids.shape=}", flush=True)
     for i in range(args.iterations):
         print(f"[rank {rank}] forward iteration {i + 1}/{args.iterations} begin", flush=True)
+        torch.npu.synchronize()
+        start = time.perf_counter_ns()
         output = glm5_mega.forward(
             forward_batch_info, input_ids, positions,
             intermediate_tensors, inputs_embeds,
         )
         torch.npu.synchronize()
-        print(f"[rank {rank}] forward iteration {i + 1}/{args.iterations} end", flush=True)
+        end = time.perf_counter_ns()
+        elapsed_ms = (end - start) / 1_000_000
+        print(f"[rank {rank}] forward iteration {i + 1}/{args.iterations} end, spend time: {elapsed_ms:.2f} ms", flush=True)
         print(f"[rank {rank}] {output.shape=}", flush=True)
         if args.print_output:
             print(f"[rank {rank}] {output=}", flush=True)

@@ -51,7 +51,7 @@ struct Metrics {
 };
 
 #define COUNTER_DEP_MAX_NUM 768
-#define MY_COUNTER_MAX_NUM 5
+#define MY_COUNTER_MAX_NUM 8
 
 // 同步信息: 每个 tile 一个 CounterSyncInfo
 // 同步: AI Core 自旋等待 *myCounter == 0
