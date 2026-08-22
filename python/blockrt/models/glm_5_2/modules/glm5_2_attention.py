@@ -215,84 +215,85 @@ class DSAIndexer(nn.Module):
 
         idx_q = self.wq_b(q_lora_output, q_scale)
 
+        index_cos_sin_cache = torch.zeros(128, 128, dtype=torch.bfloat16).npu()
         # todo
-        # idx_q = idx_q.reshape(-1, self.index_head_dim)
-        # idx_q = ops.matmul(idx_q, index_cos_sin_cache)
+        idx_q = idx_q.reshape(-1, self.index_head_dim)
+        idx_q = ops.matmul(idx_q, index_cos_sin_cache)
 
-        num_tokens = idx_q.shape[0]
+        # num_tokens = idx_q.shape[0]
 
-        idx_q = idx_q.reshape(
-            num_tokens,
-            self.index_n_heads,
-            self.index_head_dim,
-        )
+        # idx_q = idx_q.reshape(
+        #     num_tokens,
+        #     self.index_n_heads,
+        #     self.index_head_dim,
+        # )
 
-        # ------------------------------------------------
-        # index_cos_sin_cache:
-        # [B, 128]
-        #
-        # 前 64: expanded cos
-        # 后 64: expanded sin
-        # ------------------------------------------------
-        index_cos, index_sin = torch.split(
-            index_cos_sin_cache,
-            64,   # 64
-            dim=-1,
-        )
+        # # ------------------------------------------------
+        # # index_cos_sin_cache:
+        # # [B, 128]
+        # #
+        # # 前 64: expanded cos
+        # # 后 64: expanded sin
+        # # ------------------------------------------------
+        # index_cos, index_sin = torch.split(
+        #     index_cos_sin_cache,
+        #     64,   # 64
+        #     dim=-1,
+        # )
 
-        # [B,64] -> [B,1,64]
-        # head 维广播
-        index_cos = index_cos.unsqueeze(1)
-        index_sin = index_sin.unsqueeze(1)
+        # # [B,64] -> [B,1,64]
+        # # head 维广播
+        # index_cos = index_cos.unsqueeze(1)
+        # index_sin = index_sin.unsqueeze(1)
 
-        # ------------------------------------------------
-        # index Q:
-        # [B,32,128]
-        #
-        # RoPE 部分 64
-        # NoPE 部分 64
-        # ------------------------------------------------
+        # # ------------------------------------------------
+        # # index Q:
+        # # [B,32,128]
+        # #
+        # # RoPE 部分 64
+        # # NoPE 部分 64
+        # # ------------------------------------------------
 
-        q_pe = idx_q[..., :64]       # [B,32,64]
-        q_nope = idx_q[..., 64:]     # [B,32,64]
+        # q_pe = idx_q[..., :64]       # [B,32,64]
+        # q_nope = idx_q[..., 64:]     # [B,32,64]
 
-        # ------------------------------------------------
-        # GLM-5.2 indexer 使用 interleaved RoPE
-        #
-        # pair:
-        #   (q0, q1)
-        #   (q2, q3)
-        #   ...
-        # ------------------------------------------------
+        # # ------------------------------------------------
+        # # GLM-5.2 indexer 使用 interleaved RoPE
+        # #
+        # # pair:
+        # #   (q0, q1)
+        # #   (q2, q3)
+        # #   ...
+        # # ------------------------------------------------
 
-        q_even = q_pe[..., 0::2]    # [B,32,32]
-        q_odd  = q_pe[..., 1::2]    # [B,32,32]
+        # q_even = q_pe[..., 0::2]    # [B,32,32]
+        # q_odd  = q_pe[..., 1::2]    # [B,32,32]
 
-        # 你的 cos/sin 已经 repeat_interleave：
-        #
-        # cos = [c0,c0,c1,c1,...]
-        # sin = [s0,s0,s1,s1,...]
-        #
-        # 所以只取偶数位置即可恢复 32 个 pair coefficient
+        # # 你的 cos/sin 已经 repeat_interleave：
+        # #
+        # # cos = [c0,c0,c1,c1,...]
+        # # sin = [s0,s0,s1,s1,...]
+        # #
+        # # 所以只取偶数位置即可恢复 32 个 pair coefficient
 
-        cos = index_cos[..., 0::2]  # [B,1,32]
-        sin = index_sin[..., 0::2]  # [B,1,32]
+        # cos = index_cos[..., 0::2]  # [B,1,32]
+        # sin = index_sin[..., 0::2]  # [B,1,32]
 
-        q_even_rot = q_even * cos - q_odd * sin
-        q_odd_rot  = q_odd  * cos + q_even * sin
+        # q_even_rot = q_even * cos - q_odd * sin
+        # q_odd_rot  = q_odd  * cos + q_even * sin
 
-        # [B,32,32,2] -> [B,32,64]
-        q_pe = torch.stack(
-            (q_even_rot, q_odd_rot),
-            dim=-1,
-        ).flatten(-2)
+        # # [B,32,32,2] -> [B,32,64]
+        # q_pe = torch.stack(
+        #     (q_even_rot, q_odd_rot),
+        #     dim=-1,
+        # ).flatten(-2)
 
-        # [B,32,64] + [B,32,64]
-        # -> [B,32,128]
-        idx_q = torch.cat(
-            [q_pe, q_nope],
-            dim=-1,
-        )
+        # # [B,32,64] + [B,32,64]
+        # # -> [B,32,128]
+        # idx_q = torch.cat(
+        #     [q_pe, q_nope],
+        #     dim=-1,
+        # )
 
         # ----------------------------------------
         # dynamic_quant_v2 的 BlockRT ABI 是 2D
@@ -308,102 +309,103 @@ class DSAIndexer(nn.Module):
         idx_k = self.wk(hidden_state)
 
         idx_k = self.k_norm(idx_k, self.epsilon)
-        # idx_k = ops.matmul(idx_k, index_cos_sin_cache)
 
-        # ============================================================
-        # 1. 解析 SGLang 传进来的 index RoPE cache
-        #
-        # index_cos_sin_cache:
-        # [B, 128]
-        #   ├── cos: [B, 64]
-        #   └── sin: [B, 64]
-        #
-        # 注意这里的 cos/sin 已经 repeat_interleave 过：
-        # cos = [c0,c0,c1,c1,...]
-        # sin = [s0,s0,s1,s1,...]
-        # ============================================================
+        idx_k = ops.matmul(idx_k, index_cos_sin_cache)
 
-        index_cos, index_sin = torch.split(
-            index_cos_sin_cache,
-            64,       # 64
-            dim=-1,
-        )
+        # # ============================================================
+        # # 1. 解析 SGLang 传进来的 index RoPE cache
+        # #
+        # # index_cos_sin_cache:
+        # # [B, 128]
+        # #   ├── cos: [B, 64]
+        # #   └── sin: [B, 64]
+        # #
+        # # 注意这里的 cos/sin 已经 repeat_interleave 过：
+        # # cos = [c0,c0,c1,c1,...]
+        # # sin = [s0,s0,s1,s1,...]
+        # # ============================================================
 
-        # [B, 64]
-        assert index_cos.shape[-1] == 64
-        assert index_sin.shape[-1] == 64
+        # index_cos, index_sin = torch.split(
+        #     index_cos_sin_cache,
+        #     64,       # 64
+        #     dim=-1,
+        # )
 
-
-        # ============================================================
-        # 2. index K 拆成 RoPE / NoPE
-        # ============================================================
-
-        k_pe = idx_k[..., :64]
-        k_nope = idx_k[..., 64:]
-
-        # k_pe   : [B, 64]
-        # k_nope : [B, 64]
+        # # [B, 64]
+        # assert index_cos.shape[-1] == 64
+        # assert index_sin.shape[-1] == 64
 
 
-        # ============================================================
-        # 3. GLM-5.2 indexer 是 interleaved RoPE
-        #
-        # pair:
-        #   (k0, k1)
-        #   (k2, k3)
-        #   ...
-        # ============================================================
+        # # ============================================================
+        # # 2. index K 拆成 RoPE / NoPE
+        # # ============================================================
 
-        k_even = k_pe[..., 0::2]
-        k_odd = k_pe[..., 1::2]
+        # k_pe = idx_k[..., :64]
+        # k_nope = idx_k[..., 64:]
 
-        # [B, 32]
-        assert k_even.shape[-1] == 32
-        assert k_odd.shape[-1] == 32
+        # # k_pe   : [B, 64]
+        # # k_nope : [B, 64]
 
 
-        # cache 已经 repeat_interleave，所以：
-        #
-        # [c0,c0,c1,c1,...]
-        #  ↓ 0::2
-        # [c0,c1,c2,...]
-        #
-        cos = index_cos[..., 0::2]
-        sin = index_sin[..., 0::2]
+        # # ============================================================
+        # # 3. GLM-5.2 indexer 是 interleaved RoPE
+        # #
+        # # pair:
+        # #   (k0, k1)
+        # #   (k2, k3)
+        # #   ...
+        # # ============================================================
 
-        # cos/sin: [B, 32]
+        # k_even = k_pe[..., 0::2]
+        # k_odd = k_pe[..., 1::2]
 
-
-        # ============================================================
-        # 4. 真正的 RoPE
-        # ============================================================
-
-        k_even_rot = k_even * cos - k_odd * sin
-        k_odd_rot = k_odd * cos + k_even * sin
-
-        # 都是 [B,32]
+        # # [B, 32]
+        # assert k_even.shape[-1] == 32
+        # assert k_odd.shape[-1] == 32
 
 
-        # interleave 回：
-        #
-        # [even0, odd0, even1, odd1, ...]
-        #
-        k_pe = torch.stack(
-            (k_even_rot, k_odd_rot),
-            dim=-1,
-        ).flatten(-2)
+        # # cache 已经 repeat_interleave，所以：
+        # #
+        # # [c0,c0,c1,c1,...]
+        # #  ↓ 0::2
+        # # [c0,c1,c2,...]
+        # #
+        # cos = index_cos[..., 0::2]
+        # sin = index_sin[..., 0::2]
 
-        # [B, 64]
+        # # cos/sin: [B, 32]
 
 
-        # ============================================================
-        # 5. 拼回完整 index K
-        # ============================================================
+        # # ============================================================
+        # # 4. 真正的 RoPE
+        # # ============================================================
 
-        idx_k = torch.cat(
-            (k_pe, k_nope),
-            dim=-1,
-        )
+        # k_even_rot = k_even * cos - k_odd * sin
+        # k_odd_rot = k_odd * cos + k_even * sin
+
+        # # 都是 [B,32]
+
+
+        # # interleave 回：
+        # #
+        # # [even0, odd0, even1, odd1, ...]
+        # #
+        # k_pe = torch.stack(
+        #     (k_even_rot, k_odd_rot),
+        #     dim=-1,
+        # ).flatten(-2)
+
+        # # [B, 64]
+
+
+        # # ============================================================
+        # # 5. 拼回完整 index K
+        # # ============================================================
+
+        # idx_k = torch.cat(
+        #     (k_pe, k_nope),
+        #     dim=-1,
+        # )
 
         idx_k, idx_k_scale, _ = ops.dynamic_quant_v2(idx_k)
 
