@@ -19,7 +19,7 @@ from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
 import numpy as np
 
-MODEL_PATH = "/mnt/weights/GLM-5-mxw4a8-mtp/"
+MODEL_PATH = "/mnt/share/weights/GLM-5-mxw4a8-mtp/"
 NUM_TOKENS = 8
 ROPE_HEAD_DIM = 64
 BLOCK_NUM = 128
@@ -78,6 +78,10 @@ def main():
     intermediate_tensors = None
     inputs_embeds = None
     forward_batch_info = ForwardBatchInfo
+    forward_batch_info.attention_output_overrides = None
+    forward_batch_info.mlp_input_overrides = None
+    forward_batch_info.gate_up_output_overrides = None
+    forward_batch_info.swiglu_output_overrides = None
     forward_batch_info.mla_cos_cache = torch.empty((NUM_TOKENS, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
     forward_batch_info.mla_sin_cache = torch.empty((NUM_TOKENS, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
     # k_cache / v_cache: per-layer lists (ForwardBatchInfo.k_cache: list[Tensor]).
@@ -91,7 +95,13 @@ def main():
         for _ in range(num_layers)
     ]
     forward_batch_info.slot_mapping = torch.arange(4, 4 + NUM_TOKENS, 1).reshape(NUM_TOKENS, 1).to(torch.int64).npu()
-    forward_batch_info.index_cos_sin_cache = torch.empty((NUM_TOKENS, 128), dtype=torch.bfloat16).npu()
+    # Per-token base indexer RoPE values: [cos(32), sin(32)].
+    forward_batch_info.index_cos_sin_cache = torch.empty(
+        (NUM_TOKENS, 64), dtype=torch.bfloat16
+    ).npu()
+    forward_batch_info.index_rope_positions = torch.arange(
+        NUM_TOKENS, dtype=torch.int64
+    ).npu()
     forward_batch_info.q_seq_len = torch.from_numpy(np.array([NUM_TOKENS])).to(torch.int32).npu()
     forward_batch_info.kv_seq_len = torch.from_numpy(np.array([4 + NUM_TOKENS])).to(torch.int32).npu()
     block_table = np.zeros((1, BLOCK_NUM), dtype=np.int32) - 1

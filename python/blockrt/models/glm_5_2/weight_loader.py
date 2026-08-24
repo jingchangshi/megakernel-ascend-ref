@@ -11,6 +11,7 @@ The returned ``weight_dict`` uses the original HuggingFace parameter names
 """
 
 import json
+import math
 import os
 from glob import glob
 from typing import Dict, Optional
@@ -444,15 +445,34 @@ def load_glm5_2_weights(
     for layer_idx in range(n_dense):
         gate_w = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight"]
         up_w = weight_dict[f"model.layers.{layer_idx}.mlp.up_proj.weight"]
-        fused =  torch.empty([gate_w.shape[0], gate_w.shape[1] * 2], dtype=gate_w.dtype, device=gate_w.device)
-        fused[:,:gate_w.shape[1]] = gate_w
-        fused[:,gate_w.shape[1]:] = up_w
+        if gate_w.shape != up_w.shape:
+            raise RuntimeError(
+                "Dense gate/up packed weight shapes do not match: "
+                f"layer={layer_idx}, gate={tuple(gate_w.shape)}, "
+                f"up={tuple(up_w.shape)}"
+            )
+        # gate_w/up_w are [N, packed_K] after the TP transpose above. SwiGLU
+        # fuses the two output projections, so concatenate N (dim 0), not the
+        # packed input dimension. For TP=1 this is [24576, 3072].
+        fused = torch.empty(
+            [gate_w.shape[0] * 2, gate_w.shape[1]],
+            dtype=gate_w.dtype,
+            device=gate_w.device,
+        )
+        fused[: gate_w.shape[0], :] = gate_w
+        fused[gate_w.shape[0] :, :] = up_w
         # print(f"{gate_w.shape=} {fused.shape=}", flush=True)
         wkey = f"model.layers.{layer_idx}.mlp.gate_up_proj.weight"
         weight_dict[wkey] = fused
         print(f"[FUSED W] {wkey=} {fused.shape=}", flush=True)
         gate_ws = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight_scale"]
         up_ws = weight_dict[f"model.layers.{layer_idx}.mlp.up_proj.weight_scale"]
+        if gate_ws.shape != up_ws.shape:
+            raise RuntimeError(
+                "Dense gate/up scale shapes do not match: "
+                f"layer={layer_idx}, gate={tuple(gate_ws.shape)}, "
+                f"up={tuple(up_ws.shape)}"
+            )
         fused_s =  torch.empty([gate_ws.shape[0] * 2, gate_ws.shape[1]], dtype=gate_ws.dtype, device=gate_ws.device)
         # print(f"{gate_ws.shape=} {fused.shape=}", flush=True)
         fused_s[:gate_ws.shape[0],:] = gate_ws
@@ -471,13 +491,35 @@ def load_glm5_2_weights(
                     customize_dtype=torch.float8_e4m3fn,
                     input_dtype=torch_npu.float4_e2m1fn_x2,
                 )
-                # npu_format_cast keeps PyTorch shape 2D; manually reshape to 4D NZ.
-                n, k = w.shape
-                # quick fix
+                # npu_format_cast keeps the checkpoint's 2D PyTorch shape.
+                # Reshape it to exactly the 4D parameter layout declared by
+                # Glm52DenseMLP/Linear. FP4x2 packs two logical values in one
+                # byte, which is why the first outer dimension is halved.
+                gate_n = model_args.intermediate_size // tp_size
                 if proj == "gate_up_proj":
-                    weight_dict[w_key] = w.view(model_args.hidden_size // 32 // 2, -1, 16, 32)
+                    expected_shape = (
+                        model_args.hidden_size // 32 // 2,
+                        gate_n * 2 // 16,
+                        16,
+                        32,
+                    )
                 else:
-                    weight_dict[w_key] = w.view(k // 32 // tp_size, n // 16 * tp_size, 16, 32)
+                    expected_shape = (
+                        gate_n // 32 // 2,
+                        model_args.hidden_size // 16,
+                        16,
+                        32,
+                    )
+                expected_numel = math.prod(expected_shape)
+                if w.numel() != expected_numel:
+                    raise RuntimeError(
+                        "Dense packed weight cannot be reshaped to the model "
+                        f"layout: key={w_key}, source_shape={tuple(w.shape)}, "
+                        f"source_numel={w.numel()}, target_shape={expected_shape}, "
+                        f"target_numel={expected_numel}"
+                    )
+                weight_dict[w_key] = w.view(expected_shape)
+
             # ── Scale: checkpoint [N, S] → kernel [N, ceil(K/64), 2] ────
             # The kernel's MX scale layout uses group_size=64 with
             # MX_SCALE_COPY_GROUP_NUM=2 copies per group for vectorized access.

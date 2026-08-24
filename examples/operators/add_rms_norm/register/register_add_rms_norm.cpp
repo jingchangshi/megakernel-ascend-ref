@@ -44,7 +44,8 @@ std::vector<mk::TileSize> AddRmsNormTilingFunc(
     TilingTensor xShape(2, {numToken, hiddenSize});
     TilingTensor gammaShape(1, {hiddenSize});
 
-    const float epsilon = 1e-6f;
+    const float epsilon =
+        static_cast<float>(ctx.attrs.get<double>("epsilon", 1e-5));
     uint32_t dType = 0;
     if (ctx.inputs[0].dtype == DType::BF16) {
         dType = 2;  // TENSOR_DTYPE_BF16

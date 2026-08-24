@@ -43,9 +43,11 @@ class Glm52MegaKernel:
         self._last_graph = None
         with torch.device("meta"):
             self.model = Glm52MegaModel(model_args, weight_dict, tp_size=tp_size, tp_rank=tp_rank)
-        self.param_dict = dict(self.model.named_parameters())
         with torch.device(torch.npu.current_stream().device):
             self.load_weights(weight_dict)
+        # ``load_state_dict(assign=True)`` replaces the meta Parameter objects;
+        # keep live handles so dump filtering can recognize graph weight inputs.
+        self.param_dict = dict(self.model.named_parameters())
 
     def __capture(self, forward_batch_info:ForwardBatchInfo, input_ids:torch.Tensor, positions, intermediate_tensors, inputs_embeds = None):
         with DAGCapture() as cap:
@@ -76,7 +78,12 @@ class Glm52MegaKernel:
         return self.outs
 
     def dump_layer_outputs(self, dump_dir: str) -> None:
-        """Dump every captured op's input AND output tensors, grouped per model region.
+        """Dump Native-compatible anchors or captured graph op tensors.
+
+        ``MK_DUMP_MODE=semantic`` (the default) writes only the per-layer
+        tensors recorded at the same mathematical boundaries as SGLang's
+        TensorDumper. ``ops`` writes graph-node inputs/outputs, and ``both``
+        writes both sets.
 
         Call AFTER :meth:`forward` so the captured tensors have been
         filled with real results by ``graph.run()``.  Each tensor is saved
@@ -109,10 +116,71 @@ class Glm52MegaKernel:
         """
         import os
         import numpy as np
+        import re
         if self._last_graph is None:
             raise RuntimeError("forward() must be called before dump_layer_outputs().")
         torch.npu.synchronize()
         os.makedirs(dump_dir, exist_ok=True)
+
+        def parse_ranges(value: str) -> set[int]:
+            result = set()
+            for item in value.split(","):
+                item = item.strip()
+                if not item:
+                    continue
+                if "-" in item:
+                    start, end = item.split("-", 1)
+                    result.update(range(int(start), int(end) + 1))
+                else:
+                    result.add(int(item))
+            return result
+
+        dump_mode = os.getenv("MK_DUMP_MODE", "semantic").strip().lower()
+        if dump_mode not in {"semantic", "ops", "both"}:
+            raise ValueError(
+                "MK_DUMP_MODE must be one of semantic, ops, both; "
+                f"got {dump_mode!r}"
+            )
+        layer_filter_value = os.getenv("MK_DUMP_LAYERS", "").strip()
+        selected_layers = (
+            parse_ranges(layer_filter_value) if layer_filter_value else None
+        )
+        name_filter_value = os.getenv("MK_DUMP_NAME_REGEX", "").strip()
+        name_filter = re.compile(name_filter_value) if name_filter_value else None
+        dump_inputs = os.getenv("MK_DUMP_INPUTS", "1").strip().lower() not in {
+            "0", "false", "no", "off",
+        }
+        dump_weights = os.getenv("MK_DUMP_WEIGHTS", "0").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        parameter_storage = {
+            (int(t.data_ptr()), int(t.numel())) for t in self.param_dict.values()
+        }
+
+        def selected(stage: str, op_name: str) -> bool:
+            if selected_layers is not None and stage.startswith("layer"):
+                try:
+                    if int(stage[5:]) not in selected_layers:
+                        return False
+                except ValueError:
+                    return False
+            return name_filter is None or name_filter.search(op_name) is not None
+
+        if dump_mode in {"semantic", "both"}:
+            for layer in self.model.model.layers:
+                stage = f"layer{layer.layer_idx}"
+                for name, tensor in layer._semantic_dump_tensors.items():
+                    if selected(stage, name):
+                        self._safe_save(
+                            os.path.join(dump_dir, f"{stage}_{name}.npy"),
+                            tensor,
+                        )
+            if dump_mode == "semantic":
+                return
+
+        def is_parameter(t: torch.Tensor) -> bool:
+            return (int(t.data_ptr()), int(t.numel())) in parameter_storage
+
         op_counts: dict[tuple[str, str], int] = {}
         for node in self._last_graph.nodes:
             if node.layer_id == "":  # untagged node — should never happen
@@ -123,16 +191,28 @@ class Glm52MegaKernel:
             key = (node.layer_id, node.op_name)
             op_counts[key] = op_counts.get(key, 0) + 1
             idx = op_counts[key]
+            if not selected(node.layer_id, node.op_name):
+                continue
             if node.layer_id == "embed":  # token-embedding lookup
-                self._dump_embedding(node, idx, dump_dir)
+                self._dump_embedding(
+                    node,
+                    idx,
+                    dump_dir,
+                    dump_inputs=dump_inputs,
+                    dump_weights=dump_weights,
+                    is_parameter=is_parameter,
+                )
                 continue
             for j, t in enumerate(node.outputs):
                 suffix = f"_output{j}" if len(node.outputs) > 1 else ""
                 fname = f"{node.layer_id}_{node.op_name}_{idx}{suffix}.npy"
                 self._safe_save(os.path.join(dump_dir, fname), t)
-            for j, t in enumerate(node.inputs):
-                fname = f"{node.layer_id}_{node.op_name}_{idx}_input{j}.npy"
-                self._safe_save(os.path.join(dump_dir, fname), t)
+            if dump_inputs:
+                for j, t in enumerate(node.inputs):
+                    if not dump_weights and is_parameter(t):
+                        continue
+                    fname = f"{node.layer_id}_{node.op_name}_{idx}_input{j}.npy"
+                    self._safe_save(os.path.join(dump_dir, fname), t)
 
     @staticmethod
     def _safe_save(path: str, t: torch.Tensor) -> None:
@@ -153,7 +233,16 @@ class Glm52MegaKernel:
                 file=sys.stderr, flush=True,
             )
 
-    def _dump_embedding(self, node, idx: int, dump_dir: str) -> None:
+    def _dump_embedding(
+        self,
+        node,
+        idx: int,
+        dump_dir: str,
+        *,
+        dump_inputs: bool = True,
+        dump_weights: bool = False,
+        is_parameter=None,
+    ) -> None:
         """Dump the token-embedding op's input and output tensors.
 
         The embedding op is ``gather_v2(weight, indices)`` where ``indices``
@@ -162,13 +251,18 @@ class Glm52MegaKernel:
         so the embedding stage is fully covered by the per-op dump.
         """
         import os
+        if is_parameter is None:
+            is_parameter = lambda _tensor: False
         for j, t in enumerate(node.outputs):
             suffix = f"_output{j}" if len(node.outputs) > 1 else ""
             fname = f"embed_{node.op_name}_{idx}{suffix}.npy"
             self._safe_save(os.path.join(dump_dir, fname), t)
-        for j, t in enumerate(node.inputs):
-            fname = f"embed_{node.op_name}_{idx}_input{j}.npy"
-            self._safe_save(os.path.join(dump_dir, fname), t)
+        if dump_inputs:
+            for j, t in enumerate(node.inputs):
+                if not dump_weights and is_parameter(t):
+                    continue
+                fname = f"embed_{node.op_name}_{idx}_input{j}.npy"
+                self._safe_save(os.path.join(dump_dir, fname), t)
 
     @staticmethod
     def _infer_split_dim(source, first_meta, second_meta):
@@ -240,10 +334,10 @@ class Glm52MegaKernel:
                     :, self.q_lora_rank :
                 ].clone()
 
-                weights_dict[q_key] = self._prepare_mla_prolog_weight(
+                weights_dict[q_key] = self._prepare_mxfp8_linear_weight(
                     q_weight, q_meta, q_key
                 )
-                weights_dict[kv_key] = self._prepare_mla_prolog_weight(
+                weights_dict[kv_key] = self._prepare_mxfp8_linear_weight(
                     kv_weight, kv_meta, kv_key
                 )
                 continue
@@ -271,8 +365,14 @@ class Glm52MegaKernel:
             ).clone()
 
     @staticmethod
-    def _prepare_mla_prolog_weight(weight, meta_t, key):
-        """Match an MLA-Prolog [K, N] split to the target parameter layout."""
+    def _prepare_mxfp8_linear_weight(weight, meta_t, key):
+        """Match a logical [K, N] split to MxFp8Linear's ND [N, K].
+
+        Keep the result in ND format. ``MxFp8Linear.forward`` owns the one
+        and only ND -> FRACTAL_NZ conversion. Converting here as well makes
+        forward reinterpret an already-NZ tensor with ND strides and corrupts
+        the Q-A/KV-A projection weights.
+        """
         if tuple(weight.shape) == tuple(meta_t.shape):
             target_weight = weight
         elif (
@@ -291,10 +391,10 @@ class Glm52MegaKernel:
             )
 
         if target_weight.device.type == "npu":
-            # 29 is ACL_FORMAT_FRACTAL_NZ, matching SGLang's
-            # npu_format_cast() default used by mlaprolog_preprocess_weight().
-            target_weight = torch_npu.npu_format_cast(target_weight, 29)
-        return target_weight
+            # The SGLang handoff may carry an internal-format tensor. Recover
+            # a normal logical matrix before MxFp8Linear performs its layout.
+            target_weight = torch_npu.npu_format_cast(target_weight, 2)
+        return target_weight.contiguous()
 
     @staticmethod
     def _to_dense_target_layout(weight, meta_t):

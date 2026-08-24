@@ -52,6 +52,7 @@ def _impl_add_rms_norm(
             inputs=[x1, x2, gamma],
             outputs=[out, residual, rstd],
             kernel_bundle=_kernel_bundle,
+            attrs={"epsilon": float(epsilon)},
         )
         return ctx.record(opnode)
 

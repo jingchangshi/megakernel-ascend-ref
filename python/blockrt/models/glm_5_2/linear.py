@@ -22,16 +22,19 @@ from torch import Tensor
 class Linear(nn.Module):
     """Unified linear — BF16 matmul or W4A8 quant matmul.
 
-    In quantized mode the caller passes ``weight_shape`` / ``scale_shape``
-    matching the checkpoint layout exactly.  No shape transformation happens
-    in ``forward``.
+    In quantized mode the caller passes the logical W4 NZ ``weight_shape`` and
+    the physical ``scale_shape``. FP4x2 stores two logical values per uint8, so
+    the Parameter allocation halves the first (K-block) dimension. During DAG
+    capture ``batchmatmul`` restores the logical weight shape for the op host
+    tiler without changing this physical allocation.
 
     Args:
         in_features:  Input dimension.
         out_features: Output dimension.
         quantized: If True, allocate quantised weight + scale buffers.
-        weight_shape: Explicit (N, K) for quantised weight.  Defaults to
-            ``(out_features, in_features)`` with BF16 dtype.
+        weight_shape: Logical quantized-weight shape. For 4D W4 NZ this is
+            ``[K_blocks, N_blocks, N_blk, K_blk]``; the allocated uint8 tensor
+            uses ``K_blocks / 2`` in its first dimension.
         weight_dtype: Dtype for the quantised weight.
         scale_shape: Explicit shape for ``self.weight_scale``.
     """
@@ -53,7 +56,9 @@ class Linear(nn.Module):
         if quantized:
             w_shape = weight_shape or (out_features, in_features)
             w_shape1 = [i for i in w_shape]
-            w_shape1[0] = int(w_shape1[0] // 2) #FP8 与FP4x2的换算关系
+            # Physical FP4x2 storage: two logical FP4 values per uint8. The
+            # logical K-block dimension is restored per-op during capture.
+            w_shape1[0] = int(w_shape1[0] // 2)
             self.weight = nn.Parameter(
                 torch.empty(*w_shape1, dtype=weight_dtype),
                 requires_grad=False,

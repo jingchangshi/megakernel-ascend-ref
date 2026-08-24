@@ -7,7 +7,10 @@ Maps to AscendC ``QuantBatchMatmulV3`` / ``QuantBatchMatmulV4``::
 
 Weight formats:
     V3: ``[N, K]`` FP8,  w_scale ``[N, ceil(K/64), 2]``
-    V4: ``[N/16, K/32, 16, 32]`` FP4 NZ,  w_scale ``[N, ceil(K/64), 2]``
+    V4 logical NZ: ``[K/32, N/16, 16, 32]`` FP4.
+    V4 physical uint8 storage: ``[K/64, N/16, 16, 32]`` FP4x2 packed.
+    The op receives a logical-shape override while retaining the packed tensor
+    address and allocation. ``w_scale`` is ``[N, K/64, 2]``.
 
 Under DAG capture records an ``OpNode`` carrying a kernel bundle.
 Eager mode is **not** supported (stub-only until the real kernel is ready).
@@ -35,14 +38,15 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor) -> Tensor:
+def _impl_batchmatmul(x: Tensor, w: Tensor, x_scale: Tensor, w_scale: Tensor) -> Tensor:
     """Capture-aware quantized matmul.
 
     Args:
         x:       FP8 activation ``[M, K]``.
-        w:       Quantized weight — V3: ``[N, K]`` FP8, V4: ``[N/16,K/32,16,32]`` FP4 NZ.
-        w_scale: E8M0 per-block weight scales.
+        w:       Quantized weight — V3: ``[N, K]`` FP8; V4 physical
+                 FP4x2 storage ``[K/64,N/16,16,32]``.
         x_scale: E8M0 per-block activation scales.
+        w_scale: E8M0 per-block weight scales.
 
     Returns:
         Output ``[M, N]`` (bfloat16).
@@ -50,17 +54,53 @@ def _impl_batchmatmul(x: Tensor, w: Tensor, w_scale: Tensor, x_scale: Tensor) ->
     ctx = _get_capture_context()
     if ctx is not None:
         M, K = x.shape
+        input_shape_overrides = {}
         if w.ndim == 4:
-            N = w.shape[1] * w.shape[2]
+            if K % 2 != 0:
+                raise RuntimeError(
+                    f"W4A8 requires even activation K, got K={K}"
+                )
+
+            # The Parameter is a uint8 physical-storage tensor.  Its first
+            # dimension is K_blocks/2 because each byte stores two FP4 values.
+            # matmulA5_w4a8's schema/tiler, like the passing standalone C++
+            # test, consumes the logical NZ shape
+            # [K_blocks,N_blocks,N_blk,K_blk].
+            logical_w_shape = [
+                int(w.shape[0]) * 2,
+                int(w.shape[1]),
+                int(w.shape[2]),
+                int(w.shape[3]),
+            ]
+            N = logical_w_shape[1] * logical_w_shape[2]
+            logical_k = logical_w_shape[0] * logical_w_shape[3]
+            if logical_k != K:
+                raise RuntimeError(
+                    "W4A8 logical weight K does not match activation K: "
+                    f"physical_shape={tuple(w.shape)}, "
+                    f"logical_shape={tuple(logical_w_shape)}, "
+                    f"activation_k={K}"
+                )
+
+            packed_bytes = w.numel() * w.element_size()
+            expected_packed_bytes = (K // 2) * N
+            if packed_bytes != expected_packed_bytes:
+                raise RuntimeError(
+                    "W4A8 physical storage size mismatch: "
+                    f"physical_shape={tuple(w.shape)}, bytes={packed_bytes}, "
+                    f"expected_bytes={expected_packed_bytes}, K={K}, N={N}"
+                )
+            input_shape_overrides[1] = logical_w_shape
         else:
             N = w.shape[0]
         out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
 
         opnode = OpNode.from_capture(
             op_name="matmulA5_w4a8",
-            inputs=[x, w, w_scale, x_scale],
+            inputs=[x, w, x_scale, w_scale],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
+            input_shape_overrides=input_shape_overrides,
         )
         ctx.record(opnode)
         return out

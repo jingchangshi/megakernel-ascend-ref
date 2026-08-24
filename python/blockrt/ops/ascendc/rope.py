@@ -31,7 +31,12 @@ _kernel_bundle = KernelBundle(
 
 
 def _impl_rope(
-    position: Tensor, query: Tensor, key: Tensor, cos_sin_cache: Tensor,
+    position: Tensor,
+    query: Tensor,
+    key: Tensor,
+    cos_sin_cache: Tensor,
+    head_size: int = 0,
+    rotary_dim: int = 0,
 ) -> Tuple[Tensor, Tensor]:
     """Capture-aware AscendC rope.
 
@@ -45,10 +50,14 @@ def _impl_rope(
         out_k = torch.empty_like(key)
         opnode = OpNode.from_capture(
             op_name="rope",
-            inputs=[position, query, key],
+            inputs=[position, query, key, cos_sin_cache],
             outputs=[out_q, out_k],
             kernel_bundle=_kernel_bundle,
-            attrs={'dtype': 1 if query.dtype == torch.bfloat16 else 0},
+            attrs={
+                'dtype': 1 if query.dtype == torch.bfloat16 else 0,
+                'head_size': int(head_size),
+                'rotary_dim': int(rotary_dim),
+            },
         )
         return ctx.record(opnode)
 

@@ -61,7 +61,8 @@ ascendc_lib.define("moe_init_routing(Tensor x, Tensor expert_idx, Tensor expende
 ascendc_lib.define("moe_sort_expertidx_and_token_count(Tensor expert_idx, int num_experts) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor keyCache, Tensor valueCache, Tensor slotMapping, int kv_heads, int head_dim) -> (Tensor, Tensor)")
 ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
-ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache) -> (Tensor, Tensor)")
+ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache, int head_size=0, int rotary_dim=0) -> (Tensor, Tensor)")
+ascendc_lib.define("indexer_rope(Tensor position, Tensor query, Tensor key, Tensor compact_cos_sin_cache) -> (Tensor, Tensor)")
 ascendc_lib.define("swiglu(Tensor x, int dim=-1) -> Tensor")
 ascendc_lib.define("matmul_mxfp8(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 ascendc_lib.define("matmul_rope(Tensor x, Tensor w, Tensor sin, Tensor cos) -> Tensor")
@@ -71,7 +72,7 @@ ascendc_lib.define("quant_lightning_indexer(Tensor query, Tensor key, Tensor wei
 ascendc_lib.define("kv_quant_sparse_flash_attention(Tensor query, Tensor key, Tensor value, Tensor sparse_indices, Tensor block_table, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_kv, float scale_value, int sparse_mode, int rope_head_dim) -> Tensor")
 ascendc_lib.define("dynamic_mx_quant(Tensor x) -> (Tensor, Tensor)")
 ascendc_lib.define("grouped_matmul_w4a8(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b,Tensor expert_depend, int num_experts, int tile_n, bool gate_up = False) -> (Tensor, Tensor)")
-ascendc_lib.define("batchmatmul(Tensor x, Tensor w, Tensor w_scale, Tensor x_scale) -> Tensor")
+ascendc_lib.define("batchmatmul(Tensor x, Tensor w, Tensor x_scale, Tensor w_scale) -> Tensor")
 ascendc_lib.define("add(Tensor x1, Tensor x2) -> Tensor")
 ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("swiglu_group_quant(Tensor x, Tensor group_list, Tensor expert_depend, int dim=-1, int expert_num=256, int block_in=32) -> (Tensor, Tensor,Tensor,Tensor)")
@@ -104,6 +105,7 @@ from .moe_sort_expertidx_and_token_count import _impl_moe_sort_expertidx_and_tok
 from .reshape_and_cache_nd import _impl_reshape_and_cache_nd  # noqa: E402
 from .rms_norm import _impl_rms_norm  # noqa: E402
 from .rope import _impl_rope  # noqa: E402
+from .indexer_rope import _impl_indexer_rope  # noqa: E402
 from .swiglu import _impl_swiglu  # noqa: E402
 from .matmul_mxfp8 import _impl_matmul_mxfp8  # noqa: E402
 from .matmul_rope import _impl_matmul_rope  # noqa: E402
@@ -144,6 +146,7 @@ ascendc_lib.impl("moe_sort_expertidx_and_token_count", _impl_moe_sort_expertidx_
 ascendc_lib.impl("reshape_and_cache_nd", _impl_reshape_and_cache_nd, "PrivateUse1")
 ascendc_lib.impl("rms_norm", _impl_rms_norm, "PrivateUse1")
 ascendc_lib.impl("rope", _impl_rope, "PrivateUse1")
+ascendc_lib.impl("indexer_rope", _impl_indexer_rope, "PrivateUse1")
 ascendc_lib.impl("swiglu", _impl_swiglu, "PrivateUse1")
 ascendc_lib.impl("matmul_mxfp8", _impl_matmul_mxfp8, "PrivateUse1")
 ascendc_lib.impl("matmul_rope", _impl_matmul_rope, "PrivateUse1")
@@ -186,6 +189,7 @@ __all__ = [
     "reshape_and_cache_nd",
     "rms_norm",
     "rope",
+    "indexer_rope",
     "swiglu",
     "matmul_mxfp8",
     "matmul_rope",

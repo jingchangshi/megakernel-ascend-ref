@@ -6,7 +6,7 @@ from blockrt.runtime.tracer import DAGCapture
 # ==========================================
 # Golden 实现
 # ==========================================
-def torch_add_rms_norm_golden(x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6):
+def torch_add_rms_norm_golden(x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float = 1e-5):
     new_residual = x.float() + residual.float()
     variance = new_residual.pow(2).mean(-1, keepdim=True)
     y = new_residual * torch.rsqrt(variance + eps) * weight.float()
@@ -17,7 +17,7 @@ def torch_add_rms_norm_golden(x: torch.Tensor, residual: torch.Tensor, weight: t
 # Module 封装
 # ==========================================
 class AddRMSNormTestModule(nn.Module):
-    def __init__(self, eps: float = 1e-6):
+    def __init__(self, eps: float = 1e-5):
         super().__init__()
         self.variance_epsilon = eps
 
@@ -31,7 +31,7 @@ class AddRMSNormTestModule(nn.Module):
 # 单算子测试 Kernel 类
 # ==========================================
 class SingleOpTestKernel:
-    def __init__(self, eps: float = 1e-6):
+    def __init__(self, eps: float = 1e-5):
         self.outs = None
         self.device_id = torch.npu.current_device()
         self.model = AddRMSNormTestModule(eps)
@@ -52,7 +52,9 @@ if __name__ == "__main__":
     
     TOTAL_TOKENS = 256
     HIDDEN_SIZE = 6144
-    EPS = 1e-6
+    # Deliberately differs from the historical 1e-6 tiling constant. This
+    # verifies that graph capture propagates the model epsilon to the kernel.
+    EPS = 1e-5
     
     kernel = SingleOpTestKernel(eps=EPS)
     

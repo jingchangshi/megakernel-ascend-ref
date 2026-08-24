@@ -46,6 +46,11 @@ class OpNode:
     * ``is_triton`` — ``True`` for Triton kernels.
     * ``attrs`` — arbitrary metadata forwarded to the C++ backend via
       ``SessionOpDesc.set_attrs()`` (used by AscendC ops).
+    * ``input_shape_overrides`` — optional per-input logical shapes.  Tensor
+      registration still uses the real PyTorch tensor shape/address; only the
+      shape seen by this op's schema and host tiler is overridden.  This is
+      required for packed dtypes whose logical element count differs from the
+      byte-storage tensor shape (for example, FP4x2 stored in uint8).
 
     Runtime-populated field:
 
@@ -60,6 +65,7 @@ class OpNode:
     kernel_bundle: KernelBundle | None = field(default=None, repr=False)
     is_triton: bool = False
     attrs: Dict[str, Any] = field(default_factory=dict)
+    input_shape_overrides: Dict[int, List[int]] = field(default_factory=dict)
 
     # ── Runtime state fields ───────────────────────────────────────────────
     # layer_id tags which model region produced this node as a *stage label*
@@ -152,7 +158,12 @@ class OpNode:
         od.op_type = self.op_reg_name
         od.op_name = self.op_reg_name
         od.inputIndices = [tensor_map[_resolve_tensor_id(t)] for t in self.inputs]
-        od.inputShapes = [[int(dim) for dim in t.shape] for t in self.inputs]
+        od.inputShapes = [
+            list(self.input_shape_overrides.get(
+                index, [int(dim) for dim in tensor.shape]
+            ))
+            for index, tensor in enumerate(self.inputs)
+        ]
         od.outputIndices = [tensor_map[_resolve_tensor_id(t)] for t in self.outputs]
         if self.attrs:
             od.set_attrs(self.attrs)
@@ -168,6 +179,7 @@ class OpNode:
         is_triton: bool = False,
         constexprs: Dict[str, Any] | None = None,
         attrs: Dict[str, Any] | None = None,
+        input_shape_overrides: Dict[int, List[int]] | None = None,
     ) -> "OpNode":
         """Factory method: create an OpNode from a captured operation.
 
@@ -195,12 +207,25 @@ class OpNode:
             Whether this is a Triton kernel (default False).
         attrs : Dict, optional
             Additional metadata forwarded to the backend.
+        input_shape_overrides : Dict[int, List[int]], optional
+            Logical shapes keyed by input position. The tensor address and
+            registered physical TensorDesc remain unchanged.
 
         Returns
         -------
         OpNode
             Populated node ready for DAG capture.
         """
+        normalized_shape_overrides: Dict[int, List[int]] = {}
+        for index, shape in (input_shape_overrides or {}).items():
+            index = int(index)
+            if index < 0 or index >= len(inputs):
+                raise IndexError(
+                    f"input shape override index {index} is outside "
+                    f"the {len(inputs)} inputs of {op_name}"
+                )
+            normalized_shape_overrides[index] = [int(dim) for dim in shape]
+
         return cls(
             op_name=op_name,
             inputs=inputs,
@@ -208,5 +233,6 @@ class OpNode:
             kernel_bundle=kernel_bundle,
             is_triton=is_triton,
             attrs=attrs or {},
+            input_shape_overrides=normalized_shape_overrides,
             constexprs=dict(constexprs) if constexprs is not None else {}
         )

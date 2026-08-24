@@ -69,9 +69,9 @@ __aicore__ inline void RotaryPosEmb(const LocalTensor<C> &outputLocal, const Loc
         0, // src0RepeatStride
         0  // src1RepeatStride
     };
-    // 取奇数索引元素
+    // GatherMask built-in pattern 1 selects even indices (0, 2, ...).
     GatherMask(reArrLocal, inputLocal, 1, true, col * row, gatherMaskParams, rsvdCnt);
-    // 取偶数索引元素
+    // Built-in pattern 2 selects odd indices (1, 3, ...).
     GatherMask(reArrLocal[cnt >> 1], inputLocal, 2, true, col * row, gatherMaskParams, rsvdCnt);
     AscendC::PipeBarrier<PIPE_V>();
     uint8_t blockNumPerRow = col / (ALIGN_BLOCK_SIZE / sizeof(C));

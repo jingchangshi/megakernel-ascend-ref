@@ -1,7 +1,7 @@
 """Model arguments and hyperparameters."""
 import torch
 from dataclasses import dataclass
-from typing import Literal
+from typing import Dict, Literal, Optional
 
 
 __all__ = [
@@ -40,7 +40,7 @@ class ModelArgsGLM5():
     norm_topk_prob: bool = True
     num_attention_heads: int = 64
     num_experts_per_tok: int = 8
-    num_hidden_layers: int = 10
+    num_hidden_layers: int = 4
     num_key_value_heads: int = 64
     num_nextn_predict_layers: int = 1
     pad_token_id: int = 154820
@@ -78,10 +78,20 @@ class ForwardBatchInfo:
     mask:torch.Tensor
     mask_type:int = 1
     index_cos_sin_cache:torch.Tensor = None
+    index_rope_positions:torch.Tensor = None
     index_k_buffer:torch.Tensor = None
     index_k_scale_buffer:torch.Tensor = None
     mla_cos_cache: torch.Tensor = None
     mla_sin_cache: torch.Tensor = None
+    # Accuracy-debug hook.  A supplied layer output replaces only the value
+    # handed from self-attention to post_attention_layernorm; attention is
+    # still captured and executed so the original graph topology is kept.
+    attention_output_overrides: Optional[Dict[int, torch.Tensor]] = None
+    # Optional stage-by-stage accuracy hook.  The computed post-attention norm
+    # is still retained for comparison; this tensor drives only the MLP input.
+    mlp_input_overrides: Optional[Dict[int, torch.Tensor]] = None
+    gate_up_output_overrides: Optional[Dict[int, torch.Tensor]] = None
+    swiglu_output_overrides: Optional[Dict[int, torch.Tensor]] = None
 
 @dataclass
 class DistConfig:

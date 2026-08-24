@@ -6,7 +6,7 @@ from blockrt.runtime.tracer import DAGCapture
 # ==========================================
 # Golden 实现
 # ==========================================
-def torch_rms_norm_golden(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-6):
+def torch_rms_norm_golden(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e-5):
     variance = x.float().pow(2).mean(-1, keepdim=True)
     y = x.float() * torch.rsqrt(variance + eps) * weight.float()
     return y.to(x.dtype)
@@ -15,7 +15,7 @@ def torch_rms_norm_golden(x: torch.Tensor, weight: torch.Tensor, eps: float = 1e
 # Module 封装
 # ==========================================
 class RMSNormTestModule(nn.Module):
-    def __init__(self, eps: float = 1e-6):
+    def __init__(self, eps: float = 1e-5):
         super().__init__()
         self.variance_epsilon = eps
 
@@ -27,7 +27,7 @@ class RMSNormTestModule(nn.Module):
 # 单算子测试 Kernel 类
 # ==========================================
 class SingleOpTestKernel:
-    def __init__(self, eps: float = 1e-6):
+    def __init__(self, eps: float = 1e-5):
         self.outs = None
         self.device_id = torch.npu.current_device()
         self.model = RMSNormTestModule(eps)
@@ -48,7 +48,9 @@ if __name__ == "__main__":
     
     TOTAL_TOKENS = 256
     HIDDEN_SIZE = 6144
-    EPS = 1e-6
+    # Deliberately differs from the historical 1e-6 tiling constant. This
+    # verifies that graph capture propagates the model epsilon to the kernel.
+    EPS = 1e-5
     
     kernel = SingleOpTestKernel(eps=EPS)
     

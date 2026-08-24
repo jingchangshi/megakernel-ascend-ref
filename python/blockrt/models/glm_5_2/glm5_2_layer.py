@@ -75,8 +75,10 @@ class Glm52DenseMLP(nn.Module):
             # Row parallel: split input (K) dimension
             self.down_proj = Linear(ffn_size, hidden_size, quantized=False)
         else:
-            # 4D NZ format: [N/16, K/32, 16, 32] for FP4 packed weights
-            # Scales: [N, ceil(K/64), MX_SCALE_COPY_GROUP_NUM(=2)]
+            # Logical W4 NZ: [K/32, N/16, 16, 32]. Linear allocates the
+            # physical FP4x2 uint8 storage as [K/64, N/16, 16, 32], while
+            # batchmatmul restores the logical shape for host tiling.
+            # Scales: [N, K/64, MX_SCALE_COPY_GROUP_NUM(=2)].
             gate_n = intermediate_size // tp_size  # Column parallel: split N
             # self.gate_proj = Linear(
             #     hidden_size, ffn_size, quantized=True,
@@ -101,36 +103,103 @@ class Glm52DenseMLP(nn.Module):
 
         if tp_size > 1:
             self.all_reduce = AllReduce()
+        self._alignment_tensors: dict[str, Tensor] = {}
 
     # ── Forward ───────────────────────────────────────────────────────────
 
-    def forward(self, x: Tensor) -> Tensor:
+    @staticmethod
+    def _use_override(name: str, computed: Tensor, override: Tensor | None) -> Tensor:
+        if override is None:
+            return computed
+        if (
+            override.shape != computed.shape
+            or override.dtype != computed.dtype
+            or override.device != computed.device
+        ):
+            raise ValueError(
+                f"{name} override metadata mismatch: computed="
+                f"(shape={tuple(computed.shape)}, dtype={computed.dtype}, "
+                f"device={computed.device}), override="
+                f"(shape={tuple(override.shape)}, dtype={override.dtype}, "
+                f"device={override.device})"
+            )
+        return override
+
+    def forward(
+        self,
+        x: Tensor,
+        gate_up_override: Tensor | None = None,
+        swiglu_override: Tensor | None = None,
+    ) -> Tensor:
+        mlp_input = x
         if self.quantized:
-            return self._forward_quant(x)
-        gate_up = self.gate_up_proj(x)
-        x = torch.ops.mk_ascendc.swiglu(gate_up, dim=-1)
-        out = self.down_proj(x)
+            return self._forward_quant(x, gate_up_override, swiglu_override)
+        computed_gate_up = self.gate_up_proj(x)
+        gate_up_input = self._use_override(
+            "gate_up_output", computed_gate_up, gate_up_override
+        )
+        computed_swiglu = torch.ops.mk_ascendc.swiglu(gate_up_input, dim=-1)
+        down_input = self._use_override(
+            "swiglu_output", computed_swiglu, swiglu_override
+        )
+        out = self.down_proj(down_input)
         print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
+        self._alignment_tensors = {
+            "input_denseMlpOp": mlp_input,
+            "input_gateUpProjOp": mlp_input,
+            "output_gateUpProjOp": computed_gate_up,
+            "input_siluAndMulOp": gate_up_input,
+            "output_siluAndMulOp": computed_swiglu,
+            "input_downProjOp": down_input,
+            "output_downProjOp": out,
+            "dense_gate_up_output": computed_gate_up,
+            "dense_swiglu_output": computed_swiglu,
+            "dense_down_output": out,
+        }
         return out
 
-    def _forward_quant(self, x: Tensor) -> Tensor:
+    def _forward_quant(
+        self,
+        x: Tensor,
+        gate_up_override: Tensor | None = None,
+        swiglu_override: Tensor | None = None,
+    ) -> Tensor:
         """W4A8 quantized forward with optional TP allreduce."""
+        mlp_input = x
         x_fp8, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(x)
 
         # Column parallel: each device produces [M, intermediate_size/tp]
-        up = self.gate_up_proj(x_fp8, x_scale)  # [M, intermediate_size/tp]
+        computed_up = self.gate_up_proj(x_fp8, x_scale)
+        swiglu_input = self._use_override(
+            "gate_up_output", computed_up, gate_up_override
+        )
 
         # SwiGLU halves: [M, ffn_size/tp]
-        x = torch.ops.mk_ascendc.swiglu(up)
+        computed_swiglu = torch.ops.mk_ascendc.swiglu(swiglu_input)
+        down_input = self._use_override(
+            "swiglu_output", computed_swiglu, swiglu_override
+        )
 
-        h_fp8, h_scale = torch.ops.mk_ascendc.dynamic_mx_quant(x)
+        h_fp8, h_scale = torch.ops.mk_ascendc.dynamic_mx_quant(down_input)
         # Row parallel: partial [M, hidden_size], then allreduce
         out = self.down_proj(h_fp8, h_scale)
         print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
+        self._alignment_tensors = {
+            "input_denseMlpOp": mlp_input,
+            "input_gateUpProjOp": mlp_input,
+            "output_gateUpProjOp": computed_up,
+            "input_siluAndMulOp": swiglu_input,
+            "output_siluAndMulOp": computed_swiglu,
+            "input_downProjOp": down_input,
+            "output_downProjOp": out,
+            "dense_gate_up_output": computed_up,
+            "dense_swiglu_output": computed_swiglu,
+            "dense_down_output": out,
+        }
         return out
 
 
@@ -228,8 +297,7 @@ class Glm52MoEExpert(nn.Module):
         # raw count vector, so the graph can execute them in parallel.
         activeExperts = self.compact_active_experts(expertTokensCountOrCumsumOut)
         expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
-        # gate_up分别由expertTokensCountOrCumsumOut/activeExperts引入对Cumsum/CompactActiveExperts的依赖
-        expandedXOut, ready_expert = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, activeExperts, self.w13_weight, self.w13_weight_scale)
+        expandedXOut, ready_expert = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, expertTokensCountOrCumsumOut, self.w13_weight, self.w13_weight_scale)
         # Pass group_list (expertTokensCountOrCumsumOut) and expert_depend (ready_expert) for expert-based tiling
         expandedXOut, expandedXOutScale, expandedXOutOri_, ready_expert_swiglu = self.activ(expandedXOut, expertTokensCountOrCumsumOut, ready_expert)
         expandedXOut, ready_expert_ = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale, ready_expert_swiglu, self.w2_weight, self.w2_weight_scale)
@@ -270,9 +338,16 @@ class Glm52MoE(nn.Module):
         self.all_reduce = AllReduce()
         num_experts = model_args.n_routed_experts
         self.gate = MoeGating("", model_args.num_experts_per_tok, torch.bfloat16, model_args.hidden_size, num_experts, with_bias = True)
+        self._alignment_tensors: dict[str, Tensor] = {}
 
     def forward(self, hidden_states: Tensor) -> Tensor:
         topk_out, expert_idx_out, norm_out = self.gate(hidden_states)
+        canonical_ids, order = torch.sort(expert_idx_out.to(torch.int32), dim=-1)
+        self._alignment_tensors = {
+            "moe_router_logits": self.gate._alignment_router_logits,
+            "moe_topk_ids": canonical_ids,
+            "moe_topk_weights": torch.gather(topk_out, -1, order.long()),
+        }
         x_out = self.experts(hidden_states, topk_out, expert_idx_out)
         x_shared = self.shared_experts(hidden_states)
         x_out = torch.ops.mk_ascendc.add(x_out, x_shared)
@@ -322,28 +397,139 @@ class Glm52DecoderLayer(nn.Module):
                 tp_size=tp_size,
                 tp_rank=tp_rank,
             )
+        # References captured at Native-equivalent mathematical boundaries.
+        # They point at graph buffers and are materialized after graph.run().
+        self._semantic_dump_tensors: dict[str, Tensor] = {}
 
     def forward(self, forward_batch_info:ForwardBatchInfo, positions, hidden_state, residual, prev_topk_indices=None):
         # Tag all ops captured inside this layer with a ``layer{N}`` stage label
         # so their output tensors can be dumped per-layer after ``graph.run()``.
         _layer_token = _set_layer_id(f"layer{self.layer_idx}")
         try:
+            semantic = {
+                "input_decoderLayerOp": hidden_state,
+                "input_inputLayernormOp": hidden_state,
+            }
+            if residual is not None:
+                semantic["residual_input_decoderLayerOp"] = residual
             # ① input_layernorm: 对输入做 RMSNorm + residual 融合
             #    第一层 residual=None 用单独 RMSNorm; 后续层用融合 AddRmsNorm
             hidden_state, residual = self.input_layernorm(hidden_state, residual)
+            semantic["output_inputLayernormOp"] = hidden_state
+            semantic["residual_after_inputLayernormOp"] = residual
+            semantic["input_selfAttnOp"] = hidden_state
 
             hidden_state, topk_indices = self.self_attn(
                 forward_batch_info,
                 hidden_state,
                 prev_topk_indices=prev_topk_indices,
             )
+            computed_attention_output = hidden_state
+            semantic.update(self.self_attn._alignment_tensors)
+            if topk_indices is not None:
+                semantic["output_selfAttnTopkIndicesOp"] = topk_indices
+
+            # Validation-only boundary injection.  Keep the real attention in
+            # the graph (including cache/indexer side effects), but allow a
+            # trusted Native tensor to drive the remainder of a selected
+            # layer while attention accuracy is investigated independently.
+            overrides = getattr(
+                forward_batch_info, "attention_output_overrides", None
+            )
+            override = overrides.get(self.layer_idx) if overrides else None
+            if override is not None:
+                if override.shape != computed_attention_output.shape:
+                    raise ValueError(
+                        "attention output override shape mismatch for "
+                        f"layer {self.layer_idx}: expected "
+                        f"{tuple(computed_attention_output.shape)}, got "
+                        f"{tuple(override.shape)}"
+                    )
+                if override.dtype != computed_attention_output.dtype:
+                    raise ValueError(
+                        "attention output override dtype mismatch for "
+                        f"layer {self.layer_idx}: expected "
+                        f"{computed_attention_output.dtype}, got "
+                        f"{override.dtype}"
+                    )
+                if override.device != computed_attention_output.device:
+                    raise ValueError(
+                        "attention output override device mismatch for "
+                        f"layer {self.layer_idx}: expected "
+                        f"{computed_attention_output.device}, got "
+                        f"{override.device}"
+                    )
+                semantic["computed_output_selfAttnOp"] = computed_attention_output
+                hidden_state = override
+                semantic["attention_output_override"] = override
+            semantic["output_selfAttnOp"] = hidden_state
 
             # ③ post_attention_layernorm: 对注意力输出做 RMSNorm + residual 融合
+            semantic["input_postAttnLayernormOp"] = hidden_state
             hidden_state, residual = self.post_attention_layernorm(hidden_state, residual)
+            semantic["output_postAttnLayernormOp"] = hidden_state
+            semantic["residual_after_postAttnLayernormOp"] = residual
 
             # ④ mlp: 前馈网络 (Dense MLP 或 MoE)
-            hidden_state = self.mlp(hidden_state)
+            mlp_overrides = getattr(forward_batch_info, "mlp_input_overrides", None)
+            mlp_override = (
+                mlp_overrides.get(self.layer_idx) if mlp_overrides else None
+            )
+            if mlp_override is not None:
+                if (
+                    mlp_override.shape != hidden_state.shape
+                    or mlp_override.dtype != hidden_state.dtype
+                    or mlp_override.device != hidden_state.device
+                ):
+                    raise ValueError(
+                        "MLP input override metadata mismatch for layer "
+                        f"{self.layer_idx}: computed="
+                        f"(shape={tuple(hidden_state.shape)}, "
+                        f"dtype={hidden_state.dtype}, device={hidden_state.device}), "
+                        f"override=(shape={tuple(mlp_override.shape)}, "
+                        f"dtype={mlp_override.dtype}, device={mlp_override.device})"
+                    )
+                semantic["computed_input_mlpOp"] = hidden_state
+                hidden_state = mlp_override
+                semantic["mlp_input_override"] = mlp_override
+            semantic["input_mlpOp"] = hidden_state
+            if isinstance(self.mlp, Glm52DenseMLP):
+                gate_up_overrides = getattr(
+                    forward_batch_info, "gate_up_output_overrides", None
+                )
+                swiglu_overrides = getattr(
+                    forward_batch_info, "swiglu_output_overrides", None
+                )
+                hidden_state = self.mlp(
+                    hidden_state,
+                    gate_up_override=(
+                        gate_up_overrides.get(self.layer_idx)
+                        if gate_up_overrides
+                        else None
+                    ),
+                    swiglu_override=(
+                        swiglu_overrides.get(self.layer_idx)
+                        if swiglu_overrides
+                        else None
+                    ),
+                )
+            else:
+                hidden_state = self.mlp(hidden_state)
+            semantic["output_mlpOp"] = hidden_state
+            semantic.update(getattr(self.mlp, "_alignment_tensors", {}))
+
+            # SGLang runs layer_communicator.postprocess_layer here.  Mega's
+            # Dense MLP already owns the required TP reduction, so this is an
+            # identity boundary, but exposing the same semantic names makes
+            # the end of layer 0 directly comparable without using layer 1
+            # as an indirect proxy.
+            semantic["input_postprocessLayerOp"] = hidden_state
+            semantic["output_postprocessLayerOp"] = hidden_state
+            semantic["residual_output_postprocessLayerOp"] = residual
+            self._semantic_dump_tensors = semantic
 
             return hidden_state, residual, topk_indices
         finally:
             _reset_layer_id(_layer_token)
+
+            return hidden_state, residual, topk_indices

@@ -238,4 +238,3 @@ class Glm52MegaModel(nn.Module):
             return self.lm_head(hidden_states)
         finally:
             _reset_layer_id(_lm_token)
-

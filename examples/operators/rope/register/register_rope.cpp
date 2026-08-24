@@ -31,8 +31,16 @@ std::vector<mk::TileSize> RopeTilingFunc(
     uint64_t dataType = static_cast<uint64_t>(dtypeAttr);
     int32_t numTokens = ctx.inputs[1].shape[0];
     uint32_t tileNum = numTokens;
-    int32_t headDim = ctx.inputs[3].shape[1];
-    int32_t rotaryDim = headDim;
+    int32_t rotaryDim = static_cast<int32_t>(
+        ctx.attrs.get<int64_t>("rotary_dim", 0));
+    if (rotaryDim <= 0) {
+        rotaryDim = static_cast<int32_t>(ctx.inputs[3].shape[1]);
+    }
+    int32_t headDim = static_cast<int32_t>(
+        ctx.attrs.get<int64_t>("head_size", 0));
+    if (headDim <= 0) {
+        headDim = rotaryDim;
+    }
     int32_t numHeads = static_cast<int32_t>(ctx.attrs.get<int64_t>("num_q_heads", ctx.inputs[1].shape[1] / headDim));
     int32_t kvHeads = static_cast<int32_t>(ctx.attrs.get<int64_t>("num_kv_heads", ctx.inputs[2].shape[1] / headDim));
     int32_t qStride = numHeads * headDim;

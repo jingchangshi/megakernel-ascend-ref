@@ -52,7 +52,7 @@ def _impl_rms_norm(x: Tensor, gamma: Tensor, epsilon: float = 1e-5) -> Tensor:
             inputs=[x, gamma],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
-            attrs={"head_dim": 0, "num_heads": 0},
+            attrs={"head_dim": 0, "num_heads": 0, "epsilon": float(epsilon)},
         )
         return ctx.record(opnode)
 
