@@ -187,7 +187,7 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
     }
 #endif
 
-    std::string device_log_path = tmp_device_id_path + "/0824_1_zll_mega_pk_log.log";
+    std::string device_log_path = tmp_device_id_path + "/mega_pk_log.log";
     mk_logger_init_with_path(device_log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
