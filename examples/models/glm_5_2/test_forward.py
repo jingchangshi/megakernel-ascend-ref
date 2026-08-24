@@ -19,7 +19,7 @@ from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
 import numpy as np
 
-MODEL_PATH = "/mnt/share/weights/GLM-5-mxw4a8-mtp/"
+MODEL_PATH = "/mnt/weights/GLM-5-mxw4a8-mtp/"
 NUM_TOKENS = 8
 ROPE_HEAD_DIM = 64
 BLOCK_NUM = 128
