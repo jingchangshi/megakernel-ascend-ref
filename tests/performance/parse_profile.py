@@ -113,7 +113,7 @@ def parse_trace_file(filepath: str) -> List[TraceEvent]:
 
 def load_all_events(aicpu_dir: str, aicore_dir: str) -> tuple:
     aicpu_events = []
-    for path in sorted(glob.glob(os.path.join(aicpu_dir, "raw_profile_*.data"))):
+    for path in sorted(glob.glob(os.path.join(aicpu_dir, "**", "raw_profile_*.data"), recursive=True)):
         if "aicore" in os.path.basename(path):
             continue
         evs = parse_trace_file(path)
@@ -121,7 +121,7 @@ def load_all_events(aicpu_dir: str, aicore_dir: str) -> tuple:
         print(f"  Loaded {len(evs)} events from {path}")
 
     aicore_events = []
-    for path in sorted(glob.glob(os.path.join(aicore_dir, "raw_profile_aicore_*.data"))):
+    for path in sorted(glob.glob(os.path.join(aicore_dir, "**", "raw_profile_aicore_*.data"), recursive=True)):
         evs = parse_trace_file(path)
         aicore_events.extend(evs)
         print(f"  Loaded {len(evs)} events from {path}")
@@ -453,15 +453,16 @@ def write_chrome_trace(trace_dir: str, output_path: str,
     if op_maps is None:
         op_maps = {}
 
-    trace_files = sorted(glob.glob(os.path.join(trace_dir, "mk_profile_*.json")))
+    trace_files = sorted(glob.glob(os.path.join(trace_dir, "**", "mk_profile_*.json"), recursive=True))
     if not trace_files:
         print(f"  [SKIP] No mk_profile_*.json found in {trace_dir}")
         print(f"         Run: python3 tools/profile/to_json.py --data_path={trace_dir}")
         return
 
-    base_json_path = trace_files[-1]
-    with open(base_json_path, 'r') as f:
-        events = json.load(f)
+    events = []
+    for base_json_path in trace_files:
+        with open(base_json_path, 'r') as f:
+            events.extend(json.load(f))
 
     aicore_cats = ("AICore","5678","aic_op", "aiv_op")
     mapped = 0
@@ -478,7 +479,7 @@ def write_chrome_trace(trace_dir: str, output_path: str,
     with open(output_path, 'w') as f:
         json.dump(events, f, indent=2)
     print(f"\n  Chrome trace written to {output_path} ({len(events)} events, {mapped} names resolved)")
-    print(f"  Source: {base_json_path}")
+    print(f"  Sources: {len(trace_files)} file(s) under {trace_dir}")
     if removed > 0 or min_ts > 0:
         print(f"  Timestamps normalized: min_ts={min_ts:.1f} us subtracted, {removed} corrupted events removed")
     print(f"  View at: chrome://tracing")

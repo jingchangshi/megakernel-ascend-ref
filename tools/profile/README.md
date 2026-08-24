@@ -3,7 +3,7 @@
 ## 相关文件
 - include/aicpu_prof.h：提供打点功能，包括INIT_PROFILE/PROFILE_BEGIN/PROFILE_END/PROFILE_DUMP等宏定义，生成原始打点数据。
 - tools/profile/to_json.py：将host侧的原始打点转换为json文件，文件符合[Trace Event Format协议](https://docs.google.com/document/d/1CvAClvFfyA5R-PhYUmn5OOQtYMH4h6I0nSsKchNAySU/edit?pli=1&tab=t.0#heading=h.yr4qxyxotyw)，可以通过mindstudio查看泳道图。
-- mega_profile.sh：将device侧的原始打点数据复制到host侧，并调用to_json.py生成json文件
+- mega_profile.sh：按 run/device 隔离采集 device 原始数据，并调用 to_json.py 生成 JSON；已有 run 永不覆盖
 
 
 ## 原理介绍
@@ -22,8 +22,53 @@
 
 ![打点流程图](image.png)
 
-##  使用方法
-- 参考原理介绍，对需要分析的代码进行打点修改
-- 修改完成且运行成功之后执行脚本tools/profile/mega_profile.sh，如需要对aicore上执行的算子名进行解析，需要依次传入调用megakernel框架时的算子名（用逗号连接），如只有一个matmul算子时，可执行bash tools/profile/mega_profile.sh matmul命令，生成的泳道图中可标记算子名
-![matmul泳道图](matmul_profile.png)
+## 使用方法
 
+脚本可以直接并发调用 `msnpureport` 抓取多个 device，也可以解析已有 dump。每个 device 使用独立工作目录，避免工具的固定文件名互相覆盖：
+
+```text
+tools/profile/data/<run-id>/
+├── manifest.json
+├── capture/device0/              # msnpureport 完整原始输出
+├── capture/device1/
+├── raw/device0/
+├── raw/device1/
+├── trace/mk_profile_device0.json
+├── trace/mk_profile_device1.json
+└── reports/
+```
+
+任务完成后直接抓取、转换并生成合并 trace：
+
+```bash
+bash tools/profile/mega_profile.sh \
+  --platform A5 \
+  --devices 0,1,2,3,4,5,6,7 \
+  --run-id tp8_decode_001 \
+  --op-log /path/to/ophandle.log
+```
+
+默认执行 `msnpureport report --docker -d DEVICE`。非容器环境可加 `--no-docker`；工具不在 `PATH` 时使用 `--msnpureport /full/path/msnpureport` 或设置 `MSNPUREPORT`。
+
+已有 dump 的离线模式：
+
+```bash
+bash tools/profile/mega_profile.sh \
+  --platform A5 --dump-dir /path/to/msnpureport_dump \
+  --run-id imported_001 --op-log /path/to/ophandle.log
+```
+
+也可以重复传入 `--device` 或 `--dump-dir`，也可用 `--op-names matmul,topk,norm` 指定算子名。算子信息可以省略，此时保留数字 op ID。省略 `--run-id` 时自动使用 UTC 时间和进程号；已有 run 不会被覆盖。
+
+脚本会自动生成 `reports/combined.json`。如需重新解析整个 run：
+
+```bash
+RUN_DIR=tools/profile/data/tp8_decode_001
+AICPU_DIR="$RUN_DIR/raw" AICORE_DIR="$RUN_DIR/raw" \
+TRACE_DIR="$RUN_DIR/trace" MAP_DIR="$RUN_DIR/raw" \
+bash tests/performance/run_profile_parse.sh \
+  --chrome="$RUN_DIR/reports/combined.json"
+```
+
+解析器会递归读取所有 device 数据；合并 trace 中每个 device 使用独立 PID 泳道并显示 device 标签。
+![matmul泳道图](matmul_profile.png)
