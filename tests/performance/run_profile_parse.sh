@@ -38,8 +38,8 @@ echo "Trace dir:  ${TRACE_DIR}"
 echo ""
 
 # Check for profile data files
-AICPU_FILES=$(ls ${AICPU_DIR}/raw_profile_*.data 2>/dev/null | grep -v aicore | wc -l)
-AICORE_FILES=$(ls ${AICORE_DIR}/raw_profile_aicore_*.data 2>/dev/null | wc -l)
+AICPU_FILES=$(find "${AICPU_DIR}" -type f -name 'raw_profile_*.data' ! -name '*aicore*' 2>/dev/null | wc -l)
+AICORE_FILES=$(find "${AICORE_DIR}" -type f -name 'raw_profile_aicore_*.data' 2>/dev/null | wc -l)
 
 echo "Found AICPU profile files:  ${AICPU_FILES}"
 echo "Found AICore profile files: ${AICORE_FILES}"

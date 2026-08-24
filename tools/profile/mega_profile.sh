@@ -1,99 +1,151 @@
 #!/bin/bash
+# Collect and convert MegaKernel profile dumps without overwriting prior runs.
+# Capture:   mega_profile.sh --platform A5 --devices 0,1,2,3 [--run-id ID]
+# Offline:   mega_profile.sh --platform A5 --dump-dir DIR [--dump-dir DIR ...]
+# Options:   [--output-dir DIR] [--op-log FILE | --op-names CSV]
+# Compatible: mega_profile.sh <A3|A5> <dump_dir> <op_log> [op_names]
+set -euo pipefail
 
-# Usage:
-#   bash mega_profile.sh <platform> <dump_dir> <op_log> [op_names]
-#
-# Args:
-#   platform   平台类型，A3/A5
-#   dump_dir   用msnpureport dump 原始数据目录，目录下需要有 hisi_logs/raw_profile*
-#   op_log     用于解析 opname 的 log 文件路径, 需要dumpOpHandle
-#   op_names   可选，手动指定 opname，英文逗号分隔；如果指定则不会从 op_log 解析
-#
-# Examples:
-#   bash mega_profile.sh A5 /path/to/dump_dir /path/to/ophandle.log
-#   bash mega_profile.sh A3 /path/to/dump_dir /path/to/ophandle.log gather_v2,rms_norm_forward,matmul_mxfp8
+readonly CUR_DIR="$(cd "$(dirname "$0")" && pwd)"
+readonly PROJECT_DIR="$(cd "${CUR_DIR}/../.." && pwd)"
+PLATFORM=""; OUTPUT_ROOT="${CUR_DIR}/data"; RUN_ID=""; OP_LOG=""; OP_NAMES=""
+REPORT_TOOL="${MSNPUREPORT:-}"; REPORT_DOCKER="${MSNPUREPORT_DOCKER:-1}"
+declare -a DUMP_DIRS=()
+declare -a DEVICES=()
 
-set -e
-
-readonly CUR_DIR=$(cd "$(dirname "$0")"; pwd)
-
-PROJECT_DIR=$(cd "$CUR_DIR/../.." && pwd)
-
-source ${PROJECT_DIR}/set_env.sh
-
-PLATFORM="$1"
-DUMP_DIR="$2"
-OP_LOG="$3"
-OP_NAMES="$4"
-
-if [[ "$1" == "-h" || "$1" == "--help" ]]; then
-    grep '^#' "$0" | sed 's/^# //'
-    exit 0
+usage() { sed -n '2,5p' "$0" | sed 's/^# *//'; }
+if [[ $# -gt 0 && "$1" != -* ]]; then
+    PLATFORM="${1:-}"; DUMP_DIRS+=("${2:-}"); OP_LOG="${3:-}"; OP_NAMES="${4:-}"
+    shift "$#"
 fi
-
-if [[ -z "$PLATFORM" ]]; then
-    echo "ERROR: platform is required"
-    exit 1
-fi
-
-if [[ "$PLATFORM" != "A3" && "$PLATFORM" != "A5" ]]; then
-    echo "ERROR: invalid platform: $PLATFORM"
-    exit 1
-fi
-
-if [[ -z "$DUMP_DIR" ]]; then
-    echo "ERROR: dump_dir is required"
-    exit 1
-fi
-
-if [[ ! -d "$DUMP_DIR/hisi_logs" ]]; then
-    echo "ERROR: hisi_logs not found: $DUMP_DIR/hisi_logs"
-    exit 1
-fi
-
-if [[ -z "$OP_NAMES" ]]; then
-    if [[ -z "$OP_LOG" ]]; then
-        echo "ERROR: op_log is required when op_names is not set"
-        exit 1
-    fi
-
-    if [[ ! -f "$OP_LOG" ]]; then
-        echo "ERROR: op_log not found: $OP_LOG"
-        exit 1
-    fi
-fi
-
-if [ -d ${CUR_DIR}/data ]; then
-    rm -rf ${CUR_DIR}/data/raw_profile_*.data
-    rm -f  ${CUR_DIR}/data/raw_host_profile*.data
-else
-    mkdir -p ${CUR_DIR}/data
-fi
-mkdir -p ${CUR_DIR}/data
-
-# 复制device侧profile原始数据到host侧
-#sshpass -p "${MK_DEVICE_OS_PASS}" scp -O -o StrictHostKeyChecking=no HwHiAiUser@${DEVICE_IP}:/tmp/raw_profile* ${CUR_DIR}/data/
-cp "${DUMP_DIR}"/hisi_logs/raw_profile* "${CUR_DIR}/data/" -rf
-
-# 复制host侧profile原始数据（host本地生成，无需SCP，按PID分文件避免多实例冲突）
-# for f in /tmp/raw_host_profile*.data; do
-for f in "${DUMP_DIR}"/hisi_logs/raw_host_profile*.data; do
-    [ -f "$f" ] && cp "$f" "${CUR_DIR}/data/"
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --platform) PLATFORM="${2:?--platform requires A3 or A5}"; shift 2 ;;
+        --dump-dir) DUMP_DIRS+=("${2:?--dump-dir requires a path}"); shift 2 ;;
+        --devices) IFS=',' read -r -a DEVICES <<< "${2:?--devices requires comma-separated IDs}"; shift 2 ;;
+        --device) DEVICES+=("${2:?--device requires an ID}"); shift 2 ;;
+        --output-dir) OUTPUT_ROOT="${2:?--output-dir requires a path}"; shift 2 ;;
+        --run-id) RUN_ID="${2:?--run-id requires a value}"; shift 2 ;;
+        --op-log) OP_LOG="${2:?--op-log requires a path}"; shift 2 ;;
+        --op-names) OP_NAMES="${2:?--op-names requires CSV names}"; shift 2 ;;
+        --msnpureport) REPORT_TOOL="${2:?--msnpureport requires a path}"; shift 2 ;;
+        --docker) REPORT_DOCKER=1; shift ;;
+        --no-docker) REPORT_DOCKER=0; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "ERROR: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+    esac
 done
 
-# 从log中的OpHandle获取opname
+PLATFORM="${PLATFORM^^}"
+[[ "$PLATFORM" == A3 || "$PLATFORM" == A5 ]] || { echo "ERROR: --platform must be A3 or A5" >&2; exit 2; }
+[[ ${#DUMP_DIRS[@]} -gt 0 || ${#DEVICES[@]} -gt 0 ]] || {
+    echo "ERROR: specify --devices for automatic capture or --dump-dir for offline parsing" >&2; exit 2;
+}
 if [[ -z "$OP_NAMES" ]]; then
-    OP_NAMES=$(python3 "${CUR_DIR}/get_opname.py" "$OP_LOG")
+    if [[ -n "$OP_LOG" ]]; then
+        [[ -f "$OP_LOG" ]] || { echo "ERROR: op log not found: $OP_LOG" >&2; exit 2; }
+        OP_NAMES="$(python3 "${CUR_DIR}/get_opname.py" "$OP_LOG")"
+    else
+        echo "WARN: no --op-log/--op-names; AICore operators will use numeric IDs" >&2
+    fi
+fi
+RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$$}"
+[[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "ERROR: invalid --run-id" >&2; exit 2; }
+
+RUN_DIR="${OUTPUT_ROOT%/}/${RUN_ID}"
+if [[ -e "$RUN_DIR" ]]; then
+    echo "ERROR: run directory already exists: ${RUN_DIR}" >&2
+    echo "Choose another --run-id; existing profile data is never overwritten." >&2
+    exit 3
+fi
+mkdir -p "${RUN_DIR}/raw" "${RUN_DIR}/trace" "${RUN_DIR}/reports"
+
+if [[ ${#DEVICES[@]} -gt 0 ]]; then
+    if [[ -z "$REPORT_TOOL" ]]; then REPORT_TOOL="$(command -v msnpureport 2>/dev/null || true)"; fi
+    [[ -n "$REPORT_TOOL" && -x "$REPORT_TOOL" ]] || {
+        echo "ERROR: msnpureport not found; set --msnpureport or MSNPUREPORT" >&2; exit 5;
+    }
+    report_args=(report)
+    [[ "$REPORT_DOCKER" == 1 ]] && report_args+=(--docker)
+    declare -a report_pids=()
+    declare -a report_devices=()
+    for device in "${DEVICES[@]}"; do
+        [[ "$device" =~ ^[0-9]+$ ]] || { echo "ERROR: invalid device ID: $device" >&2; exit 2; }
+        capture_dir="${RUN_DIR}/capture/device${device}"
+        mkdir -p "$capture_dir"
+        echo "Capturing profile data from device ${device} ..."
+        (
+            cd "$capture_dir"
+            "$REPORT_TOOL" "${report_args[@]}" -d "$device"
+        ) >"${capture_dir}/msnpureport.stdout.log" 2>"${capture_dir}/msnpureport.stderr.log" &
+        report_pids+=("$!"); report_devices+=("$device")
+    done
+    capture_failed=0
+    for i in "${!report_pids[@]}"; do
+        if ! wait "${report_pids[$i]}"; then
+            echo "ERROR: device ${report_devices[$i]} capture failed; see capture/device${report_devices[$i]}/msnpureport.stderr.log" >&2
+            capture_failed=1
+        fi
+    done
+    [[ $capture_failed -eq 0 ]] || exit 6
+    DUMP_DIRS+=("${RUN_DIR}/capture")
 fi
 
-op_names=""
-if [[ -n "$OP_NAMES" ]]; then
-    op_names="--op_names ${OP_NAMES}"
-fi
+declare -a SOURCES=()
+for dump_dir in "${DUMP_DIRS[@]}"; do
+    [[ -d "$dump_dir" ]] || { echo "ERROR: dump directory not found: $dump_dir" >&2; exit 2; }
+    while IFS= read -r d; do SOURCES+=("$d"); done < <(find "$dump_dir" -type d -name hisi_logs | sort)
+done
+[[ ${#SOURCES[@]} -gt 0 ]] || { echo "ERROR: no hisi_logs directory found" >&2; exit 2; }
 
-# device侧原始数据转换为json文件，可用mindstudio打开进行泳道图分析
-# --platform A3|A5: 选择平台以确定 AICore sys_cnt 频率 (A3=50MHz, A5=1000MHz)
-python3 "${CUR_DIR}/to_json.py" --data_path "${CUR_DIR}/data" --platform "${PLATFORM}" ${op_names}
+declare -A USED_LABELS=()
+device_count=0; raw_count=0
+for source_dir in "${SOURCES[@]}"; do
+    parent="$(basename "$(dirname "$source_dir")")"
+    if [[ "$source_dir" =~ /(device[0-9]+)(/|$) ]]; then
+        label="${BASH_REMATCH[1]}"
+    else
+        label="${parent//[^A-Za-z0-9._-]/_}"
+    fi
+    [[ -n "$label" && "$label" != . ]] || label="device_${device_count}"
+    [[ -z "${USED_LABELS[$label]:-}" ]] || label="${label}_${device_count}"
+    USED_LABELS[$label]=1
+    device_dir="${RUN_DIR}/raw/${label}"; mkdir -p "$device_dir"
+    copied=0
+    while IFS= read -r file; do
+        cp -p "$file" "$device_dir/"
+        copied=$((copied + 1)); raw_count=$((raw_count + 1))
+    done < <(find "$source_dir" -maxdepth 1 -type f \( -name 'raw_profile*.data' -o -name 'raw_host_profile*.data' -o -name 'op_name_map_*.txt' \) | sort)
+    if [[ $copied -eq 0 ]]; then rmdir "$device_dir"; continue; fi
 
-# host侧原始数据转换为json文件，并与device侧合并输出，同时打印分层统计
-python3 "${CUR_DIR}/host_to_json.py" --data_path "${CUR_DIR}/data" --analyze --merge
+    trace_file="${RUN_DIR}/trace/mk_profile_${label}.json"
+    args=(--data_path "$device_dir" --platform "$PLATFORM" --output "$trace_file"
+          --source-label "$label" --pid-offset "$((device_count * 10000))")
+    [[ -n "$OP_NAMES" ]] && args+=(--op_names "$OP_NAMES")
+    python3 "${CUR_DIR}/to_json.py" "${args[@]}"
+    if compgen -G "${device_dir}/raw_host_profile*.data" >/dev/null; then
+        python3 "${CUR_DIR}/host_to_json.py" --data_path "$device_dir" --analyze > "${RUN_DIR}/reports/host_${label}.txt"
+    fi
+    echo "Collected ${copied} file(s): ${source_dir} -> raw/${label}"
+    device_count=$((device_count + 1))
+done
+[[ $raw_count -gt 0 ]] || { echo "ERROR: no profile data files found" >&2; exit 4; }
+
+python3 - "$RUN_DIR" "$RUN_ID" "$PLATFORM" "$device_count" "$raw_count" "${DUMP_DIRS[@]}" <<'PY'
+import json, pathlib, sys
+run_dir, run_id, platform, devices, files, *sources = sys.argv[1:]
+manifest = {"schema_version": 1, "run_id": run_id, "platform": platform,
+            "device_count": int(devices), "raw_file_count": int(files),
+            "source_dump_dirs": sources,
+            "layout": {"raw": "raw/<device>", "trace": "trace", "reports": "reports"}}
+pathlib.Path(run_dir, "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
+AICPU_DIR="${RUN_DIR}/raw" AICORE_DIR="${RUN_DIR}/raw" \
+MAP_DIR="${RUN_DIR}/raw" TRACE_DIR="${RUN_DIR}/trace" \
+bash "${PROJECT_DIR}/tests/performance/run_profile_parse.sh" \
+    --chrome="${RUN_DIR}/reports/combined.json" \
+    >"${RUN_DIR}/reports/profile_summary.txt"
+echo "Profile run saved without overwrite: ${RUN_DIR}"
+echo "Manifest: ${RUN_DIR}/manifest.json"
+echo "Combined trace: ${RUN_DIR}/reports/combined.json"
+echo "Summary: ${RUN_DIR}/reports/profile_summary.txt"

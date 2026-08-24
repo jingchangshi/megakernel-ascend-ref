@@ -19,8 +19,8 @@ def load_op_name_maps(map_dir: str) -> Dict[str, str]:
     maps: Dict[str, str] = {}
     if not map_dir or not os.path.isdir(map_dir):
         return maps
-    pattern = os.path.join(map_dir, "op_name_map_*.txt")
-    for path in sorted(glob.glob(pattern)):
+    pattern = os.path.join(map_dir, "**", "op_name_map_*.txt")
+    for path in sorted(glob.glob(pattern, recursive=True)):
         with open(path) as f:
             for line in f:
                 line = line.strip()
