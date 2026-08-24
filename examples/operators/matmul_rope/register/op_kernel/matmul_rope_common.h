@@ -57,6 +57,7 @@ struct RopeScatterParams {
     uint32_t row;
     uint32_t col;
     uint32_t rowStride;
+    uint32_t rowOutStride;
     uint32_t tokenInStride;
     uint32_t tokenOutStride;
 };

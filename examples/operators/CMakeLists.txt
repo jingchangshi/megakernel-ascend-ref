@@ -565,6 +565,7 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_operator(matmul_transpose cube)
     mk_add_operator(dynamic_mx_quant vec)
     mk_add_operator(matmul_rope mix)
+    mk_add_operator(indexer_rope vec)
     mk_add_example(gather_v2)
     mk_add_example(matmul_mxfp8)
     mk_add_example(rms_norm_dynamic_mxfp8)

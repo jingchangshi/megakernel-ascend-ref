@@ -25,7 +25,9 @@ int main() {
 
     int64_t batch = 1;
     int64_t seqLen = 1;
-    int64_t numHead = 8;
+    // 32 heads forces tNumHead > 1 on both A3 and A5. This catches output
+    // row-stride bugs that an 8-head, one-head-per-tile test cannot expose.
+    int64_t numHead = 32;
     int64_t qcHeadSize = 192;
     int64_t qrHeadSize = 64;
     int64_t qnHeadSize = 512;

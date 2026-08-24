@@ -68,7 +68,11 @@ def _impl_matmul(A: torch.Tensor, B: torch.Tensor) -> torch.Tensor:
         N = B.shape[1]
         if K != B.shape[0]:
             raise RuntimeError(f"matmul inner dim mismatch: {K} vs {B.shape[0]}")
-        out = torch.empty((M, N), dtype=out_dtype, device=A.device)
+        # out = torch.empty((M, N), dtype=out_dtype, device=A.device)
+        # out = torch.empty((M, B.shape[0]), dtype=A.dtype, device=A.device)
+        out = torch.empty((M, B.shape[1]), dtype=A.dtype, device=A.device)
+        print(f"[_impl_matmul] A shape is {A.shape}, B shape is {B.shape} ")
+        assert(K == B.shape[0])
         A_2d = A.view(M, K)
         opnode = OpNode.from_capture(
             op_name=op_name,

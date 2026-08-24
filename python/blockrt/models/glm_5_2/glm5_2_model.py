@@ -70,6 +70,13 @@ class Embedding(nn.Module):
             self.all_reduce = AllReduce()
 
     def forward(self, indices: Tensor) -> Tensor:
+        # Keep the TP=1 path as a single capture-aware operator.  Applying
+        # ordinary PyTorch masking to gather_v2's capture-time placeholder
+        # would evaluate outside the Mega graph and disconnect the embedding
+        # tensor (also retained as the layer-0 residual) from its producer.
+        if self.tp_size == 1:
+            return torch.ops.mk_ascendc.gather_v2(self.weight, indices)
+
         # 判断当前rank负责哪些token
         mask = (
             (indices >= self.vocab_start)
@@ -238,4 +245,3 @@ class Glm52MegaModel(nn.Module):
             return self.lm_head(hidden_states)
         finally:
             _reset_layer_id(_lm_token)
-

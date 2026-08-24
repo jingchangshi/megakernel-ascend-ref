@@ -52,7 +52,8 @@ std::vector<mk::TileSize> RmsNormTilingFunc(
     Mega::TilingTensor xShape(2, {xRows, xCols});
     Mega::TilingTensor gammaShapeT(1, {gammaSize});
     Mega::RmsNormForwardTilingData fullTiling;
-    const float epsilon = 1e-6f;
+    const float epsilon =
+        static_cast<float>(ctx.attrs.get<double>("epsilon", 1e-5));
     uint32_t dtype = 2; // BF16
     uint32_t tileSize = 1;
 

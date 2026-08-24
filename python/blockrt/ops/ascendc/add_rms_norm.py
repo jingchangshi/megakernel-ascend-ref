@@ -35,7 +35,7 @@ def _impl_add_rms_norm(
 ) -> Tuple[Tensor, Tensor, Tensor]:
     """Capture-aware AscendC add_rms_norm (fused residual add + RMSNorm).
 
-    Returns ``(output, rstd, residual)``.
+    Returns ``(output, residual, rstd)``.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
       and returns placeholder outputs.
@@ -44,7 +44,14 @@ def _impl_add_rms_norm(
     ctx = _get_capture_context()
     if ctx is not None:
         out = torch.empty_like(x1)
-        rstd = torch.empty(x1.shape[:-1], dtype=x1.dtype, device=x1.device)
+        # The AscendC kernel writes one FP32 reciprocal standard deviation
+        # per input row.  Keep this allocation consistent with both the op
+        # schema and the eager launcher; allocating it as BF16 would provide
+        # only half of the required storage and let the kernel write past the
+        # output buffer.
+        rstd = torch.empty(
+            (x1.shape[0], 1), dtype=torch.float32, device=x1.device
+        )
         assert(x1.dtype == x2.dtype)
         residual = torch.empty_like(x1, dtype=x1.dtype)
         opnode = OpNode.from_capture(
@@ -52,6 +59,7 @@ def _impl_add_rms_norm(
             inputs=[x1, x2, gamma],
             outputs=[out, residual, rstd],
             kernel_bundle=_kernel_bundle,
+            attrs={"epsilon": float(epsilon)},
         )
         return ctx.record(opnode)
 

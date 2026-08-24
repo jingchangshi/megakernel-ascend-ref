@@ -346,7 +346,7 @@ int main() {
     // 构建 Graph
     GraphBuilder gb;
     GraphTensor inputA = gb.tensor("A", {M, K}, DType::FP8_E4M3).pool(MemoryPool::External).addr(dA);
-    GraphTensor inputB = gb.tensor("B", {N_blocks, K_blocks, N_blk, K_blk}, DType::U8).pool(MemoryPool::External).addr(dB);
+    GraphTensor inputB = gb.tensor("B", {K_blocks, N_blocks, N_blk, K_blk}, DType::U8).pool(MemoryPool::External).addr(dB);
     GraphTensor scaleATensor = gb.tensor("scaleA", {M, K_blocks / 2, 2}, DType::FP8_E8M0).pool(MemoryPool::External).addr(dScaleA);
     GraphTensor scaleBTensor = gb.tensor("scaleB", {N_pad, K_blocks / 2, 2}, DType::FP8_E8M0).pool(MemoryPool::External).addr(dScaleB);
 

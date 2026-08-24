@@ -228,7 +228,7 @@ __aicore__ inline void RopeScatter::Process(RopeScatterParams &ropeScatterParam)
     DataCopyParams copyParams{
         static_cast<uint16_t>(ropeScatterParam.row),
         static_cast<uint16_t>(ropeScatterParam.col * sizeof(bfloat16_t) / 32U),
-        0, static_cast<uint16_t>((ropeScatterParam.rowStride - ropeScatterParam.col) * sizeof(bfloat16_t) / 32U)};
+        0, static_cast<uint16_t>((ropeScatterParam.rowOutStride - ropeScatterParam.col) * sizeof(bfloat16_t) / 32U)};
     for (uint32_t curTokenIndex = 0; curTokenIndex < ropeScatterParam.bs; ++curTokenIndex) {
         SetFlag<HardEvent::V_MTE2>(EVENT_ID1);
         WaitFlag<HardEvent::V_MTE2>(EVENT_ID1); // wait for vector operations to finish

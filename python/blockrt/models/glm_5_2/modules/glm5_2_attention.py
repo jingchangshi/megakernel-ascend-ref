@@ -44,13 +44,14 @@ class MxFp8Linear(nn.Module):
         c = round_up(self.weight.shape[1], block_size[1])
         r_pad = r - self.weight.shape[0]
         c_pad = c - self.weight.shape[1]
-        nd_mat = F.pad(self.weight, ((0, r_pad, 0, c_pad)))
-
+        weight_nd = self.weight
         if self.weight.device.type == "npu":
             # ACL_FORMAT_ND
             weight_nd = torch_npu.npu_format_cast(self.weight, 2)
-        
-        nd_mat = F.pad(weight_nd, ((0, r_pad, 0, c_pad)))
+
+        # torch.nn.functional.pad uses (last_dim_left, last_dim_right,
+        # second_last_left, second_last_right): columns use c_pad, rows r_pad.
+        nd_mat = F.pad(weight_nd, (0, c_pad, 0, r_pad))
 
         nz_mat = torch.permute(
             torch.reshape(
@@ -63,19 +64,13 @@ class MxFp8Linear(nn.Module):
 
     def forward(self, x: torch.Tensor, x_scale: torch.Tensor) -> torch.Tensor:
         if not self.trans_b:
-            # 需要做个reshape，不用permute
-            if torch.ops.npu.get_npu_format(self.weight) != _NZ_FORMAT:
-                self.preprocess_weights() 
-            else: 
-                block_size = (32, 16)
-                r, c = self.weight.shape
- 
-                nz_mat = self.weight.as_strided(
-                    (r // block_size[0], c // block_size[1], block_size[1], block_size[0]),
-                    (block_size[0] * c, block_size[1], 1, c),
+            if self.weight.ndim == 2:
+                self.preprocess_weights()
+            elif self.weight.ndim != 4:
+                raise RuntimeError(
+                    "MxFp8Linear weight must be ND [N,K] or prepared NZ 4-D; "
+                    f"got shape={tuple(self.weight.shape)}"
                 )
- 
-                self.weight = nn.Parameter(torch.ops.npu.npu_format_cast(nz_mat, _NZ_FORMAT), requires_grad=False)
             return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale)
         else:
             return ops.matmul_mxfp8_colmajor(x, self.weight, x_scale, self.weight_scale)
@@ -190,6 +185,7 @@ class DSAIndexer(nn.Module):
 
         # k_norm: layernorm over index_head_dim
         self.k_norm = LayerNorm(normalized_shape=self.index_head_dim, dtype=torch.float32)
+        self._alignment_tensors: dict[str, torch.Tensor] = {}
 
     def forward(
             self,
@@ -209,203 +205,27 @@ class DSAIndexer(nn.Module):
             return prev_topk_indices
 
         index_cos_sin_cache = forward_batch_info.index_cos_sin_cache
+        index_rope_positions = forward_batch_info.index_rope_positions
         slot_mapping = forward_batch_info.slot_mapping
         index_k_buffer = forward_batch_info.index_k_buffer
         index_k_scale_buffer = forward_batch_info.index_k_scale_buffer
 
         idx_q = self.wq_b(q_lora_output, q_scale)
-
-        index_cos_sin_cache = torch.zeros(128, 128, dtype=torch.bfloat16).npu()
-        # todo
-        idx_q = idx_q.reshape(-1, self.index_head_dim)
-        idx_q = ops.matmul(idx_q, index_cos_sin_cache)
-
-        # num_tokens = idx_q.shape[0]
-
-        # idx_q = idx_q.reshape(
-        #     num_tokens,
-        #     self.index_n_heads,
-        #     self.index_head_dim,
-        # )
-
-        # # ------------------------------------------------
-        # # index_cos_sin_cache:
-        # # [B, 128]
-        # #
-        # # 前 64: expanded cos
-        # # 后 64: expanded sin
-        # # ------------------------------------------------
-        # index_cos, index_sin = torch.split(
-        #     index_cos_sin_cache,
-        #     64,   # 64
-        #     dim=-1,
-        # )
-
-        # # [B,64] -> [B,1,64]
-        # # head 维广播
-        # index_cos = index_cos.unsqueeze(1)
-        # index_sin = index_sin.unsqueeze(1)
-
-        # # ------------------------------------------------
-        # # index Q:
-        # # [B,32,128]
-        # #
-        # # RoPE 部分 64
-        # # NoPE 部分 64
-        # # ------------------------------------------------
-
-        # q_pe = idx_q[..., :64]       # [B,32,64]
-        # q_nope = idx_q[..., 64:]     # [B,32,64]
-
-        # # ------------------------------------------------
-        # # GLM-5.2 indexer 使用 interleaved RoPE
-        # #
-        # # pair:
-        # #   (q0, q1)
-        # #   (q2, q3)
-        # #   ...
-        # # ------------------------------------------------
-
-        # q_even = q_pe[..., 0::2]    # [B,32,32]
-        # q_odd  = q_pe[..., 1::2]    # [B,32,32]
-
-        # # 你的 cos/sin 已经 repeat_interleave：
-        # #
-        # # cos = [c0,c0,c1,c1,...]
-        # # sin = [s0,s0,s1,s1,...]
-        # #
-        # # 所以只取偶数位置即可恢复 32 个 pair coefficient
-
-        # cos = index_cos[..., 0::2]  # [B,1,32]
-        # sin = index_sin[..., 0::2]  # [B,1,32]
-
-        # q_even_rot = q_even * cos - q_odd * sin
-        # q_odd_rot  = q_odd  * cos + q_even * sin
-
-        # # [B,32,32,2] -> [B,32,64]
-        # q_pe = torch.stack(
-        #     (q_even_rot, q_odd_rot),
-        #     dim=-1,
-        # ).flatten(-2)
-
-        # # [B,32,64] + [B,32,64]
-        # # -> [B,32,128]
-        # idx_q = torch.cat(
-        #     [q_pe, q_nope],
-        #     dim=-1,
-        # )
-
-        # ----------------------------------------
-        # dynamic_quant_v2 的 BlockRT ABI 是 2D
-        # ----------------------------------------
-        idx_q = idx_q.reshape(
-            -1,
-            self.index_head_dim,
+        idx_k = self.k_norm(self.wk(hidden_state), self.epsilon)
+        idx_q, idx_k = ops.indexer_rope(
+            index_rope_positions,
+            idx_q,
+            idx_k,
+            index_cos_sin_cache,
         )
+        idx_q_for_alignment = idx_q.reshape(
+            -1, self.index_n_heads, self.index_head_dim
+        )
+        idx_k_for_alignment = idx_k
 
-
-        idx_q, idx_q_scale, _ = ops.dynamic_quant_v2(idx_q)
-
-        idx_k = self.wk(hidden_state)
-
-        idx_k = self.k_norm(idx_k, self.epsilon)
-
-        idx_k = ops.matmul(idx_k, index_cos_sin_cache)
-
-        # # ============================================================
-        # # 1. 解析 SGLang 传进来的 index RoPE cache
-        # #
-        # # index_cos_sin_cache:
-        # # [B, 128]
-        # #   ├── cos: [B, 64]
-        # #   └── sin: [B, 64]
-        # #
-        # # 注意这里的 cos/sin 已经 repeat_interleave 过：
-        # # cos = [c0,c0,c1,c1,...]
-        # # sin = [s0,s0,s1,s1,...]
-        # # ============================================================
-
-        # index_cos, index_sin = torch.split(
-        #     index_cos_sin_cache,
-        #     64,       # 64
-        #     dim=-1,
-        # )
-
-        # # [B, 64]
-        # assert index_cos.shape[-1] == 64
-        # assert index_sin.shape[-1] == 64
-
-
-        # # ============================================================
-        # # 2. index K 拆成 RoPE / NoPE
-        # # ============================================================
-
-        # k_pe = idx_k[..., :64]
-        # k_nope = idx_k[..., 64:]
-
-        # # k_pe   : [B, 64]
-        # # k_nope : [B, 64]
-
-
-        # # ============================================================
-        # # 3. GLM-5.2 indexer 是 interleaved RoPE
-        # #
-        # # pair:
-        # #   (k0, k1)
-        # #   (k2, k3)
-        # #   ...
-        # # ============================================================
-
-        # k_even = k_pe[..., 0::2]
-        # k_odd = k_pe[..., 1::2]
-
-        # # [B, 32]
-        # assert k_even.shape[-1] == 32
-        # assert k_odd.shape[-1] == 32
-
-
-        # # cache 已经 repeat_interleave，所以：
-        # #
-        # # [c0,c0,c1,c1,...]
-        # #  ↓ 0::2
-        # # [c0,c1,c2,...]
-        # #
-        # cos = index_cos[..., 0::2]
-        # sin = index_sin[..., 0::2]
-
-        # # cos/sin: [B, 32]
-
-
-        # # ============================================================
-        # # 4. 真正的 RoPE
-        # # ============================================================
-
-        # k_even_rot = k_even * cos - k_odd * sin
-        # k_odd_rot = k_odd * cos + k_even * sin
-
-        # # 都是 [B,32]
-
-
-        # # interleave 回：
-        # #
-        # # [even0, odd0, even1, odd1, ...]
-        # #
-        # k_pe = torch.stack(
-        #     (k_even_rot, k_odd_rot),
-        #     dim=-1,
-        # ).flatten(-2)
-
-        # # [B, 64]
-
-
-        # # ============================================================
-        # # 5. 拼回完整 index K
-        # # ============================================================
-
-        # idx_k = torch.cat(
-        #     (k_pe, k_nope),
-        #     dim=-1,
-        # )
+        idx_q, idx_q_scale, _ = ops.dynamic_quant_v2(
+            idx_q.reshape(-1, self.index_head_dim)
+        )
 
         idx_k, idx_k_scale, _ = ops.dynamic_quant_v2(idx_k)
 
@@ -413,6 +233,7 @@ class DSAIndexer(nn.Module):
         index_k_scale_buffer = ops.scatter_update(index_k_scale_buffer[self.layer_id], slot_mapping, idx_k_scale.reshape(-1, 1))
 
         weights = self.weights_proj(hidden_state)
+        weights_for_alignment = weights
 
         # todo
         idx_q = idx_q.reshape(forward_batch_info.q_seq_len.shape[0], -1, self.index_n_heads, self.index_head_dim)
@@ -430,6 +251,13 @@ class DSAIndexer(nn.Module):
             self.index_topk,
             3,
         )
+        self._alignment_tensors = {
+            "attention_indexer_query": idx_q_for_alignment,
+            "attention_indexer_key": idx_k_for_alignment,
+            "attention_indexer_weights": weights_for_alignment,
+            "attention_indexer_q_seq_len": forward_batch_info.q_seq_len,
+            "attention_indexer_kv_seq_len": forward_batch_info.kv_seq_len,
+        }
         return topk_indices
 
 
@@ -520,6 +348,7 @@ class Glm52Attention(nn.Module):
 
         if self.world_size > 1:
             self.all_reduce = AllReduce()
+        self._alignment_tensors: dict[str, torch.Tensor] = {}
 
     def preprocess_weights(self):
         """Run after ``load_state_dict`` to:
@@ -550,10 +379,20 @@ class Glm52Attention(nn.Module):
             self,
             forward_batch_info: ForwardBatchInfo,
             hidden_state: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+    ]:
         """Q/KV 投影 + Q 吸收 + RoPE + 写 KV cache。
 
-        Returns: ``(q_a_normed_scale, q_a_normed_out, q_out)``
+        Returns: ``(q_out, kvkr_cache, q_a_normed_out, q_a_normed_scale,
+        q_a_proj_out, q_b_proj_out, q_input_quantized, q_input_scale)``.
             q_a_normed_scale          : fp8(e8m0) activation scale (indexer 用)
             q_a_normed_out : fp8(e4m3) Q latent (indexer 用)
             q_out          : bf16 [BS, Hl, Dkv] (稀疏注意力用)
@@ -591,7 +430,16 @@ class Glm52Attention(nn.Module):
             self.variance_epsilon
         )
 
-        return q_out, kvkr_cache, q_a_normed_out, q_a_normed_scale
+        return (
+            q_out,
+            kvkr_cache,
+            q_a_normed_out,
+            q_a_normed_scale,
+            q_a_proj_out,
+            q_b_proj_out,
+            x,
+            x_scale,
+        )
 
     def forward(
             self,
@@ -599,7 +447,16 @@ class Glm52Attention(nn.Module):
             hidden_state: torch.Tensor,
             prev_topk_indices: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        q_out, kvkr_cache, q_a_normed_out, q_a_normed_scale = self.prepare_attn(forward_batch_info, hidden_state)
+        (
+            q_out,
+            kvkr_cache,
+            q_a_normed_out,
+            q_a_normed_scale,
+            q_a_proj_out,
+            q_b_proj_out,
+            q_input_quantized,
+            q_input_scale,
+        ) = self.prepare_attn(forward_batch_info, hidden_state)
 
         is_skip_topK = self.dsa_layer_skips_topk(self.layer_id)
         topk_indices = self.indexer(
@@ -610,6 +467,30 @@ class Glm52Attention(nn.Module):
             prev_topk_indices=prev_topk_indices,
             is_skip_topK=is_skip_topK,
         )
+        q_out_flat = q_out.reshape(-1, q_out.shape[-2], q_out.shape[-1])
+        alignment_tensors = {
+            "attention_q_input_quantized": q_input_quantized,
+            "attention_q_input_scale": q_input_scale,
+            "attention_q_a_projection": q_a_proj_out,
+            # rms_norm_dynamic_mxfp8 returns FP8 data plus one E8M0 scale
+            # per 32 values.  The comparison script dequantizes this pair
+            # before comparing it with Native's BF16 q_lora tensor.
+            "attention_q_a_norm_quantized": q_a_normed_out,
+            "attention_q_a_norm_scale": q_a_normed_scale,
+            "attention_q_b_output": q_b_proj_out.reshape(
+                -1, self.num_heads, self.qk_head_dim
+            ),
+            "attention_q_nope_absorbed": q_out_flat[..., : self.kv_lora_rank],
+            "attention_q_rope_output": q_out_flat[..., self.kv_lora_rank :],
+            "attention_q_absorbed": q_out_flat,
+            # Do not torch.sort here: this code runs during DAG capture, before
+            # quant_lightning_indexer has populated its output. Canonicalize
+            # row order offline in the comparison script instead.
+            "attention_topk_indices": topk_indices.reshape(
+                -1, topk_indices.shape[-1]
+            ),
+        }
+        alignment_tensors.update(self.indexer._alignment_tensors)
 
         attn_output = ops.kv_quant_sparse_flash_attention(
             q_out,
@@ -626,8 +507,10 @@ class Glm52Attention(nn.Module):
 
         # todo, (B, S, N, D) -> (B * S, N, D)
         attn_output = attn_output.reshape(-1, *attn_output.shape[2:])
+        alignment_tensors["attention_latent_output"] = attn_output
 
         attn_mm_output = ops.matmul_transpose(attn_output, self.w_vc)
+        alignment_tensors["attention_value_output"] = attn_mm_output
 
         # todo
         attn_mm_output = attn_mm_output.reshape(attn_mm_output.shape[0], -1)
@@ -642,6 +525,9 @@ class Glm52Attention(nn.Module):
 
         if self.world_size > 1:
             o_output = self.all_reduce(o_output)
+
+        alignment_tensors["attention_output"] = o_output
+        self._alignment_tensors = alignment_tensors
 
         return o_output, topk_indices
 

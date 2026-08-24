@@ -69,8 +69,9 @@ extern "C" __attribute__((noinline)) __aicore__ void matmul_rope_impl(
         ropeScatterParam.row = startN + tNumHead < numHead ?  tNumHead : numHead - startN;
         ropeScatterParam.col = ropeK;
         ropeScatterParam.rowStride = matmulK + ropeK;
+        ropeScatterParam.rowOutStride = matmulN + ropeK;
         ropeScatterParam.tokenInStride = numHead * ropeScatterParam.rowStride;
-        ropeScatterParam.tokenOutStride = numHead * (matmulN + ropeK);
+        ropeScatterParam.tokenOutStride = numHead * ropeScatterParam.rowOutStride;
 
         __gm__ uint8_t *tileX = X + (startT * ropeScatterParam.tokenInStride + startN * ropeScatterParam.rowStride + matmulK) * sizeof(float);
         __gm__ uint8_t *tileSin = Sin + (startT * ropeK) * sizeof(bfloat16_t);

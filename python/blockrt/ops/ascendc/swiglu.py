@@ -20,7 +20,7 @@ from blockrt.ops.ascendc import blockrt_ops
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
 _KERNEL_O = kernel_object_path("swiglu")
-_KERNEL_NAME = "mega_swiglu"
+_KERNEL_NAME = "swiglu_forward"
 
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
@@ -34,7 +34,8 @@ def _impl_swiglu(x: Tensor, dim: int = -1) -> Tensor:
     """Capture-aware AscendC swiglu.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
-      carrying ``mega_swiglu`` and returns a placeholder output.
+      carrying the exported ``swiglu_forward`` kernel and returns a
+      placeholder output.
     - In eager mode: calls the C++ host wrapper via pybind11.
     """
     ctx = _get_capture_context()
@@ -42,7 +43,16 @@ def _impl_swiglu(x: Tensor, dim: int = -1) -> Tensor:
         out = torch.empty(*x.shape[:-1], x.shape[-1] // 2,
                           dtype=x.dtype, device=x.device)
         print(f"{out.shape=}")
-        groupList = torch.empty(x.shape[0], dtype=int, device="npu")
+        # swiglu_forward_2d treats every input row as one group and reads
+        # groupList as cumulative int32 row boundaries.  An uninitialized
+        # tensor (and Python ``int``/int64 dtype) makes the kernel derive
+        # arbitrary row ranges, leaving output rows unwritten or corrupt.
+        groupList = torch.arange(
+            1,
+            x.shape[0] + 1,
+            dtype=torch.int32,
+            device=x.device,
+        )
         opnode = OpNode.from_capture(
             op_name="swiglu_forward_2d",
             inputs=[x, groupList],

@@ -10,9 +10,10 @@ static mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("MatmulA5_w4a8").inputs("A", "B", "scaleA", "scaleB").outputs("C");
     // 2D output [M, N] BF16
-    // A=[M,K] FP8, B=[N/16,K/32,16,32] 4D NZ or [N,K/2] 2D packed, C=[M,N] BF16
+    // A=[M,K] FP8, logical B=[K/32,N/16,16,32] 4D NZ or
+    // B=[N,K/2] 2D packed, C=[M,N] BF16.
     // For 2D B=[N,K/2]: N = dim("B",0).
-    // For 4D NZ B=[N/16,K/32,16,32]: N = dim("B",0) * dim("B",2).
+    // For 4D NZ B=[K/32,N/16,16,32]: N = dim("B",1) * dim("B",2).
     op.output("C").dtype(DType::BF16).shape({dim("A", 0), dim("B", 1) * dim("B", 2)});
     op.outputTile("C")
         .tileDims("m", "n")
@@ -49,7 +50,8 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     MatmulOpArgs &tilingData) {
     // M from activation A=[M,K]
     tilingData.M = ctx.inputs[0].shape[0];
-    // N, K from weight B: 4D NZ [N/16,K/32,16,32] or 2D packed [N,K/2]
+    // N, K from logical weight B: 4D NZ [K/32,N/16,16,32]
+    // or 2D packed [N,K/2].
     if (ctx.inputs[1].shape.size() == 4) {
         tilingData.N = ctx.inputs[1].shape[1] * ctx.inputs[1].shape[2];
         tilingData.K = ctx.inputs[1].shape[0] * ctx.inputs[1].shape[3];

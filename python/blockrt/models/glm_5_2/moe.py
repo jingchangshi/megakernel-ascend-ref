@@ -40,8 +40,9 @@ class MoeGating(nn.Module):
         elif (self.workspace.shape != x.shape) or (self.workspace.dtype != torch.float32):
             self.workspace = torch.empty(x.shape, dtype = torch.float32, device = x.device)
         if self.e_score_correction_bias is None:
-            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = torch.float32, device = x.device)
-        router_logits = torch.ops.mk_ascendc.matmul_f32_bf16(x, self.weight)
+            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
+        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
+        self._alignment_router_logits = router_logits
         topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_logits, self.e_score_correction_bias, self.workspace)
         return topk_out, expert_idx_out, norm_out
 
