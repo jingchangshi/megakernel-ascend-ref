@@ -22,10 +22,10 @@ class AddRMSNormTestModule(nn.Module):
         self.variance_epsilon = eps
 
     def forward(self, x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor):
-        y, new_residual, _ = torch.ops.mk_ascendc.add_rms_norm(
+        y, new_residual, rstd = torch.ops.mk_ascendc.add_rms_norm(
             x, residual, weight, self.variance_epsilon
         )
-        return y, new_residual
+        return y, new_residual, rstd
 
 # ==========================================
 # 单算子测试 Kernel 类
@@ -67,7 +67,9 @@ if __name__ == "__main__":
     res_golden = res_input.clone()
     w_golden = w_input.clone()
     
-    npu_y, npu_res = kernel.forward(x_input, res_input, w_input)
+    npu_y, npu_res, npu_rstd = kernel.forward(x_input, res_input, w_input)
+    assert npu_rstd.dtype == torch.float32, npu_rstd.dtype
+    assert tuple(npu_rstd.shape) == (TOTAL_TOKENS, 1), npu_rstd.shape
     
     # 运行 PyTorch 标准真值
     golden_y, golden_res = torch_add_rms_norm_golden(x_golden, res_golden, w_golden, eps=EPS)

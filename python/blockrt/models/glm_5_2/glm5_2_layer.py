@@ -531,5 +531,3 @@ class Glm52DecoderLayer(nn.Module):
             return hidden_state, residual, topk_indices
         finally:
             _reset_layer_id(_layer_token)
-
-            return hidden_state, residual, topk_indices
