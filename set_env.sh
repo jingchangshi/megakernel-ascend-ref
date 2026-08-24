@@ -17,11 +17,11 @@ export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
 # CANN_DIR="${CANN_DIR:-/home/l00842523/megakernel/cann-8.5.0/}"
-# export CANN_DIR="${CANN_DIR:-/usr/local/Ascend/cann}"
+export CANN_DIR="${CANN_DIR:-/usr/local/Ascend/cann}"
 
-export CANN_DIR="/mnt/share/chouweizhong/cann/cann-9.1.0"
+# export CANN_DIR="/mnt/share/chouweizhong/cann/cann-9.1.0"
 
-source /mnt/share/chouweizhong/shmem/install/set_env.sh
+# source /mnt/share/chouweizhong/shmem/install/set_env.sh
 
 
 if [ -f "${CANN_DIR}/set_env.sh" ]; then
