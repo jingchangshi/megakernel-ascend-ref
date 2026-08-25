@@ -17,12 +17,11 @@
 #include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <csignal>
-
+#include <sys/syscall.h>   // 用于 syscall
 #include <sched.h>
 #include <pthread.h>
 #include <thread>
 #include <chrono>
-#include <sched.h>
 
 #include "securec.h"
 
@@ -48,6 +47,7 @@ struct alignas(64) bool_aligned64 {
 bool_aligned64 g_thread_has_ide_aic[MAX_CPU_DIM] = {true};
 bool_aligned64 g_thread_has_ide_aiv[MAX_CPU_DIM] = {true};
 alignas(128) static int8_t g_rings_pool[NUM_RINGS][MAX_BYTE_SIZE] = {0};
+std::string device_id_path;
 
 #define rmb() asm volatile("dmb ishld" : : : "memory")
 #define wmb() asm volatile("dmb ishst" : : : "memory")
@@ -104,8 +104,13 @@ int profile_init(int cpu_dim)
 void profile_dump(int cpuid)
 {
     MK_ASSERT(cpuid < g_cpu_dim);
-    char filename[256];
-    sprintf_s(filename, sizeof(filename), "/var/log/npu/hisi_logs/raw_profile_%d.data", cpuid);
+    mk_debug("============ profile_dump device_id_path %s\n", device_id_path.c_str());
+    char filename[2048];
+    int ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_%d.data", device_id_path.c_str(), cpuid);
+    if (ret <= 0) {
+        mk_debug("sprintf_s failed, ret = %d\n", ret);
+        return; // 返回失败，避免使用未正确初始化的 filename
+    }
 
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
@@ -119,6 +124,7 @@ void profile_dump(int cpuid)
     }
     fclose(fp);
 }
+
 struct __attribute__((aligned(64)))  PreloadInfo {
     int opId;
     int tileId;
@@ -137,16 +143,41 @@ void sigHandler(int signum)
     exit(signum);
 }
 
+static bool safe_file_exists(const char* path)
+{
+    return syscall(__NR_faccessat, AT_FDCWD, path, F_OK, 0) == 0;
+}
+
+std::string get_device_log_path()
+{
+    const int MAX_DEVICES = 16;
+    
+    for (int i = 0; i < MAX_DEVICES; ++i) {
+        char path[2048];
+        int ret = snprintf_s(path, sizeof(path), sizeof(path), "/var/log/npu/hisi_logs/device-%d/", i);
+        if (ret < 0 || ret >= sizeof(path)) {
+            // 处理错误情况，例如记录日志或返回默认值
+            continue;
+        }
+        if (safe_file_exists(path)) {
+            return std::string(path);  // 找到了，比如 device-3
+        }
+    }
+    
+    // 如果都没找到，返回空字符串或者一个默认路径
+    return "/var/log/npu/hisi_logs/device-0";
+}
+
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
     int cpu = sched_getcpu();
-
+    std::string tmp_device_id_path = get_device_log_path();
 #ifdef ENABLE_PROFILE
-    const char *cleanup_cmd =
-        "rm -rf /var/log/npu/hisi_logs/mega_pk_log.log"
-        " /var/log/npu/hisi_logs/raw_profile_*.data"
-        " /var/log/npu/hisi_logs/raw_profile_aicore_*.data";
-    FILE *cfp = popen(cleanup_cmd, "r");
+    std::string cleanup_cmd = "rm -rf " + tmp_device_id_path + "/mega_pk_log.log"
+        " " + tmp_device_id_path + "/raw_profile_*.data"
+        " " + tmp_device_id_path + "/raw_profile_aicore_*.data";
+
+    FILE *cfp = popen(cleanup_cmd.c_str(), "r");
     if (cfp) {
         char cbuf[256];
         while (fgets(cbuf, sizeof(cbuf), cfp) != nullptr) {
@@ -155,14 +186,13 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
     }
 #endif
 
-    std::string device_log_path = "/var/log/npu/hisi_logs/mega_pk_log.log";
+    std::string device_log_path = tmp_device_id_path + "/mega_pk_log.log";
     mk_logger_init_with_path(device_log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
 #ifdef ENABLE_PROFILE
     mk_info("profile cleanup done");
 #endif
-
     struct sigaction sa;
     sa.sa_handler = sigHandler;
     sigemptyset(&sa.sa_mask);  // 清空屏蔽集
@@ -431,8 +461,15 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 
 int DumpAicoreProf(AicCtx* ctx, int tid)
 {
-    char filename[256];
-    sprintf(filename, "/var/log/npu/hisi_logs/raw_profile_aicore_%d.data", tid);
+    char filename[2048];
+    int ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
+    if (ret <= 0) {
+        mk_debug("sprintf_s failed, ret = %d\n", ret);
+        return -1; // 返回失败，避免使用未正确初始化的 filename
+    }
+
+    mk_debug("DumpAicoreProf %s\n", filename);
+
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
         return -1;
@@ -1158,6 +1195,8 @@ extern "C" int testFunc(void* _args)
             curTid = tid;
         }
         if (!tid) {
+            device_id_path = std::string("/var/log/npu/hisi_logs/device-") + std::to_string(g_devId.load());
+            mk_debug("=============testFunc device_id_path = %s\n", device_id_path.c_str());
             // init local ctx
             mk_info("testFunc: init local ctx.");
             mk_info("kernel_launch_barrier reset with aicpuDim: %u ", args->aicpuDim);
