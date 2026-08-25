@@ -106,7 +106,11 @@ void profile_dump(int cpuid)
     MK_ASSERT(cpuid < g_cpu_dim);
     mk_debug("============ profile_dump device_id_path %s\n", device_id_path.c_str());
     char filename[2048];
-    sprintf_s(filename, sizeof(filename), "%s/raw_profile_%d.data", device_id_path.c_str(), cpuid);
+    errno_t ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_%d.data", device_id_path.c_str(), cpuid);
+    if (ret != EOK) {
+        mk_debug("sprintf_s failed, ret = %d\n", ret);
+        return; // 返回失败，避免使用未正确初始化的 filename
+    }
 
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
@@ -139,34 +143,29 @@ void sigHandler(int signum)
     exit(signum);
 }
 
-// 安全的文件存在性检查，绕过 LD_PRELOAD 劫持
-static bool safe_file_exists(const char* path) {
-    // 在 ARM64 架构下，使用 faccessat 作为替代
-    #ifdef __aarch64__
-        // 使用 faccessat 和 AT_FDCWD 表示相对于当前目录
-        return syscall(__NR_faccessat, AT_FDCWD, path, F_OK, 0) == 0;
-    #else
-        // 在其他架构（如 x86_64）上，继续使用 __NR_access
-        return syscall(__NR_access, path, F_OK) == 0;
-    #endif
-    // // syscall(__NR_access, path, mode) 直接进入内核，不会被用户的 open/stat 钩子拦截
-    // return syscall(__NR_access, path, F_OK) == 0;
+static bool safe_file_exists(const char* path) 
+{
+    return syscall(__NR_faccessat, AT_FDCWD, path, F_OK, 0) == 0;
 }
 
-std::string get_device_log_path() {
-    const int MAX_DEVICES = 16; 
+std::string get_device_log_path() 
+{
+    const int MAX_DEVICES = 16;
     
     for (int i = 0; i < MAX_DEVICES; ++i) {
-        char path[256];
-        snprintf(path, sizeof(path), "/var/log/npu/hisi_logs/device-%d/", i);
-        
+        char path[2048];
+        int ret = snprintf_s(path, sizeof(path), sizeof(path), "/var/log/npu/hisi_logs/device-%d/", i);
+        if (ret < 0 || ret >= sizeof(path)) {
+            // 处理错误情况，例如记录日志或返回默认值
+            continue; 
+        }
         if (safe_file_exists(path)) {
             return std::string(path);  // 找到了，比如 device-3
         }
     }
     
     // 如果都没找到，返回空字符串或者一个默认路径
-    return "/var/log/npu/hisi_logs/device-0"; 
+    return "/var/log/npu/hisi_logs/device-0";
 }
 
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
@@ -462,8 +461,13 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 
 int DumpAicoreProf(AicCtx* ctx, int tid)
 {
-    char filename[256];
-    sprintf(filename, "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
+    char filename[2048];
+     errno_t ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
+    if (ret != EOK) {
+        mk_debug("sprintf_s failed, ret = %d\n", ret);
+        return -1; // 返回失败，避免使用未正确初始化的 filename
+    }
+
     mk_debug("DumpAicoreProf %s\n", filename);
 
     FILE* fp = fopen(filename, "a");
