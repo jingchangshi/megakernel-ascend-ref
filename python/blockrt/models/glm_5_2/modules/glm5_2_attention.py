@@ -500,7 +500,7 @@ class Glm52Attention(nn.Module):
             forward_batch_info.block_tables,
             forward_batch_info.q_seq_len,
             forward_batch_info.kv_seq_len,
-            1.0,
+            self.qk_head_dim ** -0.5,
             3,
             self.qk_rope_head_dim,
         )
