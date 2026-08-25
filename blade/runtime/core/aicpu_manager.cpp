@@ -1191,10 +1191,8 @@ extern "C" int testFunc(void* _args)
             curTid = tid;
         }
         if (!tid) {
-            mk_debug("=============testFunc g_devId = %d\n", g_devId.load());
             device_id_path = std::string("/var/log/npu/hisi_logs/device-") + std::to_string(g_devId.load());
             mk_debug("=============testFunc device_id_path = %s\n", device_id_path.c_str());
-
             // init local ctx
             mk_info("testFunc: init local ctx.");
             mk_info("kernel_launch_barrier reset with aicpuDim: %u ", args->aicpuDim);
