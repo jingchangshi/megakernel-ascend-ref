@@ -464,6 +464,8 @@ int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[256];
     sprintf(filename, "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
+    mk_debug("DumpAicoreProf %s\n", filename);
+
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
         return -1;
@@ -1189,9 +1191,10 @@ extern "C" int testFunc(void* _args)
             curTid = tid;
         }
         if (!tid) {
-            PROFILE_BEGIN_L(getdevicepath, LOG_LEVEL_0)
-            device_id_path = get_device_log_path();
-            PROFILE_END_L(getdevicepath, LOG_LEVEL_0, curTid)
+            mk_debug("=============testFunc g_devId = %d\n", g_devId.load());
+            device_id_path = std::string("/var/log/npu/hisi_logs/device-") + std::to_string(g_devId.load());
+            mk_debug("=============testFunc device_id_path = %s\n", device_id_path.c_str());
+
             // init local ctx
             mk_info("testFunc: init local ctx.");
             mk_info("kernel_launch_barrier reset with aicpuDim: %u ", args->aicpuDim);
