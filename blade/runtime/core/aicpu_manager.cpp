@@ -106,8 +106,8 @@ void profile_dump(int cpuid)
     MK_ASSERT(cpuid < g_cpu_dim);
     mk_debug("============ profile_dump device_id_path %s\n", device_id_path.c_str());
     char filename[2048];
-    errno_t ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_%d.data", device_id_path.c_str(), cpuid);
-    if (ret != EOK) {
+    int ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_%d.data", device_id_path.c_str(), cpuid);
+    if (ret <= 0) {
         mk_debug("sprintf_s failed, ret = %d\n", ret);
         return; // 返回失败，避免使用未正确初始化的 filename
     }
@@ -462,8 +462,8 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[2048];
-    errno_t ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
-    if (ret != EOK) {
+    int ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
+    if (ret <= 0) {
         mk_debug("sprintf_s failed, ret = %d\n", ret);
         return -1; // 返回失败，避免使用未正确初始化的 filename
     }
