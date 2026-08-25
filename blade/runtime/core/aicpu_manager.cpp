@@ -143,12 +143,12 @@ void sigHandler(int signum)
     exit(signum);
 }
 
-static bool safe_file_exists(const char* path) 
+static bool safe_file_exists(const char* path)
 {
     return syscall(__NR_faccessat, AT_FDCWD, path, F_OK, 0) == 0;
 }
 
-std::string get_device_log_path() 
+std::string get_device_log_path()
 {
     const int MAX_DEVICES = 16;
     
@@ -157,7 +157,7 @@ std::string get_device_log_path()
         int ret = snprintf_s(path, sizeof(path), sizeof(path), "/var/log/npu/hisi_logs/device-%d/", i);
         if (ret < 0 || ret >= sizeof(path)) {
             // 处理错误情况，例如记录日志或返回默认值
-            continue; 
+            continue;
         }
         if (safe_file_exists(path)) {
             return std::string(path);  // 找到了，比如 device-3
@@ -462,7 +462,7 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[2048];
-     errno_t ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
+    errno_t ret = sprintf_s(filename, sizeof(filename), "%s/raw_profile_aicore_%d.data", device_id_path.c_str(), tid);
     if (ret != EOK) {
         mk_debug("sprintf_s failed, ret = %d\n", ret);
         return -1; // 返回失败，避免使用未正确初始化的 filename
