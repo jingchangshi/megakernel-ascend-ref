@@ -235,41 +235,137 @@ class WeightLoader:
             ACL_FORMAT_FRACTAL_NZ = 29
             a0, b0 = 16, 32
 
-            fused_w13_weight = fused_w13_weight.transpose(1, 2).clone().npu()
+            # Checkpoint tensors are packed ND [E,N,K/2].  Keep that order for
+            # dtype-aware ND->NZ conversion, matching the verified dense path.
+            fused_w13_weight = fused_w13_weight.clone().npu()
             if tp_size > 1:
-                _n = fused_w13_weight.shape[2] // tp_size
-                fused_w13_weight = fused_w13_weight[:, :, tp_rank * _n:(tp_rank + 1) * _n].clone()
+                _n = fused_w13_weight.shape[1] // tp_size
+                fused_w13_weight = fused_w13_weight[
+                    :, tp_rank * _n:(tp_rank + 1) * _n, :
+                ].clone()
                 torch.npu.empty_cache()
-            fused_w13_weight = torch_npu.npu_format_cast(fused_w13_weight, ACL_FORMAT_FRACTAL_NZ)
-            fused_w13_weight = fused_w13_weight.reshape([fused_w13_weight.shape[0], fused_w13_weight.shape[1] // a0, fused_w13_weight.shape[2] // b0, a0, b0])
+            fused_w13_weight = torch_npu.npu_format_cast(
+                fused_w13_weight,
+                ACL_FORMAT_FRACTAL_NZ,
+                customize_dtype=torch.float8_e4m3fn,
+                input_dtype=torch_npu.float4_e2m1fn_x2,
+            )
+            fused_w13_weight = fused_w13_weight.reshape([
+                fused_w13_weight.shape[0],
+                fused_w13_weight.shape[2] // b0,
+                fused_w13_weight.shape[1] // a0,
+                a0,
+                b0,
+            ])
 
-            fused_w2_weight = fused_w2_weight.transpose(1, 2).clone().npu()
+            fused_w2_weight = fused_w2_weight.clone().npu()
             if tp_size > 1:
-                _n = fused_w2_weight.shape[1] // tp_size
-                fused_w2_weight = fused_w2_weight[:, tp_rank * _n:(tp_rank + 1) * _n].clone()
+                _k = fused_w2_weight.shape[2] // tp_size
+                fused_w2_weight = fused_w2_weight[
+                    :, :, tp_rank * _k:(tp_rank + 1) * _k
+                ].clone()
                 torch.npu.empty_cache()
-            fused_w2_weight = torch_npu.npu_format_cast(fused_w2_weight, ACL_FORMAT_FRACTAL_NZ)
-            fused_w2_weight = fused_w2_weight.reshape([fused_w2_weight.shape[0], fused_w2_weight.shape[1] // b0, fused_w2_weight.shape[2] // a0, a0, b0])
+            fused_w2_weight = torch_npu.npu_format_cast(
+                fused_w2_weight,
+                ACL_FORMAT_FRACTAL_NZ,
+                customize_dtype=torch.float8_e4m3fn,
+                input_dtype=torch_npu.float4_e2m1fn_x2,
+            )
+            fused_w2_weight = fused_w2_weight.reshape([
+                fused_w2_weight.shape[0],
+                fused_w2_weight.shape[2] // b0,
+                fused_w2_weight.shape[1] // a0,
+                a0,
+                b0,
+            ])
 
             shared_gate_up_weight = torch.cat((shared_gate_weight, shared_up_weight), 0)
-            shared_gate_up_weight = shared_gate_up_weight.transpose(0, 1).clone().npu()
+            shared_gate_up_weight = shared_gate_up_weight.clone().npu()
             if tp_size > 1:
-                _n = shared_gate_up_weight.shape[1] // tp_size
-                shared_gate_up_weight = shared_gate_up_weight[:, tp_rank * _n:(tp_rank + 1) * _n].clone()
+                _n = shared_gate_up_weight.shape[0] // tp_size
+                shared_gate_up_weight = shared_gate_up_weight[
+                    tp_rank * _n:(tp_rank + 1) * _n, :
+                ].clone()
                 torch.npu.empty_cache()
-            shared_gate_up_weight = torch_npu.npu_format_cast(shared_gate_up_weight, ACL_FORMAT_FRACTAL_NZ)
+            shared_gate_up_weight = torch_npu.npu_format_cast(
+                shared_gate_up_weight,
+                ACL_FORMAT_FRACTAL_NZ,
+                customize_dtype=torch.float8_e4m3fn,
+                input_dtype=torch_npu.float4_e2m1fn_x2,
+            )
             print(f"[loader][NZ]{shared_gate_up_weight.shape=}", flush=True)
-            shared_gate_up_weight = shared_gate_up_weight.reshape([shared_gate_up_weight.shape[0] // a0, shared_gate_up_weight.shape[1] // b0, a0, b0])
+            shared_gate_up_weight = shared_gate_up_weight.reshape([
+                shared_gate_up_weight.shape[1] // b0,
+                shared_gate_up_weight.shape[0] // a0,
+                a0,
+                b0,
+            ])
             print(f"[loader][NZ1]{shared_gate_up_weight.shape=}", flush=True)
-            shared_down_weight = shared_down_weight.transpose(0, 1).clone().npu()
+            shared_down_weight = shared_down_weight.clone().npu()
             if tp_size > 1:
-                _n = shared_down_weight.shape[0] // tp_size
-                shared_down_weight = shared_down_weight[tp_rank * _n:(tp_rank + 1) * _n].clone()
+                _k = shared_down_weight.shape[1] // tp_size
+                shared_down_weight = shared_down_weight[
+                    :, tp_rank * _k:(tp_rank + 1) * _k
+                ].clone()
                 torch.npu.empty_cache()
-            shared_down_weight = torch_npu.npu_format_cast(shared_down_weight, ACL_FORMAT_FRACTAL_NZ)
+            shared_down_weight = torch_npu.npu_format_cast(
+                shared_down_weight,
+                ACL_FORMAT_FRACTAL_NZ,
+                customize_dtype=torch.float8_e4m3fn,
+                input_dtype=torch_npu.float4_e2m1fn_x2,
+            )
             print(f"[loader][NZ]{shared_down_weight.shape=}", flush=True)
-            shared_down_weight = shared_down_weight.reshape([shared_down_weight.shape[0] // b0, shared_down_weight.shape[1] // a0, a0, b0])
+            shared_down_weight = shared_down_weight.reshape([
+                shared_down_weight.shape[1] // b0,
+                shared_down_weight.shape[0] // a0,
+                a0,
+                b0,
+            ])
             print(f"[loader][NZ1]{shared_down_weight.shape=}", flush=True)
+
+            routed_n = self.model_args.moe_intermediate_size // tp_size
+            expected_packed_shapes = {
+                "routed gate/up": (
+                    n_routed_experts,
+                    self.model_args.hidden_size // b0 // 2,
+                    routed_n * 2 // a0,
+                    a0,
+                    b0,
+                ),
+                "routed down": (
+                    n_routed_experts,
+                    routed_n // b0 // 2,
+                    self.model_args.hidden_size // a0,
+                    a0,
+                    b0,
+                ),
+                "shared gate/up": (
+                    self.model_args.hidden_size // b0 // 2,
+                    routed_n * 2 // a0,
+                    a0,
+                    b0,
+                ),
+                "shared down": (
+                    routed_n // b0 // 2,
+                    self.model_args.hidden_size // a0,
+                    a0,
+                    b0,
+                ),
+            }
+            packed_tensors = {
+                "routed gate/up": fused_w13_weight,
+                "routed down": fused_w2_weight,
+                "shared gate/up": shared_gate_up_weight,
+                "shared down": shared_down_weight,
+            }
+            for label, tensor in packed_tensors.items():
+                expected = expected_packed_shapes[label]
+                if tuple(tensor.shape) != expected:
+                    raise RuntimeError(
+                        f"MoE {label} packed NZ shape mismatch at layer "
+                        f"{layer_idx}: actual={tuple(tensor.shape)}, "
+                        f"expected={expected}"
+                    )
 
             fused_w13_weight_scale = fused_w13_weight_scale.reshape([fused_w13_weight_scale.shape[0], fused_w13_weight_scale.shape[1], fused_w13_weight_scale.shape[2] // 2, 2])
             fused_w2_weight_scale = fused_w2_weight_scale.reshape([fused_w2_weight_scale.shape[0], fused_w2_weight_scale.shape[1], fused_w2_weight_scale.shape[2] // 2, 2])

@@ -173,7 +173,9 @@ SwigluGroupQuantTilingData DoOpTiling(int64_t row, int64_t col, int64_t hasWeigh
     tilingData.rowLoopOfTailBlock = rowLoopOfTailBlock;
     tilingData.rowFactor = rowFactor;
     tilingData.roundScale = 1;
-    tilingData.outputOrigin = 0;
+    // The schema always exposes yOrigin and the A5 kernel writes it. Include
+    // its queue in the UB calculation so row/dimension tiling remains valid.
+    tilingData.outputOrigin = 1;
     CalcDAndRowFactorTiling(dStep, ubSize, splitFactor, hasWeight, tilingData);
     tilingData.clampLimit = clampLimit;
     tilingData.hasClampLimit = 0;

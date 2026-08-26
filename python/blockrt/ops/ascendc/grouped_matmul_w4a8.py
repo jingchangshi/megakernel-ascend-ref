@@ -22,7 +22,7 @@ from blockrt.constants import kernel_object_path
 # ── Meta (abstract) impl for PT2 shape inference ──────────────────────────
 @torch.library.impl_abstract("mk_ascendc::grouped_matmul_w4a8")
 def _meta_grouped_matmul_w4a8(x, w, group_list, scale_a, scale_b, num_experts):
-    M, N = x.shape[0], w.shape[1]
+    M, N = x.shape[0], w.shape[2] * w.shape[3]
     return x.new_empty(M, N, dtype=torch.float16)
 
 
@@ -66,10 +66,43 @@ def _impl_grouped_matmul_w4a8(
     ctx = _get_capture_context()
     if ctx is not None:
         M = x.shape[0]
-        if gate_up:
-            N = w.shape[2] * w.shape[3] * 2
-        else:
-            N = w.shape[2] * w.shape[3]
+        if w.ndim != 5:
+            raise RuntimeError(
+                f"Grouped W4A8 weight must be 5D, got shape={tuple(w.shape)}"
+            )
+        if x.shape[1] % 2 != 0:
+            raise RuntimeError(
+                f"Grouped W4A8 requires even activation K, got K={x.shape[1]}"
+            )
+
+        # The standalone A5 operator describes B with the logical NZ shape
+        # [E,K/32,N/16,16,32] while the backing uint8 tensor stores two FP4
+        # values per byte and therefore owns only K_blocks/2.  Restore that
+        # logical shape for schema/tiling without changing the allocation.
+        logical_w_shape = [
+            int(w.shape[0]),
+            int(w.shape[1]) * 2,
+            int(w.shape[2]),
+            int(w.shape[3]),
+            int(w.shape[4]),
+        ]
+        logical_k = logical_w_shape[1] * logical_w_shape[4]
+        N = logical_w_shape[2] * logical_w_shape[3]
+        if logical_k != x.shape[1]:
+            raise RuntimeError(
+                "Grouped W4A8 logical weight K does not match activation K: "
+                f"physical_shape={tuple(w.shape)}, "
+                f"logical_shape={tuple(logical_w_shape)}, "
+                f"activation_k={x.shape[1]}"
+            )
+        expected_packed_bytes = w.shape[0] * (x.shape[1] // 2) * N
+        if w.numel() * w.element_size() != expected_packed_bytes:
+            raise RuntimeError(
+                "Grouped W4A8 physical storage size mismatch: "
+                f"physical_shape={tuple(w.shape)}, "
+                f"bytes={w.numel() * w.element_size()}, "
+                f"expected_bytes={expected_packed_bytes}"
+            )
         out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
         expert = torch.empty_like(group_list, device=x.device)
         opnode = OpNode.from_capture(
@@ -78,6 +111,7 @@ def _impl_grouped_matmul_w4a8(
             outputs=[out, expert],
             kernel_bundle=_kernel_bundle,
             attrs={"num_experts": num_experts, "tile_n": tile_n},
+            input_shape_overrides={1: logical_w_shape},
         )
         return ctx.record(opnode)
 

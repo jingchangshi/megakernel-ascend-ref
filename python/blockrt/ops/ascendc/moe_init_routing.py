@@ -48,8 +48,16 @@ def _impl_moe_init_routing(
         total = num_tokens * top_k
         expanded_x = torch.empty(
             total, hidden_size, dtype= torch.uint8, device=x.device)
+        # The v3 kernel emits one E8M0 scale per 32 activation values and
+        # stores scales as adjacent pairs.  Keep the captured placeholder
+        # identical to the registered schema [M, ceil(K/32)/2, 2].  The old
+        # [M, K/32, 2] declaration doubled each row's logical stride, while
+        # grouped_matmul_w4a8 advances by ceil(K/64)*2 bytes; rows after the
+        # first consequently consumed the wrong activation scales.
+        scale_blocks = (hidden_size + 31) // 32
+        scale_pairs = (scale_blocks + 1) // 2
         expanded_scale = torch.empty(
-            total, int(hidden_size // 32) , 2, dtype = torch.uint8, device=x.device)
+            total, scale_pairs, 2, dtype=torch.uint8, device=x.device)
         opnode = OpNode.from_capture(
             op_name="moe_init_routing_v3",
             inputs=[x, expert_idx, expanded_row_idx, sort_expert_and_token_count],

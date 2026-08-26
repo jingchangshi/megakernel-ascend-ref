@@ -155,6 +155,7 @@ int main() {
 
     ReadFile("./y.bin", hostYGolden.data(), y_size);
     ReadFile("./y_scale.bin", hostYScaleGolden.data(), y_scale_size);
+    ReadFile("./y_origin.bin", hostYOriginGolden.data(), y_origin_size * sizeof(bfloat16));
 
     BufferManager bufferManager(plan);
     bufferManager.allocate();
@@ -176,16 +177,19 @@ int main() {
 
     int y = op_result.output(0).id();
     int y_scale = op_result.output(1).id();
+    int y_origin = op_result.output(2).id();
 
     std::cout << "y=" << y << " y_scale=" << y_scale << std::endl;
     bufferManager.copyFromTensor(hostY.data(), y);
     bufferManager.copyFromTensor(hostYScale.data(), y_scale);
+    bufferManager.copyFromTensor(hostYOrigin.data(), y_origin);
 
     std::cout << "=== SwigluGroupQuant Test Results ===" << std::endl;
     std::cout << "hostY.size=" << hostY.size() << " hostYScale.size=" << hostYScale.size() << std::endl;
     std::cout << "hostYGolden.size=" << hostYGolden.size() << " hostYScaleGolden.size=" << hostYScaleGolden.size() << std::endl;
 
     int err_cnt = 0;
+    int total_err_cnt = 0;
     for(uint32_t i = 0; i < hostY.size(); ++i){
         std::cout << "norm: " << i << ", " << hostY[i] << ", " << hostYGolden[i] << std::endl;
 
@@ -204,6 +208,7 @@ int main() {
         std::cout << "The value is " << (float)hostY[0] << std::endl;
         std::cout << "Total error count is " << err_cnt << std::endl;
     }
+    total_err_cnt += err_cnt;
 
     err_cnt = 0;
     for(uint32_t i = 0; i < hostYScale.size(); ++i){
@@ -225,9 +230,29 @@ int main() {
         std::cout << "Total error count is " << err_cnt << std::endl;
     }
 
+    total_err_cnt += err_cnt;
+    err_cnt = 0;
+    for(uint32_t i = 0; i < hostYOrigin.size(); ++i){
+        if(hostYOrigin[i] != hostYOriginGolden[i]) {
+            if(err_cnt < 10) {
+                std::cout << "yOrigin err: " << i << ", "
+                          << hostYOrigin[i] << ", " << hostYOriginGolden[i]
+                          << std::endl;
+            }
+            err_cnt++;
+        }
+    }
+    if(!err_cnt){
+        std::cout << "y origin Successed" << std::endl;
+    }
+    else{
+        std::cout << "y origin total error count is " << err_cnt << std::endl;
+    }
+    total_err_cnt += err_cnt;
+
     aclrtDestroyStream(stm);
     aclrtResetDevice(deviceId);
     aclFinalize();
 
-    return (err_cnt) ? 1 : 0;
+    return (total_err_cnt) ? 1 : 0;
 }

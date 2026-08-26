@@ -41,6 +41,8 @@ private:
 
 private:
     int64_t sortNum;
+    int64_t tokenNum;
+    int64_t topK;
 };
 
 __aicore__ inline void MoeSortOneCore::CopyIn()
@@ -116,7 +118,31 @@ __aicore__ inline void MoeSortOneCore::CopyOut()
     intriParams.blockLen = this->totalLength * sizeof(int32_t);
     DataCopyPad(sortedExpertForSourceRowGm, outLocal[0], intriParams);
     AscendC::PipeBarrier<PIPE_ALL>();
-    DataCopyPad(sourceRowGm, outLocal[this->sortNum], intriParams);
+    // Keep the sort permutation (destination row -> original flattened
+    // token/top-k row) in the second workspace segment for init-routing's
+    // gather.  Finalize-routing consumes the inverse permutation instead.
+    DataCopyPad(expandDstToSrcRowGm, outLocal[this->sortNum], intriParams);
+    event_t eventIdMte3ToS = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::MTE3_S));
+    SetFlag<HardEvent::MTE3_S>(eventIdMte3ToS);
+    WaitFlag<HardEvent::MTE3_S>(eventIdMte3ToS);
+
+    // Reuse the first half of outLocal after sortedExpert has been copied out.
+    // Decode has only tokenNum * topK = 64 rows, so scalar UB permutation is
+    // both cheaper and safer than introducing a SIMT phase into this kernel.
+    for (int32_t dst = 0; dst < static_cast<int32_t>(this->totalLength); ++dst) {
+        int32_t srcTokenMajor = outLocal.GetValue(this->sortNum + dst);
+        int32_t token = srcTokenMajor / static_cast<int32_t>(this->topK);
+        int32_t k = srcTokenMajor % static_cast<int32_t>(this->topK);
+        // Finalize-routing dropPadMode=0 addresses row maps in K-major order.
+        int32_t srcKMajor = k * static_cast<int32_t>(this->tokenNum) + token;
+        outLocal.SetValue(srcKMajor, dst);
+    }
+
+    event_t eventIdSToMte3 = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::S_MTE3));
+    SetFlag<HardEvent::S_MTE3>(eventIdSToMte3);
+    WaitFlag<HardEvent::S_MTE3>(eventIdSToMte3);
+    DataCopyPad(sourceRowGm, outLocal[0], intriParams);
+    AscendC::PipeBarrier<PIPE_ALL>();
 
     sortDataCopyOutQueue.FreeTensor(outLocal);
 }
@@ -126,13 +152,17 @@ __aicore__ inline void MoeSortOneCore::Init(GM_ADDR expertForSourceRow, GM_ADDR 
     this->tileLength = Align(tilingData->vbsComputeParamsOp.lastCorePerLoopElements, sizeof(int32_t));
     this->sortNum = Ceil(this->tileLength, ONE_REPEAT_SORT_NUM) * ONE_REPEAT_SORT_NUM;
     this->totalLength = tilingData->n * tilingData->k;
+    this->tokenNum = tilingData->n;
+    this->topK = tilingData->k;
     this->coreNum = tilingData->coreNum;
     this->pipe = tPipe;
 
     expertForSourceRowGm.SetGlobalBuffer((__gm__ int32_t *)expertForSourceRow, this->tileLength);
     sourceRowGm.SetGlobalBuffer((__gm__ int32_t *)sourceRow, this->tileLength);
     sortedExpertForSourceRowGm.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(workspace), this->tileLength);
-    // expandDstToSrcRowGm.SetGlobalBuffer(reinterpret_cast<__gm__ int32_t *>(workspace)+this->tileLength, this->tileLength);
+    expandDstToSrcRowGm.SetGlobalBuffer(
+        reinterpret_cast<__gm__ int32_t *>(workspace) + Align(this->totalLength, sizeof(int32_t)),
+        this->tileLength);
 
     if (tileId == 0) {
         expertCountTempGm.SetGlobalBuffer((__gm__ int32_t *)workspace +

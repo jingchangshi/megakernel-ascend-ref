@@ -302,6 +302,10 @@ class Glm52Attention(nn.Module):
         self.index_topk_freq = model_args.index_topk_freq
         self.index_skip_topk_offset = model_args.index_skip_topk_offset
         self.variance_epsilon = model_args.rms_norm_eps
+        # Match SGLang RadixAttention.  Although the absorbed MLA query has
+        # kv_lora_rank + qk_rope_head_dim physical elements, its dot product
+        # is algebraically the original qk_head_dim dot product.
+        self.attention_scale = self.qk_head_dim ** -0.5
         self.world_size = dist.get_world_size()
 
         # ── Q projection (low-rank absorbed) ──────────────────────────────

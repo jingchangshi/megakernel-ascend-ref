@@ -92,6 +92,17 @@ class ForwardBatchInfo:
     mlp_input_overrides: Optional[Dict[int, torch.Tensor]] = None
     gate_up_output_overrides: Optional[Dict[int, torch.Tensor]] = None
     swiglu_output_overrides: Optional[Dict[int, torch.Tensor]] = None
+    # MoE alignment hooks.  They keep the original graph stages captured but
+    # let a trusted Native boundary drive the next stage independently.
+    decoder_input_overrides: Optional[Dict[int, torch.Tensor]] = None
+    decoder_residual_overrides: Optional[Dict[int, torch.Tensor]] = None
+    moe_router_logits_overrides: Optional[Dict[int, torch.Tensor]] = None
+    moe_topk_ids_overrides: Optional[Dict[int, torch.Tensor]] = None
+    moe_topk_weights_overrides: Optional[Dict[int, torch.Tensor]] = None
+    moe_routed_output_overrides: Optional[Dict[int, torch.Tensor]] = None
+    moe_shared_output_overrides: Optional[Dict[int, torch.Tensor]] = None
+    moe_shared_gate_up_output_overrides: Optional[Dict[int, torch.Tensor]] = None
+    moe_shared_swiglu_output_overrides: Optional[Dict[int, torch.Tensor]] = None
 
 @dataclass
 class DistConfig:

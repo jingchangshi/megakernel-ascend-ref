@@ -23,7 +23,7 @@ import torch
 import torch.distributed as dist
 import torch_npu  # noqa: F401 - registers NPU device and MK operators
 
-from align_pre_attention import (
+from alignment_utils import (
     Comparison,
     compare_arrays,
     load_numpy,

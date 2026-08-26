@@ -183,7 +183,36 @@ public:
                     }
                 }
 
-                VFProcessSwigluMxFp8Quant<T1>(yLocal, yFp32Local, invScaleLocal, curRowFactor, curDFactor);
+                if constexpr (outputOrigin && IsSameType<T0, bfloat16_t>::value &&
+                              IsSameType<T1, fp8_e4m3fn_t>::value) {
+                    // Native routed MLP quantizes the BF16 result of SwiGLU,
+                    // not the internal FP32 accumulator.  Reuse the scratch
+                    // backing invScaleLocal for max exponent and reciprocal
+                    // scale, then overwrite the preliminary fused scale/y.
+                    uint32_t scaleColAlign = RoundUp<uint16_t>(
+                        CeilDiv(curDFactor, MX_BLOCK_SIZE_MXFP4));
+                    LocalTensor<uint16_t> ocpScratch =
+                        invScaleLocal.template ReinterpretCast<uint16_t>();
+                    LocalTensor<uint16_t> maxExpLocal = ocpScratch[0];
+                    LocalTensor<uint16_t> halfScaleLocal =
+                        ocpScratch[curRowFactor * scaleColAlign];
+                    LocalTensor<uint16_t> mxScaleLocal =
+                        scaleLocal.template ReinterpretCast<uint16_t>();
+
+                    VFComputeMaxExpMXFP4<T0>(
+                        yOriginLocal, maxExpLocal, curRowFactor, curDFactor);
+                    VFComputeScaleMXFP4(
+                        maxExpLocal, mxScaleLocal, halfScaleLocal,
+                        curRowFactor, curDFactor,
+                        LOWER_BOUND_OF_MAX_EXP_FOR_E4M3);
+                    VFComputeDataMXFP8OCP<T0, T1>(
+                        yOriginLocal, halfScaleLocal, yLocal,
+                        curRowFactor, curDFactor);
+                } else {
+                    VFProcessSwigluMxFp8Quant<T1>(
+                        yLocal, yFp32Local, invScaleLocal,
+                        curRowFactor, curDFactor);
+                }
 
                 x0Que.template FreeTensor(x0Local);
                 x1Que.template FreeTensor(x1Local);

@@ -33,15 +33,14 @@ class MXFP8Linear(nn.Module):
         self.out_features = out_features
         self.block_size = block_size
 
-        # Weights stored as FP4 packed uint8 (1 byte = 2 FP4 elements).
-        # `in_features` is the K dimension in BYTES (i.e. after dynamic_mx_quant
-        # halves the element count: K_bytes = K_elements // 2).
+        # in_features/out_features are logical dimensions. Physical FP4x2
+        # storage halves the logical K-block dimension because one uint8 holds
+        # two FP4 values.
         self.weight = nn.Parameter(
             torch.empty(out_features, int(in_features / 2), dtype=torch.float8_e4m3fn),
             requires_grad=False,
         )
-        # Per-block scale (e8m0) — blocks run along the K (in_features) dimension,
-        # NOT out_features.  n_blocks = K_bytes / block_size.
+        # Per-block E8M0 scales: [N, K/64, 2].
         n_blocks = (in_features + block_size - 1) // block_size
         self.weight_scale = nn.Parameter(
             torch.empty(out_features, int(n_blocks / 2), dtype=torch.float8_e4m3fn),
@@ -94,15 +93,22 @@ class W4A8Linear(nn.Module):
         # Weights stored as FP4 packed uint8 (1 byte = 2 FP4 elements).
         # `in_features` is the K dimension in BYTES (i.e. after dynamic_mx_quant
         # halves the element count: K_bytes = K_elements // 2).
+        actual_out = out_features * 2 if is_gate_up else out_features
         self.weight = nn.Parameter(
-            torch.empty(int(in_features//blk_in), int(out_features//blk_out), blk_out, blk_in, dtype=torch.uint8),
+            torch.empty(
+                int(in_features // blk_in // 2),
+                int(actual_out // blk_out),
+                blk_out,
+                blk_in,
+                dtype=torch.uint8,
+            ),
             requires_grad=False,
         )
         # Per-block scale (e8m0) — blocks run along the K (in_features) dimension,
         # NOT out_features.  n_blocks = K_bytes / block_size.
         n_blocks = (in_features + blk_in - 1) // blk_in
         self.weight_scale = nn.Parameter(
-            torch.empty(out_features * 2 if self.is_gate_up else out_features, int(n_blocks / 2) if self.is_gate_up else n_blocks, 2, dtype=torch.uint8),
+            torch.empty(actual_out, int(n_blocks / 2), 2, dtype=torch.uint8),
             requires_grad=False,
         )
 
@@ -118,7 +124,12 @@ class W4A8Linear(nn.Module):
         """
         orig_shape = x.shape
         #print(f"[W4A8Linear]{self.weight.shape=}")
-        out = torch.ops.mk_ascendc.matmul_w4a8(x, self.weight, x_scale, self.weight_scale, self.is_gate_up)
+        # Reuse the verified dense W4A8 path. batchmatmul restores the logical
+        # K-block dimension (physical FP4x2 storage has K_blocks/2) through an
+        # input-shape override before invoking matmulA5_w4a8.
+        out = torch.ops.mk_ascendc.batchmatmul(
+            x, self.weight, x_scale, self.weight_scale
+        )
         #print(f"MXFP8Linear{out.shape=}", flush=True)
         return out.reshape(*orig_shape[:-1], -1)
          
@@ -195,7 +206,17 @@ class W4A8GroupedLinear(nn.Module):
         TODO: Replace with ``grouped_matmul_mxfp8`` once available.
         """
 
+        scale_blocks = (x.shape[1] + self.block_in - 1) // self.block_in
+        expected_scale_shape = (x.shape[0], (scale_blocks + 1) // 2, 2)
         if x_scale is None:
-            x_scale = torch.ones([x.shape[0], int(x.shape[1] / self.block_in), 2], dtype=torch.bfloat16).npu()
+            x_scale = torch.ones(
+                expected_scale_shape, dtype=torch.float8_e8m0fnu, device=x.device
+            )
+        if tuple(x_scale.shape) != expected_scale_shape:
+            raise RuntimeError(
+                "W4A8GroupedLinear activation scale shape mismatch: "
+                f"actual={tuple(x_scale.shape)}, expected={expected_scale_shape}, "
+                f"activation_shape={tuple(x.shape)}"
+            )
         
         return torch.ops.mk_ascendc.grouped_matmul_w4a8(x, weight, expert_idx, x_scale, weight_scale, ready_expert, self.num_experts, self.num_experts, gate_up = self.is_gate_up)
