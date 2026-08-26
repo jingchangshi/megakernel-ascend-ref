@@ -20,7 +20,7 @@ from blockrt.dist.utils import init_shemm
 import numpy as np
 import time
 
-MODEL_PATH = "/mnt/share/weights/GLM-5-mxw4a8-mtp/"
+MODEL_PATH = "/mnt/weights/GLM-5-mxw4a8-mtp/"
 NUM_TOKENS = 8
 ROPE_HEAD_DIM = 64
 BLOCK_NUM = 128

@@ -30,8 +30,6 @@ Options:
 
 Environment variables:
   ASCEND_TOOLKIT_HOME  Path to Ascend toolkit (required)
-  ENABLE_PROFILE       Set to ON to enable profiling
-  ENABLE_PROFILE_AICORE  Set to ON to enable AICore profiling
   ENABLE_PLATFORM_A3   Set to ON to enable A3 platform support (AICORE_ARCH=c220)
   ENABLE_PLATFORM_A5   Set to ON to enable A5 platform support (AICORE_ARCH=c310)
   ENABLE_PRE_DISPATCH  Set to ON to enable preDispatch next depend tile to achieve aicpu's schedule and aicore's execution overlap
@@ -80,9 +78,6 @@ if [ -z "${PLATFORM}" ]; then
 fi
 
 # ── Compile options (build-only) ─────────────────────────────────────────
-# WARNING: ENABLE_PROFILE must stay OFF to avoid 507018 aicpu exception
-export ENABLE_PROFILE="${ENABLE_PROFILE:-OFF}"
-export ENABLE_PROFILE_AICORE="${ENABLE_PROFILE_AICORE:-OFF}"
 if [ "${PLATFORM}" = "A3" ]; then
     export ENABLE_PLATFORM_A3=ON
     export ENABLE_PLATFORM_A5=OFF
@@ -114,8 +109,6 @@ export ENABLE_PRE_DISPATCH="${ENABLE_PRE_DISPATCH:-ON}"
 
 log_info "Environment check passed"
 log_info "  ASCEND_TOOLKIT_HOME  = ${ASCEND_TOOLKIT_HOME}"
-log_info "  ENABLE_PROFILE       = ${ENABLE_PROFILE}"
-log_info "  ENABLE_PROFILE_AICORE= ${ENABLE_PROFILE_AICORE}"
 log_info "  ENABLE_PLATFORM_A3   = ${ENABLE_PLATFORM_A3}"
 log_info "  ENABLE_PLATFORM_A5   = ${ENABLE_PLATFORM_A5}"
 log_info "  ENABLE_PRE_DISPATCH  = ${ENABLE_PRE_DISPATCH}"

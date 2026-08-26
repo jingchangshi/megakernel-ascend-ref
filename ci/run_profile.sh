@@ -34,9 +34,10 @@ run_profile_test() {
     local DEVICE_IP="192.168.1.$((199 - DEVICE_ID))"
     clean_device_profile "$DEVICE_IP"
 
-    log_info "=== [1/3] Profile 模式构建 (ENABLE_PROFILE=ON) ==="
+    log_info "=== [1/3] 构建并在运行时开启 Profile ==="
     export ENABLE_PROFILE=ON
     export ENABLE_PROFILE_AICORE=ON
+    export PROFILE_FILTER_LEVEL=3
     export ENABLE_PLATFORM_A3=ON
     export BUILD_TYPE=Debug
     export MK_SKIP_CATLASS=0

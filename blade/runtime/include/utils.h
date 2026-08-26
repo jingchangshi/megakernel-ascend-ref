@@ -192,9 +192,9 @@ struct __attribute__((aligned(64))) OpCtx{
 
 struct AicCtx{
     __gm__ struct AicLocal* local = nullptr;
-  #ifdef ENABLE_PROFILE
     __gm__ struct Metrics* profSts = nullptr;
-  #endif
+    uint32_t profileFlags = 0;
+    int32_t profileFilterLevel = 0;
     size_t cbHash;
     uint16_t opLen;
     uint16_t blockDim;
@@ -204,6 +204,11 @@ struct AicCtx{
     uint16_t ioCapacity;
     uintptr_t workspace;
     struct OpCtx opCtx[0];
+};
+
+enum MegaProfileFlags : uint32_t {
+    MEGA_PROFILE_AICPU = 1U << 0,
+    MEGA_PROFILE_AICORE = 1U << 1,
 };
 
 

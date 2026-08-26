@@ -21,7 +21,7 @@
  *     PID-suffixed to avoid collision when multiple instances run concurrently).
  *
  * Usage:
- *   1. Build with ENABLE_PROFILE=ON.
+ *   1. Set ENABLE_PROFILE=ON when launching the workload.
  *   2. Call HOST_PROF_INIT(max_events) once before any profiling begins.
  *   3. Wrap code regions with HOST_PROF_BEGIN_L(name, level) / HOST_PROF_END_L(name, level).
  *   4. Call HOST_PROF_DUMP() at program exit.
@@ -30,6 +30,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
 #include <sched.h>          /* sched_getcpu() */
 #include <unistd.h>         /* getpid() */
@@ -63,7 +64,7 @@ struct host_trace_event {
 };
 
 /* ------------------------------------------------------------------------- */
-/* Hierarchical levels (compile-time filtering via HOST_PROF_FILTER_LEVEL)    */
+/* Hierarchical levels (runtime filtering via PROFILE_FILTER_LEVEL)           */
 /* ------------------------------------------------------------------------- */
 
 typedef enum {
@@ -75,11 +76,6 @@ typedef enum {
     LOG_LEVEL_5 = 5
 } host_prof_level_t;
 
-#ifndef HOST_PROF_FILTER_LEVEL
-    /* Default -1 so existing level-1/2/3 instrumentation is not captured. */
-    #define HOST_PROF_FILTER_LEVEL -1
-#endif
-
 /* ------------------------------------------------------------------------- */
 /* Per-TU static state (header-only, no .cpp needed)                          */
 /* ------------------------------------------------------------------------- */
@@ -88,6 +84,8 @@ static void     *g_host_prof_base        = NULL;
 static uint64_t  g_host_prof_cur_idx     = 0;        /* atomic write index */
 static uint64_t  g_host_prof_capacity    = 0;        /* max events */
 static int       g_host_prof_initialized = 0;
+static int       g_host_prof_enabled     = 0;
+static int       g_host_prof_filter_level = 0;
 
 /* ------------------------------------------------------------------------- */
 /* Inline implementation                                                       */
@@ -123,8 +121,27 @@ static inline void host_prof_signal_handler(int sig)
  *   max_events  maximum number of events to store (0 → default)
  * Returns 0 on success, -1 on failure.
  */
+static inline int host_prof_env_enabled(const char *name)
+{
+    const char *value = getenv(name);
+    return value != NULL &&
+        (!strcasecmp(value, "on") || !strcasecmp(value, "true") ||
+         !strcasecmp(value, "yes") || !strcmp(value, "1"));
+}
+
 static inline int host_prof_init(int max_events)
 {
+    g_host_prof_enabled = host_prof_env_enabled("ENABLE_PROFILE");
+    const char *filter_level = getenv("PROFILE_FILTER_LEVEL");
+    g_host_prof_filter_level = filter_level != NULL ? atoi(filter_level) : 0;
+    if (g_host_prof_filter_level < 0) {
+        g_host_prof_filter_level = 0;
+    } else if (g_host_prof_filter_level > 5) {
+        g_host_prof_filter_level = 5;
+    }
+    if (!g_host_prof_enabled) {
+        return 0;
+    }
     if (g_host_prof_initialized) {
         return 0;
     }
@@ -153,22 +170,27 @@ static inline int host_prof_init(int max_events)
      * which is the common exit path for long-running services. */
     signal(SIGINT,  host_prof_signal_handler);
     signal(SIGTERM, host_prof_signal_handler);
+    atexit(host_prof_dump);
 
     return 0;
 }
 
 /*
- * Atomic fetch-and-add for uint64_t using aarch64 LL/SC inline assembly.
+ * Atomic fetch-and-add for uint64_t.
  *
- * Why not __atomic_fetch_add / __sync_fetch_and_add:
+ * Why use inline assembly on AArch64 instead of __atomic_fetch_add:
  *   libmega.so is linked with bare `ld -shared` (no libgcc), so any GCC
  *   outline-atomics helper call (__aarch64_ldadd8_relax / _sync) becomes
  *   an unresolved symbol. Inline asm sidesteps this entirely.
+ *
+ * On x86_64, the compiler builtin lowers directly to a lock-prefixed
+ * instruction and avoids feeding AArch64-only mnemonics to the assembler.
  *
  * Pattern matches blade/builder/include/common/atomic.h.
  */
 static inline uint64_t host_prof_atomic_fetch_add_u64(uint64_t *ptr, uint64_t inc)
 {
+#if defined(__aarch64__)
     uint64_t old_val;
     uint64_t new_val;
     uint32_t stat;
@@ -185,6 +207,9 @@ static inline uint64_t host_prof_atomic_fetch_add_u64(uint64_t *ptr, uint64_t in
         : "memory"
     );
     return old_val;
+#else
+    return __atomic_fetch_add(ptr, inc, __ATOMIC_RELAXED);
+#endif
 }
 
 /*
@@ -258,8 +283,6 @@ static inline void host_prof_dump(void)
 /* Macro API                                                                   */
 /* ------------------------------------------------------------------------- */
 
-#ifdef ENABLE_PROFILE
-
 /*
  * Initialize host profiling. Call once before any HOST_PROF_BEGIN/END.
  *   max_events  buffer capacity in events (0 uses default 1M ~ 88MB)
@@ -271,14 +294,14 @@ static inline void host_prof_dump(void)
  * Begin a timed region. Always declares the begin-timestamp variable
  * so HOST_PROF_END_L can reference it unconditionally.
  *   EVENT_ID  C identifier (stringified as the event name)
- *   LEVEL     hierarchy level (0=coarsest, 5=finest); filtered by HOST_PROF_FILTER_LEVEL
+ *   LEVEL     hierarchy level (0=coarsest, 5=finest); filtered by PROFILE_FILTER_LEVEL
  *
  * cpuid is NOT a parameter — it is obtained internally via sched_getcpu()
  * in HOST_PROF_END_L.
  */
 #define HOST_PROF_BEGIN_L(EVENT_ID, LEVEL) \
     uint64_t tpBegin##EVENT_ID = 0; \
-    if (LEVEL <= HOST_PROF_FILTER_LEVEL && g_host_prof_initialized) { \
+    if (g_host_prof_enabled && LEVEL <= g_host_prof_filter_level && g_host_prof_initialized) { \
         tpBegin##EVENT_ID = rdtsc(); \
     }
 
@@ -288,7 +311,7 @@ static inline void host_prof_dump(void)
  * trace viewer shows per-CPU swimlanes.
  */
 #define HOST_PROF_END_L(EVENT_ID, LEVEL) \
-    if (LEVEL <= HOST_PROF_FILTER_LEVEL && g_host_prof_initialized) { \
+    if (g_host_prof_enabled && LEVEL <= g_host_prof_filter_level && g_host_prof_initialized) { \
         uint64_t tpEnd##EVENT_ID = rdtsc(); \
         int hpCpuid = sched_getcpu(); \
         if (hpCpuid >= 0) { \
@@ -305,17 +328,6 @@ static inline void host_prof_dump(void)
 
 /* Dump all collected events to /tmp/raw_host_profile.data. */
 #define HOST_PROF_DUMP() host_prof_dump();
-
-#else  /* !ENABLE_PROFILE — all macros are no-ops */
-
-#define HOST_PROF_INIT(max_events)
-#define HOST_PROF_BEGIN_L(EVENT_ID, LEVEL)
-#define HOST_PROF_END_L(EVENT_ID, LEVEL)
-#define HOST_PROF_BEGIN(EVENT_ID)
-#define HOST_PROF_END(EVENT_ID)
-#define HOST_PROF_DUMP()
-
-#endif /* ENABLE_PROFILE */
 
 #ifdef __cplusplus
 }

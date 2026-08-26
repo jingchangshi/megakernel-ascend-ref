@@ -5,12 +5,12 @@ set -euo pipefail
 # blade/runtime Profile Parser Runner — Phase 2 (TC-S1, TC-S2, TC-S3, TC-A3)
 #
 # Runs parse_profile.py to analyze AICPU/AICore profile data produced by
-# ENABLE_PROFILE builds. Parses /tmp/raw_profile_*.data files.
+# ENABLE_PROFILE runs. Parses /tmp/raw_profile_*.data files.
 #
 # Prerequisites:
-#   1. Build MegaKernel with -DENABLE_PROFILE -DPROFILE_FILTER_LEVEL=3
-#   2. (For TC-A3) Also set -DENABLE_PROFILE_AICORE
-#   3. Run a workload (e.g. matmul_exe) to generate profile data
+#   1. Build MegaKernel normally
+#   2. Run with ENABLE_PROFILE=ON PROFILE_FILTER_LEVEL=3
+#   3. (For TC-A3) Also set ENABLE_PROFILE_AICORE=ON
 #   4. Run this script to parse and report
 #
 # Usage:
@@ -49,11 +49,10 @@ if [ "${AICPU_FILES}" -eq 0 ] && [ "${AICORE_FILES}" -eq 0 ]; then
     echo "[ERROR] No profile data found in ${AICPU_DIR}"
     echo ""
     echo "To generate profile data:"
-    echo "  1. Build with profiling enabled:"
-    echo "     cmake -S . -B build -DENABLE_PROFILE=ON -DPROFILE_FILTER_LEVEL=3"
-    echo "     cmake --build build -j"
-    echo "  2. (Optional) Enable AICore profiling for TC-A3:"
-    echo "     Add -DENABLE_PROFILE_AICORE=ON to cmake"
+    echo "  1. Build MegaKernel normally:"
+    echo "     cmake -S . -B build && cmake --build build -j"
+    echo "  2. Run the workload with ENABLE_PROFILE=ON PROFILE_FILTER_LEVEL=3"
+    echo "     Add ENABLE_PROFILE_AICORE=ON for AICore profiling"
     echo "  3. Run a workload:"
     echo "     export MEGA_KERNEL_HOME=\$(pwd)/output"
     echo "     export DEVICE_ID=0"

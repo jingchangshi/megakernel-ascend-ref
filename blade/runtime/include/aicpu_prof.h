@@ -52,8 +52,10 @@ typedef enum{
 extern void *g_profile_base;
 extern unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE];
 extern int g_cpu_dim;
+extern bool g_profile_enabled;
+extern int g_profile_filter_level;
 
-int profile_init(int cpu_dim);
+int profile_init(int cpu_dim, bool enabled, int filter_level);
 STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur);
 void profile_dump(int cpuid);
 
@@ -74,24 +76,18 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     te->dur = dur;
 }
 
-#ifndef PROFILE_FILTER_LEVEL
-    #define PROFILE_FILTER_LEVEL 0
-#endif
-
-#ifdef ENABLE_PROFILE
-
-#define INIT_PROFILE(cpudim) \
-    MK_ASSERT(0 == profile_init(cpudim));
+#define INIT_PROFILE(cpudim, enabled, filter_level) \
+    MK_ASSERT(0 == profile_init(cpudim, enabled, filter_level));
 
 #define PROFILE_BEGIN_L(EVENT_ID, LEVEL) \
-    uint64_t tpBegin##EVENT_ID; \
-    if (LEVEL <= PROFILE_FILTER_LEVEL) { \
+    uint64_t tpBegin##EVENT_ID = 0; \
+    if (g_profile_enabled && LEVEL <= g_profile_filter_level) { \
         TRACE_BEGIN(EVENT_ID) \
     }
 
 #define PROFILE_END_L(EVENT_ID, LEVEL, cpuid) \
-    uint64_t tpEnd##EVENT_ID; \
-    if (LEVEL <= PROFILE_FILTER_LEVEL) { \
+    uint64_t tpEnd##EVENT_ID = 0; \
+    if (g_profile_enabled && LEVEL <= g_profile_filter_level) { \
         TRACE_END(EVENT_ID) \
         profile_record((PROFILE_SPACE * cpuid) + (g_cur_event_id[cpuid * LONG_STRIPE] * sizeof(struct trace_event)), \
             'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
@@ -103,18 +99,7 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
 #define PROFILE_END(EVENT_ID, cpuid) PROFILE_END_L(EVENT_ID, LOG_LEVEL_0, cpuid)
 
 #define PROFILE_DUMP(cpuid) \
-profile_dump(cpuid);
-
-#else
-
-#define INIT_PROFILE(cpudim)
-#define PROFILE_BEGIN(EVENT_ID)
-#define PROFILE_END(EVENT_ID, cpuid)
-#define PROFILE_BEGIN_L(EVENT_ID, LEVEL)
-#define PROFILE_END_L(EVENT_ID, LEVEL, cpuid)
-#define PROFILE_DUMP(cpuid)
-
-#endif // ENABLE_PROFILE
+if (g_profile_enabled) { profile_dump(cpuid); }
 
 #ifdef __cplusplus
 };
