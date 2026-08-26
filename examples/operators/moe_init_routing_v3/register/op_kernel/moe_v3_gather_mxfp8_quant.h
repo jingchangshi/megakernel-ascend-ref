@@ -17,10 +17,19 @@
 
 #include "moe_common.h"
 
+#ifndef FLOAT_OVERFLOW_MODE_CTRL
+#define FLOAT_OVERFLOW_MODE_CTRL 60
+#endif
+
 namespace MoeInitRoutingV3 {
 using namespace AscendC;
 
-constexpr uint16_t MXFP8_BF16_ABS_MASK = 0x7fff;
+// scaleAlg=0 (OCP) uses only the BF16 exponent when selecting the shared
+// E8M0 scale.  Keep this identical to dynamic_mx_quant's
+// MAX_EXP_FOR_BF16; including mantissa bits changes the scale for blocks
+// whose amax mantissa is greater than 1.75 and produces a systematic 2x
+// payload difference from npu_dynamic_mx_quant.
+constexpr uint16_t MXFP8_BF16_EXP_MASK = 0x7f80;
 constexpr uint16_t MXFP8_BF16_AMAX_CLAMP = 0x38d2;
 constexpr uint16_t MXFP8_BF16_MANT_MASK = 0x007f;
 constexpr uint16_t MXFP8_FP8_MAX_MANT = 0x0060;
@@ -46,7 +55,7 @@ __simd_vf__ inline void vfComputeAmax(__ubuf__ T *xAddr, __ubuf__ uint16_t *amax
     RegTensor<uint16_t> emaskFP16, emaskBF16, absMask;
     Duplicate(emaskFP16, FP16_EMASK_AND_INF_VAL);
     Duplicate(emaskBF16, BF16_EMASK_AND_INF_VAL);
-    Duplicate(absMask, MXFP8_BF16_ABS_MASK);
+    Duplicate(absMask, MXFP8_BF16_EXP_MASK);
     // 2字节Reg的MaskALL
     MaskReg maskAllB16 = CreateMask<uint16_t, MaskPattern::ALL>();
     MaskReg mask0, mask1, mask0FP16NanInf, mask1FP16NanInf;
@@ -71,7 +80,8 @@ __simd_vf__ inline void vfComputeAmax(__ubuf__ T *xAddr, __ubuf__ uint16_t *amax
             // fp16要先转成bf16
             Cast<bfloat16_t, T, traitFP16ToBF16>(x0BF16, x0, mask0);
             Cast<bfloat16_t, T, traitFP16ToBF16>(x1BF16, x1, mask1);
-            // 截断为BF16后取绝对值，保留完整指数和尾数，供RoundScale判断尾数进位。
+            // scaleAlg=0 only retains the BF16 exponent, matching the A5
+            // DynamicMxQuantTailAxisFP8 OCP implementation.
             And(abs0, (RegTensor<uint16_t> &)x0BF16, absMask, mask0);
             And(abs1, (RegTensor<uint16_t> &)x1BF16, absMask, mask1);
 
@@ -79,7 +89,7 @@ __simd_vf__ inline void vfComputeAmax(__ubuf__ T *xAddr, __ubuf__ uint16_t *amax
             Select(abs0, emaskBF16, abs0, mask0FP16NanInf);
             Select(abs1, emaskBF16, abs1, mask1FP16NanInf);
         } else {
-            // BF16直接取绝对值，NaN/Inf会在scale计算阶段统一识别。
+            // BF16直接提取指数位，NaN/Inf会在scale计算阶段统一识别。
             And(abs0, (RegTensor<uint16_t> &)x0, absMask, mask0);
             And(abs1, (RegTensor<uint16_t> &)x1, absMask, mask1);
         }
@@ -153,8 +163,10 @@ __simd_vf__ inline void vfComputeRoundScale(__ubuf__ uint16_t *amaxInAddr, __ubu
 
         // 1.计算并拷出mxScale（float8_e8m0）
 
-        // roundedScale = ceil(log2(amax / fp8Max)) + E8M0_BIAS。
-        // 对BF16正数，若尾数大于FP8最大值尾数(1.75)，scale指数需要向上进1。
+        // OCP scaleAlg=0: shared scale is derived from the maximum BF16
+        // exponent only.  amax has already been exponent-masked above, so
+        // mantAdd remains zero.  Do not apply the alternate mantissa-aware
+        // ceil(log2(amax / 448)) rule here.
         ShiftRights(expBits, amax, BF16_EXP_SHR_BITS, maskValid);
         And(mantBits, amax, mantMask, maskValid);
         Compare<uint16_t, CMPMODE::GT>(maskMantHigh, mantBits, fp8MaxMant, maskValid);
@@ -162,7 +174,9 @@ __simd_vf__ inline void vfComputeRoundScale(__ubuf__ uint16_t *amaxInAddr, __ubu
         Compare<uint16_t, CMPMODE::LE>(maskLowExp, expBits, fp8Emax, maskValid);
         Sub<uint16_t>(roundedScale, expBits, fp8Emax, maskValid);
         Add<uint16_t>(roundedScale, roundedScale, mantAdd, maskValid);
-        Select<uint16_t>(roundedScale, oneB16, roundedScale, maskLowExp);
+        // DynamicMxQuant clamps exponent values <= FP8 emax to emax before
+        // subtraction, which produces E8M0 code 0 (not code 1).
+        Select<uint16_t>(roundedScale, zeroB16, roundedScale, maskLowExp);
         Select<uint16_t>(mxScale, roundedScale, mxScale, maskValid);
 
         // mxScale[amax>=infBF16]=nanE8M0
@@ -310,6 +324,73 @@ __simd_vf__ inline void vfComputeData(__ubuf__ T *xAddr, __ubuf__ uint16_t *invS
     }
 }
 
+// BF16 data path copied from the proven A5 dynamic_mx_quant OCP kernel.
+// Its 0/2/1/3 cast layouts plus merged DIST_NORM_B8 store are required for
+// saturating values above E4M3FN max to 448 instead of encoding NaN.
+template <typename T, typename U>
+__simd_vf__ inline void vfComputeDataOCP(__ubuf__ T *xAddr, __ubuf__ uint16_t *invScaleInAddr,
+                                         __ubuf__ int8_t *xQuantOutAddr, uint32_t xElemNum,
+                                         uint16_t vfLoopNum, uint32_t vlForT,
+                                         uint32_t numVRegBlocks)
+{
+    using namespace AscendC::MicroAPI;
+    (void)xElemNum;
+
+    static constexpr CastTrait cast32To80 = {
+        RegLayout::ZERO, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr CastTrait cast32To81 = {
+        RegLayout::ONE, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr CastTrait cast32To82 = {
+        RegLayout::TWO, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr CastTrait cast32To83 = {
+        RegLayout::THREE, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr CastTrait castB16ToB32Zero = {
+        RegLayout::ZERO, SatMode::UNKNOWN, MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
+    static constexpr CastTrait castB16ToB32One = {
+        RegLayout::ONE, SatMode::UNKNOWN, MaskMergeMode::ZEROING, RoundMode::UNKNOWN};
+
+    RegTensor<uint16_t> invScale;
+    RegTensor<T> x0, x1;
+    RegTensor<float> x0Fp32Zero, x0Fp32One, x1Fp32Zero, x1Fp32One;
+    RegTensor<U> x0Fp8Zero, x0Fp8One, x1Fp8Zero, x1Fp8One;
+
+    MaskReg dataMask1 = CreateMask<T>();
+    MaskReg dataMask2 = CreateMask<T>();
+    MaskReg dataMask3 = CreateMask<float>();
+    MaskReg dataMask4 = CreateMask<float>();
+    MaskReg dataMask5 = CreateMask<U>();
+
+    for (uint16_t i = 0; i < vfLoopNum; i++) {
+        DataCopy<T, PostLiteral::POST_MODE_UPDATE, LoadDist::DIST_DINTLV_B16>(
+            x0, x1, xAddr, vlForT * 2);
+        DataCopy<uint16_t, PostLiteral::POST_MODE_UPDATE, LoadDist::DIST_E2B_B16>(
+            invScale, invScaleInAddr, numVRegBlocks);
+
+        Mul(x0, x0, (RegTensor<T> &)invScale, dataMask1);
+        Mul(x1, x1, (RegTensor<T> &)invScale, dataMask1);
+
+        Cast<float, T, castB16ToB32Zero>(x0Fp32Zero, x0, dataMask1);
+        Cast<float, T, castB16ToB32One>(x0Fp32One, x0, dataMask1);
+        Cast<float, T, castB16ToB32Zero>(x1Fp32Zero, x1, dataMask2);
+        Cast<float, T, castB16ToB32One>(x1Fp32One, x1, dataMask2);
+
+        Cast<U, float, cast32To80>(x0Fp8Zero, x0Fp32Zero, dataMask3);
+        Cast<U, float, cast32To82>(x0Fp8One, x0Fp32One, dataMask3);
+        Cast<U, float, cast32To81>(x1Fp8Zero, x1Fp32Zero, dataMask4);
+        Cast<U, float, cast32To83>(x1Fp8One, x1Fp32One, dataMask4);
+
+        Add((RegTensor<uint8_t> &)x0Fp8Zero, (RegTensor<uint8_t> &)x0Fp8Zero,
+            (RegTensor<uint8_t> &)x0Fp8One, dataMask5);
+        Add((RegTensor<uint8_t> &)x1Fp8Zero, (RegTensor<uint8_t> &)x1Fp8Zero,
+            (RegTensor<uint8_t> &)x1Fp8One, dataMask5);
+        Add((RegTensor<uint8_t> &)x0Fp8Zero, (RegTensor<uint8_t> &)x0Fp8Zero,
+            (RegTensor<uint8_t> &)x1Fp8Zero, dataMask5);
+
+        DataCopy<int8_t, PostLiteral::POST_MODE_UPDATE, StoreDist::DIST_NORM_B8>(
+            xQuantOutAddr, (RegTensor<int8_t> &)x0Fp8Zero, vlForT * 2, dataMask5);
+    }
+}
+
 template <typename T, typename U, bool CLAMP_AMAX = false>
 class MoeGatherOutMxfp8Quant {
 public:
@@ -385,6 +466,11 @@ __aicore__ inline void MoeGatherOutMxfp8Quant<T, U, CLAMP_AMAX>::Init(GM_ADDR xA
                                                           GM_ADDR expandedXAddr, GM_ADDR expandedScaleAddr,
                                                           const MoeInitRoutingV3TilingData *tilingData, TPipe *tPipe, uint16_t tileIdx, uint16_t tileNum)
 {
+    // Match A5 DynamicMxQuantTailAxisFP8: FP8 overflow must saturate to the
+    // largest finite E4M3FN value instead of producing the 0x7f/0xff NaN
+    // encodings.  CastTrait::SatMode::SAT alone does not select this hardware
+    // overflow behavior.
+    SetCtrlSpr<FLOAT_OVERFLOW_MODE_CTRL, FLOAT_OVERFLOW_MODE_CTRL>(0);
     pipe_ = tPipe;
     blockIdx_ = tileIdx;
     InitKernelTiling(sortedExpertIdxAddr, tilingData);
@@ -392,14 +478,13 @@ __aicore__ inline void MoeGatherOutMxfp8Quant<T, U, CLAMP_AMAX>::Init(GM_ADDR xA
     xInGm_.SetGlobalBuffer((__gm__ T *)xAddr);
 
     expandedXOutGm_.SetGlobalBuffer((__gm__ uint8_t *)expandedXAddr);
-    if (rowIdxType_ == SCATTER) {
-        sortedRowIdxGm_.SetGlobalBuffer((__gm__ int32_t *)expandedRowIdxAddr + blockIdx_ * perCoreRow_,
-                                        Align(perCoreRow_, sizeof(int32_t)));
-    } else {
-        sortedRowIdxGm_.SetGlobalBuffer((__gm__ int32_t *)sortedExpertIdxAddr + Align(n_ * k_, sizeof(int32_t)) +
-                                            blockIdx_ * perCoreRow_,
-                                        Align(perCoreRow_, sizeof(int32_t)));
-    }
+    // The sort kernel keeps dst(sorted row)->src(token*topk+k) in its second
+    // workspace segment.  Its public expandedRowIdx output is the inverse map
+    // for finalize-routing and must not be used for gathering activations.
+    sortedRowIdxGm_.SetGlobalBuffer(
+        (__gm__ int32_t *)sortedExpertIdxAddr + Align(n_ * k_, sizeof(int32_t)) +
+            blockIdx_ * perCoreRow_,
+        Align(perCoreRow_, sizeof(int32_t)));
     expandedScaleOutGm_.SetGlobalBuffer((__gm__ uint8_t *)expandedScaleAddr);
 
     // perrows * 2 * 2 * 4 expandRowIdx + sortedExpertId
@@ -547,8 +632,13 @@ __aicore__ inline void MoeGatherOutMxfp8Quant<T, U, CLAMP_AMAX>::Compute(uint32_
                                              numUbBlocksPerVReg_);
     VF_CALL<vfComputeRoundScale<T, U, CLAMP_AMAX>>(maxExpLocalAddr, mxScaleLocalAddr, invScaleLocalAddr, scaleElemNum,
                                                    validScaleElemNum, vfLoopNumForScale, vlForB16_, fp8Emax_);
-    VF_CALL<vfComputeData<T, U>>(xLocalAddr, invScaleLocalAddr, xQuantLocalAddr, xElemNum, vfLoopNumForX, vlForB16_,
-                                 numUbBlocksPerVReg_);
+    if constexpr (IsSameType<T, bfloat16_t>::value && IsSameType<U, fp8_e4m3fn_t>::value) {
+        VF_CALL<vfComputeDataOCP<T, U>>(xLocalAddr, invScaleLocalAddr, xQuantLocalAddr, xElemNum,
+                                       vfLoopNumForX, vlForB16_, numUbBlocksPerVReg_);
+    } else {
+        VF_CALL<vfComputeData<T, U>>(xLocalAddr, invScaleLocalAddr, xQuantLocalAddr, xElemNum,
+                                    vfLoopNumForX, vlForB16_, numUbBlocksPerVReg_);
+    }
 
     AscendC::PipeBarrier<PIPE_ALL>();
     xInQueue_.FreeTensor(xLocal);

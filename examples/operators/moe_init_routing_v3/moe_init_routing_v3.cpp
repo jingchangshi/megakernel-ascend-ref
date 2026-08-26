@@ -61,10 +61,7 @@ static void goldenMoeGatherMxfp8(const std::vector<uint16_t> &x, int64_t n, int6
                                  std::vector<uint8_t> &ex, std::vector<uint8_t> &esc)
 {
     constexpr int64_t MX_BLOCK = 32;
-    constexpr uint16_t AMAX_CLAMP = 0x38d2;   // bf16 0.0001 floor
-    constexpr uint16_t BF16_ABS_MASK = 0x7fff;
-    constexpr uint16_t BF16_MANT_MASK = 0x007f;
-    constexpr uint16_t FP8_MAX_MANT = 0x0060; // 1.75 mantissa ceiling
+    constexpr uint16_t BF16_EXP_MASK = 0x7f80;
     constexpr uint16_t E4M3_EMAX = 8;          // fp8Emax for E4M3
     constexpr uint16_t BF16_INF = 0x7f80;
 
@@ -80,24 +77,21 @@ static void goldenMoeGatherMxfp8(const std::vector<uint16_t> &x, int64_t n, int6
             int64_t start = b * MX_BLOCK;
             int64_t end = std::min(start + MX_BLOCK, cols);
 
-            // 1. amax = max |x| in the 32-elem block (as bf16 abs bit pattern)
+            // 1. scaleAlg=0 takes the maximum BF16 exponent in the block.
             uint16_t amax = 0;
             for (int64_t c = start; c < end; c++) {
-                uint16_t av = x[srcRow * cols + c] & BF16_ABS_MASK;
+                uint16_t av = x[srcRow * cols + c] & BF16_EXP_MASK;
                 if (av > amax) amax = av;
             }
-            // CLAMP_AMAX: lift below-floor (incl. 0) up to 0.0001
-            if (amax < AMAX_CLAMP) amax = AMAX_CLAMP;
 
-            // 2. E8M0 scale (replicate kernel: roundedScale = expBits-EMAX(+1 if mant>1.75))
+            // 2. E8M0 scale, identical to npu_dynamic_mx_quant OCP.
             uint16_t expBits = amax >> 7;
-            uint16_t mantBits = amax & BF16_MANT_MASK;
-            uint16_t mantAdd = (mantBits > FP8_MAX_MANT) ? 1 : 0;
             uint16_t lowExp = (expBits <= E4M3_EMAX) ? 1 : 0;
-            uint16_t roundedScale = expBits - E4M3_EMAX + mantAdd;
-            if (lowExp) roundedScale = 1;
+            uint16_t roundedScale = expBits - E4M3_EMAX;
+            if (lowExp) roundedScale = 0;
             uint8_t mxScale = static_cast<uint8_t>(roundedScale);
             if (amax >= BF16_INF) mxScale = 0x00ff; // inf/nan -> e8m0 nan (not expected)
+            if (amax == 0) mxScale = 0;
             esc[r * scaleCols + b] = mxScale;
 
             // 3. invScale as bf16 = 2^(-roundedScale) represented in bf16 exp bits.
@@ -269,15 +263,12 @@ int main()
         const int64_t MX_BVALID = 32;
         uint16_t amax = 0;
         for (int64_t c = 0; c < MX_BVALID && c < (int64_t)hostX.size(); c++) {
-            uint16_t av = hostX[0 * hiddenSize + c] & 0x7fff;
+            uint16_t av = hostX[0 * hiddenSize + c] & 0x7f80;
             if (av > amax) amax = av;
         }
-        if (amax < 0x38d2) amax = 0x38d2;
         uint16_t ebits = amax >> 7;
-        uint16_t mbits = amax & 0x007f;
-        uint16_t madd = (mbits > 0x0060) ? 1 : 0;
-        uint16_t rscale = (ebits - 8) + madd;
-        if (ebits <= 8) rscale = 1;
+        uint16_t rscale = ebits - 8;
+        if (ebits <= 8) rscale = 0;
         // golden invScale now replicates kernel's (0x00FE - rscale) << 7
         uint16_t kInvBits = static_cast<uint16_t>((uint16_t)(0x00fe - rscale) << 7);
         // reference: 2^(-rscale) as bf16, exponent field 127 - rscale -> (0x7f-rscale)<<7

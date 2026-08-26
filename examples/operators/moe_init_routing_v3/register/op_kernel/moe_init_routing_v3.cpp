@@ -36,7 +36,9 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     pipe_barrier(PIPE_ALL);
     TPipe pipe;
 
-    MoeGatherOutMxfp8Quant<bfloat16_t, fp8_e4m3fn_t, true> gatherMxfp8QuantOp;
+    // Native GLM-5.2 quantizes the routed BF16 rows with
+    // npu_dynamic_mx_quant(scaleAlg=0), whose OCP path does not clamp amax.
+    MoeGatherOutMxfp8Quant<bfloat16_t, fp8_e4m3fn_t, false> gatherMxfp8QuantOp;
     gatherMxfp8QuantOp.Init(x, sortExpertAndTokenCount, expandedRowIdx, expandedX, expandedScale, tilingDataConstPtr, &pipe, tileIdx, tileNum);
     gatherMxfp8QuantOp.Process();
     pipe_barrier(PIPE_ALL);

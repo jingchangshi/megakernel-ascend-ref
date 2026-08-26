@@ -51,7 +51,10 @@ def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, expert_depend: Tenso
     if ctx is not None:
         y = torch.empty(x.shape[0], int(x.shape[1] / 2),
                           dtype=torch.float8_e4m3fn, device=x.device)
-        yScale = torch.empty([x.shape[0], int(x.shape[1] / 2 / block_in), dim2] ,
+        output_dim = x.shape[1] // 2
+        scale_blocks = (output_dim + block_in - 1) // block_in
+        scale_pairs = (scale_blocks + 1) // 2
+        yScale = torch.empty([x.shape[0], scale_pairs, dim2],
                                   dtype=torch.float8_e8m0fnu, device=x.device)
         yOrigin = torch.empty(x.shape[0], int(x.shape[1] / 2),
                                   dtype=torch.bfloat16, device=x.device)

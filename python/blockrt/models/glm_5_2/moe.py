@@ -34,7 +34,7 @@ class MoeGating(nn.Module):
             requires_grad=False,
         )
 
-    def forward(self, x):
+    def forward(self, x, router_logits_override=None):
         if self.workspace is None:
             self.workspace = torch.empty(x.shape, dtype = torch.float32, device = x.device)
         elif (self.workspace.shape != x.shape) or (self.workspace.dtype != torch.float32):
@@ -43,7 +43,25 @@ class MoeGating(nn.Module):
             self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
         router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
         self._alignment_router_logits = router_logits
-        topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_logits, self.e_score_correction_bias, self.workspace)
+        router_input = router_logits
+        if router_logits_override is not None:
+            if (
+                router_logits_override.shape != router_logits.shape
+                or router_logits_override.device != router_logits.device
+            ):
+                raise ValueError(
+                    "MoE router override metadata mismatch: "
+                    f"computed={router_logits.shape}/{router_logits.dtype}/"
+                    f"{router_logits.device}, override={router_logits_override.shape}/"
+                    f"{router_logits_override.dtype}/{router_logits_override.device}"
+                )
+            if router_logits_override.dtype != torch.float32:
+                raise ValueError(
+                    "MoE router override must be float32 for moe_gating_topk, "
+                    f"got {router_logits_override.dtype}"
+                )
+            router_input = router_logits_override
+        topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_input, self.e_score_correction_bias, self.workspace)
         return topk_out, expert_idx_out, norm_out
 
 class MoeFinalizeRouting(nn.Module):

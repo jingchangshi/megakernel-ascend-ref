@@ -55,7 +55,9 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_group_quant_impl(__g
 
     TPipe tPipe;
     
-    SwigluGroupQuant::SwigluMxQuantPerf<bfloat16_t, FP8E4M3, FP8E8M0, false> op;
+    // yOrigin is part of the registered four-output ABI and is consumed by
+    // GLM-5.2 accuracy alignment. Instantiate the path that writes it.
+    SwigluGroupQuant::SwigluMxQuantPerf<bfloat16_t, FP8E4M3, FP8E8M0, true> op;
     op.Init(x, nullptr, groupList, y, yScale, yOrigin, &tiling, &tPipe, tileIdx, tileNum);
     op.Process(tileIdx, tileNum);
 }

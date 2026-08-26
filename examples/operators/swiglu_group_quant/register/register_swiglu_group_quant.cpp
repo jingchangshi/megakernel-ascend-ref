@@ -13,7 +13,9 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
         .inputs("x", "groupList", "expert_depend")
         .outputs("y", "yScale", "yOrigin", "expert");
     op.output("y").shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
-    op.output("yScale").shape({dim("x", 0), dim("x", 1) / 2 / 32, cst(dim2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
+    // One E8M0 byte covers 32 output activations; the trailing dimension
+    // stores adjacent scale pairs, so its preceding dimension is D / 64.
+    op.output("yScale").shape({dim("x", 0), dim("x", 1) / 2 / 32 / 2, cst(dim2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
     op.output("yOrigin").like(op.input("x")).shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::BF16).poolHint(MemoryPool::Recyclable);
     op.output("expert").like(op.input("groupList")).shape({dim("groupList", 0)});
 
@@ -62,7 +64,7 @@ std::vector<mk::TileSize> SwigluGroupQuantTilingFunc(
 
     // Build expert-based tiles: numGroups tiles for each computation output + 1 per expert for expert output
     int64_t dim2 = 2;
-    int64_t k = col / 2 / 32;
+    int64_t k = col / 2 / 32 / 2;
     int64_t e = dim2;
 
     std::cout << "SwigluGroupQuant expert-based tiling: numGroups=" << numGroups

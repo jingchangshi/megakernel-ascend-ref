@@ -493,6 +493,79 @@ __aicore__ inline void VFComputeDataMXFP4(const LocalTensor<T>& srcLocal, const 
                                                  onceXNum, totalCountInUB, loopNum);
 }
 
+// Exact BF16 -> E4M3FN OCP payload conversion used by A5 dynamic_mx_quant.
+// The 0/2/1/3 cast layouts are merged before a normal B8 store; this is not
+// equivalent to the FP4-oriented two-register pack path above.
+template <typename T, typename U>
+__simd_vf__ inline void VFComputeDataMXFP8OCPVf(
+    __ubuf__ T* srcAddr, __ubuf__ uint16_t* halfScaleLocalAddr,
+    __ubuf__ int8_t* outLocalAddr, uint32_t numUbBlocksPerVReg,
+    uint32_t onceXNum, uint16_t loopNum)
+{
+    static constexpr CastTrait cast32To80 = {
+        RegLayout::ZERO, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr CastTrait cast32To81 = {
+        RegLayout::ONE, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr CastTrait cast32To82 = {
+        RegLayout::TWO, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+    static constexpr CastTrait cast32To83 = {
+        RegLayout::THREE, SatMode::SAT, MaskMergeMode::ZEROING, RoundMode::CAST_RINT};
+
+    RegTensor<uint16_t> halfScaleForMul;
+    RegTensor<T> x0, x1;
+    RegTensor<float> x0Fp32Zero, x0Fp32One, x1Fp32Zero, x1Fp32One;
+    RegTensor<U> x0Fp8Zero, x0Fp8One, x1Fp8Zero, x1Fp8One;
+    MaskReg dataMask1 = CreateMask<T>();
+    MaskReg dataMask2 = CreateMask<T>();
+    MaskReg dataMask3 = CreateMask<float>();
+    MaskReg dataMask4 = CreateMask<float>();
+    MaskReg dataMask5 = CreateMask<U>();
+
+    for (uint16_t i = 0; i < loopNum; i++) {
+        LoadAlign<T, PostLiteral::POST_MODE_UPDATE, LoadDist::DIST_DINTLV_B16>(
+            x0, x1, srcAddr, onceXNum);
+        LoadAlign<uint16_t, PostLiteral::POST_MODE_UPDATE, LoadDist::DIST_E2B_B16>(
+            halfScaleForMul, halfScaleLocalAddr, numUbBlocksPerVReg);
+
+        Mul(x0, x0, (RegTensor<T>&)halfScaleForMul, dataMask1);
+        Mul(x1, x1, (RegTensor<T>&)halfScaleForMul, dataMask1);
+        Cast<float, T, traitB16ToB32Layout0>(x0Fp32Zero, x0, dataMask1);
+        Cast<float, T, traitB16ToB32Layout1>(x0Fp32One, x0, dataMask1);
+        Cast<float, T, traitB16ToB32Layout0>(x1Fp32Zero, x1, dataMask2);
+        Cast<float, T, traitB16ToB32Layout1>(x1Fp32One, x1, dataMask2);
+
+        Cast<U, float, cast32To80>(x0Fp8Zero, x0Fp32Zero, dataMask3);
+        Cast<U, float, cast32To82>(x0Fp8One, x0Fp32One, dataMask3);
+        Cast<U, float, cast32To81>(x1Fp8Zero, x1Fp32Zero, dataMask4);
+        Cast<U, float, cast32To83>(x1Fp8One, x1Fp32One, dataMask4);
+        Add((RegTensor<uint8_t>&)x0Fp8Zero, (RegTensor<uint8_t>&)x0Fp8Zero,
+            (RegTensor<uint8_t>&)x0Fp8One, dataMask5);
+        Add((RegTensor<uint8_t>&)x1Fp8Zero, (RegTensor<uint8_t>&)x1Fp8Zero,
+            (RegTensor<uint8_t>&)x1Fp8One, dataMask5);
+        Add((RegTensor<uint8_t>&)x0Fp8Zero, (RegTensor<uint8_t>&)x0Fp8Zero,
+            (RegTensor<uint8_t>&)x1Fp8Zero, dataMask5);
+        StoreAlign<int8_t, PostLiteral::POST_MODE_UPDATE, StoreDist::DIST_NORM_B8>(
+            outLocalAddr, (RegTensor<int8_t>&)x0Fp8Zero, onceXNum, dataMask5);
+    }
+}
+
+template <typename T, typename U>
+__aicore__ inline void VFComputeDataMXFP8OCP(
+    const LocalTensor<T>& srcLocal, const LocalTensor<uint16_t>& halfScaleLocal,
+    const LocalTensor<U>& outLocal, uint16_t curRowNum, uint32_t curColNum)
+{
+    __ubuf__ T* srcAddr = (__ubuf__ T*)srcLocal.GetPhyAddr();
+    __ubuf__ uint16_t* halfScaleAddr = (__ubuf__ uint16_t*)halfScaleLocal.GetPhyAddr();
+    __ubuf__ int8_t* outAddr = (__ubuf__ int8_t*)outLocal.GetPhyAddr();
+    uint32_t vlForB16 = REPEAT_SIZE / sizeof(uint16_t);
+    uint32_t onceXNum = vlForB16 * DIGIT_TWO;
+    uint32_t totalCount = static_cast<uint32_t>(curRowNum) * RoundUp<T>(curColNum);
+    uint16_t loopNum = CeilDiv(totalCount, onceXNum);
+    uint32_t blocksPerVReg = REPEAT_SIZE / BLOCK_SIZE;
+    AscendC::VF_CALL<VFComputeDataMXFP8OCPVf<T, U>>(
+        srcAddr, halfScaleAddr, outAddr, blocksPerVReg, onceXNum, loopNum);
+}
+
 // curColNum must be divisible by 128.
 template <typename T0, typename T1, typename T2, bool hasRoundScale = false, bool hasClampValue = false,
           bool hasOutput = false, bool hasTopkWeight = false>

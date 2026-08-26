@@ -219,29 +219,54 @@ class Glm52MoESharedExpert(nn.Module):
         up_out_features = int(model_args.moe_intermediate_size / tp_size)
         down_in_features = int(model_args.moe_intermediate_size / tp_size)
         down_out_features = model_args.hidden_size
-        # `in_features` passed to MXFP8Linear is K_bytes (FP4 packed:
-        # 1 byte = 2 FP4 elements).  dynamic_mx_quant halves hidden_size,
-        # so K_bytes = hidden_size // 2.  block_size=16 ⇒ n_blocks = K_bytes/16
-        # which matches the checkpoint scale layout.
+        # W4A8Linear receives logical K/N. It allocates K_blocks/2 physical
+        # uint8 storage and batchmatmul restores the logical NZ shape.
         self.gate_up_proj = W4A8Linear(up_in_features, int(up_out_features), 32, 16, True)
         self.activ = SwigluGroupQuant(-1, n_shared_experts)
-        # down_proj: block_size=16 keeps n_blocks = 1024/16 = 64, matching the
-        # checkpoint (the previous block_size=96 only produced 64 via the old
-        # buggy out_features-based n_blocks formula: 6144/96 = 64).
-        #torch.empty(int(in_features//blk_in), out_features//blk_out, blk_in, blk_out, dtype=torch.uint8),
-        self.down_proj = W4A8Linear(int(down_in_features / 2), down_out_features , 32, 16)
+        # down_proj uses the same logical-K convention.
+        self.down_proj = W4A8Linear(down_in_features, down_out_features, 32, 16)
+        self._alignment_tensors: dict[str, Tensor] = {}
 
-    def forward(self, hidden_states: Tensor) -> Tensor:
-        hidden_states, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(hidden_states)
-        hidden_states = self.gate_up_proj(hidden_states, x_scale)
+    def forward(
+        self,
+        hidden_states: Tensor,
+        gate_up_override: Tensor | None = None,
+        swiglu_override: Tensor | None = None,
+    ) -> Tensor:
+        shared_input = hidden_states
+        quantized, x_scale = torch.ops.mk_ascendc.dynamic_mx_quant(hidden_states)
+        computed_gate_up = self.gate_up_proj(quantized, x_scale)
+        gate_up_input = Glm52DenseMLP._use_override(
+            "shared_expert_gate_up_output", computed_gate_up, gate_up_override
+        )
         # Shared expert: no MoE routing, use a single-group group_list covering all rows
         # and a dummy expert_depend of size 1.
-        M = hidden_states.shape[0]
-        group_list = torch.tensor([M], dtype=torch.int64, device=hidden_states.device)
-        expert_depend = torch.tensor([1], dtype=torch.int64, device=hidden_states.device)
-        expanded_x, expanded_x_scale, _, _ = self.activ(hidden_states, group_list, expert_depend)
-        expanded_x = self.down_proj(expanded_x, expanded_x_scale)
-        return expanded_x
+        M = gate_up_input.shape[0]
+        group_list = torch.tensor([M], dtype=torch.int64, device=gate_up_input.device)
+        expert_depend = torch.tensor([1], dtype=torch.int64, device=gate_up_input.device)
+        computed_swiglu_quant, swiglu_scale, computed_swiglu, _ = self.activ(
+            gate_up_input, group_list, expert_depend
+        )
+        logical_down_input = Glm52DenseMLP._use_override(
+            "shared_expert_swiglu_output", computed_swiglu, swiglu_override
+        )
+        if swiglu_override is not None:
+            down_input, swiglu_scale = torch.ops.mk_ascendc.dynamic_mx_quant(
+                logical_down_input
+            )
+        else:
+            down_input = computed_swiglu_quant
+        output = self.down_proj(down_input, swiglu_scale)
+        self._alignment_tensors = {
+            "input_sharedExpertsOp": shared_input,
+            "input_sharedExpertsGateUpProjOp": shared_input,
+            "output_sharedExpertsGateUpProjOp": computed_gate_up,
+            "input_sharedExpertsSiluAndMulOp": gate_up_input,
+            "output_sharedExpertsSiluAndMulOp": computed_swiglu,
+            "input_sharedExpertsDownProjOp": logical_down_input,
+            "output_sharedExpertsDownProjOp": output,
+        }
+        return output
 
 class Glm52MoEExpert(nn.Module):
     def __init__(
@@ -265,8 +290,8 @@ class Glm52MoEExpert(nn.Module):
         block_in = 32
         block_out = 16
         self.w13_weight = nn.Parameter(
-            torch.empty([num_experts, (up_in_features // block_in), 
-                up_out_features // block_out, block_out, block_in], dtype=torch.uint8),
+            torch.empty([num_experts, up_in_features // block_in // 2,
+                actual_out // block_out, block_out, block_in], dtype=torch.uint8),
             requires_grad=False,
         )
         self.w13_weight_scale = nn.Parameter(
@@ -289,19 +314,53 @@ class Glm52MoEExpert(nn.Module):
         self.finalize_routing = MoeFinalizeRouting()
         self.compute_expert_tokens = Cumsum()
         self.compact_active_experts = CompactActiveExperts()
+        self._alignment_tensors: dict[str, Tensor] = {}
 
     def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor) -> Tensor:
-        expandedXOut, expandedRowIdxOut, expertTokensCountOrCumsumOut, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
+        expandedXOut, expandedRowIdxOut, expertCounts, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
         # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
         # raw count vector, so the graph can execute them in parallel.
-        activeExperts = self.compact_active_experts(expertTokensCountOrCumsumOut)
-        expertTokensCountOrCumsumOut = self.compute_expert_tokens(expertTokensCountOrCumsumOut)
-        expandedXOut, ready_expert = self.up_proj(expandedXOut, expertTokensCountOrCumsumOut, expanded_scale, expertTokensCountOrCumsumOut, self.w13_weight, self.w13_weight_scale)
+        activeExperts = self.compact_active_experts(expertCounts)
+        expertCumsum = self.compute_expert_tokens(expertCounts)
+        routedInput = expandedXOut
+        gateUpOut, ready_expert = self.up_proj(
+            routedInput,
+            expertCumsum,
+            expanded_scale,
+            expertCumsum,
+            self.w13_weight,
+            self.w13_weight_scale,
+        )
         # Pass group_list (expertTokensCountOrCumsumOut) and expert_depend (ready_expert) for expert-based tiling
-        expandedXOut, expandedXOutScale, expandedXOutOri_, ready_expert_swiglu = self.activ(expandedXOut, expertTokensCountOrCumsumOut, ready_expert)
-        expandedXOut, ready_expert_ = self.down_proj(expandedXOut, expertTokensCountOrCumsumOut, expandedXOutScale, ready_expert_swiglu, self.w2_weight, self.w2_weight_scale)
-        x_out = self.finalize_routing(expandedXOut, expandedRowIdxOut, expert_idx_out, topk_out)
+        swigluQuant, swigluScale, swigluOrigin, ready_expert_swiglu = self.activ(
+            gateUpOut, expertCumsum, ready_expert
+        )
+        downOut, ready_expert_ = self.down_proj(
+            swigluQuant,
+            expertCumsum,
+            swigluScale,
+            ready_expert_swiglu,
+            self.w2_weight,
+            self.w2_weight_scale,
+        )
+        x_out = self.finalize_routing(
+            downOut, expandedRowIdxOut, expert_idx_out, topk_out
+        )
+        self._alignment_tensors = {
+            "routed_expanded_input": routedInput,
+            "routed_expanded_input_scale": expanded_scale,
+            "routed_expanded_row_idx": expandedRowIdxOut,
+            "routed_expert_counts": expertCounts,
+            "routed_active_experts": activeExperts,
+            "routed_expert_cumsum": expertCumsum,
+            "routed_gate_up_output": gateUpOut,
+            "routed_swiglu_quantized": swigluQuant,
+            "routed_swiglu_scale": swigluScale,
+            "routed_swiglu_output": swigluOrigin,
+            "routed_down_output": downOut,
+            "routed_finalize_output": x_out,
+        }
         return x_out
 
 # ============================================================================
@@ -330,9 +389,11 @@ class Glm52MoE(nn.Module):
             tp_size: int = 1,
             prefix: str = "",
             quantized: bool = False,
+            layer_idx: int = -1,
     ):
         super().__init__()
         self.prefix = prefix
+        self.layer_idx = layer_idx
         self.experts = Glm52MoEExpert(model_args, tp_size)
         self.shared_experts = Glm52MoESharedExpert(model_args, tp_size)
         self.all_reduce = AllReduce()
@@ -340,19 +401,94 @@ class Glm52MoE(nn.Module):
         self.gate = MoeGating("", model_args.num_experts_per_tok, torch.bfloat16, model_args.hidden_size, num_experts, with_bias = True)
         self._alignment_tensors: dict[str, Tensor] = {}
 
-    def forward(self, hidden_states: Tensor) -> Tensor:
-        topk_out, expert_idx_out, norm_out = self.gate(hidden_states)
-        canonical_ids, order = torch.sort(expert_idx_out.to(torch.int32), dim=-1)
+    @staticmethod
+    def _layer_override(forward_batch_info, name: str, layer_idx: int):
+        values = getattr(forward_batch_info, name, None) if forward_batch_info else None
+        return values.get(layer_idx) if values else None
+
+    @staticmethod
+    def _use_override(name: str, computed: Tensor, override: Tensor | None) -> Tensor:
+        return Glm52DenseMLP._use_override(name, computed, override)
+
+    def forward(self, hidden_states: Tensor, forward_batch_info=None) -> Tensor:
+        router_override = self._layer_override(
+            forward_batch_info, "moe_router_logits_overrides", self.layer_idx
+        )
+        topk_out, expert_idx_out, norm_out = self.gate(
+            hidden_states, router_logits_override=router_override
+        )
+
+        routed_ids = self._use_override(
+            "moe_topk_ids",
+            expert_idx_out,
+            self._layer_override(
+                forward_batch_info, "moe_topk_ids_overrides", self.layer_idx
+            ),
+        )
+        routed_weights = self._use_override(
+            "moe_topk_weights",
+            topk_out,
+            self._layer_override(
+                forward_batch_info, "moe_topk_weights_overrides", self.layer_idx
+            ),
+        )
+
+        computed_routed = self.experts(hidden_states, routed_weights, routed_ids)
+        routed_for_add = self._use_override(
+            "moe_routed_output",
+            computed_routed,
+            self._layer_override(
+                forward_batch_info, "moe_routed_output_overrides", self.layer_idx
+            ),
+        )
+
+        computed_shared = self.shared_experts(
+            hidden_states,
+            gate_up_override=self._layer_override(
+                forward_batch_info,
+                "moe_shared_gate_up_output_overrides",
+                self.layer_idx,
+            ),
+            swiglu_override=self._layer_override(
+                forward_batch_info,
+                "moe_shared_swiglu_output_overrides",
+                self.layer_idx,
+            ),
+        )
+        shared_for_add = self._use_override(
+            "moe_shared_output",
+            computed_shared,
+            self._layer_override(
+                forward_batch_info, "moe_shared_output_overrides", self.layer_idx
+            ),
+        )
+
+        added = torch.ops.mk_ascendc.add(routed_for_add, shared_for_add)
+        reduced = self.all_reduce(added)
         self._alignment_tensors = {
+            "input_moeOp": hidden_states,
+            "input_gateOp": hidden_states,
+            "output_gateOp": self.gate._alignment_router_logits,
             "moe_router_logits": self.gate._alignment_router_logits,
-            "moe_topk_ids": canonical_ids,
-            "moe_topk_weights": torch.gather(topk_out, -1, order.long()),
+            # Save raw pairs.  The comparison script canonicalizes IDs and
+            # weights together on CPU; torch.sort on capture placeholders
+            # would otherwise create values outside the Mega graph.
+            "moe_topk_ids": expert_idx_out,
+            "moe_topk_weights": topk_out,
+            "input_routedExpertsOp": hidden_states,
+            "output_routedExpertsOp": computed_routed,
+            "output_scaledRoutedExpertsOp": computed_routed,
+            **self.experts._alignment_tensors,
+            **self.shared_experts._alignment_tensors,
+            "output_sharedExpertsOp": computed_shared,
+            "input_routedAddOp": routed_for_add,
+            "input_sharedAddOp": shared_for_add,
+            "output_addOp": added,
+            "input_moeAllReduceOp": added,
+            "output_moeAllReduceOp": reduced,
+            "output_moeOp": reduced,
         }
-        x_out = self.experts(hidden_states, topk_out, expert_idx_out)
-        x_shared = self.shared_experts(hidden_states)
-        x_out = torch.ops.mk_ascendc.add(x_out, x_shared)
-        x_out = self.all_reduce(x_out)
-        return x_out
+        return reduced
 
 
 # ============================================================================
@@ -387,6 +523,7 @@ class Glm52DecoderLayer(nn.Module):
             self.mlp = Glm52MoE(
                 model_args, tp_size, prefix=f"{prefix}.mlp",
                 quantized=model_args.quantized,
+                layer_idx=layer_id,
             )
         else:
             self.mlp = Glm52DenseMLP(
@@ -406,10 +543,39 @@ class Glm52DecoderLayer(nn.Module):
         # so their output tensors can be dumped per-layer after ``graph.run()``.
         _layer_token = _set_layer_id(f"layer{self.layer_idx}")
         try:
-            semantic = {
+            semantic = {}
+            decoder_inputs = getattr(
+                forward_batch_info, "decoder_input_overrides", None
+            )
+            decoder_input_override = (
+                decoder_inputs.get(self.layer_idx) if decoder_inputs else None
+            )
+            if decoder_input_override is not None:
+                semantic["computed_input_decoderLayerOp"] = hidden_state
+                hidden_state = Glm52DenseMLP._use_override(
+                    "decoder_input", hidden_state, decoder_input_override
+                )
+
+                residual_inputs = getattr(
+                    forward_batch_info, "decoder_residual_overrides", None
+                )
+                residual_override = (
+                    residual_inputs.get(self.layer_idx) if residual_inputs else None
+                )
+                if residual is None or residual_override is None:
+                    raise ValueError(
+                        "decoder input override requires both computed and "
+                        f"override residuals for layer {self.layer_idx}"
+                    )
+                semantic["computed_residual_input_decoderLayerOp"] = residual
+                residual = Glm52DenseMLP._use_override(
+                    "decoder_residual", residual, residual_override
+                )
+
+            semantic.update({
                 "input_decoderLayerOp": hidden_state,
                 "input_inputLayernormOp": hidden_state,
-            }
+            })
             if residual is not None:
                 semantic["residual_input_decoderLayerOp"] = residual
             # ① input_layernorm: 对输入做 RMSNorm + residual 融合
@@ -514,7 +680,7 @@ class Glm52DecoderLayer(nn.Module):
                     ),
                 )
             else:
-                hidden_state = self.mlp(hidden_state)
+                hidden_state = self.mlp(hidden_state, forward_batch_info)
             semantic["output_mlpOp"] = hidden_state
             semantic.update(getattr(self.mlp, "_alignment_tensors", {}))
 
