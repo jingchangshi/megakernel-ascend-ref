@@ -137,7 +137,7 @@ int main(int argc, char* argv[]) {
     bufferManager.bindOpHandles();
 
     MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(
-        plan.opHandles.data(), plan.opHandles.size(), 24, 1, stm,
+        plan.opHandles.data(), plan.opHandles.size(), 24, 4, stm,
         compileOpts.mega_kernel_home + "/libprint_callback.so",
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0, true));
 

@@ -16,7 +16,9 @@ export MEGA_KERNEL_HOME="${_SCRIPT_DIR}/output"
 export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
-# CANN_DIR="${CANN_DIR:-/home/l00842523/megakernel/cann-8.5.0/}"
+#CANN_DIR="/mnt/share/l00586294/Ascend/cann"
+CANN_DIR="/mnt/share/x00464572/cann-9.1.T560"
+
 export CANN_DIR="${CANN_DIR:-/usr/local/Ascend/cann}"
 
 # export CANN_DIR="/mnt/share/chouweizhong/cann/cann-9.1.0"

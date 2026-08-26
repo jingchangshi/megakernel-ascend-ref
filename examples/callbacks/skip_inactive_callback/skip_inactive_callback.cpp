@@ -89,9 +89,9 @@ struct SkipInactivePolicy {
         int producerOpId,
         const std::vector<int> &tileIds,
         std::vector<uint32_t> &readyTiles) {
-        (void)tileIds;
         if (producerOpId < 0 || static_cast<uint32_t>(producerOpId) >= ctx.opCount ||
-            !ctx.gmmByProducer || !ctx.producerParticipates || !ctx.gmmReadyCount) {
+            !ctx.gmmByProducer || !ctx.producerParticipates || !ctx.gmmReadyCount ||
+            !ctx.producerTileReadyCount) {
             return false;
         }
 
@@ -102,9 +102,32 @@ struct SkipInactivePolicy {
             return false;
         }
 
-        // init-routing, cumsum and compact are all single-tile producers in
-        // this path. Intercept all three static fanouts and open the active
-        // expert gate only after the third completion event.
+        // Completion callbacks can contain any subset of a producer's tiles
+        // and can arrive concurrently from multiple AICPU threads.  Consume
+        // every static fanout, but count the producer as ready only after all
+        // of its tiles have completed.
+        const uint32_t totalTiles = ctx.ops[producer].totalTiles;
+        if (totalTiles == 0 || tileIds.empty()) {
+            return true;
+        }
+        const uint32_t completedTiles = __atomic_add_fetch(
+            ctx.producerTileReadyCount + producer,
+            static_cast<uint32_t>(tileIds.size()), __ATOMIC_ACQ_REL);
+        if (completedTiles < totalTiles) {
+            return true;
+        }
+        if (completedTiles > totalTiles) {
+            mk_err("[compact_active] producer tile completion overflow producer=%u completed=%u total=%u",
+                   producer, completedTiles, totalTiles);
+            __atomic_store_n(
+                ctx.producerTileReadyCount + producer, 0, __ATOMIC_RELEASE);
+            return true;
+        }
+        __atomic_store_n(
+            ctx.producerTileReadyCount + producer, 0, __ATOMIC_RELEASE);
+
+        // Open the active-expert gate only after init-routing, cumsum and
+        // compact have each completed all of their tiles.
         const uint8_t completed = __atomic_add_fetch(
             ctx.gmmReadyCount + gmmOpId, static_cast<uint8_t>(1),
             __ATOMIC_ACQ_REL);

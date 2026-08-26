@@ -34,7 +34,15 @@ def _tensor_to_numpy(t: torch.Tensor):
     return t.numpy()
 
 class Glm52MegaKernel:
-    def __init__(self, model_args: ModelArgsGLM5, weight_dict, tp_size: int = 1, tp_rank: int = 0):
+    def __init__(self, model_args: ModelArgsGLM5, weight_dict=None, tp_size: int = 1, tp_rank: int = 0):
+        """Build a GLM5.2 megakernel model.
+
+        Passing ``weight_dict=None`` enables the fast smoke-test path: the
+        model is created on the meta device and its parameters are materialized
+        directly on the current NPU without reading or initializing checkpoint
+        data.  The tensors intentionally contain unspecified values, so this
+        mode validates graph construction and execution, not numerical output.
+        """
         self.weight_dict = weight_dict
         self.outs = None
         self.device_id = torch.npu.current_device()
@@ -43,8 +51,15 @@ class Glm52MegaKernel:
         self._last_graph = None
         with torch.device("meta"):
             self.model = Glm52MegaModel(model_args, weight_dict, tp_size=tp_size, tp_rank=tp_rank)
-        with torch.device(torch.npu.current_stream().device):
-            self.load_weights(weight_dict)
+        device = torch.npu.current_stream().device
+        if weight_dict is None:
+            # to_empty() allocates the final parameter storage in-place.  It
+            # avoids checkpoint I/O, CPU staging tensors, NPU copies, and the
+            # full-tensor writes incurred by torch.ones/torch.zeros.
+            self.model.to_empty(device=device)
+        else:
+            with torch.device(device):
+                self.load_weights(weight_dict)
         # ``load_state_dict(assign=True)`` replaces the meta Parameter objects;
         # keep live handles so dump filtering can recognize graph weight inputs.
         self.param_dict = dict(self.model.named_parameters())

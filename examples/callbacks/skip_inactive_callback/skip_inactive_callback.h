@@ -30,6 +30,7 @@ struct SkipInactiveCtx : CbCtxBase {
     const uint32_t *gmmByProducer{nullptr};     // init/cumsum/compact op -> GMM op
     const uint8_t *producerParticipates{nullptr}; // 1 for each joined producer
     uint8_t *gmmReadyCount{nullptr};             // completed joined producers per GMM
+    uint32_t *producerTileReadyCount{nullptr};   // completed tiles per joined producer
     uint32_t numExperts{0};                   // experts per layer (for tilesPerExpert)
     uint32_t skipSteps{0};                    // ops between up_gate and down
 
@@ -85,6 +86,8 @@ struct SkipInactiveCtx : CbCtxBase {
             cursor += static_cast<size_t>(opCount) * sizeof(uint32_t);
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
+            cursor = alignUp(cursor, alignof(uint32_t));
+            cursor += static_cast<size_t>(opCount) * sizeof(uint32_t);
         }
         return cursor;
     }
@@ -146,6 +149,12 @@ struct SkipInactiveCtx : CbCtxBase {
             // gmmReadyCount is runtime state and must start clear on every plan.
             std::memset(blob.data() + cursor, 0,
                         static_cast<size_t>(opCount) * sizeof(uint8_t));
+            cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
+            cursor = alignUp(cursor, alignof(uint32_t));
+            // A joined producer contributes to gmmReadyCount only after all
+            // of its tiles have completed.
+            std::memset(blob.data() + cursor, 0,
+                        static_cast<size_t>(opCount) * sizeof(uint32_t));
         }
         mk_debug("[skip_inactive.serialize] END blobSize=%zu", blob.size());
         return blob;
@@ -178,12 +187,17 @@ struct SkipInactiveCtx : CbCtxBase {
             producerParticipates = reinterpret_cast<const uint8_t *>(bytes + cursor);
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
             gmmReadyCount = const_cast<uint8_t *>(bytes + cursor);
+            cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
+            cursor = alignUp(cursor, alignof(uint32_t));
+            producerTileReadyCount = reinterpret_cast<uint32_t *>(
+                const_cast<uint8_t *>(bytes + cursor));
         } else {
             groupListAddrs = nullptr;
             activeExpertAddrs = nullptr;
             gmmByProducer = nullptr;
             producerParticipates = nullptr;
             gmmReadyCount = nullptr;
+            producerTileReadyCount = nullptr;
         }
 
         mk_debug("[skip_inactive.deserialize] OK opCount=%u totalTileCount=%u numExperts=%u skipSteps=%u groupListAddrs=%p",

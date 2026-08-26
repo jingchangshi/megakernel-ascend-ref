@@ -40,7 +40,7 @@ class ModelArgsGLM5():
     norm_topk_prob: bool = True
     num_attention_heads: int = 64
     num_experts_per_tok: int = 8
-    num_hidden_layers: int = 4
+    num_hidden_layers: int = 15
     num_key_value_heads: int = 64
     num_nextn_predict_layers: int = 1
     pad_token_id: int = 154820

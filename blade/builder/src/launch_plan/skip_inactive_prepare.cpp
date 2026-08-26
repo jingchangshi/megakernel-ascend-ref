@@ -73,7 +73,7 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         }
     }
 
-    // Join the three single-tile producers used by active-expert dispatch:
+    // Join the three producers used by active-expert dispatch:
     //   init-routing.output X == gmm.X
     //   cumsum.output == gmm.groupList
     //   compact.output == gmm.activeExperts
@@ -92,7 +92,7 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
 
         for (size_t producer = 0; producer < gmmOp; ++producer) {
             const uint32_t producerOp = static_cast<uint32_t>(producer);
-            if (ops[producerOp].totalTiles != 1) {
+            if (ops[producerOp].totalTiles == 0) {
                 continue;
             }
             const bool isInitRouting =

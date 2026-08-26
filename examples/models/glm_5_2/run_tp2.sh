@@ -17,20 +17,33 @@ else
 fi
 
 TP_SIZE=${#DEVS[@]}
+NUM_LAYERS="${NUM_LAYERS:-20}"
+ITERATIONS="${ITERATIONS:-100}"
+BATCH_SIZE="${BATCH_SIZE:-8}"
+WEIGHTS="${WEIGHTS:-synthetic}"
+RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
+LOG_DIR="${LOG_DIR:-$SCRIPT_DIR/../../../logs/glm_5_2/$RUN_ID}"
+mkdir -p "$LOG_DIR"
 
 echo "[run_tp] launching $TP_SIZE ranks on devices: ${DEVS[*]}"
+echo "[run_tp] layers=$NUM_LAYERS iterations=$ITERATIONS batch_size=$BATCH_SIZE weights=$WEIGHTS"
+echo "[run_tp] log directory: $LOG_DIR"
 
 # ── Start all ranks ───────────────────────────────────────────────────
 PIDS=()
 LOGS=()
 for i in "${!DEVS[@]}"; do
     dev="${DEVS[$i]}"
-    log="/tmp/tp_rank${i}.log"
+    log="$LOG_DIR/tp_rank${i}.log"
     echo "[run_tp] starting rank $i on npu:$dev ..."
     python "$TEST_SCRIPT" \
         --tp_size $TP_SIZE \
         --rank $i \
         --device_id "$dev" \
+        --num_layers "$NUM_LAYERS" \
+        --iterations "$ITERATIONS" \
+        --batch-size "$BATCH_SIZE" \
+        --weights "$WEIGHTS" \
         > "$log" 2>&1 &
     PIDS[$i]=$!
     LOGS[$i]="$log"
@@ -44,8 +57,11 @@ echo "[run_tp] waiting ..."
 # ── Wait for all to finish ─────────────────────────────────────────────
 ALL_OK=1
 for i in "${!PIDS[@]}"; do
-    wait "${PIDS[$i]}"
-    RC=$?
+    if wait "${PIDS[$i]}"; then
+        RC=0
+    else
+        RC=$?
+    fi
     echo "[run_tp] rank$i exit code=$RC"
     if [[ $RC -ne 0 ]]; then
         ALL_OK=0
