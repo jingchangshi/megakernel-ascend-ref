@@ -40,8 +40,8 @@ fi
 #export NPU_ID="${NPU_ID:-1}"
 #export DEVICE_ID="${DEVICE_ID:-1}"
 
-export NPU_ID=4
-export DEVICE_ID=4
+export NPU_ID=3
+export DEVICE_ID=3
 
 export DEVICE_IP=192.168.1.$((199 - DEVICE_ID))
 # ── Device OS SSH password (shared by install.sh + mega_profile.sh) ──────
