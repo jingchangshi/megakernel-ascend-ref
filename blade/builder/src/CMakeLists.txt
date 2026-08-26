@@ -132,6 +132,7 @@ else()
     target_compile_options(${CB_TARGET}
         PRIVATE
             -O2
+            ${LIBMEGA_EXTRA_FLAGS}
     )
 
     target_include_directories(${CB_TARGET}
@@ -186,6 +187,7 @@ function(mk_add_callback CB_NAME)
         target_compile_options(${CB_TARGET}
             PRIVATE
                 -O2
+                ${LIBMEGA_EXTRA_FLAGS}
         )
 
         target_include_directories(${CB_TARGET}

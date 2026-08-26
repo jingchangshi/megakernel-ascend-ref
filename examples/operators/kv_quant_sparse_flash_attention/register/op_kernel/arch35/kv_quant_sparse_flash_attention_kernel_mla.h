@@ -499,7 +499,7 @@ template <typename CubeBlockType, typename VecBlockType>
 __aicore__ inline void
 KvQuantSparseFlashAttentionMla<CubeBlockType, VecBlockType>::ReleaseMegakernelResources()
 {
-    if ASCEND_IS_AIC {
+   if ASCEND_IS_AIC {
         bmm1Buffers.Get().WaitCrossCore();
         bmm1Buffers.Get().WaitCrossCore();
         bmm2Buffers.Get().WaitCrossCore();

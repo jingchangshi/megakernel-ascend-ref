@@ -17,8 +17,6 @@ export MEGA_KERNEL_DIR="${_SCRIPT_DIR}"
 
 # ── CANN ──────────────────────────────────────────────────────────────────
 #CANN_DIR="/mnt/share/l00586294/Ascend/cann"
-CANN_DIR="/mnt/share/x00464572/cann-9.1.T560"
-
 export CANN_DIR="${CANN_DIR:-/usr/local/Ascend/cann}"
 
 # export CANN_DIR="/mnt/share/chouweizhong/cann/cann-9.1.0"
@@ -45,8 +43,7 @@ fi
 export NPU_ID=3
 export DEVICE_ID=3
 
-export DEVICE_IP=192.168.1.$(echo 199-${DEVICE_ID} | bc -q)
-
+export DEVICE_IP=192.168.1.$((199 - DEVICE_ID))
 # ── Device OS SSH password (shared by install.sh + mega_profile.sh) ──────
 export MK_DEVICE_OS_PASS="${MK_DEVICE_OS_PASS:-Huawei2012#}"
 

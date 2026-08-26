@@ -5,7 +5,7 @@ import torch.distributed as dist
 
 
 DEFAULT_SHMEM_SIZE = 1 << 33
-DEFAULT_SHMEM_IP_PORT = "tcp://127.0.0.1:5678"
+DEFAULT_SHMEM_IP_PORT = "tcp://127.0.0.1:9563"
 DEFAULT_SHMEM_ENGINE = ash.OpEngineType.MTE
 
 # Singleton key stored on builtins — survives import path differences

@@ -34,6 +34,7 @@ Environment variables:
   ENABLE_PROFILE_AICORE  Set to ON to enable AICore profiling
   ENABLE_PLATFORM_A3   Set to ON to enable A3 platform support (AICORE_ARCH=c220)
   ENABLE_PLATFORM_A5   Set to ON to enable A5 platform support (AICORE_ARCH=c310)
+  ENABLE_PRE_DISPATCH  Set to ON to enable preDispatch next depend tile to achieve aicpu's schedule and aicore's execution overlap
   BUILD_TYPE           CMake build type (default: Release)
   JOBS                 Number of parallel jobs (default: nproc)
 
@@ -107,12 +108,17 @@ if [ -z "${ASCEND_TOOLKIT_HOME:-}" ]; then
     log_error "Please run: source set_env.sh  (which sources CANN set_env.sh)"
     exit 1
 fi
+
+# ── 设置 ENABLE_PRE_DISPATCH ───────────────────────────────────────────────────
+export ENABLE_PRE_DISPATCH="${ENABLE_PRE_DISPATCH:-ON}"
+
 log_info "Environment check passed"
 log_info "  ASCEND_TOOLKIT_HOME  = ${ASCEND_TOOLKIT_HOME}"
 log_info "  ENABLE_PROFILE       = ${ENABLE_PROFILE}"
 log_info "  ENABLE_PROFILE_AICORE= ${ENABLE_PROFILE_AICORE}"
 log_info "  ENABLE_PLATFORM_A3   = ${ENABLE_PLATFORM_A3}"
 log_info "  ENABLE_PLATFORM_A5   = ${ENABLE_PLATFORM_A5}"
+log_info "  ENABLE_PRE_DISPATCH  = ${ENABLE_PRE_DISPATCH}"
 log_info "  AICORE_ARCH          = ${AICORE_ARCH}"
 log_info "  Build type           = ${BUILD_TYPE}"
 log_info "  Parallel jobs        = ${JOBS}"
