@@ -53,7 +53,7 @@ inline [aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
-inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
+inline [aicore] void syncCounter(__gm__ struct CounterSyncInfo *info)
 {
 #ifdef ENABLE_PLATFORM_A5
     const int count = info->myCount;
@@ -89,7 +89,6 @@ inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
         }
     }
 #endif
-    return true;
 }
 
 inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info)
@@ -170,13 +169,17 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
     set_atomic_none();
     while (true) {
+//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+//        uint64_t t9 = get_sys_cnt();
+//#endif
+
 #ifdef LOAD_BALANCE
         if (ringIdx == lastDMB) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
             lastDMB = (uint32_t)dataMainBaseVal;
             continue;
         }
-        idx = ringIdx % TASK_RING_SIZE;
+        idx = ringIdx & (TASK_RING_SIZE - 1);
         ringIdx++;
 #else
         if (lastCond == lastDMB) {
@@ -184,23 +187,61 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
             lastDMB = (uint32_t)dataMainBaseVal;
             continue;
         }
-        idx = lastCond % TASK_RING_SIZE;
+        idx = lastCond & (TASK_RING_SIZE - 1);
 #endif
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
-        ele.opId = lctx->ring[idx].opId;
-        ele.tileId = lctx->ring[idx].tileId;
-        ele.tileCnt = lctx->ring[idx].tileCnt;
-        ele.data = lctx->ring[idx].data;
-        ele.scoreboradPtr = lctx->ring[idx].scoreboradPtr;
-        ele.dependInfo = lctx->ring[idx].dependInfo;
+
+//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+//        AddMetricStatistic(metrics, 0, 5555, t9);
+//#endif
+//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+//        uint64_t t8 = get_sys_cnt();
+//#endif
+
+        __gm__ TaskEle *p = &lctx->ring[idx];
+        ele.opId = p->opId;
+        ele.tileId = p->tileId;
+        ele.tileCnt = p->tileCnt;
+        ele.data = p->data;
+        ele.dependInfo = p->dependInfo;
         if (ele.opId == QUIT_OPCODE) {
             break;
         }
-        uint32_t oldFlag = preloadFlag;
-        while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
-            __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
-            preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
-        }
+        // 废弃特性
+        //ele.scoreboradPtr = lctx->ring[idx].scoreboradPtr;
+        //uint32_t oldFlag = preloadFlag;
+        //while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
+        //    __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
+        //    preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
+        //}
+//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+//        AddMetricStatistic(metrics, ele.opId, 6666, t8);
+//#endif
+
+
+		uint64_t t1 = profileAicore ? get_sys_cnt() : 0;
+        __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
+        uint16_t tileId = ele.tileId;
+        uint16_t tileCnt = ele.tileCnt;
+        void *addr = oc->addr;
+        int64_t mix_aiv_offset = oc->mix_aiv_offset;
+        uint32_t args_offset = oc->args_offset;
+        uint32_t tiling_offset = oc->tiling_offset;
+        MK_KernelType kernel_type = oc->kernel_type;
+        __gm__ int64_t *args_ptr =
+            reinterpret_cast<__gm__ int64_t *>(reinterpret_cast<__gm__ uint8_t *>(ctx) + args_offset);
+        int32_t tileid = tileId;
+        int32_t tilecnt = tileCnt;
+#if defined(__AIV__)
+        uintptr_t func = (uintptr_t)addr + mix_aiv_offset;
+#else
+        uintptr_t func = (uintptr_t)addr;
+#endif
+#if __ENABLE_ASCENDC_PRINTF__
+        AscendC::printf("enter aicore oc->addr=%p oc->mix_aiv_offset %p func=%p \n", addr, mix_aiv_offset, func);
+#endif
+        __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + args_offset;
+        __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + tiling_offset;
 
 // 预下发poll: 轮询前向依赖算子是否满足
 #if defined(ENABLE_PRE_DISPATCH)
@@ -208,8 +249,8 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         __gm__ struct CounterSyncInfo *localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
         if (localSyncInfo != nullptr && localSyncInfo->skipPreDispatch == 0  && localSyncInfo->myCount > 0) {
             uint64_t t0 = profileAicore ? get_sys_cnt() : 0;
-            bool isReady = syncCounter(localSyncInfo);
-            if (profileAicore && isReady) {
+            syncCounter(localSyncInfo);
+            if (profileAicore) {
                 AddMetricStatistic(metrics, ele.opId, 8888, t0);
             }
         }
@@ -218,25 +259,7 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
             set_cond(++lastCond);
         }
 #endif
-        uint64_t t1 = profileAicore ? get_sys_cnt() : 0;
-        __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
-        uint16_t tileId = ele.tileId;
-        uint16_t tileCnt = ele.tileCnt;
-        __gm__ int64_t *args_ptr =
-            reinterpret_cast<__gm__ int64_t *>(reinterpret_cast<__gm__ uint8_t *>(ctx) + oc->args_offset);
-        int32_t tileid = tileId;
-        int32_t tilecnt = tileCnt;
-#if defined(__AIV__)
-        uintptr_t func = (uintptr_t)oc->addr + oc->mix_aiv_offset;
-#else
-        uintptr_t func = (uintptr_t)oc->addr;
-#endif
-#if __ENABLE_ASCENDC_PRINTF__
-        AscendC::printf("enter aicore oc->addr=%p oc->mix_aiv_offset %p func=%p \n", oc->addr, oc->mix_aiv_offset, func);
-#endif
-        __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
-        __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->tiling_offset;
-        if (static_cast<uint32_t>(oc->kernel_type) & TRITON_FLAG) {
+        if (static_cast<uint32_t>(kernel_type) & TRITON_FLAG) {
             TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(func);
             GM_ADDR usrWorkspace = (GM_ADDR)(ctx->workspace);
             tritonFunc(ctx->fftsAddr, (GM_ADDR)0, (GM_ADDR)usrWorkspace, args_ptr, tileid, tilecnt);
