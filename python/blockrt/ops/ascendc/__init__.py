@@ -86,6 +86,14 @@ ascendc_lib.define("scatter_update(Tensor data, Tensor indices, Tensor updates) 
 ascendc_lib.define("matmul_transpose(Tensor a, Tensor b) -> Tensor")
 ascendc_lib.define("matmul_mxfp8_colmajor(Tensor a, Tensor b, Tensor dequantScaleA, Tensor dequantScaleB) -> Tensor")
 ascendc_lib.define("matmul_f32_bf16(Tensor a, Tensor b) -> Tensor")
+ascendc_lib.define("scatter_update_scalar(Tensor data, int index, Tensor updates) -> (Tensor)")
+ascendc_lib.define("argmax_v2(Tensor x, int dim=-1, int keepdim=0) -> Tensor")
+ascendc_lib.define("zeros_like(Tensor x) -> Tensor")
+ascendc_lib.define("index(Tensor x, Tensor indices) -> (Tensor, Tensor)")
+ascendc_lib.define("index_3d(Tensor x, Tensor indices) -> (Tensor, Tensor)")
+ascendc_lib.define("select_v2(Tensor cond, Tensor true_val, Tensor false_val) -> Tensor")
+ascendc_lib.define("equal(Tensor x, int scalar) -> Tensor")
+ascendc_lib.define("concat_D(Tensor x1, Tensor x2) -> Tensor")
 
 
 # ── Import per-op impls and register them ──────────────────────────────────
@@ -129,6 +137,13 @@ from .scatter_update import _impl_scatter_update  # noqa: E402
 from .matmul_transpose import _impl_matmul_transpose  # noqa: E402
 from .matmul_mxfp8_colmajor import _impl_matmul_mxfp8_colmajor  # noqa: E402
 from .matmulA5_f32_bf16 import _impl_matmul_f32_bf16
+from .scatter_update_scalar import _impl_scatter_update_scalar  # noqa: E402
+from .argmax_v2 import _impl_argmax_v2  # noqa: E402
+from .zeros_like import _impl_zeros_like  # noqa: E402
+from .index import _impl_index, _impl_index_3d  # noqa: E402
+from .select_v2 import _impl_select_v2  # noqa: E402
+from .equal import _impl_equal  # noqa: E402
+from .concat_D import _impl_concat_D  # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -170,6 +185,14 @@ ascendc_lib.impl("scatter_update", _impl_scatter_update, "PrivateUse1")
 ascendc_lib.impl("matmul_transpose", _impl_matmul_transpose, "PrivateUse1")
 ascendc_lib.impl("matmul_mxfp8_colmajor", _impl_matmul_mxfp8_colmajor, "PrivateUse1")
 ascendc_lib.impl("matmul_f32_bf16", _impl_matmul_f32_bf16, "PrivateUse1")
+ascendc_lib.impl("scatter_update_scalar", _impl_scatter_update_scalar, "PrivateUse1")
+ascendc_lib.impl("argmax_v2", _impl_argmax_v2, "PrivateUse1")
+ascendc_lib.impl("zeros_like", _impl_zeros_like, "PrivateUse1")
+ascendc_lib.impl("index", _impl_index, "PrivateUse1")
+ascendc_lib.impl("index_3d", _impl_index_3d, "PrivateUse1")
+ascendc_lib.impl("select_v2", _impl_select_v2, "PrivateUse1")
+ascendc_lib.impl("equal", _impl_equal, "PrivateUse1")
+ascendc_lib.impl("concat_D", _impl_concat_D, "PrivateUse1")
 
 __all__ = [
     "blockrt_ops",
@@ -212,5 +235,13 @@ __all__ = [
     "scatter_update",
     "matmul_transpose",
     "matmul_mxfp8_colmajor",
-    "matmul_f32_bf16"
+    "matmul_f32_bf16",
+    "scatter_update_scalar",
+    "argmax_v2",
+    "zeros_like",
+    "index",
+    "index_3d",
+    "select_v2",
+    "equal",
+    "concat_D"
 ]
