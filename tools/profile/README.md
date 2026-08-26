@@ -33,8 +33,8 @@ tools/profile/data/<run-id>/
 ├── capture/device1/
 ├── raw/device0/
 ├── raw/device1/
-├── trace/mk_profile_device0.json
-├── trace/mk_profile_device1.json
+├── trace/mk_profile_device0_<timestamp>.json
+├── trace/mk_profile_device1_<timestamp>.json
 └── reports/
 ```
 

@@ -150,22 +150,11 @@ static bool safe_file_exists(const char* path)
 
 std::string get_device_log_path()
 {
-    const int MAX_DEVICES = 16;
-    
-    for (int i = 0; i < MAX_DEVICES; ++i) {
-        char path[2048];
-        int ret = snprintf_s(path, sizeof(path), sizeof(path), "/var/log/npu/hisi_logs/device-%d/", i);
-        if (ret < 0 || ret >= sizeof(path)) {
-            // 处理错误情况，例如记录日志或返回默认值
-            continue;
-        }
-        if (safe_file_exists(path)) {
-            return std::string(path);  // 找到了，比如 device-3
-        }
-    }
-    
-    // 如果都没找到，返回空字符串或者一个默认路径
-    return "/var/log/npu/hisi_logs/device-0";
+    // The AICPU process already runs in the selected device context.  The
+    // host-side device ID is not a valid subdirectory name in Device OS;
+    // msnpureport -d <id> performs the physical-device selection when logs
+    // are exported.
+    return "/var/log/npu/hisi_logs";
 }
 
 extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
@@ -1195,7 +1184,7 @@ extern "C" int testFunc(void* _args)
             curTid = tid;
         }
         if (!tid) {
-            device_id_path = std::string("/var/log/npu/hisi_logs/device-") + std::to_string(g_devId.load());
+            device_id_path = get_device_log_path();
             mk_debug("=============testFunc device_id_path = %s\n", device_id_path.c_str());
             // init local ctx
             mk_info("testFunc: init local ctx.");
