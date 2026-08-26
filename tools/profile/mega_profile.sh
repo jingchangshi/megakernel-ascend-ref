@@ -51,6 +51,7 @@ if [[ -z "$OP_NAMES" ]]; then
 fi
 RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$$}"
 [[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "ERROR: invalid --run-id" >&2; exit 2; }
+TRACE_TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
 RUN_DIR="${OUTPUT_ROOT%/}/${RUN_ID}"
 if [[ -e "$RUN_DIR" ]]; then
@@ -94,15 +95,28 @@ fi
 declare -a SOURCES=()
 for dump_dir in "${DUMP_DIRS[@]}"; do
     [[ -d "$dump_dir" ]] || { echo "ERROR: dump directory not found: $dump_dir" >&2; exit 2; }
-    while IFS= read -r d; do SOURCES+=("$d"); done < <(find "$dump_dir" -type d -name hisi_logs | sort)
+    # aicpu_manager.cpp writes profiling data below /var/log/npu/hisi_logs.
+    # Keep recursive discovery for dumps produced by older device-<id> layouts.
+    while IFS= read -r d; do SOURCES+=("$d"); done < <(
+        find "$dump_dir" -type f \
+            \( -name 'raw_profile_*.data' -o -name 'raw_profile_aicore_*.data' \
+               -o -name 'raw_host_profile*.data' \) \
+            -printf '%h\n' | sort -u
+    )
 done
-[[ ${#SOURCES[@]} -gt 0 ]] || { echo "ERROR: no hisi_logs directory found" >&2; exit 2; }
+[[ ${#SOURCES[@]} -gt 0 ]] || {
+    echo "ERROR: no profile data found under dump directories; expected hisi_logs/raw_profile_*.data" >&2
+    exit 2
+}
 
 declare -A USED_LABELS=()
+declare -A COLLECTED_LABELS=()
 device_count=0; raw_count=0
 for source_dir in "${SOURCES[@]}"; do
     parent="$(basename "$(dirname "$source_dir")")"
-    if [[ "$source_dir" =~ /(device[0-9]+)(/|$) ]]; then
+    if [[ "$source_dir" =~ /device-([0-9]+)(/|$) ]]; then
+        label="device${BASH_REMATCH[1]}"
+    elif [[ "$source_dir" =~ /(device[0-9]+)(/|$) ]]; then
         label="${BASH_REMATCH[1]}"
     else
         label="${parent//[^A-Za-z0-9._-]/_}"
@@ -118,7 +132,7 @@ for source_dir in "${SOURCES[@]}"; do
     done < <(find "$source_dir" -maxdepth 1 -type f \( -name 'raw_profile*.data' -o -name 'raw_host_profile*.data' -o -name 'op_name_map_*.txt' \) | sort)
     if [[ $copied -eq 0 ]]; then rmdir "$device_dir"; continue; fi
 
-    trace_file="${RUN_DIR}/trace/mk_profile_${label}.json"
+    trace_file="${RUN_DIR}/trace/mk_profile_${label}_${TRACE_TIMESTAMP}.json"
     args=(--data_path "$device_dir" --platform "$PLATFORM" --output "$trace_file"
           --source-label "$label" --pid-offset "$((device_count * 10000))")
     [[ -n "$OP_NAMES" ]] && args+=(--op_names "$OP_NAMES")
@@ -127,9 +141,20 @@ for source_dir in "${SOURCES[@]}"; do
         python3 "${CUR_DIR}/host_to_json.py" --data_path "$device_dir" --analyze > "${RUN_DIR}/reports/host_${label}.txt"
     fi
     echo "Collected ${copied} file(s): ${source_dir} -> raw/${label}"
+    COLLECTED_LABELS[$label]=1
     device_count=$((device_count + 1))
 done
 [[ $raw_count -gt 0 ]] || { echo "ERROR: no profile data files found" >&2; exit 4; }
+if [[ ${#DEVICES[@]} -gt 0 ]]; then
+    declare -a missing_devices=()
+    for device in "${DEVICES[@]}"; do
+        [[ -n "${COLLECTED_LABELS[device${device}]:-}" ]] || missing_devices+=("$device")
+    done
+    if [[ ${#missing_devices[@]} -gt 0 ]]; then
+        echo "ERROR: profile data missing for requested device(s): ${missing_devices[*]}" >&2
+        exit 4
+    fi
+fi
 
 python3 - "$RUN_DIR" "$RUN_ID" "$PLATFORM" "$device_count" "$raw_count" "${DUMP_DIRS[@]}" <<'PY'
 import json, pathlib, sys
