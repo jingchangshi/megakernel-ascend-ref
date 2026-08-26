@@ -78,7 +78,7 @@ inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
         loopCnt++;
     }
 #else
-	int curIdx = 0;
+    int curIdx = 0;
     int32_t ret;
     while (curIdx < info->myCount) {
         __asm__ __volatile__(""); //  防止编译器优化dcci
