@@ -318,8 +318,19 @@ static BuiltCbCtxData buildCbCtxData(
             }
         }
         if (allZero) {
-            mk_info("[PID %d] VALIDATION PASSED: all counters depleted to 0", pid);
+            mk_info("[PID %d] VALIDATION PASSED: all counters depleted to 0, COUNTER_INTERVAL=%d", pid, COUNTER_INTERVAL);
         }
+    }
+#endif
+
+#ifndef ENABLE_PLATFORM_A5
+	// 展开 countersBuf 为 nodeCount*16 格式，满足运行时 cacheline 对齐要求
+    {
+        std::vector<int32_t> expanded(nodeCount * 16, 0);
+        for (uint32_t i = 0; i < nodeCount; ++i) {
+            expanded[i * 16] = storage.countersBuf[i];
+        }
+        storage.countersBuf = std::move(expanded);
     }
 #endif
     return storage;

@@ -55,6 +55,7 @@ inline [aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics)
 
 inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
 {
+#ifdef ENABLE_PLATFORM_A5
     const int count = info->myCount;
     bool pending[MY_COUNTER_MAX_NUM];
     for (int i = 0; i < count; i++) {
@@ -64,7 +65,6 @@ inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
 
     int loopCnt = 0;
     while (pendingCount > 0) {
-#ifdef ENABLE_PLATFORM_A5
         for (int i = 0; i < count; i++) {
             if (pending[i]) {
                 int32_t ret = AscendC::ReadGmByPassDCache(
@@ -75,28 +75,20 @@ inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
                 }
             }
         }
-#else
-        for (int i = 0; i < count; i++) {
-            if (pending[i]) {
-                __asm__ __volatile__("");
-                dcci((__gm__ int32_t *)(info->myCounter[i]),
-                     SINGLE_CACHE_LINE, CACHELINE_OUT);
-                __asm__ __volatile__("");
-            }
-        }
-
-        for (int i = 0; i < count; i++) {
-            if (pending[i]) {
-                int32_t ret = *(info->myCounter[i]);
-                if (ret == 0) {
-                    pending[i] = false;
-                    pendingCount--;
-                }
-            }
-        }
-#endif
         loopCnt++;
     }
+#else
+	int curIdx = 0;
+    int32_t ret;
+    while (curIdx < info->myCount) {
+        __asm__ __volatile__(""); //  防止编译器优化dcci
+        dcci((__gm__ int32_t *)(info->myCounter[curIdx]), SINGLE_CACHE_LINE, CACHELINE_OUT);
+        __asm__ __volatile__("");
+        if ((ret = *(info->myCounter[curIdx])) == 0) {
+            curIdx++;
+        }
+    }
+#endif
     return true;
 }
 
