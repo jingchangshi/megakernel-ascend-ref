@@ -856,9 +856,9 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
 
 // 使用MIX_COUNTER_SIZE个计数器，
 // 根据算子opid和tileid计算 hindex = (opId << OP_ID_SHIFT_BITS) + tileId，
-// MIX_COUNTER_SIZE=524288(2^19), OP_ID_SHIFT_BITS=6 → 8192个op槽位, 每槽64个tile
-// 保证opId < 8192时无hash冲突
-#define MIX_COUNTER_SIZE 524288
+// MIX_COUNTER_SIZE=2097152(2^21), OP_ID_SHIFT_BITS=8 → 8192个op槽位, 每槽256个tile
+// 保证opId < 8192且tileId < 256时无hash冲突
+#define MIX_COUNTER_SIZE 2097152
 #define OP_ID_SHIFT_BITS 8
 uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 
@@ -1263,6 +1263,9 @@ extern "C" int testFunc(void* _args)
                 g_thread_has_ide_aiv[i].value = true;
             }
         }
+    }
+    if (!tid) {
+        memset_s(g_mix_counter, MIX_COUNTER_SIZE, 0, MIX_COUNTER_SIZE);
     }
     pthread_barrier_wait(&g_barrier);
     PROFILE_END_L(prepare, LOG_LEVEL_0, curTid)

@@ -87,6 +87,7 @@ struct Runtime {
 struct DispatchInfo {
     uint8_t status;
     int mergeId;
+    int finishId;
     Runtime *dispatchRuntime;
 };
 
@@ -259,23 +260,7 @@ inline void finalizeCompletedTiles(Runtime &runtime) {
 
 template <class Policy, class Ctx>
 inline bool DispatchReadyTile(Runtime &runtime, int opId, int threadId) {
-    bool dispatchReadyTile = false;
-    if (unlikely(opId == -1)) {
-        return dispatchReadyTile;
-    }
-    if constexpr (hasTileReady<Policy, Ctx>::value) {
-        if (unlikely(runtime.readyTiles.size() >= (1 << 5))) {
-            auto expected = static_cast<uint8_t>(OpPrepareStatus::Waiting);
-            auto desired = static_cast<uint8_t>(OpPrepareStatus::Running);
-            if (__atomic_compare_exchange_n(&(g_dispatchInfo<Ctx>.status), &expected, desired, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-                g_dispatchInfo<Ctx>.mergeId = 0;
-                g_dispatchInfo<Ctx>.dispatchRuntime = &runtime;
-                notifyDispatch(threadId);
-                dispatchReadyTile = true;
-            }
-        }
-    }
-    return dispatchReadyTile;
+    return false;
 }
 
 template <class  Policy, class  Ctx>
