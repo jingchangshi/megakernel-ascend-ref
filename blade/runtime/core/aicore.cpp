@@ -125,9 +125,8 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
     BlockIdx = get_block_idx();
 #endif
     auto lctx = &(ctx->local)[BlockIdx];
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-    auto metrics = &(ctx->profSts)[BlockIdx];
-#endif
+    bool profileAicore = (ctx->profileFlags & MEGA_PROFILE_AICORE) != 0;
+    auto metrics = profileAicore ? &(ctx->profSts)[BlockIdx] : nullptr;
     // setup blockid and coreid
     lctx->coreID = get_coreid();
     lctx->blockID = get_block_idx();
@@ -208,24 +207,18 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         // 计数器同步: 自旋等自己的计数器归零
         __gm__ struct CounterSyncInfo *localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
         if (localSyncInfo != nullptr && localSyncInfo->skipPreDispatch == 0  && localSyncInfo->myCount > 0) {
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-            uint64_t t0 = get_sys_cnt();
-#endif
+            uint64_t t0 = profileAicore ? get_sys_cnt() : 0;
             bool isReady = syncCounter(localSyncInfo);
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-            if (isReady) {
+            if (profileAicore && isReady) {
                 AddMetricStatistic(metrics, ele.opId, 8888, t0);
             }
-#endif
         }
         // 提前通知 AI CPU 做下一批调度
         if (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 0) {
             set_cond(++lastCond);
         }
 #endif
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-        uint64_t t1 = get_sys_cnt();
-#endif
+        uint64_t t1 = profileAicore ? get_sys_cnt() : 0;
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
         uint16_t tileId = ele.tileId;
         uint16_t tileCnt = ele.tileCnt;
@@ -258,9 +251,9 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
                 ascendCFunc(ios, args, tileId, tileCnt);
             }
         }
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-        AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
-#endif
+        if (profileAicore) {
+            AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
+        }
 // 预下发notify: 消减后向算子依赖数量
 #if defined(ENABLE_PRE_DISPATCH)
 #ifdef LOAD_BALANCE
@@ -272,13 +265,11 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
 #endif
         // 通知: 对下游 tile 的计数器做 atomic_sub
         if (localSyncInfo != nullptr && localSyncInfo->depCount > 0) {
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-            uint64_t t2 = get_sys_cnt();
-#endif
+            uint64_t t2 = profileAicore ? get_sys_cnt() : 0;
             notifyDownstream(localSyncInfo);
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-            AddMetricStatistic(metrics, ele.opId, 9999, t2);
-#endif
+            if (profileAicore) {
+                AddMetricStatistic(metrics, ele.opId, 9999, t2);
+            }
         }
 #else
         set_cond(++lastCond);
@@ -287,9 +278,9 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
 
     lctx->_lastInfo = (uint64_t)ctx->opCtx[0].addr;
     dcci(&lctx->_lastInfo, SINGLE_CACHE_LINE, CACHELINE_OUT);
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-    FlushMetricStatistic(metrics);
-#endif
+    if (profileAicore) {
+        FlushMetricStatistic(metrics);
+    }
     SetStatus(lctx, STAGE_QUIT);
 
     while (true) {

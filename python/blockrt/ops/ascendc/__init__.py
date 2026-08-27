@@ -94,7 +94,8 @@ ascendc_lib.define("index_3d(Tensor x, Tensor indices) -> (Tensor, Tensor)")
 ascendc_lib.define("select_v2(Tensor cond, Tensor true_val, Tensor false_val) -> Tensor")
 ascendc_lib.define("equal(Tensor x, int scalar) -> Tensor")
 ascendc_lib.define("concat_D(Tensor x1, Tensor x2) -> Tensor")
-
+ascendc_lib.define("mask_embedding(Tensor x, int org_vocab_start_index, int org_vocab_end_index, int num_org_vocab_padding, int added_vocab_start_index, int added_vocab_end_index) -> (Tensor, Tensor)")
+ascendc_lib.define("masked_fill(Tensor x, Tensor mask, Tensor value) -> Tensor")
 
 # ── Import per-op impls and register them ──────────────────────────────────
 from .allreduce import _impl_allreduce  # noqa: E402
@@ -144,6 +145,8 @@ from .index import _impl_index, _impl_index_3d  # noqa: E402
 from .select_v2 import _impl_select_v2  # noqa: E402
 from .equal import _impl_equal  # noqa: E402
 from .concat_D import _impl_concat_D  # noqa: E402
+from .mask_embedding import _impl_mask_embedding  # noqa: E402
+from .masked_fill import _impl_masked_fill  # noqa: E402
 
 ascendc_lib.impl("allreduce", _impl_allreduce, "PrivateUse1")
 ascendc_lib.impl("add_rms_norm", _impl_add_rms_norm, "PrivateUse1")
@@ -193,6 +196,8 @@ ascendc_lib.impl("index_3d", _impl_index_3d, "PrivateUse1")
 ascendc_lib.impl("select_v2", _impl_select_v2, "PrivateUse1")
 ascendc_lib.impl("equal", _impl_equal, "PrivateUse1")
 ascendc_lib.impl("concat_D", _impl_concat_D, "PrivateUse1")
+ascendc_lib.impl("mask_embedding", _impl_mask_embedding, "PrivateUse1")
+ascendc_lib.impl("masked_fill", _impl_masked_fill, "PrivateUse1")
 
 __all__ = [
     "blockrt_ops",
@@ -243,5 +248,7 @@ __all__ = [
     "index_3d",
     "select_v2",
     "equal",
-    "concat_D"
+    "concat_D",
+    "mask_embedding",
+    "masked_fill"
 ]

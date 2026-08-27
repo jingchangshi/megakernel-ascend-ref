@@ -43,7 +43,7 @@ def _impl_scatter_update(
     """
     ctx = _get_capture_context()
     if ctx is not None:
-        y = torch.empty_like(Data).set_(Data.untyped_storage()).reshape(Data.shape)
+        y = Data.detach().as_strided(Data.shape, Data.stride())
         opnode = OpNode.from_capture(
             op_name="scatter_update",
             inputs=[Data, Indices, Updates],

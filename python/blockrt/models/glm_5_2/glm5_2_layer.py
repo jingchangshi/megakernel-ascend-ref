@@ -195,6 +195,8 @@ class Glm52DenseMLP(nn.Module):
             "input_siluAndMulOp": swiglu_input,
             "output_siluAndMulOp": computed_swiglu,
             "input_downProjOp": down_input,
+            "dense_down_quantized_input": h_fp8,
+            "dense_down_input_scale": h_scale,
             "output_downProjOp": out,
             "dense_gate_up_output": computed_up,
             "dense_swiglu_output": computed_swiglu,
@@ -328,7 +330,7 @@ class Glm52MoEExpert(nn.Module):
             routedInput,
             expertCumsum,
             expanded_scale,
-            expertCumsum,
+            activeExperts,
             self.w13_weight,
             self.w13_weight_scale,
         )
@@ -470,6 +472,8 @@ class Glm52MoE(nn.Module):
             "input_gateOp": hidden_states,
             "output_gateOp": self.gate._alignment_router_logits,
             "moe_router_logits": self.gate._alignment_router_logits,
+            "moe_correction_bias": self.gate.e_score_correction_bias,
+            "output_gateMatmulOp": self.gate._alignment_router_logits,
             # Save raw pairs.  The comparison script canonicalizes IDs and
             # weights together on CPU; torch.sort on capture placeholders
             # would otherwise create values outside the Mega graph.

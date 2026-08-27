@@ -43,12 +43,15 @@ class Glm52MegaKernel:
         data.  The tensors intentionally contain unspecified values, so this
         mode validates graph construction and execution, not numerical output.
         """
-        self.weight_dict = weight_dict
+        self.weight_dict = None
         self.outs = None
         self.device_id = torch.npu.current_device()
         self.model_cache = ModelCache()
         self.q_lora_rank = int(model_args.q_lora_rank)
         self._last_graph = None
+        self._runtime_weights_prepared = False
+        self._moe_finalize_workspace = None
+        self._last_forward_batch_info = None
         with torch.device("meta"):
             self.model = Glm52MegaModel(model_args, weight_dict, tp_size=tp_size, tp_rank=tp_rank)
         device = torch.npu.current_stream().device
@@ -64,6 +67,33 @@ class Glm52MegaKernel:
         # keep live handles so dump filtering can recognize graph weight inputs.
         self.param_dict = dict(self.model.named_parameters())
 
+    def _prepare_runtime_weights(self) -> None:
+        """Finalize weight layouts and shared scratch storage before capture."""
+        if self._runtime_weights_prepared:
+            return
+
+        finalize_modules = []
+        for layer in self.model.model.layers:
+            layer.self_attn.preprocess_weights()
+            experts = getattr(getattr(layer, "mlp", None), "experts", None)
+            finalize = getattr(experts, "finalize_routing", None)
+            if finalize is not None:
+                finalize_modules.append(finalize)
+
+        if finalize_modules:
+            device = torch.npu.current_stream().device
+            self._moe_finalize_workspace = torch.empty(
+                64 * 1024 * 1024,
+                dtype=torch.bfloat16,
+                device=device,
+            )
+            for finalize in finalize_modules:
+                finalize.user_ws = self._moe_finalize_workspace
+
+        torch.npu.empty_cache()
+        self.param_dict = dict(self.model.named_parameters())
+        self._runtime_weights_prepared = True
+
     def __capture(self, forward_batch_info:ForwardBatchInfo, input_ids:torch.Tensor, positions, intermediate_tensors, inputs_embeds = None):
         with DAGCapture() as cap:
             self.outs = self.model.forward(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
@@ -78,6 +108,8 @@ class Glm52MegaKernel:
         return graph
 
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):
+        self._prepare_runtime_weights()
+        self._last_forward_batch_info = forward_batch_info
         graph_cache_key = compute_graph_cache_key(forward_batch_info, input_ids)
         graph = self.model_cache.get_graph(graph_cache_key)
         if graph is None:
@@ -190,6 +222,62 @@ class Glm52MegaKernel:
                             os.path.join(dump_dir, f"{stage}_{name}.npy"),
                             tensor,
                         )
+            info = self._last_forward_batch_info
+            if info is not None:
+                slots = info.slot_mapping.reshape(-1).to(torch.long)
+                for layer_idx, cache in enumerate(info.k_cache):
+                    stage = f"layer{layer_idx}"
+                    name = "attention_packed_kv_cache_written"
+                    if not selected(stage, name):
+                        continue
+                    # Preserve the packed 656-byte ABI exactly.  Dumping FP8
+                    # numerically would discard the embedded BF16 RoPE and
+                    # FP32 scale payloads in the same storage row.
+                    cache_bytes = cache.view(torch.uint8).reshape(-1, 656)
+                    written_rows = cache_bytes.index_select(0, slots)
+                    self._safe_save(
+                        os.path.join(dump_dir, f"{stage}_{name}.npy"),
+                        written_rows,
+                    )
+                    # Sparse attention also consumes prefix/history rows that
+                    # are not part of slot_mapping.  Gather the exact rows
+                    # selected by top-k through the page table so the cache
+                    # state itself can be compared across runtimes.
+                    block_tables = info.block_tables
+                    topk = self.model.model.layers[
+                        layer_idx
+                    ]._semantic_dump_tensors.get(
+                        "attention_topk_indices"
+                    )
+                    if (
+                        topk is not None
+                        and block_tables is not None
+                        and block_tables.shape[0] == 1
+                    ):
+                        logical = topk.reshape(-1).to(torch.long)
+                        logical = logical[logical >= 0]
+                        block_size = int(cache.shape[1])
+                        logical_blocks = torch.div(
+                            logical, block_size, rounding_mode="floor"
+                        )
+                        physical_blocks = block_tables[0].index_select(
+                            0, logical_blocks
+                        )
+                        physical_slots = (
+                            physical_blocks.to(torch.long) * block_size
+                            + torch.remainder(logical, block_size)
+                        )
+                        consumed_rows = cache_bytes.index_select(
+                            0, physical_slots
+                        )
+                        consumed_name = "attention_packed_kv_cache_consumed"
+                        if selected(stage, consumed_name):
+                            self._safe_save(
+                                os.path.join(
+                                    dump_dir, f"{stage}_{consumed_name}.npy"
+                                ),
+                                consumed_rows,
+                            )
             if dump_mode == "semantic":
                 return
 
@@ -320,6 +408,9 @@ class Glm52MegaKernel:
 
             q_meta = target_sd[q_key]
             kv_meta = target_sd[kv_key]
+            q_size = int(q_meta.shape[0])
+            kv_size = int(kv_meta.shape[0])
+            fused_size = q_size + kv_size
 
             if suffix == "weight":
                 if weight.ndim != 2:
@@ -328,27 +419,28 @@ class Glm52MegaKernel:
                         f"2-D: key={fused_key}, shape={tuple(weight.shape)}"
                     )
 
-                # Follow SGLang MLA Prolog preprocessing exactly at the
-                # logical-matrix level. SGLang hands off Linear-style
-                # [q_lora_rank + kv_rank, hidden_size] storage. MLA Prolog
-                # consumes [hidden_size, rank], so transpose first and split
-                # the last dimension at q_lora_rank.
-                qkv_a_proj_weight = weight.transpose(0, 1)
-                if int(qkv_a_proj_weight.shape[1]) <= self.q_lora_rank:
+                if int(weight.shape[-1]) == fused_size:
+                    qkv_a_proj_weight = weight
+                elif int(weight.shape[0]) == fused_size:
+                    qkv_a_proj_weight = weight.transpose(0, 1)
+                else:
                     raise RuntimeError(
-                        "Invalid SGLang fused q_a/kv_a projection width: "
-                        f"key={fused_key}, transposed_shape="
-                        f"{tuple(qkv_a_proj_weight.shape)}, "
-                        f"q_lora_rank={self.q_lora_rank}"
+                        "Unable to identify fused q_a/kv_a weight layout: "
+                        f"key={fused_key}, source_shape={tuple(weight.shape)}, "
+                        f"q_size={q_size}, kv_size={kv_size}"
                     )
 
-                q_weight = qkv_a_proj_weight[
-                    :, : self.q_lora_rank
-                ].clone()
-                kv_weight = qkv_a_proj_weight[
-                    :, self.q_lora_rank :
-                ].clone()
-
+                # The post-ModelSlim fused tensor is commonly a transposed
+                # view.  A narrow of its kv tail retains a non-zero storage
+                # offset even after the following transpose appears
+                # contiguous.  npu_format_cast cannot consume that view, so
+                # materialize each split into independent storage first.
+                q_weight = qkv_a_proj_weight.narrow(
+                    -1, 0, q_size
+                ).clone()
+                kv_weight = qkv_a_proj_weight.narrow(
+                    -1, q_size, kv_size
+                ).clone()
                 weights_dict[q_key] = self._prepare_mxfp8_linear_weight(
                     q_weight, q_meta, q_key
                 )
@@ -357,27 +449,40 @@ class Glm52MegaKernel:
                 )
                 continue
 
-            # Quantization metadata, such as weight_scale, follows the output
-            # channels in the original [q + kv, ...] order. It must be split
-            # consistently, but must not be transposed or NPU format-cast as
-            # though it were a matrix weight.
-            split_dim = self._infer_split_dim(weight, q_meta, kv_meta)
-            if split_dim is None:
+            if suffix != "weight_scale":
+                continue
+
+            if weight.ndim == 2 and int(weight.shape[0]) == fused_size:
+                q_scale = weight.narrow(0, 0, q_size).clone()
+                kv_scale = weight.narrow(0, q_size, kv_size).clone()
+            elif (
+                weight.ndim == 3
+                and int(weight.shape[-1]) == 2
+                and int(weight.shape[-2]) == fused_size
+            ):
+                q_scale = weight.narrow(
+                    -2, 0, q_size
+                ).transpose(-3, -2).clone()
+                kv_scale = weight.narrow(
+                    -2, q_size, kv_size
+                ).transpose(-3, -2).clone()
+            elif (
+                weight.ndim == 3
+                and int(weight.shape[-1]) == 2
+                and int(weight.shape[0]) == fused_size
+            ):
+                q_scale = weight.narrow(0, 0, q_size).clone()
+                kv_scale = weight.narrow(0, q_size, kv_size).clone()
+            else:
                 raise RuntimeError(
-                    "Unable to split SGLang fused q_a/kv_a metadata tensor: "
+                    "Unable to identify fused q_a/kv_a scale layout: "
                     f"key={fused_key}, source_shape={tuple(weight.shape)}, "
                     f"q_shape={tuple(q_meta.shape)}, "
                     f"kv_shape={tuple(kv_meta.shape)}"
                 )
 
-            q_size = q_meta.shape[split_dim]
-            kv_size = kv_meta.shape[split_dim]
-            weights_dict[q_key] = weight.narrow(
-                split_dim, 0, q_size
-            ).clone()
-            weights_dict[kv_key] = weight.narrow(
-                split_dim, q_size, kv_size
-            ).clone()
+            weights_dict[q_key] = q_scale
+            weights_dict[kv_key] = kv_scale
 
     @staticmethod
     def _prepare_mxfp8_linear_weight(weight, meta_t, key):
@@ -406,8 +511,8 @@ class Glm52MegaKernel:
             )
 
         if target_weight.device.type == "npu":
-            # The SGLang handoff may carry an internal-format tensor. Recover
-            # a normal logical matrix before MxFp8Linear performs its layout.
+            # 29 is ACL_FORMAT_FRACTAL_NZ, matching SGLang's
+            # npu_format_cast() default used by mlaprolog_preprocess_weight().
             target_weight = torch_npu.npu_format_cast(target_weight, 2)
         return target_weight.contiguous()
 
@@ -416,68 +521,77 @@ class Glm52MegaKernel:
         if tuple(weight.shape) == tuple(meta_t.shape):
             return weight
 
-        if (
+        if not (
             weight.ndim >= 2
             and meta_t.ndim == weight.ndim + 2
             and tuple(meta_t.shape[-2:]) == (16, 32)
             and weight.numel() == meta_t.numel()
             and tuple(weight.shape[:-2]) == tuple(meta_t.shape[:-4])
         ):
-            batch_shape = tuple(weight.shape[:-2])
-            batch_ndim = len(batch_shape)
-            outer_0 = int(meta_t.shape[-4])
-            outer_1 = int(meta_t.shape[-3])
-            source_matrix_shape = tuple(weight.shape[-2:])
+            raise RuntimeError(
+                "Cannot adapt dense tensor layout: "
+                f"source_shape={tuple(weight.shape)}, "
+                f"target_shape={tuple(meta_t.shape)}"
+            )
 
-            # Native packed-W4 NZ: source [N, K] and target
-            # [K/32, N/16, 16, 32].  This is used by the fused DenseMLP
-            # gate_up projection, DenseMLP down projection, and shared-expert
-            # down projection.  Leading dimensions (for example, the routed
-            # expert dimension) are preserved unchanged.
-            if source_matrix_shape == (outer_1 * 16, outer_0 * 32):
-                return (
-                    weight.reshape(*batch_shape, outer_1, 16, outer_0, 32)
-                    .permute(
-                        *range(batch_ndim),
-                        batch_ndim + 2,
-                        batch_ndim,
-                        batch_ndim + 1,
-                        batch_ndim + 3,
-                    )
-                    .contiguous()
-                )
+        batch_shape = tuple(weight.shape[:-2])
+        batch_ndim = len(batch_shape)
+        outer_0 = int(meta_t.shape[-4])
+        outer_1 = int(meta_t.shape[-3])
 
-            # W4A8Linear gate_up layout: source [N, K] and target
-            # [K/16, N/32, 16, 32].  The different block orientation is
-            # declared by the target shape, so no module-name special case is
-            # required.
-            if source_matrix_shape == (outer_1 * 32, outer_0 * 16):
-                return (
-                    weight.reshape(*batch_shape, outer_1, 32, outer_0, 16)
-                    .permute(
-                        *range(batch_ndim),
-                        batch_ndim + 2,
-                        batch_ndim,
-                        batch_ndim + 3,
-                        batch_ndim + 1,
-                    )
-                    .contiguous()
-                )
+        def supported_logical_shape(matrix_shape):
+            return matrix_shape in (
+                (outer_1 * 16, outer_0 * 32),
+                (outer_1 * 32, outer_0 * 16),
+                (outer_0 * 16, outer_1 * 32),
+            )
 
-            # Compatibility with older adaptive-quant modules that declare
-            # [N/16, K/32, 16, 32].
-            if source_matrix_shape == (outer_0 * 16, outer_1 * 32):
-                return (
-                    weight.reshape(*batch_shape, outer_0, 16, outer_1, 32)
-                    .permute(
-                        *range(batch_ndim),
-                        batch_ndim,
-                        batch_ndim + 2,
-                        batch_ndim + 1,
-                        batch_ndim + 3,
-                    )
-                    .contiguous()
+        source_matrix_shape = tuple(weight.shape[-2:])
+        restored = weight.transpose(-2, -1)
+
+        if supported_logical_shape(tuple(restored.shape[-2:])):
+            # ModelSlim performs format_cast before exposing a transposed view.
+            # Undo the view and retain the already-retiled storage.
+            return restored.reshape(meta_t.shape)
+
+        if source_matrix_shape == (outer_1 * 16, outer_0 * 32):
+            return (
+                weight.reshape(*batch_shape, outer_1, 16, outer_0, 32)
+                .permute(
+                    *range(batch_ndim),
+                    batch_ndim + 2,
+                    batch_ndim,
+                    batch_ndim + 1,
+                    batch_ndim + 3,
                 )
+                .contiguous()
+            )
+
+        if source_matrix_shape == (outer_1 * 32, outer_0 * 16):
+            return (
+                weight.reshape(*batch_shape, outer_1, 32, outer_0, 16)
+                .permute(
+                    *range(batch_ndim),
+                    batch_ndim + 2,
+                    batch_ndim,
+                    batch_ndim + 3,
+                    batch_ndim + 1,
+                )
+                .contiguous()
+            )
+
+        if source_matrix_shape == (outer_0 * 16, outer_1 * 32):
+            return (
+                weight.reshape(*batch_shape, outer_0, 16, outer_1, 32)
+                .permute(
+                    *range(batch_ndim),
+                    batch_ndim,
+                    batch_ndim + 2,
+                    batch_ndim + 1,
+                    batch_ndim + 3,
+                )
+                .contiguous()
+            )
 
         raise RuntimeError(
             "Cannot adapt dense tensor layout: "
@@ -485,85 +599,172 @@ class Glm52MegaKernel:
             f"target_shape={tuple(meta_t.shape)}"
         )
 
-    @classmethod
-    def _adapt_weight(cls, key, weight, meta_t):
-        if tuple(weight.shape) == tuple(meta_t.shape) and weight.dtype == meta_t.dtype:
+    @staticmethod
+    def _adapt_scale_layout(weight, meta_t):
+        """Normalize raw and ModelSlim-transposed MX block scales."""
+        if tuple(weight.shape) == tuple(meta_t.shape):
+            return weight
+        if weight.numel() != meta_t.numel():
             return weight
 
-        if (
-            ".mlp." in key
-            and (key.endswith(".weight") or key.endswith("_weight"))
-            and weight.ndim >= 2
-            and meta_t.ndim == weight.ndim + 2
-            and tuple(meta_t.shape[-2:]) == (16, 32)
-            and tuple(weight.shape[:-2]) == tuple(meta_t.shape[:-4])
-        ):
-            # dtype check intentionally omitted: SGLang passes int8 while the
-            # model declares uint8 (same 1-byte storage).  NZ reshape/permute
-            # preserves the raw bytes; assign=True in load_state_dict handles
-            # the dtype reinterpretation downstream.
-            return cls._to_dense_target_layout(weight.contiguous(), meta_t)
+        if weight.ndim >= 3 and int(weight.shape[-1]) == 2:
+            output_major = weight.transpose(-3, -2)
+            if tuple(output_major.shape) == tuple(meta_t.shape):
+                return output_major
+
+            if (
+                meta_t.ndim == output_major.ndim - 1
+                and tuple(output_major.shape[:-2])
+                == tuple(meta_t.shape[:-1])
+                and int(output_major.shape[-2])
+                * int(output_major.shape[-1])
+                == int(meta_t.shape[-1])
+            ):
+                return output_major.reshape(meta_t.shape)
+
+            if (
+                meta_t.ndim == weight.ndim - 1
+                and tuple(weight.shape[:-2]) == tuple(meta_t.shape[:-1])
+                and int(weight.shape[-2]) * int(weight.shape[-1])
+                == int(meta_t.shape[-1])
+            ):
+                return weight.reshape(meta_t.shape)
 
         if (
-            (key.endswith(".weight_scale") or key.endswith("_weight_scale"))
-            and weight.numel() == meta_t.numel()
+            meta_t.ndim == weight.ndim + 1
+            and int(meta_t.shape[-1]) == 2
+            and tuple(weight.shape[:-1]) == tuple(meta_t.shape[:-2])
+            and int(weight.shape[-1])
+            == int(meta_t.shape[-2]) * int(meta_t.shape[-1])
         ):
-            # dtype check intentionally omitted: SGLang may store scales as
-            # float32 while the model declares uint8.  reshape preserves
-            # numel; assign=True handles dtype downstream.
-            return weight.contiguous().reshape(meta_t.shape)
-
-        float_dtypes = {torch.float16, torch.bfloat16, torch.float32}
-        if (
-            tuple(weight.shape) == tuple(meta_t.shape)
-            and weight.dtype in float_dtypes
-            and meta_t.dtype in float_dtypes
-        ):
-            return weight.to(dtype=meta_t.dtype)
+            return weight.reshape(meta_t.shape)
 
         return weight
+
+    @staticmethod
+    def _adapt_dtype(weight, meta_t):
+        if weight.dtype == meta_t.dtype:
+            return weight
+
+        float_dtypes = {torch.float16, torch.bfloat16, torch.float32}
+        if weight.dtype in float_dtypes and meta_t.dtype in float_dtypes:
+            return weight.to(dtype=meta_t.dtype)
+
+        byte_dtypes = {torch.int8, torch.uint8}
+        for dtype_name in (
+            "float8_e4m3fn",
+            "float8_e8m0fnu",
+            "float4_e2m1fn_x2",
+        ):
+            dtype = getattr(torch, dtype_name, None)
+            if dtype is not None:
+                byte_dtypes.add(dtype)
+
+        if (
+            weight.dtype in byte_dtypes
+            and meta_t.dtype in byte_dtypes
+            and weight.element_size() == meta_t.element_size()
+        ):
+            try:
+                return weight.view(meta_t.dtype)
+            except (RuntimeError, TypeError):
+                if {weight.dtype, meta_t.dtype} <= {torch.int8, torch.uint8}:
+                    return weight.to(dtype=meta_t.dtype)
+                # Never numerically cast FP4/FP8 payload bytes. Leave the
+                # mismatch visible if this torch_npu build cannot reinterpret
+                # the dtype without changing the encoded values.
+                return weight
+
+        return weight
+
+    @classmethod
+    def _adapt_weight(cls, key, weight, meta_t):
+        adapted = weight
+
+        if tuple(adapted.shape) != tuple(meta_t.shape):
+            if (
+                adapted.ndim == 2
+                and tuple(adapted.transpose(0, 1).shape)
+                == tuple(meta_t.shape)
+            ):
+                adapted = adapted.transpose(0, 1)
+            elif (
+                ".mlp." in key
+                and adapted.ndim >= 2
+                and meta_t.ndim == adapted.ndim + 2
+                and tuple(meta_t.shape[-2:]) == (16, 32)
+                and tuple(adapted.shape[:-2])
+                == tuple(meta_t.shape[:-4])
+            ):
+                adapted = cls._to_dense_target_layout(adapted, meta_t)
+            elif key.endswith((".weight_scale", "_weight_scale")):
+                adapted = cls._adapt_scale_layout(adapted, meta_t)
+
+        if tuple(adapted.shape) == tuple(meta_t.shape):
+            adapted = cls._adapt_dtype(adapted, meta_t)
+        return adapted
 
     def load_weights(self, weights_dict) -> None:
         weights_dict = dict(weights_dict)
         target_sd = self.model.state_dict()
 
-        # Map SGLang's _weight_scale_inv keys to megakernel's _weight_scale.
-        # SGLang's W4A8 quant method registers scales as "w13_weight_scale_inv"
-        # / "w2_weight_scale_inv", but megakernel's W4A8GroupedLinear declares
-        # "w13_weight_scale" / "w2_weight_scale".  The _inv suffix is dropped
-        # so the keys match the target state_dict.
         for key in list(weights_dict):
-            if key.endswith("_weight_scale_inv"):
+            if key.endswith("weight_scale_inv"):
                 mapped = key[:-len("_inv")]
                 if mapped not in weights_dict:
                     weights_dict[mapped] = weights_dict.pop(key)
 
         self._expand_sglang_fused_qkv_a_weights(weights_dict, target_sd)
 
-        # Normalize tensors against the model-declared target before the
-        # post-adapter audit.  This resolves the two compatible mismatch
-        # families observed in weight_diff.json:
-        #   * floating tensors with identical shapes but different precision;
-        #   * packed-W4 weights/scales with identical storage but different
-        #     logical/NZ views.
-        for key, meta_t in target_sd.items():
-            if key in weights_dict:
-                weights_dict[key] = self._adapt_weight(
-                    key, weights_dict[key], meta_t
-                )
         new_sd = {}
+        missing = []
+        shape_mismatch = []
+        dtype_mismatch = []
 
         for key, meta_t in target_sd.items():
-            if key in weights_dict.keys():
-                weight = weights_dict[key]
-                weight = self._adapt_weight(key, weight, meta_t)
-                if meta_t.shape != weight.shape:
-                    print(f"[Weight Shape Mismatch] ${key} target shape is ${tuple(meta_t.shape)}, but get ${tuple(weight.shape)}")
-                else:
-                    if meta_t.dtype != weight.dtype:
-                        print(f"[Weight dtype Mismatch] ${key} target dtype is ${meta_t.dtype}, but get ${weight.dtype}")
-                    print(f"[Debug] ${key} shape is ${tuple(meta_t.shape)}")
-                    new_sd[key] = weight
+            if key not in weights_dict:
+                missing.append((key, tuple(meta_t.shape), meta_t.dtype))
+                continue
+
+            weight = self._adapt_weight(key, weights_dict[key], meta_t)
+            if tuple(meta_t.shape) != tuple(weight.shape):
+                shape_mismatch.append(
+                    (key, tuple(meta_t.shape), tuple(weight.shape))
+                )
+                continue
+            if meta_t.dtype != weight.dtype:
+                dtype_mismatch.append((key, meta_t.dtype, weight.dtype))
+                continue
+
+            print(f"[Debug] {key} shape is {tuple(meta_t.shape)}")
+            new_sd[key] = weight
+
+        if missing or shape_mismatch or dtype_mismatch:
+            for key, shape, dtype in missing:
+                print(
+                    f"[Weight Missing] {key} target shape is {shape}, "
+                    f"target dtype is {dtype}",
+                    flush=True,
+                )
+            for key, expected, actual in shape_mismatch:
+                print(
+                    f"[Weight Shape Mismatch] {key} target shape is "
+                    f"{expected}, but get {actual}",
+                    flush=True,
+                )
+            for key, expected, actual in dtype_mismatch:
+                print(
+                    f"[Weight dtype Mismatch] {key} target dtype is "
+                    f"{expected}, but get {actual}",
+                    flush=True,
+                )
+            raise RuntimeError(
+                "SGLang ModelSlim-processed weights are not compatible with "
+                "Glm52MegaModel after adaptation: "
+                f"missing={len(missing)}, "
+                f"shape_mismatch={len(shape_mismatch)}, "
+                f"dtype_mismatch={len(dtype_mismatch)}"
+            )
 
         # assign=True后不做数据拷贝和buffer申请
         self.model.load_state_dict(new_sd, strict=True, assign=True)

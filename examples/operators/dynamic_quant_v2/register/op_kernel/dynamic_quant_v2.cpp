@@ -1,13 +1,6 @@
 /**
  * dynamic_quant_v2 kernel - Per-token dynamic quantization: BF16 to FP8_E4M3FN
- *
- * Adapted from ops-nn 950 (arch35) DynamicQuantRegbaseFullLoad pattern.
- *
- * Symmetric:   scale = absmax / 448,           y = x / scale
- * Asymmetric:  scale = (max-min) / 896,  offset = 448 - max/scale,
- *              y = x / scale + offset
- *
- * Uses pure MicroAPI VF for compute, matching ops-nn 950 approach.
+ * Optimized with double buffering.
  */
 
 #include "kernel_operator.h"
@@ -15,35 +8,31 @@
 
 using namespace AscendC;
 
-// ---- Constants for FP8_E4M3FN ---------------------------------------------
 constexpr float FP8_E4M3FN_MAX = 448.0f;
-constexpr float FP8_MAX_INV = 1.0f / FP8_E4M3FN_MAX;             // 1/448 for scale = absmax/448
-constexpr float FP8_OFFSET_INV = 1.0f / (FP8_E4M3FN_MAX * 2.0f); // 1/896 for asymmetric range
+constexpr float FP8_MAX_INV = 1.0f / FP8_E4M3FN_MAX;
+constexpr float FP8_OFFSET_INV = 1.0f / (FP8_E4M3FN_MAX * 2.0f);
 
 constexpr uint32_t ALIGN_BYTES = 32;
-constexpr uint32_t ALIGN_ELEM = ALIGN_BYTES / sizeof(uint16_t);    // 16
-constexpr uint16_t VL = AscendC::VECTOR_REG_WIDTH / sizeof(float); // 64
+constexpr uint32_t ALIGN_ELEM = ALIGN_BYTES / sizeof(uint16_t);
+constexpr uint16_t VL = AscendC::VECTOR_REG_WIDTH / sizeof(float);
+
+constexpr uint32_t DOUBLE_BUFFER = 2;
 
 __aicore__ static inline uint32_t AlignedD(uint32_t D) {
     return (D + ALIGN_ELEM - 1) / ALIGN_ELEM * ALIGN_ELEM;
 }
 
-// ---- Cast traits (FP32->FP8 with SAT+RINT) ---------------------------------
 static constexpr MicroAPI::CastTrait CAST_BF16_F32 = {
     MicroAPI::RegLayout::ZERO, MicroAPI::SatMode::UNKNOWN,
     MicroAPI::MaskMergeMode::ZEROING, AscendC::RoundMode::UNKNOWN};
 
 static constexpr MicroAPI::CastTrait CAST_F32_FP8 = {
-    MicroAPI::RegLayout::ZERO, MicroAPI::SatMode::SAT, // SAT clamp to [-448,448]
+    MicroAPI::RegLayout::ZERO, MicroAPI::SatMode::SAT,
     MicroAPI::MaskMergeMode::ZEROING, AscendC::RoundMode::CAST_RINT};
 
-// ---- DivSpecificMode for MicroAPI::Div -------------------------------------
 static constexpr MicroAPI::DivSpecificMode __divMode = {
     MicroAPI::MaskMergeMode::ZEROING, true};
 
-// ============================================================================
-// DynamicQuantV2Op
-// ============================================================================
 class DynamicQuantV2Op {
 public:
     __aicore__ inline void Init(
@@ -55,20 +44,16 @@ public:
     __aicore__ inline void Process();
 
 private:
-    // LoopProcess: CopyIn -> Compute -> CopyOut
-    __aicore__ inline void LoopProcess(int32_t multiRow, int32_t loopNum);
     __aicore__ inline void CopyIn(int32_t multiRow, int32_t loopNum);
     __aicore__ inline void Compute(int32_t multiRow);
     __aicore__ inline void CopyOut(int32_t multiRow, int32_t loopCount);
 
-    // ComputeVF wrappers
     __aicore__ inline void ComputeSymVF(__local_mem__ bfloat16_t *xAddr,
         __local_mem__ fp8_e4m3fn_t *yAddr, __local_mem__ float *scaleAddr, int32_t multiRow);
     __aicore__ inline void ComputeAsymVF(__local_mem__ bfloat16_t *xAddr,
         __local_mem__ fp8_e4m3fn_t *yAddr, __local_mem__ float *scaleAddr,
         __local_mem__ float *offsetAddr, int32_t multiRow);
 
-    // VF sub-functions (called inside __VEC_SCOPE__)
     __aicore__ inline void DataCopyInputVF(__local_mem__ bfloat16_t *xAddr,
         MicroAPI::RegTensor<float> &vregRes, MicroAPI::MaskReg pregMask);
 
@@ -86,51 +71,43 @@ private:
         MicroAPI::RegTensor<float> &vregDupScale,
         MicroAPI::RegTensor<float> &vregDupOffset, int32_t indexRow, bool isSym);
 
-    // Tiling data
     uint32_t coreNum_, rowLen_, alignedD_;
     uint32_t headCoreNum_, rowPerHead_, rowPerTail_;
     uint32_t multiRowHead_, multiRowTail_, totalRows_;
     uint32_t isSymmetrical_;
 
-    // Per-core assignment
     int32_t myRows_, multiRowNum_, loopCnt_, remainRow_;
     uint16_t tId_;
     int32_t blockIdx_;
 
-    // GM tensors
     GlobalTensor<bfloat16_t> inGm_;
     GlobalTensor<fp8_e4m3fn_t> outGm_;
     GlobalTensor<float> scaleGm_;
     GlobalTensor<float> offsetGm_;
 
-    // UB queues (TQue)
     TPipe *pipe_;
-    TQue<QuePosition::VECIN, 1> inQueue_;
-    TQue<QuePosition::VECOUT, 1> outQueue_;
-    TQue<QuePosition::VECOUT, 1> scaleQueue_;
-    TQue<QuePosition::VECOUT, 1> offsetQueue_;
+    TQue<QuePosition::VECIN, DOUBLE_BUFFER> inQueue_;
+    TQue<QuePosition::VECOUT, DOUBLE_BUFFER> outQueue_;
+    TQue<QuePosition::VECOUT, DOUBLE_BUFFER> scaleQueue_;
+    TQue<QuePosition::VECOUT, DOUBLE_BUFFER> offsetQueue_;
 
-    // derived params
-    uint32_t sizeHalfLen_;   // aligned row length
-    uint32_t outAlignLen_;   // output alignment
-    uint32_t tailNum_;       // last partial VL for mask
-    uint32_t lenGMMultiRow_; // elements per multiRow in GM (unaligned)
-    uint32_t lenMultiRow_;   // elements per multiRow in UB (aligned)
-    uint32_t sizeFloatLen_;  // aligned sizeof(float) * multiRowNum
-    uint32_t rightPadding_;  // sizeHalfLen - rowLen (for DataCopyPad)
+    uint32_t sizeHalfLen_;
+    uint32_t outAlignLen_;
+    uint32_t tailNum_;
+    uint32_t lenGMMultiRow_;
+    uint32_t lenMultiRow_;
+    uint32_t sizeFloatLen_;
+    uint32_t rightPadding_;
 };
 
-// ---- Init ----------------------------------------------------------------
 __aicore__ inline void DynamicQuantV2Op::Init(
     TPipe &pipe,
     __gm__ bfloat16_t *x, __gm__ fp8_e4m3fn_t *y,
     __gm__ float *s, __gm__ float *o,
     const TileOps::DynamicQuantV2TilingData &td, uint16_t tId) {
     pipe_ = &pipe;
-
     AscendC::SetCtrlSpr<60, 60>(0);
 
-    // ParseTilingData
     coreNum_ = td.coreNum;
     rowLen_ = td.rowLen;
     headCoreNum_ = td.headCoreNum;
@@ -142,8 +119,6 @@ __aicore__ inline void DynamicQuantV2Op::Init(
     isSymmetrical_ = td.isSymmetrical;
 
     alignedD_ = AlignedD(rowLen_);
-
-    // InitParams
     blockIdx_ = tId;
     tId_ = tId;
 
@@ -161,18 +136,18 @@ __aicore__ inline void DynamicQuantV2Op::Init(
     if (myRows_ == 0)
         return;
 
-    // derived params (with padding for alignment)
     sizeHalfLen_ = (rowLen_ + 15) / 16 * 16;
     rightPadding_ = sizeHalfLen_ - rowLen_;
     outAlignLen_ = rowLen_;
     tailNum_ = rowLen_ % VL;
     if (tailNum_ == 0)
         tailNum_ = VL;
-    lenGMMultiRow_ = multiRowNum_ * rowLen_;    // GM stride (unaligned)
-    lenMultiRow_ = multiRowNum_ * sizeHalfLen_; // UB stride (aligned)
-    sizeFloatLen_ = (multiRowNum_ + 7) / 8 * 8; // aligned to 8
+    lenGMMultiRow_ = multiRowNum_ * rowLen_;
+    lenMultiRow_ = multiRowNum_ * sizeHalfLen_;
+    sizeFloatLen_ = (multiRowNum_ + 7) / 8 * 8;
 
-    // InitAndSetBuffer: GM tensors + UB TQue buffers
+    // 移除 mask 成员变量创建
+
     uint32_t lenHead = rowPerHead_ * rowLen_;
     uint32_t lenTail = rowPerTail_ * rowLen_;
 
@@ -194,39 +169,39 @@ __aicore__ inline void DynamicQuantV2Op::Init(
         }
     }
 
-    // TQue buffers (aligned size)
-    pipe_->InitBuffer(inQueue_, 1, lenMultiRow_ * sizeof(uint16_t));
-    pipe_->InitBuffer(outQueue_, 1, multiRowNum_ * rowLen_ * sizeof(fp8_e4m3fn_t));
-    pipe_->InitBuffer(scaleQueue_, 1, sizeFloatLen_ * sizeof(float));
+    pipe_->InitBuffer(inQueue_, DOUBLE_BUFFER, lenMultiRow_ * sizeof(uint16_t));
+    pipe_->InitBuffer(outQueue_, DOUBLE_BUFFER, multiRowNum_ * rowLen_ * sizeof(fp8_e4m3fn_t));
+    pipe_->InitBuffer(scaleQueue_, DOUBLE_BUFFER, sizeFloatLen_ * sizeof(float));
     if (!isSymmetrical_) {
-        pipe_->InitBuffer(offsetQueue_, 1, sizeFloatLen_ * sizeof(float));
+        pipe_->InitBuffer(offsetQueue_, DOUBLE_BUFFER, sizeFloatLen_ * sizeof(float));
     }
 }
 
-// ---- Process: loop LoopProcess ---------------------------------------------
 __aicore__ inline void DynamicQuantV2Op::Process() {
     if (blockIdx_ >= static_cast<int32_t>(coreNum_))
         return;
 
+    if (loopCnt_ > 0) {
+        CopyIn(multiRowNum_, 0);
+    }
+
     for (int32_t i = 0; i < loopCnt_; i++) {
-        LoopProcess(multiRowNum_, i);
+        if (i + 1 < loopCnt_) {
+            CopyIn(multiRowNum_, i + 1);
+        }
+        Compute(multiRowNum_);
+        CopyOut(multiRowNum_, i);
     }
+
     if (remainRow_ > 0) {
-        LoopProcess(remainRow_, loopCnt_);
+        CopyIn(remainRow_, loopCnt_);
+        Compute(remainRow_);
+        CopyOut(remainRow_, loopCnt_);
     }
 }
 
-// ---- LoopProcess: CopyIn -> Compute -> CopyOut ----------------------------
-__aicore__ inline void DynamicQuantV2Op::LoopProcess(int32_t multiRow, int32_t loopNum) {
-    CopyIn(multiRow, loopNum);
-    Compute(multiRow);
-    CopyOut(multiRow, loopNum);
-}
-
-// ---- CopyIn: AllocTensor -> DataCopyPad (with pad) -> EnQue ----------------
 __aicore__ inline void DynamicQuantV2Op::CopyIn(int32_t multiRow, int32_t loopNum) {
     LocalTensor<bfloat16_t> inLocal = inQueue_.AllocTensor<bfloat16_t>();
-    // blockCount=multiRow, blockLen=rowLen*sized, each row padded to sizeHalfLen
     DataCopyExtParams copyParams{static_cast<uint16_t>(multiRow),
         static_cast<uint32_t>(rowLen_ * sizeof(bfloat16_t)), 0, 0, 0};
     DataCopyPadExtParams<bfloat16_t> padParams{true, 0, static_cast<uint8_t>(rightPadding_), 0};
@@ -234,7 +209,6 @@ __aicore__ inline void DynamicQuantV2Op::CopyIn(int32_t multiRow, int32_t loopNu
     inQueue_.EnQue(inLocal);
 }
 
-// ---- Compute: Alloc->DeQue->ComputeVF->EnQue->Free ------------------------
 __aicore__ inline void DynamicQuantV2Op::Compute(int32_t multiRow) {
     LocalTensor<float> scaleLocal = scaleQueue_.AllocTensor<float>();
     LocalTensor<fp8_e4m3fn_t> outLocal = outQueue_.AllocTensor<fp8_e4m3fn_t>();
@@ -260,12 +234,10 @@ __aicore__ inline void DynamicQuantV2Op::Compute(int32_t multiRow) {
     }
 }
 
-// ---- CopyOut: DeQue -> DataCopyPad -> FreeTensor --------------------------
 __aicore__ inline void DynamicQuantV2Op::CopyOut(int32_t multiRow, int32_t loopCount) {
     LocalTensor<fp8_e4m3fn_t> yLocal = outQueue_.DeQue<fp8_e4m3fn_t>();
     LocalTensor<float> scaleLocal = scaleQueue_.DeQue<float>();
 
-    // offset (asymmetric only)
     if (!isSymmetrical_) {
         LocalTensor<float> offsetLocal = offsetQueue_.DeQue<float>();
         DataCopyExtParams offsetCp{1, static_cast<uint32_t>(multiRow * sizeof(float)), 0, 0, 0};
@@ -273,12 +245,10 @@ __aicore__ inline void DynamicQuantV2Op::CopyOut(int32_t multiRow, int32_t loopC
         offsetQueue_.FreeTensor(offsetLocal);
     }
 
-    // y
     DataCopyExtParams yCp{static_cast<uint16_t>(multiRow),
         static_cast<uint32_t>(rowLen_ * sizeof(fp8_e4m3fn_t)), 0, 0, 0};
     DataCopyPad(outGm_[loopCount * lenGMMultiRow_], yLocal, yCp);
 
-    // scale
     DataCopyExtParams scaleCp{1, static_cast<uint32_t>(multiRow * sizeof(float)), 0, 0, 0};
     DataCopyPad(scaleGm_[loopCount * multiRowNum_], scaleLocal, scaleCp);
 
@@ -286,22 +256,14 @@ __aicore__ inline void DynamicQuantV2Op::CopyOut(int32_t multiRow, int32_t loopC
     scaleQueue_.FreeTensor(scaleLocal);
 }
 
-// ============================================================================
-// DataCopyInputVF: load BF16, unpack to F32
-// ============================================================================
 __aicore__ inline void DynamicQuantV2Op::DataCopyInputVF(
     __local_mem__ bfloat16_t *xAddr,
     MicroAPI::RegTensor<float> &vregRes, MicroAPI::MaskReg pregMask) {
     MicroAPI::RegTensor<bfloat16_t> vregX;
     MicroAPI::DataCopy<bfloat16_t, MicroAPI::LoadDist::DIST_UNPACK_B16>(vregX, xAddr);
     MicroAPI::Cast<float, bfloat16_t, CAST_BF16_F32>(vregRes, vregX, pregMask);
-    // Note: optional smooth Mul omitted (not needed)
 }
 
-// ============================================================================
-// ComputeScaleSymVF: symmetric scale
-//   Abs -> Max -> ReduceMax -> scale = absmax * (1/448)
-// ============================================================================
 __aicore__ inline void DynamicQuantV2Op::ComputeScaleSymVF(
     __local_mem__ bfloat16_t *xAddr, __local_mem__ float *scaleAddr,
     MicroAPI::RegTensor<float> &vregDupScale, int32_t indexRow) {
@@ -321,9 +283,8 @@ __aicore__ inline void DynamicQuantV2Op::ComputeScaleSymVF(
     MicroAPI::Duplicate(vregMaxX, -__builtin_inff(), preg1);
 
     for (uint16_t j = 0; j < vfLoop; j++) {
-        MicroAPI::MaskReg preg0 = MicroAPI::UpdateMask<float>(rowCount);
-        DataCopyInputVF(xAddr + indexRow * rowCount + j * VL, vregInput, preg0);
-        MicroAPI::Abs(vregAbs, vregInput, preg0);
+        DataCopyInputVF(xAddr + indexRow * rowCount + j * VL, vregInput, preg1);
+        MicroAPI::Abs(vregAbs, vregInput, preg1);
         MicroAPI::Max(vregMaxX, vregAbs, vregMaxX, preg1);
     }
 
@@ -335,10 +296,6 @@ __aicore__ inline void DynamicQuantV2Op::ComputeScaleSymVF(
     MicroAPI::DataCopyUnAlignPost(scaleAddr, ureg0, 0);
 }
 
-// ============================================================================
-// ComputeScaleAsymVF: asymmetric scale+offset
-//   Max+Min simultaneous tracking + tail handling
-// ============================================================================
 __aicore__ inline void DynamicQuantV2Op::ComputeScaleAsymVF(
     __local_mem__ bfloat16_t *xAddr, __local_mem__ float *scaleAddr,
     __local_mem__ float *offsetAddr,
@@ -371,10 +328,8 @@ __aicore__ inline void DynamicQuantV2Op::ComputeScaleAsymVF(
     MicroAPI::Duplicate(vregMaxX, -__builtin_inff(), preg1);
     MicroAPI::Duplicate(vregMinX, __builtin_inff(), preg1);
 
-    // Track Max & Min (except last VL; tail handled separately for Min correctness)
     for (uint16_t j = 0; j < vfLoop - 1; j++) {
-        MicroAPI::MaskReg preg0 = MicroAPI::UpdateMask<float>(rowCount);
-        DataCopyInputVF(xAddr + indexRow * rowCount + j * VL, vregInput, preg0);
+        DataCopyInputVF(xAddr + indexRow * rowCount + j * VL, vregInput, preg1);
         MicroAPI::Max(vregMaxX, vregInput, vregMaxX, preg1);
         MicroAPI::Min(vregMinX, vregInput, vregMinX, preg1);
     }
@@ -382,28 +337,23 @@ __aicore__ inline void DynamicQuantV2Op::ComputeScaleAsymVF(
     MicroAPI::ReduceMax(vregReduceMaxX, vregMaxX, preg1);
     MicroAPI::ReduceMin(vregReduceMinX, vregMinX, preg1);
 
-    // Handle last VL (tail): use ReduceMax/Min directly (not lane-wise Min)
     MicroAPI::MaskReg preg4 = MicroAPI::UpdateMask<float>(sregTail);
     DataCopyInputVF(xAddr + indexRow * rowCount + (vfLoop - 1) * VL, vregInput, preg4);
     MicroAPI::ReduceMax(vregReduceMaxXTail, vregInput, preg4);
     MicroAPI::ReduceMin(vregReduceMinXTail, vregInput, preg4);
 
-    // Final max/min across main + tail
     MicroAPI::Max(vregFinalMax, vregReduceMaxX, vregReduceMaxXTail, preg5);
     MicroAPI::Min(vregFinalMin, vregReduceMinX, vregReduceMinXTail, preg5);
 
-    // scale = (max - min) * (1/896)
     MicroAPI::Sub(vregMaxSubMin, vregFinalMax, vregFinalMin, preg5);
     MicroAPI::Muls(vregScale, vregMaxSubMin, FP8_OFFSET_INV, preg5);
     MicroAPI::Duplicate(vregDupScale, vregScale, preg1);
 
-    // offset = 448 - max/scale
     MicroAPI::Div<float, &__divMode>(vregMaxDivScale, vregFinalMax, vregScale, preg5);
     MicroAPI::Muls(vregNegMaxDivScale, vregMaxDivScale, -1.0f, preg5);
     MicroAPI::Adds(vregOffset, vregNegMaxDivScale, FP8_E4M3FN_MAX, preg5);
     MicroAPI::Duplicate(vregDupOffset, vregOffset, preg1);
 
-    // Store scale & offset to UB
     MicroAPI::DataCopyUnAlign<float, MicroAPI::PostLiteral::POST_MODE_UPDATE>(
         scaleAddr, vregScale, ureg0, 1);
     MicroAPI::DataCopyUnAlign<float, MicroAPI::PostLiteral::POST_MODE_UPDATE>(
@@ -412,9 +362,6 @@ __aicore__ inline void DynamicQuantV2Op::ComputeScaleAsymVF(
     MicroAPI::DataCopyUnAlignPost(offsetAddr, ureg1, 0);
 }
 
-// ============================================================================
-// ComputeYVF: y = x / scale [+ offset], Cast to FP8 (SAT+RINT)
-// ============================================================================
 __aicore__ inline void DynamicQuantV2Op::ComputeYVF(
     __local_mem__ bfloat16_t *xAddr, __local_mem__ fp8_e4m3fn_t *yAddr,
     MicroAPI::RegTensor<float> &vregDupScale,
@@ -424,11 +371,10 @@ __aicore__ inline void DynamicQuantV2Op::ComputeYVF(
     MicroAPI::RegTensor<float> vregYFp32;
     MicroAPI::RegTensor<fp8_e4m3fn_t> vregY;
 
-    uint32_t sreg1 = sizeHalfLen_;
     uint16_t vfLoop = (sizeHalfLen_ + VL - 1) / VL;
+    MicroAPI::MaskReg preg2 = MicroAPI::CreateMask<float, MicroAPI::MaskPattern::ALL>();
 
     for (uint16_t j = 0; j < vfLoop; j++) {
-        MicroAPI::MaskReg preg2 = MicroAPI::UpdateMask<float>(sreg1);
         auto storeAddr = yAddr + indexRow * outAlignLen_ + j * VL;
 
         DataCopyInputVF(xAddr + indexRow * sizeHalfLen_ + j * VL, vregInput, preg2);
@@ -440,36 +386,25 @@ __aicore__ inline void DynamicQuantV2Op::ComputeYVF(
             MicroAPI::Add(vregYFp32, vregXDivScale, vregDupOffset, preg2);
         }
 
-        // Cast FP32 -> FP8_E4M3FN with SAT + RINT
         MicroAPI::Cast<fp8_e4m3fn_t, float, CAST_F32_FP8>(vregY, vregYFp32, preg2);
-
-        // Store FP8 (DIST_PACK4_B32)
         MicroAPI::DataCopy<fp8_e4m3fn_t, MicroAPI::StoreDist::DIST_PACK4_B32>(
             storeAddr, vregY, preg2);
     }
 }
 
-// ============================================================================
-// ComputeSymVF: single VEC_SCOPE for all rows
-//   ComputeScaleSymVF -> ComputeYVF for each row
-// ============================================================================
 __aicore__ inline void DynamicQuantV2Op::ComputeSymVF(
     __local_mem__ bfloat16_t *xAddr, __local_mem__ fp8_e4m3fn_t *yAddr,
     __local_mem__ float *scaleAddr, int32_t multiRow) {
     __VEC_SCOPE__ {
         for (uint16_t indexRow = 0; indexRow < static_cast<uint16_t>(multiRow); indexRow++) {
             MicroAPI::RegTensor<float> vregDupScale;
-            MicroAPI::RegTensor<float> vregDupOffset; // unused for sym
+            MicroAPI::RegTensor<float> vregDupOffset;
             ComputeScaleSymVF(xAddr, scaleAddr + indexRow, vregDupScale, indexRow);
             ComputeYVF(xAddr, yAddr, vregDupScale, vregDupOffset, indexRow, true);
         }
     }
 }
 
-// ============================================================================
-// ComputeAsymVF: single VEC_SCOPE for all rows
-//   ComputeScaleAsymVF -> ComputeYVF for each row
-// ============================================================================
 __aicore__ inline void DynamicQuantV2Op::ComputeAsymVF(
     __local_mem__ bfloat16_t *xAddr, __local_mem__ fp8_e4m3fn_t *yAddr,
     __local_mem__ float *scaleAddr, __local_mem__ float *offsetAddr, int32_t multiRow) {
@@ -484,9 +419,6 @@ __aicore__ inline void DynamicQuantV2Op::ComputeAsymVF(
     }
 }
 
-// ============================================================================
-// Kernel entry points
-// ============================================================================
 extern "C" __attribute__((noinline)) __aicore__ void tiled_dynamic_quant_v2_impl(
     __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt) {
     __gm__ uint64_t *io = (__gm__ uint64_t *)((__gm__ char *)ios);

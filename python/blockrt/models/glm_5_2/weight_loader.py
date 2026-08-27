@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import torch
 import torch_npu
+from safetensors import safe_open
 from safetensors.torch import load_file
 
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5
@@ -27,6 +28,12 @@ __all__ = [
     "WeightLoader",
     "load_glm5_2_weights",
 ]
+
+
+def _weight_debug(message: str) -> None:
+    """Emit verbose loader diagnostics only when explicitly requested."""
+    if os.environ.get("GLM52_WEIGHT_DEBUG", "0") == "1":
+        print(message, flush=True)
 
 
 class WeightLoader:
@@ -47,6 +54,7 @@ class WeightLoader:
     ) -> None:
         self.model_args = model_args
         self.model_dir = model_dir
+        self._experts_pre_sharded = False
 
     def _check_dir(self) -> None:
         if not os.path.isdir(self.model_dir):
@@ -68,8 +76,75 @@ class WeightLoader:
                 needed_shards.add(shard)
         return sorted(needed_shards)
 
-    def _load_via_index(self) -> Dict[str, torch.Tensor]:
-        """Load only the shards needed for the configured layers."""
+    def _load_moe_tp_slice(
+        self,
+        tensor_reader,
+        key: str,
+        shape: list[int],
+        weight_map: Dict[str, str],
+        tp_size: int,
+        tp_rank: int,
+    ) -> torch.Tensor:
+        """Materialize only this rank's slice of a checkpoint MoE tensor.
+
+        Routed and shared gate/up tensors are concatenated before their
+        output dimension is TP-sharded.  Down tensors are row-parallel and
+        therefore shard their packed input/scale dimension.  Slicing through
+        ``safe_open.get_slice`` avoids faulting the other ranks' pages from
+        the 417 GB checkpoint into every process.
+        """
+        is_gate = ".gate_proj." in key
+        is_up = ".up_proj." in key
+        is_down = ".down_proj." in key
+
+        if is_gate or is_up:
+            # Older checkpoints may store only the up-projection scale.  That
+            # scale is sharded directly rather than as a gate/up concatenation.
+            gate_scale_key = key.replace(".up_proj.", ".gate_proj.")
+            up_scale_without_gate = (
+                is_up
+                and key.endswith("weight_scale")
+                and gate_scale_key not in weight_map
+            )
+            if up_scale_without_gate:
+                part = shape[0] // tp_size
+                start = tp_rank * part
+                return tensor_reader[start:start + part]
+
+            combined_size = shape[0] * 2
+            if combined_size % tp_size != 0:
+                raise RuntimeError(
+                    f"MoE gate/up dimension is not TP divisible: "
+                    f"key={key}, shape={shape}, tp_size={tp_size}"
+                )
+            part = combined_size // tp_size
+            rank_start = tp_rank * part
+            rank_end = rank_start + part
+            projection_offset = 0 if is_gate else shape[0]
+            local_start = max(rank_start, projection_offset) - projection_offset
+            local_end = min(rank_end, projection_offset + shape[0]) - projection_offset
+            local_start = max(0, local_start)
+            local_end = max(local_start, min(shape[0], local_end))
+            return tensor_reader[local_start:local_end]
+
+        if is_down:
+            if len(shape) < 2 or shape[1] % tp_size != 0:
+                raise RuntimeError(
+                    f"MoE down dimension is not TP divisible: "
+                    f"key={key}, shape={shape}, tp_size={tp_size}"
+                )
+            part = shape[1] // tp_size
+            start = tp_rank * part
+            return tensor_reader[:, start:start + part]
+
+        return tensor_reader[:]
+
+    def _load_via_index(
+        self,
+        tp_size: int = 1,
+        tp_rank: int = 0,
+    ) -> Dict[str, torch.Tensor]:
+        """Load needed tensors, pre-sharding MoE data directly from files."""
         index_path = os.path.join(self.model_dir, self.INDEX_FILE)
         if not os.path.exists(index_path):
             return {}
@@ -81,15 +156,41 @@ class WeightLoader:
         if not weight_map:
             return {}
 
-        shard_files = self._needed_shards_from_index(weight_map)
+        n_layers = self.model_args.num_hidden_layers
+        needed_prefixes = {f"model.layers.{i}." for i in range(n_layers)}
+        needed_prefixes.update(("model.embed_tokens", "model.norm", "lm_head", "rot"))
+        keys_by_shard: Dict[str, list[str]] = {}
+        for key, shard_file in weight_map.items():
+            if any(key.startswith(prefix) for prefix in needed_prefixes):
+                keys_by_shard.setdefault(shard_file, []).append(key)
+
         weight_dict: Dict[str, torch.Tensor] = {}
-        for shard_file in shard_files:
+        for shard_file in sorted(keys_by_shard):
             shard_path = os.path.join(self.model_dir, shard_file)
             if not os.path.exists(shard_path):
                 raise FileNotFoundError(
                     f"Shard file listed in index not found: {shard_file}"
                 )
-            weight_dict.update(load_file(shard_path, device="cpu"))
+            with safe_open(shard_path, framework="pt", device="cpu") as reader:
+                for key in keys_by_shard[shard_file]:
+                    is_moe_tensor = (
+                        ".mlp.experts." in key
+                        or ".mlp.shared_experts." in key
+                    )
+                    if tp_size > 1 and is_moe_tensor:
+                        tensor_reader = reader.get_slice(key)
+                        weight_dict[key] = self._load_moe_tp_slice(
+                            tensor_reader,
+                            key,
+                            tensor_reader.get_shape(),
+                            weight_map,
+                            tp_size,
+                            tp_rank,
+                        )
+                    else:
+                        weight_dict[key] = reader.get_tensor(key)
+
+        self._experts_pre_sharded = tp_size > 1
         return weight_dict
 
     def _load_via_glob(self) -> Dict[str, torch.Tensor]:
@@ -119,8 +220,9 @@ class WeightLoader:
         """
         self._check_dir()
 
-        weight_dict = self._load_via_index()
+        weight_dict = self._load_via_index(tp_size=tp_size, tp_rank=tp_rank)
         if not weight_dict:
+            self._experts_pre_sharded = False
             weight_dict = self._load_via_glob()
 
         if not weight_dict:
@@ -237,13 +339,12 @@ class WeightLoader:
 
             # Checkpoint tensors are packed ND [E,N,K/2].  Keep that order for
             # dtype-aware ND->NZ conversion, matching the verified dense path.
-            fused_w13_weight = fused_w13_weight.clone().npu()
-            if tp_size > 1:
+            if tp_size > 1 and not self._experts_pre_sharded:
                 _n = fused_w13_weight.shape[1] // tp_size
                 fused_w13_weight = fused_w13_weight[
                     :, tp_rank * _n:(tp_rank + 1) * _n, :
-                ].clone()
-                torch.npu.empty_cache()
+                ].contiguous()
+            fused_w13_weight = fused_w13_weight.npu()
             fused_w13_weight = torch_npu.npu_format_cast(
                 fused_w13_weight,
                 ACL_FORMAT_FRACTAL_NZ,
@@ -258,13 +359,12 @@ class WeightLoader:
                 b0,
             ])
 
-            fused_w2_weight = fused_w2_weight.clone().npu()
-            if tp_size > 1:
+            if tp_size > 1 and not self._experts_pre_sharded:
                 _k = fused_w2_weight.shape[2] // tp_size
                 fused_w2_weight = fused_w2_weight[
                     :, :, tp_rank * _k:(tp_rank + 1) * _k
-                ].clone()
-                torch.npu.empty_cache()
+                ].contiguous()
+            fused_w2_weight = fused_w2_weight.npu()
             fused_w2_weight = torch_npu.npu_format_cast(
                 fused_w2_weight,
                 ACL_FORMAT_FRACTAL_NZ,
@@ -280,48 +380,46 @@ class WeightLoader:
             ])
 
             shared_gate_up_weight = torch.cat((shared_gate_weight, shared_up_weight), 0)
-            shared_gate_up_weight = shared_gate_up_weight.clone().npu()
-            if tp_size > 1:
+            if tp_size > 1 and not self._experts_pre_sharded:
                 _n = shared_gate_up_weight.shape[0] // tp_size
                 shared_gate_up_weight = shared_gate_up_weight[
                     tp_rank * _n:(tp_rank + 1) * _n, :
-                ].clone()
-                torch.npu.empty_cache()
+                ].contiguous()
+            shared_gate_up_weight = shared_gate_up_weight.npu()
             shared_gate_up_weight = torch_npu.npu_format_cast(
                 shared_gate_up_weight,
                 ACL_FORMAT_FRACTAL_NZ,
                 customize_dtype=torch.float8_e4m3fn,
                 input_dtype=torch_npu.float4_e2m1fn_x2,
             )
-            print(f"[loader][NZ]{shared_gate_up_weight.shape=}", flush=True)
+            _weight_debug(f"[loader][NZ]{shared_gate_up_weight.shape=}")
             shared_gate_up_weight = shared_gate_up_weight.reshape([
                 shared_gate_up_weight.shape[1] // b0,
                 shared_gate_up_weight.shape[0] // a0,
                 a0,
                 b0,
             ])
-            print(f"[loader][NZ1]{shared_gate_up_weight.shape=}", flush=True)
-            shared_down_weight = shared_down_weight.clone().npu()
-            if tp_size > 1:
+            _weight_debug(f"[loader][NZ1]{shared_gate_up_weight.shape=}")
+            if tp_size > 1 and not self._experts_pre_sharded:
                 _k = shared_down_weight.shape[1] // tp_size
                 shared_down_weight = shared_down_weight[
                     :, tp_rank * _k:(tp_rank + 1) * _k
-                ].clone()
-                torch.npu.empty_cache()
+                ].contiguous()
+            shared_down_weight = shared_down_weight.npu()
             shared_down_weight = torch_npu.npu_format_cast(
                 shared_down_weight,
                 ACL_FORMAT_FRACTAL_NZ,
                 customize_dtype=torch.float8_e4m3fn,
                 input_dtype=torch_npu.float4_e2m1fn_x2,
             )
-            print(f"[loader][NZ]{shared_down_weight.shape=}", flush=True)
+            _weight_debug(f"[loader][NZ]{shared_down_weight.shape=}")
             shared_down_weight = shared_down_weight.reshape([
                 shared_down_weight.shape[1] // b0,
                 shared_down_weight.shape[0] // a0,
                 a0,
                 b0,
             ])
-            print(f"[loader][NZ1]{shared_down_weight.shape=}", flush=True)
+            _weight_debug(f"[loader][NZ1]{shared_down_weight.shape=}")
 
             routed_n = self.model_args.moe_intermediate_size // tp_size
             expected_packed_shapes = {
@@ -375,7 +473,7 @@ class WeightLoader:
             shared_down_weight_scale = shared_down_weight_scale.reshape([shared_down_weight_scale.shape[0], shared_down_weight_scale.shape[1] // 2, 2])
 
 
-            if tp_size > 1:
+            if tp_size > 1 and not self._experts_pre_sharded:
                 _n = fused_w13_weight_scale.shape[1] // tp_size
                 fused_w13_weight_scale = fused_w13_weight_scale[:, tp_rank * _n:(tp_rank + 1) * _n, :, :].clone()
                 _n = fused_w2_weight_scale.shape[2] // tp_size
@@ -442,7 +540,7 @@ def load_glm5_2_weights(
         Dense MLP quantized weights are converted to NZ format via
         ``npu_format_cast``, matching what vLLM provides downstream.
     """
-    print(f"[load_glm5_2_weights]{tp_size=}", flush=True)
+    _weight_debug(f"[load_glm5_2_weights]{tp_size=}")
     if model_args is None:
         model_args = ModelArgsGLM5()
     weight_dict = WeightLoader(model_args, model_dir).load(device=device, tp_size=tp_size, tp_rank=tp_rank)
@@ -457,15 +555,14 @@ def load_glm5_2_weights(
         except Exception:
             return t
     if tp_size > 1:
-        wkeys = weight_dict.keys()
-        print(f"{wkeys=}", flush=True)
-
         # lm_head: column parallel (split dim 0 = vocab_size)
         w_key = "lm_head.weight"
         if w_key in weight_dict:
             w = weight_dict[w_key]
             n_part = w.shape[0] // tp_size
-            weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part]
+            weight_dict[w_key] = w[
+                tp_rank * n_part:(tp_rank + 1) * n_part
+            ].clone()
 
         for layer_idx in range(n_layers):
             # q_b_proj: column parallel (split dim 0)
@@ -473,49 +570,59 @@ def load_glm5_2_weights(
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[0] // tp_size
-                weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part]
+                weight_dict[w_key] = w[
+                    tp_rank * n_part:(tp_rank + 1) * n_part
+                ].clone()
             s_key = f"model.layers.{layer_idx}.self_attn.q_b_proj.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 n_part = s.shape[0] // tp_size
-                weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part]
+                weight_dict[s_key] = s[
+                    tp_rank * n_part:(tp_rank + 1) * n_part
+                ].clone()
 
             # kv_b_proj: column parallel (split dim 0)
             w_key = f"model.layers.{layer_idx}.self_attn.kv_b_proj.weight"
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[0] // tp_size
-                weight_dict[w_key] = w[tp_rank * n_part:(tp_rank + 1) * n_part]
+                weight_dict[w_key] = w[
+                    tp_rank * n_part:(tp_rank + 1) * n_part
+                ].clone()
 
             # o_proj: row parallel (split dim 1)
             w_key = f"model.layers.{layer_idx}.self_attn.o_proj.weight"
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 k_part = w.shape[1] // tp_size
-                weight_dict[w_key] = w[:, tp_rank * k_part:(tp_rank + 1) * k_part]
+                weight_dict[w_key] = w[
+                    :, tp_rank * k_part:(tp_rank + 1) * k_part
+                ].clone()
             s_key = f"model.layers.{layer_idx}.self_attn.o_proj.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
                 k_part = s.shape[1] // tp_size
-                weight_dict[s_key] = s[:, tp_rank * k_part:(tp_rank + 1) * k_part]
+                weight_dict[s_key] = s[
+                    :, tp_rank * k_part:(tp_rank + 1) * k_part
+                ].clone()
 
         for layer_idx in range(n_dense):
             for proj in ("gate_proj", "up_proj"):
                 w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
                 if w_key in weight_dict:
                     w = weight_dict[w_key].permute(1,0)
-                    print(f"[gate_proj/up_proj]w{weight_dict[w_key].shape=}")
+                    _weight_debug(f"[gate_proj/up_proj]w{weight_dict[w_key].shape=}")
                     n_part = w.shape[1] // tp_size
                     weight_dict[w_key] = w[:,tp_rank * n_part:(tp_rank + 1) * n_part].clone()
-                print(f"[gate_proj/up_proj]{weight_dict[w_key].shape=}")
+                _weight_debug(f"[gate_proj/up_proj]{weight_dict[w_key].shape=}")
 
                 s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
                 if s_key in weight_dict:
                     s = weight_dict[s_key]
-                    print(f"[gate_proj/up_proj]s{weight_dict[s_key].shape=}")
+                    _weight_debug(f"[gate_proj/up_proj]s{weight_dict[s_key].shape=}")
                     n_part = s.shape[0] // tp_size
                     weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
-                print(f"[gate_proj/up_proj]{weight_dict[s_key].shape=}")
+                _weight_debug(f"[gate_proj/up_proj]{weight_dict[s_key].shape=}")
 
             w_key = f"model.layers.{layer_idx}.mlp.down_proj.weight"
             if w_key in weight_dict:
@@ -560,7 +667,7 @@ def load_glm5_2_weights(
         # print(f"{gate_w.shape=} {fused.shape=}", flush=True)
         wkey = f"model.layers.{layer_idx}.mlp.gate_up_proj.weight"
         weight_dict[wkey] = fused
-        print(f"[FUSED W] {wkey=} {fused.shape=}", flush=True)
+        _weight_debug(f"[FUSED W] {wkey=} {fused.shape=}")
         gate_ws = weight_dict[f"model.layers.{layer_idx}.mlp.gate_proj.weight_scale"]
         up_ws = weight_dict[f"model.layers.{layer_idx}.mlp.up_proj.weight_scale"]
         if gate_ws.shape != up_ws.shape:
@@ -576,7 +683,7 @@ def load_glm5_2_weights(
         s_key = f"model.layers.{layer_idx}.mlp.gate_up_proj.weight_scale"
         weight_dict[s_key] = fused_s
 
-        print(f"[FUSED WS] {s_key=} {fused_s.shape=}", flush=True)
+        _weight_debug(f"[FUSED WS] {s_key=} {fused_s.shape=}")
         for proj in ("gate_up_proj", "down_proj"):
             w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
             if w_key in weight_dict:
@@ -639,7 +746,7 @@ def load_glm5_2_weights(
                 #     # Merge adjacent groups via max (conservative for E8M0).
                 #     factor = n_groups_ckpt // n_groups_kernel
                 #     s = s.reshape(*s.shape[:-1], n_groups_kernel, factor).amax(dim=-1)
-                print(f"[RESHAPE S]{s_key=} {s.shape=}", flush=True)
+                _weight_debug(f"[RESHAPE S]{s_key=} {s.shape=}")
                 if len(s.shape) == 2:
                     s = s.reshape(s.shape[0], s.shape[1] // 2, 2)
                 # Add MX scale copy group dimension: [N, ceil(K/64)] → [N, ceil(K/64), 2]

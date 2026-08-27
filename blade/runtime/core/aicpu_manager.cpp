@@ -22,6 +22,7 @@
 #include <pthread.h>
 #include <thread>
 #include <chrono>
+#include <algorithm>
 #include <sched.h>
 
 #include "securec.h"
@@ -37,7 +38,8 @@ uint64_t rdtsc_resolution_hz = 0;
 void* g_profile_base = nullptr;
 unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
 int g_cpu_dim = 0;
-profile_level_t g_profile_filter_level = LOG_LEVEL_0;
+bool g_profile_enabled = false;
+int g_profile_filter_level = LOG_LEVEL_0;
 PreloadTaskInfo g_preload_tileinfo[MAX_CPU_DIM];
 #if MEGAKERNEL_KO_ENABLE
 const char *g_ko_filename = "/dev/aic-pt";
@@ -86,8 +88,13 @@ public:
     }
 } g_cleaner;
 
-int profile_init(int cpu_dim)
+int profile_init(int cpu_dim, bool enabled, int filter_level)
 {
+    g_profile_enabled = enabled;
+    g_profile_filter_level = std::max(0, std::min(filter_level, 5));
+    if (!g_profile_enabled) {
+        return 0;
+    }
     MK_ASSERT(0 == rdtsc_init());
 
     // 分配内存
@@ -107,7 +114,9 @@ void profile_dump(int cpuid)
     char filename[256];
     sprintf_s(filename, sizeof(filename), "/var/log/npu/hisi_logs/raw_profile_%d.data", cpuid);
 
-    FILE* fp = fopen(filename, "a");
+    // Each AICPU thread owns a distinct file. Truncate it for this dump so a
+    // new workload can never append events to stale profiling data.
+    FILE* fp = fopen(filename, "w");
     if (fp == nullptr)
         return;
 
@@ -141,27 +150,10 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
     int cpu = sched_getcpu();
 
-#ifdef ENABLE_PROFILE
-    const char *cleanup_cmd =
-        "rm -rf /var/log/npu/hisi_logs/mega_pk_log.log"
-        " /var/log/npu/hisi_logs/raw_profile_*.data"
-        " /var/log/npu/hisi_logs/raw_profile_aicore_*.data";
-    FILE *cfp = popen(cleanup_cmd, "r");
-    if (cfp) {
-        char cbuf[256];
-        while (fgets(cbuf, sizeof(cbuf), cfp) != nullptr) {
-        }
-        pclose(cfp);
-    }
-#endif
-
     std::string device_log_path = "/var/log/npu/hisi_logs/mega_pk_log.log";
     mk_logger_init_with_path(device_log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
-#ifdef ENABLE_PROFILE
-    mk_info("profile cleanup done");
-#endif
 
     struct sigaction sa;
     sa.sa_handler = sigHandler;
@@ -408,7 +400,9 @@ static inline uint64_t getDataBaseHighValue(uint32_t globalBlockID, uint32_t reg
 
 int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 {
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+    if ((ctx->profileFlags & MEGA_PROFILE_AICORE) == 0 || ctx->profSts == nullptr) {
+        return 0;
+    }
     volatile struct Metrics* metric = &(ctx->profSts)[cid];
     if (metric == nullptr) {
         mk_debug("aicore %d Null metric.\n", cid);
@@ -424,15 +418,15 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
     };
 
     std::string cat = "aic_op";
-    if (cid > g_lctx.blockDim)
+    if (cid > g_lctx.blockDim) {
         cat = "aiv_op";
+    }
     for (int i = 0; i < metric->taskCount; ++i) {
         volatile TaskStat* stat = &(metric->tasks[i]);
         std::string name = std::to_string(stat->opId) + "_" + std::to_string(stat->tileId);
         fprintf(fp, "%c %s %s %d %d %llu %llu\n", 'X', cat.c_str(), name.c_str(), 5678, cid, stat->execStart,
                 stat->execEnd - stat->execStart);
     }
-#endif
     return 0;
 }
 
@@ -440,7 +434,9 @@ int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[256];
     sprintf(filename, "/var/log/npu/hisi_logs/raw_profile_aicore_%d.data", tid);
-    FILE* fp = fopen(filename, "a");
+    // Each scheduler thread owns a distinct AICore profile file. Replace the
+    // prior workload's file instead of relying on a global wildcard cleanup.
+    FILE* fp = fopen(filename, "w");
     if (fp == nullptr)
         return -1;
 
@@ -770,8 +766,10 @@ static void handleVecPreLaunch(uint16_t tid)
             t.opId = opId;
             t.tileId = static_cast<uint16_t>(tileId);
             t.tileCnt = tileCnt;
+            t.taskMode = 0;
             t.scoreboradPtr = static_cast<void*>(sbBase + baseIndex + tileId);
             t.data = nullptr;
+            t.dependInfo = nullptr;
             lazy.indexAiv.push_back(&t);
             index = offset + ((g_index[tid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
         }
@@ -785,8 +783,10 @@ static void handleVecPreLaunch(uint16_t tid)
         t.opId = preload.opId;
         t.tileId = preload.tileId;
         t.tileCnt = preload.tileCnt;
+        t.taskMode = 0;
         t.scoreboradPtr = static_cast<void*>(static_cast<int*>(preload.scoreboardBasePtr) + preload.baseIndex + preload.tileId);
         t.data = nullptr;
+        t.dependInfo = nullptr;
         ++g_lctx.tileLaunchedCnt;
         MK_ASSERT(0 == rte_ring_enqueue(g_taskPrefetchQueueAiv, static_cast<void*>(&t)));
     }
@@ -812,8 +812,10 @@ static void handleNonVecPreLaunch(uint16_t tid)
             t.opId = opId;
             t.tileId = static_cast<uint16_t>(tileId);
             t.tileCnt = tileCnt;
+            t.taskMode = 0;
             t.scoreboradPtr = static_cast<void*>(sbBase + baseIndex + tileId);
             t.data = nullptr;
+            t.dependInfo = nullptr;
             lazy.indexAic.push_back(&t);
             index = offset + ((g_index[tid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
         }
@@ -828,8 +830,10 @@ static void handleNonVecPreLaunch(uint16_t tid)
         t.opId = preload.opId;
         t.tileId = preload.tileId;
         t.tileCnt = preload.tileCnt;
+        t.taskMode = 0;
         t.scoreboradPtr = static_cast<void*>(static_cast<int*>(preload.scoreboardBasePtr) + preload.baseIndex + preload.tileId);
         t.data = nullptr;
+        t.dependInfo = nullptr;
         MK_ASSERT(0 == rte_ring_enqueue(g_taskPrefetchQueueAic, static_cast<void*>(&t)));
     }
     preload.valid = OLD_PRELOAD_INFO;
@@ -890,19 +894,28 @@ void handleDispatchedTasks(TileCallback cb) {
 void processTaskBatch(TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb,
     int threadID, const TaskEle& task)
 {
-    if (std::get<0>(lastCb) == task.opId) {
-        std::get<2>(lastCb).push_back(task.tileId);
-    } else {
+    auto& lastOpId = std::get<0>(lastCb);
+    auto& lastTileCnt = std::get<1>(lastCb);
+    auto& lastTileIds = std::get<2>(lastCb);
+    if (lastOpId == task.opId) {
+        lastTileIds.push_back(task.tileId);
+        return;
+    }
+
+    // lastCb starts each polling pass with a sentinel op and no tiles. Do not
+    // enter the shared-object callback or flush lazy queues for that empty batch.
+    if (!lastTileIds.empty()) {
         PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_1)
-        cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, g_lctx.cpuDim);
+        cb(cbCtx, lastOpId, lastTileIds, lastTileCnt, curTid, g_lctx.cpuDim);
         PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_1, curTid)
         lazyTileEnque(threadID, true);
         lazyTileEnque(threadID, false);
-        std::get<2>(lastCb).clear();
-        std::get<0>(lastCb) = task.opId;
-        std::get<1>(lastCb) = task.tileCnt;
-        std::get<2>(lastCb).push_back(task.tileId);
+        lastTileIds.clear();
     }
+
+    lastOpId = task.opId;
+    lastTileCnt = task.tileCnt;
+    lastTileIds.push_back(task.tileId);
 }
 
 uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb)
@@ -1080,6 +1093,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
     g_tasks[index].opId = opCode;
     g_tasks[index].tileId = tileId;
     g_tasks[index].tileCnt = tileCnt;
+    g_tasks[index].taskMode = 0;
     g_tasks[index].scoreboradPtr = nullptr;
     g_tasks[index].data = data;
     g_tasks[index].dependInfo = (struct CounterSyncInfo *)dependInfo;
@@ -1180,17 +1194,11 @@ extern "C" int notifyPreTileRun(int cid, int opId, int tileId, int* sbp)
     return 0;
 }
 
-void reset_mq_global_info()
-{
-    std::fill(std::begin(g_tasks), std::end(g_tasks), TaskEle{});
-}
-
 void uninitialed()
 {
     std::lock_guard<std::mutex> guard(g_lk);
     if (g_inited) {
         g_inited = false;
-        reset_mq_global_info();
     }
 }
 
@@ -1259,9 +1267,9 @@ extern "C" int testFunc(void* _args)
 {
     mk_debug("testFunc start");
     auto args = (AicpuCtxArgs*)_args;
-    INIT_PROFILE(args->aicpuDim)
-    PROFILE_BEGIN_L(prepare, LOG_LEVEL_0)
     auto ctx = (AicCtx*)args->ctx;
+    INIT_PROFILE(args->aicpuDim, (ctx->profileFlags & MEGA_PROFILE_AICPU) != 0, ctx->profileFilterLevel)
+    PROFILE_BEGIN_L(prepare, LOG_LEVEL_0)
     uint32_t flags = args->flags;
     TileCallback cb;
     void* cbData;
@@ -1269,10 +1277,11 @@ extern "C" int testFunc(void* _args)
     {
         auto it = g_funcMap.find(ctx->cbHash);
         mk_debug("testFunc: cbHash=%zu found=%d g_funcMap.size=%zu cbData=%p flags=%u opLen=%u",
-                 (size_t)ctx->cbHash, (it != g_funcMap.end()), g_funcMap.size(), args->cbData, flags, ctx->opLen);
+                 static_cast<size_t>(ctx->cbHash), (it != g_funcMap.end()), g_funcMap.size(), args->cbData, flags,
+                 ctx->opLen);
         if (it == g_funcMap.end()) {
             mk_err("testFunc: cbHash %zu not found in g_funcMap (size=%zu), loadCb may have failed!",
-                   (size_t)ctx->cbHash, g_funcMap.size());
+                   static_cast<size_t>(ctx->cbHash), g_funcMap.size());
             return -1;
         }
         cb = it->second;
@@ -1328,7 +1337,6 @@ extern "C" int testFunc(void* _args)
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
             }
 #endif
-            memset(g_rings_pool, 0, sizeof(int8_t)*NUM_RINGS*MAX_BYTE_SIZE);
             g_taskQueueAic = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[0]);
             g_taskQueueAiv = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[1]);
             g_taskPrefetchQueueAiv = rte_ring_create(128, 0, g_rings_pool[2]);
@@ -1372,7 +1380,16 @@ extern "C" int testFunc(void* _args)
         }
     }
     if (!tid) {
-        memset_s(g_mix_counter, MIX_COUNTER_SIZE, 0, MIX_COUNTER_SIZE);
+        // Each MIX op owns one 256-byte counter slot. Reset only slots used by
+        // this graph instead of writing the fixed 2 MiB backing array.
+        constexpr uint32_t mixSlotSize = 1U << OP_ID_SHIFT_BITS;
+        constexpr uint32_t maxMixOps = MIX_COUNTER_SIZE / mixSlotSize;
+        const uint32_t opCount = std::min(static_cast<uint32_t>(ctx->opLen), maxMixOps);
+        for (uint32_t opId = 0; opId < opCount; ++opId) {
+            if (ctx->opCtx[opId].type == OP_TYPE_MIX) {
+                memset_s(g_mix_counter + opId * mixSlotSize, mixSlotSize, 0, mixSlotSize);
+            }
+        }
     }
     pthread_barrier_wait(&g_barrier);
     PROFILE_END_L(prepare, LOG_LEVEL_0, curTid)
@@ -1397,7 +1414,8 @@ extern "C" int testFunc(void* _args)
     if (!tid) {
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             mk_debug("testFunc: calling first cb with opCode=-1 cbData=%p", args->cbData);
-            int cbRet = cb(args->cbData, -1, {0}, 1, curTid, static_cast<int>(g_lctx.cpuDim));
+            static const std::vector<int> initialTileIds;
+            int cbRet = cb(args->cbData, -1, initialTileIds, 1, curTid, static_cast<int>(g_lctx.cpuDim));
             mk_debug("testFunc: first cb returned %d, tileLaunchedCnt=%ld lazyAic=%zu lazyAiv=%zu",
                      cbRet, g_lctx.tileLaunchedCnt.load(),
                      g_lazyTileInfo[tid].indexAic.size(), g_lazyTileInfo[tid].indexAiv.size());
@@ -1419,7 +1437,10 @@ extern "C" int testFunc(void* _args)
     uint32_t available = 0;
     uint64_t finishCnt;
 
-    std::tuple<int, int, std::vector<int>> lastCb;
+    // A scheduler thread executes this function once per forward. Keep the
+    // vector capacity across invocations to avoid allocator traffic on the
+    // callback hot path.
+    static thread_local std::tuple<int, int, std::vector<int>> lastCb;
 
     for (; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) || (checkFinish() == false);) {
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
@@ -1441,7 +1462,8 @@ extern "C" int testFunc(void* _args)
             }
             if (finishCnt > 0) {
                 PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_1)
-                cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, static_cast<int>(totalThread));
+                cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid,
+                    static_cast<int>(totalThread));
                 PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_1, curTid)
                 lazyTileEnque(tid, true);
                 lazyTileEnque(tid, false);
@@ -1685,7 +1707,7 @@ extern "C" int testFunc(void* _args)
 #ifdef ENABLE_PLATFORM_A3
     }
 #endif
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+    if (ctx->profileFlags & MEGA_PROFILE_AICORE) {
 #ifdef ENABLE_PLATFORM_A3
     if (g_devId % 2 == 0) {
 #endif
@@ -1694,7 +1716,7 @@ extern "C" int testFunc(void* _args)
     }
 #endif
     //mk_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
-#endif
+    }
     if (!tid) {
         for (uint32_t i = 0; i < totalHSCnt; i++) {
             auto& ci = g_lctx.coreInfo[i];
@@ -1803,10 +1825,12 @@ extern "C" int kernelLaunch(int opCode, int tileCnt, void* data)
             size_t offset = MEGA_KERNEL_TASK_SIZE * cpuId;
             size_t index = offset + ((g_index[cpuId]++) & (MEGA_KERNEL_TASK_SIZE - 1));
             g_tasks[index].opId = opCode;
+            g_tasks[index].tileId = 0;
             g_tasks[index].tileCnt = tileCnt;
             g_tasks[index].data = data;
             g_tasks[index].taskMode = MEGA_KERNEL_TASK_MODE;
             g_tasks[index].scoreboradPtr = nullptr;
+            g_tasks[index].dependInfo = nullptr;
             MK_ASSERT(0 == rte_ring_enqueue(g_taskQueue, (void*)index));
             ++g_lctx.tileLaunchedCnt;
         }

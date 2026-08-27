@@ -334,8 +334,10 @@ EVENT_LEVEL_MAP = {
     "mega_init_ctx_load_and_launch_callback":         2,
     "mega_launch_aicpu_prepare":                      2,
     "mega_launch_aicore_prepare":                     2,
-    # Level 3
+    # Level 3 - load_and_launch_callback / mega_launch_aicpu_prepare
     "mega_init_ctx_load_and_launch_prepare":          3,
+    "dav3510_dlsym_halResMap":                        3,
+    "dav3510_halResMap_loop":                         3,
 }
 
 

@@ -29,7 +29,7 @@ Before a run:
 2. Inspect `git status --short`; do not overwrite unrelated edits.
 3. Check `npu-smi info` and ensure requested devices have no unrelated processes.
 4. Locate `msnpureport`. Prefer `command -v msnpureport`; common fallback is `/usr/local/Ascend/driver/tools/msnpureport`.
-5. Confirm the build contains `-DENABLE_PROFILE`, `-DENABLE_PROFILE_AICORE`, and the correct platform flag, or rebuild it.
+5. Confirm the build contains the runtime profiling code and the correct platform flag. Profiling itself is selected when the workload starts, not when MegaKernel is compiled.
 
 Use the repository environment and the installed shmem environment when available:
 
@@ -42,11 +42,10 @@ fi
 
 ## Build and install
 
-For an A5 profiling build:
+For an A5 build with runtime-selectable profiling:
 
 ```bash
-ENABLE_PROFILE=ON ENABLE_PROFILE_AICORE=ON \
-  bash ./build.sh -p A5 -j "${JOBS:-32}"
+bash ./build.sh -p A5 -j "${JOBS:-32}"
 bash ./install.sh
 ```
 
@@ -70,6 +69,7 @@ Use a unique UTC run ID so logs and traces are never overwritten. For the valida
 ```bash
 RUN_ID="tp8_78l_10it_profile_$(date -u +%Y%m%dT%H%M%SZ)"
 NUM_LAYERS=78 ITERATIONS=10 WEIGHTS=synthetic RUN_ID="$RUN_ID" \
+  ENABLE_PROFILE=ON ENABLE_PROFILE_AICORE=ON PROFILE_FILTER_LEVEL=3 \
   bash examples/models/glm_5_2/run_tp2.sh 0 1 2 3 4 5 6 7
 ```
 

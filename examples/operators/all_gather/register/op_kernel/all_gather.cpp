@@ -1,5 +1,12 @@
 #include "kernel_operator.h"
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wignored-attributes"
+#endif
 #include "shmem.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 #include "../op_host/allgather_tiling.h"
 #include "allgather.h"
 

@@ -196,7 +196,6 @@ STATIC_INLINE uint64_t rdtsc_elapsed_ns(uint64_t before, uint64_t after)
 
 /********* Trace macro defines  *********/
 #define GET_CURRENT_TIME rdtsc()
-#ifdef ENABLE_PROFILE
 #define INIT_TRACE \
 MK_ASSERT(0 == rdtsc_init());
 
@@ -240,18 +239,6 @@ mk_debug("%s timecost %d ns",  #TP_ID, (rdtsc_elapsed_ns(0, tpRecord##TP_ID)))
 
 #define TRACE_RECORD_COUNT(TP_ID) \
 mk_debug("%s count %d",  #TP_ID, tpRecord##TP_ID)
-
-#else
-#define INIT_TRACE
-#define TRACE_BEGIN(TP_ID)
-#define TRACE_END_PRINT(TP_ID)
-#define TRACE_END(TP_ID)
-#define TRACE_PRINT(TP_ID)
-#define TRACE_RECORD_BEGIN(TP_ID)
-#define TRACE_RECORD_TICK(TP_ID, DIFF_TIME_NS)
-#define TRACE_RECORD_PRINT(TP_ID)
-#define TRACE_RECORD_COUNT(TP_ID)
-#endif
 
 #ifdef __cplusplus
 };

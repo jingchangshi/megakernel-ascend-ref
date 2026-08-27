@@ -92,12 +92,13 @@ export DEVICE_ID=0
 ### 3. Profile 解析 (需先生成 profile 数据)
 
 ```bash
-# 1. 以 profile 模式构建
-cmake -S . -B build -DENABLE_PROFILE=ON -DPROFILE_FILTER_LEVEL=3
+# 1. 正常构建（profiling 打点始终包含在产物中）
+cmake -S . -B build
 cmake --build build -j
 
-# 2. 运行 workload 生成 profile 数据
-MEGA_KERNEL_HOME=$(pwd)/output DEVICE_ID=0 ./build/examples/operators/matmul_exe
+# 2. 运行时开启 profiling 并生成数据
+ENABLE_PROFILE=ON ENABLE_PROFILE_AICORE=ON PROFILE_FILTER_LEVEL=3 \
+  MEGA_KERNEL_HOME=$(pwd)/output DEVICE_ID=0 ./build/examples/operators/matmul_exe
 
 # 3. 解析所有 profile
 ./tests/performance/run_profile_parse.sh
@@ -325,7 +326,7 @@ MEGA_KERNEL_HOME=$(pwd)/output DEVICE_ID=0 ./build/examples/operators/matmul_exe
 
 | 文件模式 | 来源 | 内容 |
 |----------|------|------|
-| `/tmp/raw_profile_{tid}.data` | `ENABLE_PROFILE` 构建 + 运行 workload | AICPU trace event (每行: `phase cat name pid tid ts dur`) |
+| `/tmp/raw_profile_{tid}.data` | 运行时设置 `ENABLE_PROFILE=ON` | AICPU trace event (每行: `phase cat name pid tid ts dur`) |
 | `/tmp/raw_profile_aicore_{tid}.data` | +`ENABLE_PROFILE_AICORE` | AICore per-tile 执行指标 |
 
 ### 命令行参数
@@ -457,7 +458,7 @@ MEGA_KERNEL_HOME=$(pwd)/output DEVICE_ID=0 ./build/examples/operators/matmul_exe
 | **TC-S3** | `run_profile_parse.sh --test=s3` | Q2 批量分布 | mean ≈ LAZY_MIN | 否 |
 | **TC-A3** | `run_profile_parse.sh --test=a3` | L9 P50/P95/P99, U1 | U1 > 70% | 否 |
 
-> **注意**: TC-S1/S2/S3/A3 虽不需设备运行解析脚本，但需要先在 Ascend 设备上以 `ENABLE_PROFILE` 模式运行 workload 以生成 `/tmp/raw_profile_*.data` 文件。
+> **注意**: TC-S1/S2/S3/A3 虽不需设备运行解析脚本，但需要先在 Ascend 设备上设置 `ENABLE_PROFILE=ON` 运行 workload，以生成 `/tmp/raw_profile_*.data` 文件。
 
 ---
 
@@ -479,10 +480,10 @@ Stage 2 (Nightly, Ascend 设备, 30 min)
         └── 扩展性趋势归档
 
 Stage 3 (Weekly, Ascend 设备 + PROFILE, 60 min)
-  └── cmake -DENABLE_PROFILE -DPROFILE_FILTER_LEVEL=3 && make
-        ├── 运行 matmul workload
+  └── 正常构建一次
+        ├── ENABLE_PROFILE=ON PROFILE_FILTER_LEVEL=3 运行 matmul workload
         ├── run_profile_parse.sh (TC-S1/S2/S3)
-        └── cmake -DENABLE_PROFILE_AICORE && make
+        └── ENABLE_PROFILE=ON ENABLE_PROFILE_AICORE=ON 运行 workload
               ├── 运行 matmul workload
               └── run_profile_parse.sh --test=a3
 ```

@@ -41,7 +41,7 @@ template<typename LayoutTagB>
 struct L1ConfigBalanced {
     static constexpr uint32_t TN = 128;
     static constexpr uint32_t TK = 128;
-    static constexpr uint32_t L0K = 32;
+    static constexpr uint32_t L0K = 128;
     using L1TileShape = Shape<Int<128>, Int<TN>, Int<TK>>;
     using L0TileShape = Shape<Int<128>, Int<TN>, Int<L0K>>;
 };
@@ -193,7 +193,10 @@ extern "C" __global__ __aicore__ void tiled_matmul_columnmajorA5(){
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
-    tiled_matmul_impl<layout::RowMajor, L1ConfigBalanced<layout::RowMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+    // B is physically [N, K] row-major.  Interpret that storage as logical
+    // [K, N] column-major so this computes A @ B^T.  GLM-5.2 routing uses
+    // N=256, K=6144, which is the LargeK configuration.
+    tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeK<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
 }
  
 extern "C" __global__ __aicore__ void tiled_matmulA5_f32_bf16(){

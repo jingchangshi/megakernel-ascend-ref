@@ -8,10 +8,11 @@
 
 ## 原理介绍
 打点流程如下图所示：
-- 编译时开启profile选项：`ENABLE_PROFILE=ON bash build.sh -c`
+- profiling 打点始终编入产物；运行 workload 时通过 `ENABLE_PROFILE=ON` 开启，
+  通过 `ENABLE_PROFILE_AICORE=ON` 开启 AICore 数据，并可用 `PROFILE_FILTER_LEVEL=0..5` 控制层级。
 - 修改需要打点测试的代码，
     - 引用头文件aicpu_prof.h
-    - 调用宏INIT_PROFILE，进行profile初始化，传入参数args->aicpuDim代表aicpu个数
+    - 调用宏 INIT_PROFILE，使用 AICPU 数量以及由 host 下发的运行时开关和过滤层级进行初始化
     - 在需要打点分析的代码段开头调用宏PROFILE_BEGIN(XXX)，其中XXX为用户对程序段定义的名字
     - 在需要打点分析的代码段结尾调用宏PROFILE_END(XXX, curTid)，其中XXX与PROFILE_BEGIN中的名字对应，curTid代表当前aicpu的编号
     - 在程序结束时，调用PROFILE_DUMP(curTid)，curTid代表当前aicpu的编号。这个宏定义将当前aicpu收集的数据打印到device侧/tmp/raw_profile_{curTid}.data中

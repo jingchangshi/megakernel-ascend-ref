@@ -17,7 +17,6 @@ using namespace tla;
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
-    // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -30,7 +29,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
     uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
     uint32_t k = (uint32_t)(args_ptr[2]);
-    uint32_t batchCount = (uint32_t)(args_ptr[3]);
     uint32_t mxScaleK = CeilDiv<MX_SCALE_GROUP_NUM>(k);
 
     int64_t strideA = static_cast<int64_t>(m) * static_cast<int64_t>(k);
@@ -41,38 +39,33 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
     int64_t strideMxScaleB =
         static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(k) * MX_SCALE_COPY_GROUP_NUM) * static_cast<int64_t>(n);
 
-
     GemmCoord problemShape{m, n, k};
 
     using ElementA = float8_e4m3_t;
     using ElementB = float8_e4m3_t;
     using ElementMxScale = float8_e8m0_t;
-    using ElementC = bfloat16_t;
+    using ElementC = float32_t;
 
-
-    using LayoutTagA = layout::RowMajor;
-    using LayoutTagB = layout::ColumnMajor;
-    using LayoutTagC = layout::RowMajor;
-    LayoutTagA tagA = LayoutTagA::MakeLayout<ElementA>(m, k);
-    LayoutTagB tagB = LayoutTagB::MakeLayout<ElementB>(k, n);
-    LayoutTagC tagC = LayoutTagC::MakeLayout<ElementC>(m, n);
-
+    using LayoutA = layout::RowMajor;
+    using LayoutB = layout::zN;
+    using LayoutMxScaleB = layout::ColumnMajor;  // Scale B 用 ColumnMajor
+    using LayoutC = layout::RowMajor;
 
     using ArchTag = Arch::Ascend950;
     constexpr bool enableUnitFlag = true;
     using DispatchPolicy = Gemm::MmadMx<ArchTag, enableUnitFlag, 16>;
-    using L1TileShape = Shape<Int<256>, Int<256>, Int<256>>;
-    using L0TileShape = Shape<Int<256>, Int<256>, Int<128>>;
+    using L1TileShape = Shape<Int<32>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
 
-    auto layoutA = tla::MakeLayout<ElementA, LayoutTagA>(m, k);
-    auto layoutB = tla::MakeLayout<ElementB, LayoutTagB>(k, n);
-    auto layoutC = tla::MakeLayout<ElementC, LayoutTagC>(m, n);
-    auto layoutMxScaleA = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagA, false>(m, mxScaleK);
-    auto layoutMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutTagB, true>(mxScaleK, n);
+    auto layoutA = tla::MakeLayout<ElementA, LayoutA>(m, k);
+    auto layoutB = tla::MakeLayout<ElementB, LayoutB>(k, n); 
+    auto layoutC = tla::MakeLayout<ElementC, LayoutC>(m, n);
+    auto layoutMxScaleA = tla::MakeMxScaleLayout<ElementMxScale, LayoutA, false>(m, mxScaleK);
+    auto layoutMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutMxScaleB, true>(mxScaleK, n);
 
     using TileCopy = Gemm::Tile::PackedMxTileCopyTla<
-        ArchTag, ElementA, LayoutTagA, ElementB, LayoutTagB, ElementMxScale, decltype(layoutMxScaleA), ElementMxScale,
-        decltype(layoutMxScaleB), ElementC, LayoutTagC, void>;
+        ArchTag, ElementA, LayoutA, ElementB, LayoutB, ElementMxScale, decltype(layoutMxScaleA), ElementMxScale,
+        decltype(layoutMxScaleB), ElementC, LayoutC, void>;
     using BlockMmad = Gemm::Block::BlockMmadTla<
         DispatchPolicy, L1TileShape, L0TileShape, ElementA, ElementB, ElementC, void, TileCopy>;
     using BlockEpilogue = void;
@@ -83,7 +76,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
         using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
         MatmulKernel::Params params{
-                batchCount, 
                 (uint32_t)tId, (uint32_t)tCnt, 
                 problemShape, 
                 deviceA, layoutA, strideA,
@@ -100,7 +92,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
         using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
         MatmulKernel::Params params{
-                batchCount,  
                 (uint32_t)tId, (uint32_t)tCnt, 
                 problemShape,
                 deviceA, layoutA, strideA,

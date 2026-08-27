@@ -70,14 +70,17 @@ struct DevEnv {
     bool cbDataCopied = false;
     bool scoreboardPreCleared = false; // true when scoreboard has been async-zeroed at end of previous launch
     uint32_t ioTableOffset = 0;
-#ifdef ENABLE_PROFILE
     DevPtr aicProfSts = nullptr;
-#endif
+    uint32_t profileFlags = 0;
+    int32_t profileFilterLevel = 0;
 
     int64_t aicDim, aivDim;
     uint32_t devId;
     uint32_t cbDataCapacity;
     bool inited = false;
+    // addresses keyed by devId, so the 36-iteration loop only needs to run
+    std::vector<uint64_t> dav3510Regs;
+    bool dav3510RegsCached = false;
     DevEnv() {}
 } g_devEnv[16];
 
@@ -119,10 +122,6 @@ int mega_init_device(uint32_t devId)
         fflush(g_logfp);
     }
     MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
-#ifdef ENABLE_PROFILE
-    MK_ASSERT(0 ==
-              aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
-#endif
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
@@ -164,8 +163,13 @@ uint64_t get_register_base_addr(int32_t deviceId)
     return outMapPara.ptr;
 }
 
-int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs)
+int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
 {
+    if (env.dav3510RegsCached) {
+        regs = env.dav3510Regs;
+        return 0;
+    }
+
     constexpr uint32_t AICORE_PER_DIE = 18;
     constexpr uint32_t AIV_BASE_OFFSET = 18;
     constexpr uint32_t SUB_CORE_PER_DIE = AICORE_PER_DIE * SUB_CORE_PER_AICORE; // 18 * 3 = 54
@@ -175,9 +179,11 @@ int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs
     constexpr unsigned long AIV_SECOND_STRIDE = 2 * SUB_CORE_STRIDE; // 0x200000
     constexpr size_t MAX_INDEX = DAV_3510::MAX_CORE * SUB_CORE_PER_AICORE; // 36 * 3 = 108
 
+    HOST_PROF_BEGIN_L(dav3510_dlsym_halResMap, 3)
     auto halFunc = (int (*)(unsigned int devId, struct res_map_info *res_info, unsigned long *va,
         unsigned int *len))dlsym(nullptr, "halResMap");
-    unsigned int devId = deviceId; // GetLogDeviceId();
+    HOST_PROF_END_L(dav3510_dlsym_halResMap, 3)
+    unsigned int devId = env.devId; // GetLogDeviceId();
 
     struct res_map_info mapInfo;
     mapInfo.target_proc_type = tagProcType::PROCESS_CP1;
@@ -185,7 +191,9 @@ int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs
     mapInfo.flag = 0;
     mapInfo.rsv[0] = 0;
 
-    regs.resize(MAX_INDEX); // 108
+    std::vector<uint64_t> &cached = env.dav3510Regs;
+    cached.resize(MAX_INDEX); // 108
+    HOST_PROF_BEGIN_L(dav3510_halResMap_loop, 3)
     for (uint32_t coreIndex = 0; coreIndex < DAV_3510::MAX_CORE; coreIndex++) {
         mapInfo.res_id = coreIndex;
         unsigned long mapAddr;
@@ -200,20 +208,23 @@ int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs
         uint32_t aivSecondIndex = aivFirstIndex + 1;
         mk_debug("coreIndex = %d, aicoreIndex = %d, mapAddr = %llx\n", coreIndex,  aicoreIndex, mapAddr);
         // aic
-        regs[aicoreIndex] = mapAddr;
+        cached[aicoreIndex] = mapAddr;
         // first aiv
         mk_debug("coreIndex = %d, aivFirstIndex = %d, mapAddr = %llx\n", coreIndex,  aivFirstIndex, mapAddr + AIV_STRIDE);
 
-        regs[aivFirstIndex] = mapAddr + AIV_STRIDE;
+        cached[aivFirstIndex] = mapAddr + AIV_STRIDE;
         // second aiv
         mk_debug("coreIndex = %d, aivSecondIndex = %d, mapAddr = %llx\n", coreIndex,  aivSecondIndex, mapAddr + AIV_SECOND_STRIDE);
 
-        regs[aivSecondIndex] = mapAddr + AIV_SECOND_STRIDE;
+        cached[aivSecondIndex] = mapAddr + AIV_SECOND_STRIDE;
     }
+    HOST_PROF_END_L(dav3510_halResMap_loop, 3)
+    env.dav3510RegsCached = true;
+    regs = cached;
     return 0;
 }
 
-int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
+int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
 {
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
     int ret = 0;
@@ -232,7 +243,7 @@ int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aic
 #ifdef ENABLE_PLATFORM_A5
     mk_info("ENABLE_PLATFORM_A5 \n");
     std::vector<uint64_t> regs;
-    get_register_base_addr_dav3510((int32_t &)env.devId, regs);
+    get_register_base_addr_dav3510(env, regs);
     mk_info("regs.size() = %d \n", regs.size());
     if (0 < regs.size() && regs.size() <= DAV_3510::MAX_CORE * 3) {
         for (int i = 0; i < regs.size() ; ++i) {
@@ -536,15 +547,15 @@ inline void fill_aic_ctx_meta(AicCtx *ctx, const DevEnv &env, size_t opLen,
     ctx->aivCnt = env.aivDim;
     ctx->devId = env.devId;
     ctx->ioCapacity = OpHandle::kIoCapacity;
+    ctx->profileFlags = env.profileFlags;
+    ctx->profileFilterLevel = env.profileFilterLevel;
 }
 
 void init_aic_ctx(AicCtx *ctx, const DevEnv &env, size_t opLen, uint32_t blockDim, const std::string &cb)
 {
     memset_s(ctx, offsetof(AicCtx, opCtx), 0, offsetof(AicCtx, opCtx));
     ctx->local = static_cast<AicLocal *>(env.aicLocal);
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     ctx->profSts = static_cast<Metrics *>(env.aicProfSts);
-#endif
     fill_aic_ctx_meta(ctx, env, opLen, blockDim, cb);
 
     uint64_t fftsAddr{0};
@@ -704,6 +715,29 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
                   size_t cbDataSize, aclrtStream aicpuStream, bool refreshCtx)
 {
     int ret;
+    uint32_t profileFlags = 0;
+    if (host_prof_env_enabled("ENABLE_PROFILE")) {
+        profileFlags |= MEGA_PROFILE_AICPU;
+        if (host_prof_env_enabled("ENABLE_PROFILE_AICORE")) {
+            profileFlags |= MEGA_PROFILE_AICORE;
+        }
+    }
+    const char *filterLevel = getenv("PROFILE_FILTER_LEVEL");
+    int32_t profileFilterLevel = filterLevel != nullptr ? atoi(filterLevel) : 0;
+    profileFilterLevel = std::max(0, std::min(profileFilterLevel, 5));
+    if (env.profileFlags != profileFlags || env.profileFilterLevel != profileFilterLevel) {
+        env.profileFlags = profileFlags;
+        env.profileFilterLevel = profileFilterLevel;
+        env.ctxCopied = false;
+        refreshCtx = true;
+        mk_info("MegaKernel profiling: aicpu=%s aicore=%s filter_level=%d\n",
+                (profileFlags & MEGA_PROFILE_AICPU) ? "ON" : "OFF",
+                (profileFlags & MEGA_PROFILE_AICORE) ? "ON" : "OFF", profileFilterLevel);
+    }
+    if ((profileFlags & MEGA_PROFILE_AICORE) && env.aicProfSts == nullptr) {
+        MK_ASSERT(0 == aclrtMalloc(&env.aicProfSts,
+            (env.aicDim + env.aivDim) * sizeof(Metrics), ACL_MEM_MALLOC_HUGE_FIRST));
+    }
     const std::string cbSoName = cb + std::to_string(env.devId);
     dump_core_info(env, blockDim);
     if (refreshCtx) {
@@ -725,12 +759,10 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         return ret;
     }
     HOST_PROF_END_L(mega_init_ctx_setup_or_update_ctx, 2)
-    size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
-
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-    clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
-    MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
-#endif
+    if (profileFlags & MEGA_PROFILE_AICORE) {
+        size_t clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
+        MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
+    }
     HOST_PROF_BEGIN_L(mega_init_ctx_load_and_launch_callback, 2)
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, env.aicStream));
     if (env.cbMap.find(cb) == env.cbMap.end()) {
@@ -855,4 +887,3 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data)
     mk_info("start aicpu_mq_agent done !\n");
     return 0;
 }
-

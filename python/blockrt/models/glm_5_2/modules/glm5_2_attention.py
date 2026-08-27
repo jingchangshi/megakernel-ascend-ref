@@ -49,7 +49,7 @@ class MxFp8Linear(nn.Module):
             # ACL_FORMAT_ND
             weight_nd = torch_npu.npu_format_cast(self.weight, 2)
 
-        # torch.nn.functional.pad uses (last_dim_left, last_dim_right,
+        
         # second_last_left, second_last_right): columns use c_pad, rows r_pad.
         nd_mat = F.pad(weight_nd, (0, c_pad, 0, r_pad))
 
@@ -355,11 +355,22 @@ class Glm52Attention(nn.Module):
         self._alignment_tensors: dict[str, torch.Tensor] = {}
 
     def preprocess_weights(self):
-        """Run after ``load_state_dict`` to:
+        """Prepare attention weights once, before DAG capture.
 
-        Split ``kv_b_proj.weight`` into ``w_kc`` (Q absorption)
-        and ``w_vc`` (V inverse transform) with NZ layout.
+        Convert row-major MXFP8 projections to their runtime layout, then
+        split ``kv_b_proj.weight`` into ``w_kc`` (Q absorption) and ``w_vc``
+        (V inverse transform).  The original KV-B parameter is not used by
+        forward after the split, so release its storage instead of retaining
+        a full duplicate for every decoder layer.
         """
+
+        for projection in (
+            self.q_a_proj,
+            self.q_b_proj,
+            self.kv_a_proj_with_mqa,
+        ):
+            if projection.weight.ndim == 2:
+                projection.preprocess_weights()
 
         kv_b_weight = self.kv_b_proj.weight.data
         if kv_b_weight.numel() == 0:
@@ -371,6 +382,14 @@ class Glm52Attention(nn.Module):
 
         self.w_kc = w_kc.contiguous()
         self.w_vc = w_vc.transpose(1, 2).contiguous()
+        self.kv_b_proj.weight = nn.Parameter(
+            torch.empty(
+                0,
+                dtype=kv_b_weight.dtype,
+                device=kv_b_weight.device,
+            ),
+            requires_grad=False,
+        )
 
     def dsa_layer_skips_topk(self, layer_id: int) -> bool:
         return (
@@ -539,4 +558,3 @@ class Glm52Attention(nn.Module):
         self._alignment_tensors = alignment_tensors
 
         return o_output, topk_indices
-
