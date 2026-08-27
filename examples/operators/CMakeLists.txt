@@ -626,6 +626,8 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(zeros_like)
     mk_add_operator(mask_embedding vec)
     mk_add_example(mask_embedding)
+    mk_add_operator(masked_fill vec)
+    mk_add_example(masked_fill)
 else()
     mk_add_operator(matmul cube)
     mk_add_operator(grouped_matmul cube)
