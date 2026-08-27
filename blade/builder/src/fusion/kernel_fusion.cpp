@@ -1,6 +1,7 @@
 #include "fusion/kernel_fusion.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <sstream>
 #include <stdexcept>
@@ -436,6 +437,12 @@ KernelFusionResult generateFusedKernel(
         std::fill(phaseNeedsWait.begin(), phaseNeedsWait.end(), 0);
         std::fill(phaseHasSuccessors.begin(), phaseHasSuccessors.end(), 0);
     }
+    const char *directArEnv = std::getenv("MK_FUSE_AR_ADD_RMS_DIRECT");
+    const bool directAllReduceAddRms = laneLocalPipeline && phases.size() == 2 &&
+        phases[0].opType == "all_reduce" && phases[1].opType == "add_rms_norm" &&
+        directArEnv != nullptr &&
+        (std::string(directArEnv) == "1" || std::string(directArEnv) == "ON" ||
+         std::string(directArEnv) == "on" || std::string(directArEnv) == "true");
     uint32_t maxWaveTileCount = 0;
     for (const auto &wave : wavePlan.waves) {
         uint32_t waveTotal = 0;
@@ -461,8 +468,36 @@ KernelFusionResult generateFusedKernel(
        << "  Worker tiles: " << workerTileCount
        << "  Edges: " << rowPtr[innerTotal]
        << "  Lane-local pipeline: " << (laneLocalPipeline ? "yes" : "no")
+       << "  Direct AR+norm: " << (directAllReduceAddRms ? "yes" : "no")
        << "  Cores: " << opts.numCores << "\n// Waves:";
-    for (size_t wi = 0; wi < wavePlan.waves.size(); ++wi) {
+    if (directAllReduceAddRms) {
+        const auto &ar = phases[0];
+        const auto &norm = phases[1];
+        os << "    // Direct all-reduce -> add-rms-norm: consume the remote reduced shard\n"
+           << "    // in the norm kernel and skip the intermediate all-gather GM copy.\n"
+           << "    __gm__ AllReduceTilingData *arTiling = "
+           << "reinterpret_cast<__gm__ AllReduceTilingData *>(tiling + "
+           << tilingOffsets[0] << ");\n"
+           << "    if (tileId < arTiling->rankSize) {\n"
+           << "        GM_ADDR reducedRow = all_reduce_shmem<bfloat16_t, false>(\n"
+           << "            (GM_ADDR)iosPtr[" << ar.ioOffset << "], "
+           << "(GM_ADDR)iosPtr[" << ar.ioOffset + 1 << "], "
+           << "(GM_ADDR)iosPtr[" << ar.ioOffset + 2 << "],\n"
+           << "            arTiling->len, arTiling->rank, arTiling->rankSize, tileId);\n"
+           << "        uint64_t shardBytes = static_cast<uint64_t>(arTiling->len / "
+           << "arTiling->rankSize) * sizeof(bfloat16_t);\n"
+           << "        GM_ADDR reducedBase = (GM_ADDR)(reinterpret_cast<uint64_t>(reducedRow) - "
+           << "static_cast<uint64_t>(tileId) * shardBytes);\n"
+           << "        add_rms_norm_bf16_addr_impl(\n"
+           << "            reducedBase, (GM_ADDR)iosPtr[" << norm.ioOffset + 1 << "], "
+           << "(GM_ADDR)iosPtr[" << norm.ioOffset + 2 << "],\n"
+           << "            (GM_ADDR)iosPtr[" << norm.ioOffset + 3 << "], "
+           << "(GM_ADDR)iosPtr[" << norm.ioOffset + 4 << "], "
+           << "(GM_ADDR)iosPtr[" << norm.ioOffset + 5 << "],\n"
+           << "            tiling + " << tilingOffsets[1]
+           << ", static_cast<uint16_t>(tileId), " << norm.tileCount << ");\n"
+           << "    }\n\n";
+    } else for (size_t wi = 0; wi < wavePlan.waves.size(); ++wi) {
         os << " [" << wi << ":";
         for (size_t pi : wavePlan.waves[wi]) {
             os << " " << phases[pi].opType << "(" << phases[pi].tileCount << ")";
