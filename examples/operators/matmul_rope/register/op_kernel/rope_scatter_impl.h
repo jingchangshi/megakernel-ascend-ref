@@ -2,6 +2,58 @@
 #define MEGAKERNEL_ROPE_SCATTER_IMPL_H
 
 namespace matmulRope {
+
+constexpr Reg::CastTrait kRopeCastBf16ToFp32 = {
+    Reg::RegLayout::ZERO,
+    Reg::SatMode::UNKNOWN,
+    Reg::MaskMergeMode::ZEROING,
+    RoundMode::UNKNOWN,
+};
+constexpr Reg::CastTrait kRopeCastFp32ToBf16 = {
+    Reg::RegLayout::ZERO,
+    Reg::SatMode::NO_SAT,
+    Reg::MaskMergeMode::ZEROING,
+    RoundMode::CAST_RINT,
+};
+
+// Convert one or more 64-element RoPE rows from the split-half layout
+// [even(32), odd(32)] produced by RotaryPosEmb to the native GLM-5.2 ABI
+// [even0, odd0, even1, odd1, ...].  This follows the A5 register sequence
+// used by the validated indexer_rope arch35 kernel.  In particular, only
+// 32 FP32 lanes are valid in each half before Interleave; treating all 64
+// lanes as valid reads past the second half and corrupts the output.
+__simd_vf__ inline void SplitHalfToInterleavedBf16(
+    __ubuf__ bfloat16_t *data, uint32_t row, uint32_t col)
+{
+    for (uint32_t r = 0; r < row; ++r) {
+        MicroAPI::RegTensor<bfloat16_t> evenBf16;
+        MicroAPI::RegTensor<bfloat16_t> oddBf16;
+        MicroAPI::RegTensor<bfloat16_t> outputBf16;
+        MicroAPI::RegTensor<float> even;
+        MicroAPI::RegTensor<float> odd;
+        MicroAPI::RegTensor<float> interleaved;
+        MicroAPI::RegTensor<float> unused;
+
+        uint32_t pairCount = col >> 1;
+        uint32_t fullCount = col;
+        MicroAPI::MaskReg pairMask = MicroAPI::UpdateMask<float>(pairCount);
+        MicroAPI::MaskReg fullMask = MicroAPI::UpdateMask<float>(fullCount);
+        __ubuf__ bfloat16_t *rowData = data + r * col;
+        MicroAPI::DataCopy<bfloat16_t, MicroAPI::LoadDist::DIST_UNPACK_B16>(
+            evenBf16, rowData);
+        MicroAPI::DataCopy<bfloat16_t, MicroAPI::LoadDist::DIST_UNPACK_B16>(
+            oddBf16, rowData + (col >> 1));
+        MicroAPI::Cast<float, bfloat16_t, kRopeCastBf16ToFp32>(
+            even, evenBf16, pairMask);
+        MicroAPI::Cast<float, bfloat16_t, kRopeCastBf16ToFp32>(
+            odd, oddBf16, pairMask);
+        MicroAPI::Interleave<float>(interleaved, unused, even, odd);
+        MicroAPI::Cast<bfloat16_t, float, kRopeCastFp32ToBf16>(
+            outputBf16, interleaved, fullMask);
+        MicroAPI::DataCopy<bfloat16_t, MicroAPI::StoreDist::DIST_PACK_B32>(
+            rowData, outputBf16, fullMask);
+    }
+}
 /**
  * @brief GatherSinCos 读取rope所需的sin和cos系数，并进行预处理，rope中sin的-1系数会在此处融合进sin中；
  * @param cosLocal cos搬运的位置;
@@ -135,6 +187,11 @@ __aicore__ inline void RotaryPosEmbPerTensor(LocalTensor<O> &outputLocal, const 
     AscendC::PipeBarrier<PIPE_V>();
     Cast(outputLocal, kFp32OutputLocal, RoundMode::CAST_RINT, cnt);
     AscendC::PipeBarrier<PIPE_V>();
+    static_assert(IsSameType<O, bfloat16_t>::value,
+        "GLM-5.2 RoPE layout conversion expects BF16 output");
+    SplitHalfToInterleavedBf16(
+        (__ubuf__ bfloat16_t *)outputLocal.GetPhyAddr(),
+        rectangle.row, rectangle.col);
 }
 }  // matmulRope
 

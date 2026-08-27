@@ -64,8 +64,17 @@ __aicore__ inline void RmsNormPerTileQuantScatter::Process(RmsNormScatterParam &
         // rms_norm
         RmsNormNormal(rmsNormOutLocal_, xGm_[row * rmsNormScatterParams.rowStride], gammaLocal_, tmpLocal_, rmsNormScatterParams);
         AscendC::DataSyncBarrier<MemDsbT::UB>();
+        // Native packs the latent cache by first materializing the RMSNorm
+        // result as BF16 and then invoking per-128 dynamic FP8 quantization.
+        // Reuse the RMSNorm scratch buffer after the normalization has
+        // completed so the fused operator observes the same BF16 rounding.
+        LocalTensor<bfloat16_t> rmsNormBf16Local =
+            tmpLocal_.ReinterpretCast<bfloat16_t>();
+        Cast(rmsNormBf16Local, rmsNormOutLocal_, RoundMode::CAST_RINT,
+            rmsNormScatterParams.col);
+        AscendC::PipeBarrier<PIPE_V>();
         // per_tile
-        QuantPerTileVF<float, float, FP8E4M3>(outLocal_, rmsNormOutLocal_, outLocal_[rmsNormScatterParams.col].template ReinterpretCast<float>(), perTileQuantParams.row,
+        QuantPerTileVF<bfloat16_t, float, FP8E4M3>(outLocal_, rmsNormBf16Local, outLocal_[rmsNormScatterParams.col].template ReinterpretCast<float>(), perTileQuantParams.row,
             perTileQuantParams.col, perTileQuantParams.tileSize);
         AscendC::PipeBarrier<PIPE_V>();
         SetFlag<HardEvent::V_MTE3>(EVENT_ID0);
@@ -156,7 +165,12 @@ __aicore__ inline void RopeScatter::Process(RopeScatterParams &ropeScatterParam)
         WaitFlag<HardEvent::V_MTE3>(EVENT_ID0);
         int64_t paTokenIndex = cacheIndexGm_(row);
         // update kr_cache
-        DataCopy(outKrGm_[paTokenIndex * ropeScatterParam.dTileSize], outLocal_, ropeScatterParam.col);
+        // outKrGm_ is a bfloat16 tensor, while dTileSize is expressed in
+        // bytes (the packed cache row is 656 bytes).  Convert the row stride
+        // to BF16 elements; using dTileSize directly doubles the byte stride
+        // and leaves the expected RoPE cache row unwritten.
+        DataCopy(outKrGm_[paTokenIndex * (ropeScatterParam.dTileSize / sizeof(bfloat16_t))],
+            outLocal_, ropeScatterParam.col);
 
         SetFlag<HardEvent::MTE3_V>(EVENT_ID0);
         WaitFlag<HardEvent::MTE3_V>(EVENT_ID0);

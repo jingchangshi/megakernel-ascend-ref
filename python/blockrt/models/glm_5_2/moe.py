@@ -23,8 +23,11 @@ class MoeGating(nn.Module):
             # router_logits is FP32 (matmul_f32_bf16), and moe_gating_topk
             # requires FP32 bias/workspace, so allocate the bias in FP32.
             self.e_score_correction_bias = nn.Parameter(
-                torch.empty(num_experts, dtype = torch.float32)
+                torch.zeros(num_experts, dtype = torch.float32)
             )
+        # workspace shape must match the router_logits / topk input shape:
+        # [num_tokens, num_experts]. The actual tensor is lazily allocated
+        # in forward once the batch size is known.
         self.workspace = None
         # self.in_features = hidden_size
         # self.out_features = num_experts
@@ -33,15 +36,24 @@ class MoeGating(nn.Module):
             torch.empty(w_shape, dtype=dtype),
             requires_grad=False,
         )
-
+        self.num_experts = num_experts
+    
     def forward(self, x, router_logits_override=None):
+        # The top-k kernel's workspace must have the same shape as the
+        # router logits it operates on: [num_tokens, num_experts].
+        workspace_shape = (x.shape[0], self.num_experts)
         if self.workspace is None:
-            self.workspace = torch.empty(x.shape, dtype = torch.float32, device = x.device)
-        elif (self.workspace.shape != x.shape) or (self.workspace.dtype != torch.float32):
-            self.workspace = torch.empty(x.shape, dtype = torch.float32, device = x.device)
+            self.workspace = torch.empty(workspace_shape, dtype = torch.float32, device = x.device)
+        elif (self.workspace.shape != workspace_shape) or (self.workspace.dtype != torch.float32):
+            self.workspace = torch.empty(workspace_shape, dtype = torch.float32, device = x.device)
         if self.e_score_correction_bias is None:
-            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
-        router_logits = torch.ops.mk_ascendc.matmul_colmajor(x, self.weight, 1)
+            self.e_score_correction_bias = torch.zeros(self.num_experts, dtype = x.dtype)
+        # moe_gating_topk is an FP32-input A5 kernel.  The generic
+        # matmul_colmajor path preserves the BF16 activation dtype, so feeding
+        # its output to moe_gating_topk makes the kernel reinterpret packed
+        # BF16 logits as FP32 values and select unrelated experts.  Use the
+        # dedicated BF16 x BF16 -> FP32 router projection instead.
+        router_logits = torch.ops.mk_ascendc.matmul_f32_bf16(x, self.weight)
         self._alignment_router_logits = router_logits
         router_input = router_logits
         if router_logits_override is not None:

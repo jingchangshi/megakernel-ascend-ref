@@ -49,7 +49,7 @@ class MxFp8Linear(nn.Module):
             # ACL_FORMAT_ND
             weight_nd = torch_npu.npu_format_cast(self.weight, 2)
 
-        # torch.nn.functional.pad uses (last_dim_left, last_dim_right,
+        
         # second_last_left, second_last_right): columns use c_pad, rows r_pad.
         nd_mat = F.pad(weight_nd, (0, c_pad, 0, r_pad))
 
