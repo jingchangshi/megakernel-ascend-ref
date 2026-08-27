@@ -78,6 +78,9 @@ struct DevEnv {
     uint32_t devId;
     uint32_t cbDataCapacity;
     bool inited = false;
+    // addresses keyed by devId, so the 36-iteration loop only needs to run
+    std::vector<uint64_t> dav3510Regs;
+    bool dav3510RegsCached = false;
     DevEnv() {}
 } g_devEnv[16];
 
@@ -164,8 +167,13 @@ uint64_t get_register_base_addr(int32_t deviceId)
     return outMapPara.ptr;
 }
 
-int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs)
+int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
 {
+    if (env.dav3510RegsCached) {
+        regs = env.dav3510Regs;
+        return 0;
+    }
+
     constexpr uint32_t AICORE_PER_DIE = 18;
     constexpr uint32_t AIV_BASE_OFFSET = 18;
     constexpr uint32_t SUB_CORE_PER_DIE = AICORE_PER_DIE * SUB_CORE_PER_AICORE; // 18 * 3 = 54
@@ -175,9 +183,11 @@ int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs
     constexpr unsigned long AIV_SECOND_STRIDE = 2 * SUB_CORE_STRIDE; // 0x200000
     constexpr size_t MAX_INDEX = DAV_3510::MAX_CORE * SUB_CORE_PER_AICORE; // 36 * 3 = 108
 
+    HOST_PROF_BEGIN_L(dav3510_dlsym_halResMap, 3)
     auto halFunc = (int (*)(unsigned int devId, struct res_map_info *res_info, unsigned long *va,
         unsigned int *len))dlsym(nullptr, "halResMap");
-    unsigned int devId = deviceId; // GetLogDeviceId();
+    HOST_PROF_END_L(dav3510_dlsym_halResMap, 3)
+    unsigned int devId = env.devId; // GetLogDeviceId();
 
     struct res_map_info mapInfo;
     mapInfo.target_proc_type = tagProcType::PROCESS_CP1;
@@ -185,7 +195,9 @@ int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs
     mapInfo.flag = 0;
     mapInfo.rsv[0] = 0;
 
-    regs.resize(MAX_INDEX); // 108
+    std::vector<uint64_t> &cached = env.dav3510Regs;
+    cached.resize(MAX_INDEX); // 108
+    HOST_PROF_BEGIN_L(dav3510_halResMap_loop, 3)
     for (uint32_t coreIndex = 0; coreIndex < DAV_3510::MAX_CORE; coreIndex++) {
         mapInfo.res_id = coreIndex;
         unsigned long mapAddr;
@@ -200,20 +212,23 @@ int get_register_base_addr_dav3510(int32_t deviceId, std::vector<uint64_t> &regs
         uint32_t aivSecondIndex = aivFirstIndex + 1;
         mk_debug("coreIndex = %d, aicoreIndex = %d, mapAddr = %llx\n", coreIndex,  aicoreIndex, mapAddr);
         // aic
-        regs[aicoreIndex] = mapAddr;
+        cached[aicoreIndex] = mapAddr;
         // first aiv
         mk_debug("coreIndex = %d, aivFirstIndex = %d, mapAddr = %llx\n", coreIndex,  aivFirstIndex, mapAddr + AIV_STRIDE);
 
-        regs[aivFirstIndex] = mapAddr + AIV_STRIDE;
+        cached[aivFirstIndex] = mapAddr + AIV_STRIDE;
         // second aiv
         mk_debug("coreIndex = %d, aivSecondIndex = %d, mapAddr = %llx\n", coreIndex,  aivSecondIndex, mapAddr + AIV_SECOND_STRIDE);
 
-        regs[aivSecondIndex] = mapAddr + AIV_SECOND_STRIDE;
+        cached[aivSecondIndex] = mapAddr + AIV_SECOND_STRIDE;
     }
+    HOST_PROF_END_L(dav3510_halResMap_loop, 3)
+    env.dav3510RegsCached = true;
+    regs = cached;
     return 0;
 }
 
-int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
+int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
 {
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
     int ret = 0;
@@ -232,7 +247,7 @@ int mega_launch_aicpu(const DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aic
 #ifdef ENABLE_PLATFORM_A5
     mk_info("ENABLE_PLATFORM_A5 \n");
     std::vector<uint64_t> regs;
-    get_register_base_addr_dav3510((int32_t &)env.devId, regs);
+    get_register_base_addr_dav3510(env, regs);
     mk_info("regs.size() = %d \n", regs.size());
     if (0 < regs.size() && regs.size() <= DAV_3510::MAX_CORE * 3) {
         for (int i = 0; i < regs.size() ; ++i) {
