@@ -65,8 +65,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     constexpr uint32_t L0A_STAGES = 2;
     constexpr uint32_t L0B_STAGES = 2;
     constexpr uint32_t L0C_STAGES = 1;
-    using L1TileShape = Shape<Int<128>, Int<128>, Int<128>>;
-    using L0TileShape = Shape<Int<128>, Int<128>, Int<128>>;
+    using L1TileShape = Shape<Int<128>, Int<256>, Int<128>>;
+    using L0TileShape = Shape<Int<128>, Int<256>, Int<128>>;
     using PrologueSrcType = Gemm::GemmType<ElementPrologueB, LayoutPrologueB>;
     using PrologueDstType = Gemm::GemmType<ElementB, LayoutB>;
 
