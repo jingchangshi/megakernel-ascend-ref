@@ -195,15 +195,27 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         idx = lastCond % TASK_RING_SIZE;
 #endif
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
-        ele.opId = lctx->ring[idx].opId;
-        ele.tileId = lctx->ring[idx].tileId;
-        ele.tileCnt = lctx->ring[idx].tileCnt;
-        ele.data = lctx->ring[idx].data;
-        ele.scoreboradPtr = lctx->ring[idx].scoreboradPtr;
-        ele.dependInfo = lctx->ring[idx].dependInfo;
+        __gm__ TaskEle *ringEle = &lctx->ring[idx];
+        ele.opId = ringEle->opId;
+        ele.tileId = ringEle->tileId;
+        ele.tileCnt = ringEle->tileCnt;
+        ele.data = ringEle->data;
+        ele.scoreboradPtr = ringEle->scoreboradPtr;
+        ele.dependInfo = ringEle->dependInfo;
         if (ele.opId == QUIT_OPCODE) {
             break;
         }
+
+        // Op metadata is immutable for the lifetime of a launch. Fetch it
+        // before waiting on pre-dispatch dependencies so the GM reads can be
+        // hidden by the producer wait instead of extending the launch slope.
+        __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
+        void *opAddr = oc->addr;
+        int64_t mixAivOffset = oc->mix_aiv_offset;
+        uint32_t argsOffset = oc->args_offset;
+        uint32_t tilingOffset = oc->tiling_offset;
+        MK_KernelType kernelType = oc->kernel_type;
+
         uint32_t oldFlag = preloadFlag;
         while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
@@ -227,24 +239,23 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         }
 #endif
         uint64_t t1 = profileAicore ? get_sys_cnt() : 0;
-        __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
         uint16_t tileId = ele.tileId;
         uint16_t tileCnt = ele.tileCnt;
         __gm__ int64_t *args_ptr =
-            reinterpret_cast<__gm__ int64_t *>(reinterpret_cast<__gm__ uint8_t *>(ctx) + oc->args_offset);
+            reinterpret_cast<__gm__ int64_t *>(reinterpret_cast<__gm__ uint8_t *>(ctx) + argsOffset);
         int32_t tileid = tileId;
         int32_t tilecnt = tileCnt;
 #if defined(__AIV__)
-        uintptr_t func = (uintptr_t)oc->addr + oc->mix_aiv_offset;
+        uintptr_t func = (uintptr_t)opAddr + mixAivOffset;
 #else
-        uintptr_t func = (uintptr_t)oc->addr;
+        uintptr_t func = (uintptr_t)opAddr;
 #endif
 #if __ENABLE_ASCENDC_PRINTF__
-        AscendC::printf("enter aicore oc->addr=%p oc->mix_aiv_offset %p func=%p \n", oc->addr, oc->mix_aiv_offset, func);
+        AscendC::printf("enter aicore oc->addr=%p oc->mix_aiv_offset %p func=%p \n", opAddr, mixAivOffset, func);
 #endif
-        __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + oc->args_offset;
-        __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + oc->tiling_offset;
-        if (static_cast<uint32_t>(oc->kernel_type) & TRITON_FLAG) {
+        __gm__ uint8_t* ios = (__gm__ uint8_t*)ctx + argsOffset;
+        __gm__ uint8_t* args = (__gm__ uint8_t*)ctx + tilingOffset;
+        if (static_cast<uint32_t>(kernelType) & TRITON_FLAG) {
             TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(func);
             GM_ADDR usrWorkspace = (GM_ADDR)(ctx->workspace);
             tritonFunc(ctx->fftsAddr, (GM_ADDR)0, (GM_ADDR)usrWorkspace, args_ptr, tileid, tilecnt);
