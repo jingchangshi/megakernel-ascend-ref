@@ -31,7 +31,10 @@ static mk::SchemaBuilder defineMatmulF32Bf16Schema() {
     op.outputTile("C")
         .tileDims("m", "n")
         .reads("A", {axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::all(), axismap::dim("n")});
+        // Router weight is stored as [N, K].  Its first dimension maps to
+        // output N; the kernel views the same storage as logical [K, N]
+        // column-major.
+        .reads("B", {axismap::dim("n"), axismap::all()});
     return op;
 }
 
@@ -96,7 +99,8 @@ static std::vector<mk::TileSize> MatmulF32Bf16TilingFunc(
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[0];
     tilingData.K = ctx.inputs[1].shape[1];
-    DefaultTilingStrategy(tilingData.M, tilingData.N, tilingData.K, 16, 16, 1024, tilingData.TM, tilingData.TN);
+    // Must match L1ConfigLargeK used by tiled_matmulA5_f32_bf16.
+    DefaultTilingStrategy(tilingData.M, tilingData.N, tilingData.K, 16, 32, 1024, tilingData.TM, tilingData.TN);
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
     return {{"C", sizes}};
 }

@@ -112,11 +112,13 @@ __simd_vf__ void ComputeVFImpl(__ubuf__ T *xAddr, __ubuf__ O *yAddr, __ubuf__ fl
  */
 template <typename T, typename C, typename O>
 __aicore__ inline void QuantPerTileVF(const LocalTensor<O> &outputLocal, const LocalTensor<T> &inputLocal,
-    const LocalTensor<T> &quantScaleLocal, const uint32_t row, const uint32_t col,
+    const LocalTensor<C> &quantScaleLocal, const uint32_t row, const uint32_t col,
     const uint32_t tileSize) {
+    static_assert(std::is_same<C, float>::value,
+        "QuantPerTileVF scale output must be FP32");
     uint32_t cnt = row * col;
     __ubuf__ T *inputBuf = (__ubuf__ T *)inputLocal.GetPhyAddr();
-    __ubuf__ T *quantScaleBuf = (__ubuf__ T *)quantScaleLocal.GetPhyAddr();
+    __ubuf__ float *quantScaleBuf = (__ubuf__ float *)quantScaleLocal.GetPhyAddr();
     __ubuf__ O *outputBuf = (__ubuf__ O *)outputLocal.GetPhyAddr();
     uint32_t dtypeSize = sizeof(float);
     uint16_t VL = AscendC::VECTOR_REG_WIDTH / dtypeSize;

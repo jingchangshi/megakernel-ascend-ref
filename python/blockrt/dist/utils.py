@@ -1,4 +1,5 @@
 import builtins
+import socket
 import shmem as ash
 import torch
 import torch.distributed as dist
@@ -11,6 +12,26 @@ DEFAULT_SHMEM_ENGINE = ash.OpEngineType.MTE
 # Singleton key stored on builtins — survives import path differences
 # (from python.blockrt.dist.utils vs from blockrt.dist.utils)
 _SHMEM_KEY = '_mk_shmem_ptr'
+_SHMEM_PORT_STORE_KEY = '_mk_shmem_ip_port'
+
+
+def _get_available_ip_port() -> str:
+    """Select an available loopback port for the shmem bootstrap service."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    return f"tcp://127.0.0.1:{port}"
+
+
+def _resolve_shmem_ip_port() -> str:
+    """Choose one shmem endpoint and make it visible to every rank."""
+    store = dist.distributed_c10d._get_default_store()
+    if dist.get_rank() == 0:
+        resolved_ip_port = _get_available_ip_port()
+        store.set(_SHMEM_PORT_STORE_KEY, resolved_ip_port.encode("utf-8"))
+    else:
+        resolved_ip_port = store.get(_SHMEM_PORT_STORE_KEY).decode("utf-8")
+    return resolved_ip_port
 
 
 def shard_local(
@@ -40,6 +61,9 @@ def init_shemm(
             "torch.distributed is not initialized. "
             "Please call dist.init_process_group() before init_shemm()."
         )
+
+    if ip_port is None or ip_port == DEFAULT_SHMEM_IP_PORT:
+        ip_port = _resolve_shmem_ip_port()
 
     ret = ash.set_conf_store_tls(False, "")
     if ret != 0:
