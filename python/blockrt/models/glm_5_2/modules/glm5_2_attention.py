@@ -44,6 +44,31 @@ class MxFp8Linear(nn.Module):
         c = round_up(self.weight.shape[1], block_size[1])
         r_pad = r - self.weight.shape[0]
         c_pad = c - self.weight.shape[1]
+
+        # SGLang/vLLM hand off ModelSlim-processed weights in FRACTAL_NZ
+        # storage while retaining the logical 2-D shape.  The MegaKernel
+        # matmul wrapper describes that same storage as [N/32, K/16, 16, 32].
+        # Reshape it directly instead of materializing NZ -> ND -> NZ copies.
+        # External frameworks retain ownership of the original Parameter, so
+        # such copies cannot be reclaimed by replacing ``self.weight`` and can
+        # otherwise accumulate for every decoder layer.
+        if (
+            self.weight.device.type == "npu"
+            and torch_npu.get_npu_format(self.weight) == _NZ_FORMAT
+            and r_pad == 0
+            and c_pad == 0
+        ):
+            self.weight = nn.Parameter(
+                self.weight.reshape(
+                    r // block_size[0],
+                    c // block_size[1],
+                    block_size[1],
+                    block_size[0],
+                ),
+                requires_grad=False,
+            )
+            return
+
         weight_nd = self.weight
         if self.weight.device.type == "npu":
             # ACL_FORMAT_ND

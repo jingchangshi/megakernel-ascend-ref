@@ -511,8 +511,12 @@ class Glm52MegaKernel:
             )
 
         if target_weight.device.type == "npu":
-            # 29 is ACL_FORMAT_FRACTAL_NZ, matching SGLang's
-            # npu_format_cast() default used by mlaprolog_preprocess_weight().
+            if torch_npu.get_npu_format(target_weight) == 29:
+                # Do not call contiguous() on framework-owned internal-format
+                # storage: even an apparently contiguous logical view may be
+                # materialized by torch_npu.
+                return target_weight
+            # Normalize other NPU views to a dense logical matrix.
             target_weight = torch_npu.npu_format_cast(target_weight, 2)
         return target_weight.contiguous()
 
