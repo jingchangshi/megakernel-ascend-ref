@@ -173,7 +173,7 @@ static mk::SchemaBuilder defineMatmulGateSchema() {
 static mk::SchemaBuilder defineMatmulLmHeadSchema() {
     using namespace mk;
     auto op = schemaBuilder("matmul_lmhead").inputs("A", "B").outputs("C");
-    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 0)});
+    op.output("C").like(op.input("A")).dtype(DType::BF16).shape({dim("A", 0), dim("B", 0)});
     op.coarse();
     return op;
 }
