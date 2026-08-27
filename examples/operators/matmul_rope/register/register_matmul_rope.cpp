@@ -16,7 +16,12 @@ mk::SchemaBuilder defineMatmulRopeSchema() {
     auto op = schemaBuilder("matmul_rope").inputs("X", "W", "Sin", "Cos").outputs("Y");
     op.workspace("WorkSpace").like(op.input("W")).shape({dim("X", 0), dim("W", 0) * dim("W", 1)}).poolHint(MemoryPool::Recyclable);
     op.output("Y").like(op.input("X")).shape({dim("X", 0), dim("W", 0), dim("W", 2) + dim("Sin", 1)}).dtype(DType::BF16);
-    op.coarse();
+    op.outputTile("Y")
+        .tileDims("b", "n", "d")
+        .reads("X", {axismap::dim("b"), axismap::all()})
+        .reads("W", {axismap::dim("n"), axismap::all(), axismap::all()})
+        .reads("Sin", {axismap::dim("b"), axismap::all()})
+        .reads("Cos", {axismap::dim("b"), axismap::all()});
     return op;
 }
 
