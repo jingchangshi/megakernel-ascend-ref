@@ -450,6 +450,7 @@ class Glm52Attention(nn.Module):
             forward_batch_info: ForwardBatchInfo,
             hidden_state: torch.Tensor,
             prev_topk_indices: torch.Tensor | None = None,
+            force_reuse_topk: bool | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         (
             q_out,
@@ -462,7 +463,11 @@ class Glm52Attention(nn.Module):
             q_input_scale,
         ) = self.prepare_attn(forward_batch_info, hidden_state)
 
-        is_skip_topK = self.dsa_layer_skips_topk(self.layer_id)
+        is_skip_topK = (
+            self.dsa_layer_skips_topk(self.layer_id)
+            if force_reuse_topk is None
+            else force_reuse_topk
+        )
         topk_indices = self.indexer(
             forward_batch_info,
             hidden_state,
