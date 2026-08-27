@@ -57,6 +57,14 @@ inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
 {
 #ifdef ENABLE_PLATFORM_A5
     const int count = info->myCount;
+    // GLM graphs overwhelmingly have a single counter dependency. Avoid the
+    // pending bitmap setup and nested scan for this hot case.
+    if (count == 1) {
+        while (AscendC::ReadGmByPassDCache(
+                   (__gm__ int32_t *)(info->myCounter[0])) != 0) {
+        }
+        return true;
+    }
     bool pending[MY_COUNTER_MAX_NUM];
     for (int i = 0; i < count; i++) {
         pending[i] = true;
