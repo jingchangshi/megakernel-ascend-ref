@@ -22,6 +22,7 @@
 #include <pthread.h>
 #include <thread>
 #include <chrono>
+#include <algorithm>
 #include <sched.h>
 
 #include "securec.h"
@@ -37,7 +38,8 @@ uint64_t rdtsc_resolution_hz = 0;
 void* g_profile_base = nullptr;
 unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
 int g_cpu_dim = 0;
-profile_level_t g_profile_filter_level = LOG_LEVEL_0;
+bool g_profile_enabled = false;
+int g_profile_filter_level = LOG_LEVEL_0;
 PreloadTaskInfo g_preload_tileinfo[MAX_CPU_DIM];
 #if MEGAKERNEL_KO_ENABLE
 const char *g_ko_filename = "/dev/aic-pt";
@@ -86,8 +88,13 @@ public:
     }
 } g_cleaner;
 
-int profile_init(int cpu_dim)
+int profile_init(int cpu_dim, bool enabled, int filter_level)
 {
+    g_profile_enabled = enabled;
+    g_profile_filter_level = std::max(0, std::min(filter_level, 5));
+    if (!g_profile_enabled) {
+        return 0;
+    }
     MK_ASSERT(0 == rdtsc_init());
 
     // 分配内存
@@ -107,7 +114,9 @@ void profile_dump(int cpuid)
     char filename[256];
     sprintf_s(filename, sizeof(filename), "/var/log/npu/hisi_logs/raw_profile_%d.data", cpuid);
 
-    FILE* fp = fopen(filename, "a");
+    // Each AICPU thread owns a distinct file. Truncate it for this dump so a
+    // new workload can never append events to stale profiling data.
+    FILE* fp = fopen(filename, "w");
     if (fp == nullptr)
         return;
 
@@ -141,27 +150,10 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
     int cpu = sched_getcpu();
 
-#ifdef ENABLE_PROFILE
-    const char *cleanup_cmd =
-        "rm -rf /var/log/npu/hisi_logs/mega_pk_log.log"
-        " /var/log/npu/hisi_logs/raw_profile_*.data"
-        " /var/log/npu/hisi_logs/raw_profile_aicore_*.data";
-    FILE *cfp = popen(cleanup_cmd, "r");
-    if (cfp) {
-        char cbuf[256];
-        while (fgets(cbuf, sizeof(cbuf), cfp) != nullptr) {
-        }
-        pclose(cfp);
-    }
-#endif
-
     std::string device_log_path = "/var/log/npu/hisi_logs/mega_pk_log.log";
     mk_logger_init_with_path(device_log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
-#ifdef ENABLE_PROFILE
-    mk_info("profile cleanup done");
-#endif
 
     struct sigaction sa;
     sa.sa_handler = sigHandler;
@@ -408,7 +400,9 @@ static inline uint64_t getDataBaseHighValue(uint32_t globalBlockID, uint32_t reg
 
 int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 {
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+    if ((ctx->profileFlags & MEGA_PROFILE_AICORE) == 0 || ctx->profSts == nullptr) {
+        return 0;
+    }
     volatile struct Metrics* metric = &(ctx->profSts)[cid];
     if (metric == nullptr) {
         mk_debug("aicore %d Null metric.\n", cid);
@@ -424,15 +418,15 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
     };
 
     std::string cat = "aic_op";
-    if (cid > g_lctx.blockDim)
+    if (cid > g_lctx.blockDim) {
         cat = "aiv_op";
+    }
     for (int i = 0; i < metric->taskCount; ++i) {
         volatile TaskStat* stat = &(metric->tasks[i]);
         std::string name = std::to_string(stat->opId) + "_" + std::to_string(stat->tileId);
         fprintf(fp, "%c %s %s %d %d %llu %llu\n", 'X', cat.c_str(), name.c_str(), 5678, cid, stat->execStart,
                 stat->execEnd - stat->execStart);
     }
-#endif
     return 0;
 }
 
@@ -440,7 +434,9 @@ int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[256];
     sprintf(filename, "/var/log/npu/hisi_logs/raw_profile_aicore_%d.data", tid);
-    FILE* fp = fopen(filename, "a");
+    // Each scheduler thread owns a distinct AICore profile file. Replace the
+    // prior workload's file instead of relying on a global wildcard cleanup.
+    FILE* fp = fopen(filename, "w");
     if (fp == nullptr)
         return -1;
 
@@ -1259,9 +1255,9 @@ extern "C" int testFunc(void* _args)
 {
     mk_debug("testFunc start");
     auto args = (AicpuCtxArgs*)_args;
-    INIT_PROFILE(args->aicpuDim)
-    PROFILE_BEGIN_L(prepare, LOG_LEVEL_0)
     auto ctx = (AicCtx*)args->ctx;
+    INIT_PROFILE(args->aicpuDim, (ctx->profileFlags & MEGA_PROFILE_AICPU) != 0, ctx->profileFilterLevel)
+    PROFILE_BEGIN_L(prepare, LOG_LEVEL_0)
     uint32_t flags = args->flags;
     TileCallback cb;
     void* cbData;
@@ -1269,10 +1265,11 @@ extern "C" int testFunc(void* _args)
     {
         auto it = g_funcMap.find(ctx->cbHash);
         mk_debug("testFunc: cbHash=%zu found=%d g_funcMap.size=%zu cbData=%p flags=%u opLen=%u",
-                 (size_t)ctx->cbHash, (it != g_funcMap.end()), g_funcMap.size(), args->cbData, flags, ctx->opLen);
+                 static_cast<size_t>(ctx->cbHash), (it != g_funcMap.end()), g_funcMap.size(), args->cbData, flags,
+                 ctx->opLen);
         if (it == g_funcMap.end()) {
             mk_err("testFunc: cbHash %zu not found in g_funcMap (size=%zu), loadCb may have failed!",
-                   (size_t)ctx->cbHash, g_funcMap.size());
+                   static_cast<size_t>(ctx->cbHash), g_funcMap.size());
             return -1;
         }
         cb = it->second;
@@ -1685,7 +1682,7 @@ extern "C" int testFunc(void* _args)
 #ifdef ENABLE_PLATFORM_A3
     }
 #endif
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
+    if (ctx->profileFlags & MEGA_PROFILE_AICORE) {
 #ifdef ENABLE_PLATFORM_A3
     if (g_devId % 2 == 0) {
 #endif
@@ -1694,7 +1691,7 @@ extern "C" int testFunc(void* _args)
     }
 #endif
     //mk_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
-#endif
+    }
     if (!tid) {
         for (uint32_t i = 0; i < totalHSCnt; i++) {
             auto& ci = g_lctx.coreInfo[i];

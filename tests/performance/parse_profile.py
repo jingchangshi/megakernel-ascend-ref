@@ -534,7 +534,7 @@ def main() -> int:
 
     if not aicpu_events and not aicore_events:
         print("\n  [ERROR] No profile data found. Run matmul with ENABLE_PROFILE first:")
-        print("    1. Build with -DENABLE_PROFILE -DPROFILE_FILTER_LEVEL=3")
+        print("    1. Build normally, then run with ENABLE_PROFILE=ON PROFILE_FILTER_LEVEL=3")
         print("    2. Run: MEGA_KERNEL_HOME=... ./build/examples/operators/matmul_exe")
         print("    3. Re-run: python3 parse_profile.py")
         return 1

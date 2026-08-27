@@ -665,28 +665,29 @@ struct PrintCtx: CbCtxBase {
 
 ## PROFILE
 
-# 1. 编译时开启 profile
-export ENABLE_PROFILE=ON
-export ENABLE_PROFILE_AICORE=ON 
+# 1. 正常编译一次（profiling 打点始终包含在产物中）
 bash build.sh -c
 
-# 2. 在 host 代码中（megakernel.cpp 已有打点，无需额外修改）
+# 2. 运行 workload 时开启 profiling
+ENABLE_PROFILE=ON ENABLE_PROFILE_AICORE=ON PROFILE_FILTER_LEVEL=3 <workload command>
+
+# 3. 在 host 代码中（megakernel.cpp 已有打点，无需额外修改）
 #    如需新增打点：
 #    HOST_PROF_BEGIN_L(my_stage, 2)
 #    ... code ...
 #    HOST_PROF_END_L(my_stage, 2)
 
-# 3. 程序入口处初始化、退出处 dump（需用户添加到 aclrtLaunchMega 或 main）
+# 4. 程序入口处初始化、退出处 dump（aclrtLaunchMega 已自动处理）
 #    HOST_PROF_INIT(1000000)  // 1M events ~ 88MB
 #    ...
 #    HOST_PROF_DUMP()
 
-# 4. 运行后解析
+# 5. 运行后解析
 bash tools/profile/mega_profile.sh
 或
 python3 tools/profile/host_to_json.py --data_path /tmp --analyze
 
-# 5. 用 MindStudio / Perfetto / chrome://tracing 打开 mk_host_profile_*.json
+# 6. 用 MindStudio / Perfetto / chrome://tracing 打开 mk_host_profile_*.json
 
 
 # 运行megakernel

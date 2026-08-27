@@ -70,9 +70,9 @@ struct DevEnv {
     bool cbDataCopied = false;
     bool scoreboardPreCleared = false; // true when scoreboard has been async-zeroed at end of previous launch
     uint32_t ioTableOffset = 0;
-#ifdef ENABLE_PROFILE
     DevPtr aicProfSts = nullptr;
-#endif
+    uint32_t profileFlags = 0;
+    int32_t profileFilterLevel = 0;
 
     int64_t aicDim, aivDim;
     uint32_t devId;
@@ -122,10 +122,6 @@ int mega_init_device(uint32_t devId)
         fflush(g_logfp);
     }
     MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
-#ifdef ENABLE_PROFILE
-    MK_ASSERT(0 ==
-              aclrtMalloc(&env.aicProfSts, (env.aicDim + env.aivDim) * (sizeof(Metrics)), ACL_MEM_MALLOC_HUGE_FIRST));
-#endif
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
@@ -551,15 +547,15 @@ inline void fill_aic_ctx_meta(AicCtx *ctx, const DevEnv &env, size_t opLen,
     ctx->aivCnt = env.aivDim;
     ctx->devId = env.devId;
     ctx->ioCapacity = OpHandle::kIoCapacity;
+    ctx->profileFlags = env.profileFlags;
+    ctx->profileFilterLevel = env.profileFilterLevel;
 }
 
 void init_aic_ctx(AicCtx *ctx, const DevEnv &env, size_t opLen, uint32_t blockDim, const std::string &cb)
 {
     memset_s(ctx, offsetof(AicCtx, opCtx), 0, offsetof(AicCtx, opCtx));
     ctx->local = static_cast<AicLocal *>(env.aicLocal);
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
     ctx->profSts = static_cast<Metrics *>(env.aicProfSts);
-#endif
     fill_aic_ctx_meta(ctx, env, opLen, blockDim, cb);
 
     uint64_t fftsAddr{0};
@@ -719,6 +715,29 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
                   size_t cbDataSize, aclrtStream aicpuStream, bool refreshCtx)
 {
     int ret;
+    uint32_t profileFlags = 0;
+    if (host_prof_env_enabled("ENABLE_PROFILE")) {
+        profileFlags |= MEGA_PROFILE_AICPU;
+        if (host_prof_env_enabled("ENABLE_PROFILE_AICORE")) {
+            profileFlags |= MEGA_PROFILE_AICORE;
+        }
+    }
+    const char *filterLevel = getenv("PROFILE_FILTER_LEVEL");
+    int32_t profileFilterLevel = filterLevel != nullptr ? atoi(filterLevel) : 0;
+    profileFilterLevel = std::max(0, std::min(profileFilterLevel, 5));
+    if (env.profileFlags != profileFlags || env.profileFilterLevel != profileFilterLevel) {
+        env.profileFlags = profileFlags;
+        env.profileFilterLevel = profileFilterLevel;
+        env.ctxCopied = false;
+        refreshCtx = true;
+        mk_info("MegaKernel profiling: aicpu=%s aicore=%s filter_level=%d\n",
+                (profileFlags & MEGA_PROFILE_AICPU) ? "ON" : "OFF",
+                (profileFlags & MEGA_PROFILE_AICORE) ? "ON" : "OFF", profileFilterLevel);
+    }
+    if ((profileFlags & MEGA_PROFILE_AICORE) && env.aicProfSts == nullptr) {
+        MK_ASSERT(0 == aclrtMalloc(&env.aicProfSts,
+            (env.aicDim + env.aivDim) * sizeof(Metrics), ACL_MEM_MALLOC_HUGE_FIRST));
+    }
     const std::string cbSoName = cb + std::to_string(env.devId);
     dump_core_info(env, blockDim);
     if (refreshCtx) {
@@ -740,12 +759,10 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         return ret;
     }
     HOST_PROF_END_L(mega_init_ctx_setup_or_update_ctx, 2)
-    size_t clearSize = (env.aicDim + env.aivDim) * sizeof(AicLocal);
-
-#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-    clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
-    MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
-#endif
+    if (profileFlags & MEGA_PROFILE_AICORE) {
+        size_t clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
+        MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
+    }
     HOST_PROF_BEGIN_L(mega_init_ctx_load_and_launch_callback, 2)
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, env.aicStream));
     if (env.cbMap.find(cb) == env.cbMap.end()) {
@@ -870,4 +887,3 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data)
     mk_info("start aicpu_mq_agent done !\n");
     return 0;
 }
-
