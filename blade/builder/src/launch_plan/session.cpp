@@ -1,6 +1,8 @@
 #include "launch_plan/session.h"
 
 #include <acl/acl.h>
+#include <algorithm>
+#include <cstdlib>
 #include <stdexcept>
 #include <iostream>
 #include <fstream>
@@ -37,6 +39,8 @@ void Session::buildOpGraph() {
             i < desc_.tensorNames.size() ? desc_.tensorNames[i] : "", desc);
     }
 
+    std::vector<int> graphOpIds;
+    graphOpIds.reserve(desc_.ops.size());
     for (size_t opIdx = 0; opIdx < desc_.ops.size(); ++opIdx) {
         const auto& od = desc_.ops[opIdx];
 
@@ -47,6 +51,7 @@ void Session::buildOpGraph() {
         }
         mk_info("od.op_type=%s,  op_name=%s", od.op_type.c_str(), od.op_name.c_str());
         OpResult result = gb_->addOpWithShapeInfer(od.op_type, od.op_name, inputGraphIds, od.attrs, od.inputShapes);
+        graphOpIds.push_back(result.opId);
 
         for (size_t j = 0; j < od.outputIndices.size() && j < result.outputs.size(); ++j) {
             const int descIdx = od.outputIndices[j];
@@ -55,6 +60,45 @@ void Session::buildOpGraph() {
             if (descIdx >= 0 && static_cast<size_t>(descIdx) < desc_.tensorAddrs.size() && desc_.tensorAddrs[descIdx] != 0) {
                 auto graphOutput = gb_->tensor(graphTensorId);
                 graphOutput.pool(MemoryPool::External).addr(reinterpret_cast<void*>(desc_.tensorAddrs[descIdx]));
+            }
+        }
+    }
+
+    // Experimental whole-graph optimization used by GLM decode: combine an
+    // all-reduce with the directly data-dependent add-rms-norm and, when
+    // present, its row-wise dynamic MX quantizer.  Besides fewer scheduled
+    // ops, this keeps each row in the same vector-core worker pipeline.  The
+    // environment gate keeps A/B runs deterministic while the optimization is
+    // being qualified.
+    const char *fusionEnv = std::getenv("MK_FUSE_ALLREDUCE_ADD_RMS");
+    const bool enableAllReduceAddRmsFusion = fusionEnv != nullptr &&
+        (std::string(fusionEnv) == "1" || std::string(fusionEnv) == "ON" ||
+         std::string(fusionEnv) == "on" || std::string(fusionEnv) == "true");
+    if (enableAllReduceAddRmsFusion) {
+        std::unordered_set<size_t> fusedConsumers;
+        for (size_t producerIdx = 0; producerIdx < desc_.ops.size(); ++producerIdx) {
+            const auto &producer = desc_.ops[producerIdx];
+            if (producer.op_type != "all_reduce" || producer.outputIndices.empty()) {
+                continue;
+            }
+            const int reducedTensor = producer.outputIndices.front();
+            for (size_t consumerIdx = producerIdx + 1;
+                 consumerIdx < desc_.ops.size(); ++consumerIdx) {
+                const auto &consumer = desc_.ops[consumerIdx];
+                if (consumer.op_type != "add_rms_norm" ||
+                    fusedConsumers.count(consumerIdx) != 0) {
+                    continue;
+                }
+                if (std::find(consumer.inputIndices.begin(), consumer.inputIndices.end(),
+                              reducedTensor) == consumer.inputIndices.end()) {
+                    continue;
+                }
+                std::vector<int> fusionGroup;
+                fusionGroup.push_back(graphOpIds[producerIdx]);
+                fusionGroup.push_back(graphOpIds[consumerIdx]);
+                gb_->fuseOps(fusionGroup, FusionOptions{desc_.aicoreBlockDim});
+                fusedConsumers.insert(consumerIdx);
+                break;
             }
         }
     }

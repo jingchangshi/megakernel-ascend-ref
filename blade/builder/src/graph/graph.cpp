@@ -620,12 +620,14 @@ OpGraph GraphBuilder::buildOpGraph()
             std::max<int64_t>(1, static_cast<int64_t>(layout.colIdxData.size())));
 
         // ── Create fused op node ──
-        OpNode fusedOp;
+        OpNode fusedOp{};
         fusedOp.id = anchorOpId;
         fusedOp.type = fusedType;
         fusedOp.name = fusedType;
         fusedOp.inputs = fusedInputs;
         fusedOp.outputs = fusedOutputs;
+        fusedOp.coarse = true;
+        fusedOp.skipPreDispatch = false;
         fusedOp.attrs.items[kStaticFusedExecTileCountAttr] =
             static_cast<int64_t>(fusedTileCount);
         fusedOp.attrs.items[kStaticFusedNumCoresAttr] =
