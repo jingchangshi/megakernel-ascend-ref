@@ -52,6 +52,7 @@ public:
 
     void build();
     void run(uint64_t streamAddr);
+    void clearAllReduceSync(uint64_t streamAddr);
     void* getDevicePtr(const std::string& tensorName);
     void setShmemMemory(void* shmemBase, size_t shmemSize);
 
@@ -81,6 +82,7 @@ private:
     uint64_t graphId_{0};
 
     std::vector<int> descIdxToGraphId_;
+    std::vector<int> allReduceSyncTensorIds_;
     std::unordered_map<int, std::vector<size_t>> tensorIdToOpIndices_;
 };
 

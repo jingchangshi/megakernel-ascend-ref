@@ -6,8 +6,11 @@
 #define ALLREDUCE_TILING_H
 #include <cstdint>
 
+constexpr uint32_t ALL_REDUCE_SYNC_FLAG_STRIDE = 16;
+
 struct AllReduceTilingData {
     uint32_t len;
+    uint32_t rowSize;
     uint32_t rank;
     uint32_t rankSize;
 };

@@ -9,6 +9,7 @@ import ctypes
 import os
 
 import torch
+import torch.distributed as dist
 
 from blockrt.constants import PROJECT_ROOT
 from blockrt.opnode import OpNode, _resolve_tensor_id
@@ -262,7 +263,11 @@ class MegakernelRuntime(BaseRuntime):
     def run(self) -> None:
         if self._session is None:
             raise RuntimeError("Session not built. Call build() first.")
-        self._session.run(self._get_current_stream())
+        stream = self._get_current_stream()
+        self._session.clear_all_reduce_sync(stream)
+        torch.npu.synchronize()
+        dist.barrier()
+        self._session.run(stream)
 
     def get_output_ptr(self, tensor_name: str) -> int:
         if self._session is None:

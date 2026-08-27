@@ -330,6 +330,10 @@ PYBIND11_MODULE(ascendmk_rt, m) {
                        uint64_t streamAddr) {
             s.run(streamAddr);
         })
+        .def("clear_all_reduce_sync", [](mk::Session& s,
+                                          uint64_t streamAddr) {
+            s.clearAllReduceSync(streamAddr);
+        })
         .def("get_device_ptr", [](mk::Session& s, const std::string& name) -> uint64_t {
             return reinterpret_cast<uint64_t>(s.getDevicePtr(name));
         })

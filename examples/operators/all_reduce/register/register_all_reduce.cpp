@@ -4,20 +4,39 @@
 
 namespace mk::operators {
 
+namespace {
+constexpr int64_t kFlagStride = ALL_REDUCE_SYNC_FLAG_STRIDE;
+}
+
 mk::SchemaBuilder defineAllReduceSchema() {
     using namespace mk;
-    auto op = schemaBuilder("all_reduce").inputs("x").outputs("y").workspaces("shmem_buf");
-    // y 放普通 GM，不再强制 shmem
-    op.output("y").like(op.input("x")).shape({dim("x", 0), dim("x", 1)}).poolHint(MemoryPool::Recyclable);
-    // shmem_buf: 容纳数据拷贝区 + interData 区 (2x 输入大小)，框架在 shmem 上自动分配
-    op.workspace("shmem_buf").like(op.input("x")).shape({dim("x", 0), dim("x", 1) * 2}).poolHint(MemoryPool::ShmemRecyclable);
-    // Tile i writes the i-th contiguous output shard.  Tile 0 stages the whole
-    // local input before reduce-scatter, so the input dependency remains
-    // conservative while row-wise consumers can depend on only the matching
-    // completed shard.
+    auto op = schemaBuilder("all_reduce")
+        .inputs("x")
+        .outputs("y")
+        .workspaces("stage_shmem", "sync_shmem");
+
+    // y 放普通 GM
+    op.output("y")
+        .like(op.input("x"))
+        .shape({dim("x", 0), dim("x", 1)})
+        .poolHint(MemoryPool::Recyclable);
+
+    // stage_shmem: rank0 把完整输入拷贝到本 rank 的 shmem 暂存区，供其余 chunk 跨卡读取
+    op.workspace("stage_shmem")
+        .like(op.input("x"))
+        .shape({dim("x", 0), dim("x", 1)})
+        .poolHint(MemoryPool::ShmemRecyclable);
+
+    // sync_shmem: 每 rank 一个 ready flag 槽位，用于 OneShot 数据就绪同步
+    op.workspace("sync_shmem")
+        .shape({attr("rank_size") * cst(kFlagStride)})
+        .dtype(DType::I32)
+        .poolHint(MemoryPool::ShmemRecyclable);
+
+    // oneshot: 按 token 行切分到各 rank 做细粒度 tile
     op.outputTile("y")
         .tileDims("m", "n")
-        .reads("x", {axismap::all(), axismap::all()});
+        .reads("x", {axismap::dim("m"), axismap::dim("n")});
     return op;
 }
 
@@ -26,29 +45,24 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
     AllReduceOpArgs &opArgs) {
 
     const auto &inputShape = ctx.inputs[0].shape;
-    int64_t dim0 = inputShape[0];
-    int64_t dim1 = (inputShape.size() > 1) ? inputShape[1] : 1;
-    int64_t totalElements = dim0 * dim1;
-    uint32_t len = static_cast<uint32_t>(totalElements);
+    int64_t tokenCount = inputShape[0];
+    int64_t rowSize = inputShape[1];
 
     uint32_t rank = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank", 0));
     uint32_t rankSize = static_cast<uint32_t>(ctx.attrs.get<int64_t>("rank_size", 1));
 
-    opArgs.tilingData.len = len;
+    opArgs.tilingData.len = static_cast<uint32_t>(tokenCount * rowSize);
+    opArgs.tilingData.rowSize = static_cast<uint32_t>(rowSize);
     opArgs.tilingData.rank = rank;
     opArgs.tilingData.rankSize = rankSize;
 
-    // The kernel partitions the flattened tensor into rankSize contiguous
-    // shards.  When rows divide evenly (GLM decode: 8 rows / TP8), expose the
-    // real physical partition to the graph planner.  Keep the old repeated
-    // full-tensor description as a conservative fallback for odd shapes that
-    // would split in the middle of a row.
-    if (dim0 % static_cast<int64_t>(rankSize) == 0) {
-        return {mk::TileSize{
-            "y", std::vector<int64_t>{
-                dim0 / static_cast<int64_t>(rankSize), dim1}}};
+    // 按 token 行均分到各 rank (余数从前面的 chunk 补)
+    std::vector<int64_t> tokenSplits(rankSize, tokenCount / rankSize);
+    for (uint32_t chunkId = 0; chunkId < static_cast<uint32_t>(tokenCount % rankSize); ++chunkId) {
+        tokenSplits[chunkId] += 1;
     }
-    return {mk::repeatedTile("y", {dim0, dim1}, rankSize)};
+
+    return {mk::TileSize{"y", std::vector<std::vector<int64_t>>{tokenSplits, {rowSize}}}};
 }
 
 } // namespace mk::operators
