@@ -95,16 +95,23 @@ int profile_init(int cpu_dim, bool enabled, int filter_level)
     if (!g_profile_enabled) {
         return 0;
     }
-    MK_ASSERT(0 == rdtsc_init());
-
-    // 分配内存
-    g_profile_base = malloc(PROFILE_SPACE * cpu_dim);
-    MK_ASSERT(g_profile_base != nullptr);
-
-    // 初始化内存
-    memset(g_profile_base, 0, PROFILE_SPACE * cpu_dim);
-
-    g_cpu_dim = cpu_dim;
+    static std::once_flag profileInitFlag;
+    static int profileInitResult = 0;
+    std::call_once(profileInitFlag, [cpu_dim] {
+        if (cpu_dim <= 0 || cpu_dim > MAX_CPU_DIM || rdtsc_init() != 0) {
+            profileInitResult = -1;
+            return;
+        }
+        g_profile_base = calloc(static_cast<size_t>(cpu_dim), PROFILE_SPACE);
+        if (g_profile_base == nullptr) {
+            profileInitResult = -1;
+            return;
+        }
+        g_cpu_dim = cpu_dim;
+    });
+    if (profileInitResult != 0 || g_cpu_dim != cpu_dim) {
+        return -1;
+    }
     return 0;
 }
 
@@ -121,7 +128,10 @@ void profile_dump(int cpuid)
         return;
 
     struct trace_event* te = (struct trace_event*)((char*)g_profile_base + PROFILE_SPACE * cpuid);
-    for (int i = 0; i < g_cur_event_id[cpuid * LONG_STRIPE]; ++i) {
+    const unsigned long int eventCount =
+        std::min(g_cur_event_id[cpuid * LONG_STRIPE],
+                 static_cast<unsigned long int>(PROFILE_EVENTS_PER_CPU));
+    for (unsigned long int i = 0; i < eventCount; ++i) {
         // mk_debug("========= trace_event %c %s %s %d %d %llu %llu", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
         fprintf(fp, "%c %s %s %d %d %llu %llu\n", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
         te++;
@@ -1509,7 +1519,7 @@ extern "C" int testFunc(void* _args)
         if ((ci.startBID < ci.endBID) && (ci.unUsedAic != 0 || (!hasIdeAic() && ci.runningAic <= aicThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle*),
-                                                         std::max(1U, ci.unUsedAic), &available);
+                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
@@ -1559,7 +1569,7 @@ extern "C" int testFunc(void* _args)
         if ((ci.startBID < ci.endBID) && (ci.unUsedAiv != 0 || (!hasIdeAiv() && ci.runningAiv <= aivThresh))) {
             // PROFILE_BEGIN_L(dequeueRte, LOG_LEVEL_0)
             uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle*),
-                                                         std::max(1U, ci.unUsedAiv), &available);
+                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
             // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
