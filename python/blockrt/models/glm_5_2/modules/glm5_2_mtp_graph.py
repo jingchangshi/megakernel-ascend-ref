@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass
 from typing import Any
 
 import torch
@@ -16,7 +16,6 @@ from blockrt.models.glm_5_2.modules.glm5_2_mtp import (
 )
 from blockrt.models.model_cache import ModelCache
 from blockrt.runtime.tracer import DAGCapture
-# from blockrt.models.glm_5_2.modules.check_aten import MTPDAGGapAudit
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF
 _GOLDEN = 0x9E3779B97F4A7C15
@@ -25,48 +24,6 @@ _GOLDEN = 0x9E3779B97F4A7C15
 def _mix(value: int, item: int) -> int:
     value ^= item + _GOLDEN + (value << 6) + (value >> 2)
     return value & _MASK64
-
-
-# def _mix_shape(value: int, tensor: torch.Tensor | None) -> int:
-#     if tensor is None:
-#         return _mix(value, 0)
-#     value = _mix(value, tensor.ndim)
-#     for size in tensor.shape:
-#         value = _mix(value, int(size))
-#     return value
-
-
-# def _batch_info_shape_hash(batch_info: ForwardBatchInfo) -> int:
-#     value = 0
-#     value = _mix(value, int(batch_info.num_blocks))
-#     value = _mix(value, int(batch_info.num_tokens))
-#     value = _mix(value, int(batch_info.mask_type))
-#     for tensor in (
-#         batch_info.block_tables,
-#         batch_info.slot_mapping,
-#         batch_info.kv_seq_len,
-#         batch_info.q_seq_len,
-#         batch_info.mla_cos_cache,
-#         batch_info.mla_sin_cache,
-#     ):
-#         value = _mix_shape(value, tensor)
-#     return value
-
-
-# def _collect_tensor_ptrs(value: Any) -> tuple[int, ...]:
-#     if isinstance(value, torch.Tensor):
-#         return (value.data_ptr(),)
-#     if isinstance(value, (list, tuple)):
-#         result: list[int] = []
-#         for item in value:
-#             result.extend(_collect_tensor_ptrs(item))
-#         return tuple(result)
-#     if is_dataclass(value) and not isinstance(value, type):
-#         result = []
-#         for field in fields(value):
-#             result.extend(_collect_tensor_ptrs(getattr(value, field.name)))
-#         return tuple(result)
-#     return ()
 
 
 @dataclass(frozen=True)
@@ -115,53 +72,8 @@ class Glm52MTPGraphRunner(nn.Module):
         self.skip_steps = skip_steps if num_experts else 0
         self.graph_cache = ModelCache(capacity=cache_capacity)
         self._outputs: dict[int, Glm52MTPDraftOutput] = {}
-        self._address_signatures: dict[int, tuple[int, ...]] = {}
         self._draft_token_buffers: dict[int, torch.Tensor] = {}
         self._later_sample_indices: dict[int, torch.Tensor] = {}
-        self._position_one_buffers: dict[int, torch.Tensor] = {}
-        self._position_zero: torch.Tensor |None =None
-
-    # def _make_key(
-    #     self,
-    #     first_batch_info: ForwardBatchInfo,
-    #     input_ids: torch.Tensor,
-    #     token_indices_to_sample: torch.Tensor,
-    #     num_spec_steps: int,
-    #     next_batch_infos: Sequence[ForwardBatchInfo] | None,
-    #     return_step_logits: bool,
-    # ) -> Glm52MTPGraphCacheKey:
-    #     next_hash = 0
-    #     for batch_info in next_batch_infos or ():
-    #         next_hash = _mix(next_hash, _batch_info_shape_hash(batch_info))
-    #     return Glm52MTPGraphCacheKey(
-    #         batch_size=token_indices_to_sample.numel(),
-    #         first_num_tokens=input_ids.numel(),
-    #         num_spec_steps=num_spec_steps,
-    #         num_mtp_layers=self.proposer.mtp_model.num_mtp_layers,
-    #         first_batch_info_hash=_batch_info_shape_hash(first_batch_info),
-    #         next_batch_infos_hash=next_hash,
-    #         return_step_logits=return_step_logits,
-    #     )
-
-    # @staticmethod
-    # def _make_address_signature(
-    #     first_batch_info: ForwardBatchInfo,
-    #     input_ids: torch.Tensor,
-    #     positions: torch.Tensor,
-    #     target_hidden_states: torch.Tensor,
-    #     token_indices_to_sample: torch.Tensor,
-    #     next_batch_infos: Sequence[ForwardBatchInfo] | None,
-    # ) -> tuple[int, ...]:
-    #     return _collect_tensor_ptrs(
-    #         (
-    #             first_batch_info,
-    #             input_ids,
-    #             positions,
-    #             target_hidden_states,
-    #             token_indices_to_sample,
-    #             tuple(next_batch_infos or ()),
-    #         )
-    #     )
 
     def _capture(
         self,
@@ -229,29 +141,20 @@ class Glm52MTPGraphRunner(nn.Module):
         next_batch_infos: Sequence[ForwardBatchInfo] | None = None,
         return_step_logits: bool = False,
     ) -> Glm52MTPDraftOutput:
-        # key = self._make_key(
-        #     first_batch_info,
-        #     input_ids,
-        #     token_indices_to_sample,
-        #     num_spec_steps,
-        #     next_batch_infos,
-        #     return_step_logits,
-        # )
         key = Glm52MTPGraphCacheKey(
-            batch_size = 1,
-            first_num_tokens = 1,
-            num_spec_steps = 1,
-            num_mtp_layers = 1,
-            first_batch_info_hash = 1,
-            next_batch_infos_hash = 1,
-            return_step_logits=False
-            )
+            batch_size=token_indices_to_sample.numel(),
+            first_num_tokens=input_ids.numel(),
+            num_spec_steps=num_spec_steps,
+            num_mtp_layers=self.proposer.mtp_model.num_mtp_layers,
+            first_batch_info_hash=0,
+            next_batch_infos_hash=len(next_batch_infos or ()),
+            return_step_logits=return_step_logits,
+        )
         key_hash = key.hash()
         batch_size = token_indices_to_sample.numel()
 
         draft_token_ids_tensor = self._draft_token_buffers.get(key_hash)
         later_sample_indices = self._later_sample_indices.get(key_hash)
-        position_one = self._position_one_buffers.get(key_hash)
 
         if draft_token_ids_tensor is None:
             draft_token_ids_tensor = torch.empty(
@@ -269,46 +172,28 @@ class Glm52MTPGraphRunner(nn.Module):
             )
             self._later_sample_indices[key_hash] = later_sample_indices
 
-        if position_one is None:
-            position_one = torch.ones(
-                (),
-                dtype=positions.dtype,
-                device=positions.device,
-            )
-            self._position_one_buffers[key_hash] = position_one
-
-        # address_signature = self._make_address_signature(
-        #     first_batch_info,
-        #     input_ids,
-        #     positions,
-        #     target_hidden_states,
-        #     token_indices_to_sample,
-        #     next_batch_infos,
-        # )
-
+        # Cached graphs bind external tensor addresses. Reuse the same input
+        # buffers and update their contents in place between calls.
         graph = self.graph_cache.get_graph(key)
-        # if (
-        #     graph is None
-        #     or self._address_signatures.get(key_hash) != address_signature
-        # ):
-        graph, output = self._capture(
-            first_batch_info,
-            input_ids,
-            positions,
-            target_hidden_states,
-            token_indices_to_sample,
-            num_spec_steps,
-            next_batch_infos,
-            draft_token_ids_tensor,
-            later_sample_indices,
-            return_step_logits,
-        )
-        # position_one,
-        self.graph_cache.insert_graph(key, graph)
-        self._outputs[key_hash] = output
-        # self._address_signatures[key_hash] = address_signature
-        torch.npu.synchronize()
-
+        if graph is None:
+            graph, output = self._capture(
+                first_batch_info,
+                input_ids,
+                positions,
+                target_hidden_states,
+                token_indices_to_sample,
+                num_spec_steps,
+                next_batch_infos,
+                draft_token_ids_tensor,
+                later_sample_indices,
+                return_step_logits,
+            )
+            self.graph_cache.insert_graph(key, graph)
+            self._outputs[key_hash] = output
+            torch.npu.synchronize()
+            print("[forward]cached graph", flush=True)
+        else:
+            print("[forward]use exist graph", flush=True)
         graph.run()
         return self._outputs[key_hash]
 

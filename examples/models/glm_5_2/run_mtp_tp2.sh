@@ -2,14 +2,13 @@
 # Launch the GLM-5.2 MTP test with one process per NPU device.
 #
 # Usage:
-#   bash python/run_mtp_tp2.sh          # TP2 on devices 0 and 1
-#   bash python/run_mtp_tp2.sh 4 5      # TP2 on devices 4 and 5
-#   bash python/run_mtp_tp2.sh 0 1 2 3 4 # TP4 on devices 0, 1, 2 and 3
+#   bash run_mtp_tp2.sh           # TP2 on devices 0 and 1
+#   bash run_mtp_tp2.sh 4 5       # TP2 on devices 4 and 5
+#   bash run_mtp_tp2.sh 0 1 2 3   # TP4 on devices 0, 1, 2 and 3
 #
 # Optional environment variables:
-#   DIST_INIT_METHOD=tcp://127.0.0.1:29502
 #   MTP_TP_LOG_DIR=/tmp/mtp_tp_logs
-#   MTP_TEST_ARGS="--num-spec-steps 7 --main-layers 4"
+#   MTP_TEST_ARGS="--num-spec-steps 7"
 
 set -u -o pipefail
 
@@ -28,7 +27,6 @@ else
 fi
 
 TP_SIZE=${#DEVS[@]}
-# DIST_INIT_METHOD=${DIST_INIT_METHOD:-tcp://127.0.0.1:29502}
 LOG_DIR=${MTP_TP_LOG_DIR:-/tmp/mtp_tp_${USER:-user}_$$}
 PYTHON_BIN=${PYTHON_BIN:-python}
 mkdir -p "$LOG_DIR"
@@ -50,7 +48,6 @@ terminate_children() {
 trap terminate_children INT TERM
 
 echo "[run_mtp_tp] launching TP${TP_SIZE} on devices: ${DEVS[*]}"
-# echo "[run_mtp_tp] init method: $DIST_INIT_METHOD"
 echo "[run_mtp_tp] logs: $LOG_DIR"
 
 for rank in "${!DEVS[@]}"; do
@@ -59,10 +56,9 @@ for rank in "${!DEVS[@]}"; do
     echo "[run_mtp_tp] starting rank $rank on npu:$device_id"
     PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"\
     "$PYTHON_BIN" -u "$TEST_SCRIPT" \
-        --tp-size "$TP_SIZE" \
+        --tp_size "$TP_SIZE" \
         --rank "$rank" \
-        --device-id "$device_id" \
-        # --dist-init-method "$DIST_INIT_METHOD" \
+        --device_id "$device_id" \
         "${EXTRA_ARGS[@]}" \
         >"$log" 2>&1 &
     PIDS[$rank]=$!

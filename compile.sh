@@ -1,6 +1,0 @@
-export ENABLE_PLATFORM_A5=ON
-export ENABLE_PROFILE_AICORE=OFF
-export ENABLE_PROFILE=OFF
-export ENABLE_PRE_DISPATCH=OFF
-bash build.sh -c -p A5 
-#-t Debug
