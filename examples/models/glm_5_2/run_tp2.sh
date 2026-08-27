@@ -20,7 +20,7 @@ TP_SIZE=${#DEVS[@]}
 NUM_LAYERS="${NUM_LAYERS:-20}"
 ITERATIONS="${ITERATIONS:-100}"
 BATCH_SIZE="${BATCH_SIZE:-8}"
-WEIGHTS="${WEIGHTS:-synthetic}"
+WEIGHTS="${WEIGHTS:-real}"
 RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
 LOG_DIR="${LOG_DIR:-$SCRIPT_DIR/../../../logs/glm_5_2/$RUN_ID}"
 mkdir -p "$LOG_DIR"

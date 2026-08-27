@@ -43,12 +43,14 @@ class Glm52MegaKernel:
         data.  The tensors intentionally contain unspecified values, so this
         mode validates graph construction and execution, not numerical output.
         """
-        self.weight_dict = weight_dict
+        self.weight_dict = None
         self.outs = None
         self.device_id = torch.npu.current_device()
         self.model_cache = ModelCache()
         self.q_lora_rank = int(model_args.q_lora_rank)
         self._last_graph = None
+        self._runtime_weights_prepared = False
+        self._moe_finalize_workspace = None
         self._last_forward_batch_info = None
         with torch.device("meta"):
             self.model = Glm52MegaModel(model_args, weight_dict, tp_size=tp_size, tp_rank=tp_rank)
@@ -65,6 +67,33 @@ class Glm52MegaKernel:
         # keep live handles so dump filtering can recognize graph weight inputs.
         self.param_dict = dict(self.model.named_parameters())
 
+    def _prepare_runtime_weights(self) -> None:
+        """Finalize weight layouts and shared scratch storage before capture."""
+        if self._runtime_weights_prepared:
+            return
+
+        finalize_modules = []
+        for layer in self.model.model.layers:
+            layer.self_attn.preprocess_weights()
+            experts = getattr(getattr(layer, "mlp", None), "experts", None)
+            finalize = getattr(experts, "finalize_routing", None)
+            if finalize is not None:
+                finalize_modules.append(finalize)
+
+        if finalize_modules:
+            device = torch.npu.current_stream().device
+            self._moe_finalize_workspace = torch.empty(
+                64 * 1024 * 1024,
+                dtype=torch.bfloat16,
+                device=device,
+            )
+            for finalize in finalize_modules:
+                finalize.user_ws = self._moe_finalize_workspace
+
+        torch.npu.empty_cache()
+        self.param_dict = dict(self.model.named_parameters())
+        self._runtime_weights_prepared = True
+
     def __capture(self, forward_batch_info:ForwardBatchInfo, input_ids:torch.Tensor, positions, intermediate_tensors, inputs_embeds = None):
         with DAGCapture() as cap:
             self.outs = self.model.forward(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
@@ -79,6 +108,7 @@ class Glm52MegaKernel:
         return graph
 
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):
+        self._prepare_runtime_weights()
         self._last_forward_batch_info = forward_batch_info
         graph_cache_key = compute_graph_cache_key(forward_batch_info, input_ids)
         graph = self.model_cache.get_graph(graph_cache_key)

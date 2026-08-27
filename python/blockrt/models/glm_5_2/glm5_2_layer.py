@@ -330,7 +330,7 @@ class Glm52MoEExpert(nn.Module):
             routedInput,
             expertCumsum,
             expanded_scale,
-            expertCumsum,
+            activeExperts,
             self.w13_weight,
             self.w13_weight_scale,
         )
