@@ -886,19 +886,28 @@ void handleDispatchedTasks(TileCallback cb) {
 void processTaskBatch(TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb,
     int threadID, const TaskEle& task)
 {
-    if (std::get<0>(lastCb) == task.opId) {
-        std::get<2>(lastCb).push_back(task.tileId);
-    } else {
+    auto& lastOpId = std::get<0>(lastCb);
+    auto& lastTileCnt = std::get<1>(lastCb);
+    auto& lastTileIds = std::get<2>(lastCb);
+    if (lastOpId == task.opId) {
+        lastTileIds.push_back(task.tileId);
+        return;
+    }
+
+    // lastCb starts each polling pass with a sentinel op and no tiles. Do not
+    // enter the shared-object callback or flush lazy queues for that empty batch.
+    if (!lastTileIds.empty()) {
         PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_1)
-        cb(cbCtx, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, g_lctx.cpuDim);
+        cb(cbCtx, lastOpId, lastTileIds, lastTileCnt, curTid, g_lctx.cpuDim);
         PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_1, curTid)
         lazyTileEnque(threadID, true);
         lazyTileEnque(threadID, false);
-        std::get<2>(lastCb).clear();
-        std::get<0>(lastCb) = task.opId;
-        std::get<1>(lastCb) = task.tileCnt;
-        std::get<2>(lastCb).push_back(task.tileId);
+        lastTileIds.clear();
     }
+
+    lastOpId = task.opId;
+    lastTileCnt = task.tileCnt;
+    lastTileIds.push_back(task.tileId);
 }
 
 uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb)
@@ -1394,7 +1403,8 @@ extern "C" int testFunc(void* _args)
     if (!tid) {
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             mk_debug("testFunc: calling first cb with opCode=-1 cbData=%p", args->cbData);
-            int cbRet = cb(args->cbData, -1, {0}, 1, curTid, static_cast<int>(g_lctx.cpuDim));
+            static const std::vector<int> initialTileIds;
+            int cbRet = cb(args->cbData, -1, initialTileIds, 1, curTid, static_cast<int>(g_lctx.cpuDim));
             mk_debug("testFunc: first cb returned %d, tileLaunchedCnt=%ld lazyAic=%zu lazyAiv=%zu",
                      cbRet, g_lctx.tileLaunchedCnt.load(),
                      g_lazyTileInfo[tid].indexAic.size(), g_lazyTileInfo[tid].indexAiv.size());
@@ -1416,7 +1426,10 @@ extern "C" int testFunc(void* _args)
     uint32_t available = 0;
     uint64_t finishCnt;
 
-    std::tuple<int, int, std::vector<int>> lastCb;
+    // A scheduler thread executes this function once per forward. Keep the
+    // vector capacity across invocations to avoid allocator traffic on the
+    // callback hot path.
+    static thread_local std::tuple<int, int, std::vector<int>> lastCb;
 
     for (; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) || (checkFinish() == false);) {
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
@@ -1438,7 +1451,8 @@ extern "C" int testFunc(void* _args)
             }
             if (finishCnt > 0) {
                 PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_1)
-                cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid, static_cast<int>(totalThread));
+                cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid,
+                    static_cast<int>(totalThread));
                 PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_1, curTid)
                 lazyTileEnque(tid, true);
                 lazyTileEnque(tid, false);

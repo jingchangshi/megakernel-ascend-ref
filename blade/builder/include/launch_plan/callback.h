@@ -47,7 +47,7 @@ struct hasTileReady : std::false_type {};
 template <class Policy, class Ctx>
 struct hasTileReady<Policy, Ctx,
     std::void_t<decltype(Policy::tileReady(std::declval<Ctx &>(),
-        std::declval<const std::vector<uint32_t> &>(), std::declval<std::vector<uint32_t> &>(),
+        std::declval<std::vector<uint32_t> &>(), std::declval<std::vector<uint32_t> &>(),
         std::declval<std::vector<uint32_t> &>()))>> : std::true_type {};
 
 // Optional event hook for policies that derive a sparse ready set directly
@@ -103,7 +103,7 @@ inline bool deserializePolicyCtx(Ctx &dst, const void *rawCtx) {
     return dst.deserialize(rawCtx);
 }
 
-template <class Ctx>
+template <class Policy, class Ctx>
 inline bool initGlobalParams(const void *rawCtx, int opId, int totalThread) {
     if (opId != -1) {
         return true;
@@ -113,7 +113,11 @@ inline bool initGlobalParams(const void *rawCtx, int opId, int totalThread) {
     }
     g_ctx<Ctx>.SetCounterSyncInfo();
 
-    g_opPrepared<Ctx> = std::vector<uint8_t>(static_cast<size_t>(g_ctx<Ctx>.opCount), 0);
+    if constexpr (hasOpPrepare<Policy, Ctx>::value) {
+        // Reuse the allocation across forwards. Policies without opPrepare do
+        // not need this state at all.
+        g_opPrepared<Ctx>.assign(static_cast<size_t>(g_ctx<Ctx>.opCount), 0);
+    }
     g_scoreboard<Ctx> = g_ctx<Ctx>.scoreboard;
     g_scoreboardProgress<Ctx> = g_ctx<Ctx>.scoreboardProgress;
     g_runtimes<Ctx>.resize(totalThread);
@@ -440,7 +444,7 @@ int runPolicyCallback(
     static_assert(std::is_trivially_copyable_v<Ctx>, "Ctx must be trivially copyable");
 
     static thread_local detail::Runtime runtime;
-    if (!detail::initGlobalParams<Ctx>(rawCtx, opId, totalThread)) {
+    if (!detail::initGlobalParams<Policy, Ctx>(rawCtx, opId, totalThread)) {
         return -1;
     }
 
