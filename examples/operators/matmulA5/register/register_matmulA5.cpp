@@ -133,11 +133,13 @@ static std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[0];
     tilingData.K = ctx.inputs[1].shape[1];
-    uint64_t totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 128 - 1)/ 128);
-    if (tilingData.N <= 256 && tilingData.K >= 2048) {
+    uint64_t totalTiles = (tilingData.M + 128 - 1) / 128 * ((tilingData.N + 128 - 1)/ 128);
+    if(tilingData.M < 128){
+        if ( tilingData.N <= 256 && tilingData.K >= 2048) {
         totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 32 - 1)/ 32);
     } else if (tilingData.N > 256 && tilingData.K < 2048) {
         totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 256 - 1)/ 256);
+    }
     }
     return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
                                    static_cast<int64_t>(tilingData.N)},

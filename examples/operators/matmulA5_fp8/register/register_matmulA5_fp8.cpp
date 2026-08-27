@@ -9,30 +9,23 @@ namespace mk::operators {
 static mk::SchemaBuilder defineMatmulSchema() {
     using namespace mk;
     auto op = schemaBuilder("MatmulA5_fp8").inputs("A", "B", "scaleA", "scaleB").outputs("C");
-    op.output("C")
-    .dtype(DType::BF16)
-    .like(op.input("A")).shape({dim("A", 0), dim("A", 1), dim("B", 1)});
-    // op.coarse();
-    op.outputTile("C")
-        .tileDims("b", "m", "n")
-        .reads("A", {axismap::dim("b"), axismap::dim("m"), axismap::all()})
-        .reads("B", {axismap::dim("b"), axismap::dim("n"), axismap::all()});
+    op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 0) * dim("B", 3)}).dtype(DType::F32);
+    op.coarse();
     return op;
 }
 
 static std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
-    tilingData.M = ctx.inputs[0].shape[1];
-    tilingData.N = ctx.inputs[1].shape[1];
-    tilingData.K = ctx.inputs[1].shape[2];
-    tilingData.batchCount = ctx.inputs[0].shape[0];
-
-    // DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 256, 256, 128, tilingData.TM,tilingData.TN);
-    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.batchCount),
-                                  static_cast<int64_t>(tilingData.M), 
-                                  static_cast<int64_t>(tilingData.N)};
-
+    
+    tilingData.M = ctx.inputs[0].shape[0];
+    tilingData.N = ctx.inputs[1].shape[0] * ctx.inputs[1].shape[3];
+    tilingData.K = ctx.inputs[1].shape[1] * ctx.inputs[1].shape[2];
+    
+    int64_t TM = static_cast<int64_t>(tilingData.M);
+    int64_t TN = 256; // 设定默认的 N 方向 Tiling 分块大小
+    
+    std::vector<int64_t> sizes = {TM, TN};
     return {{"C", sizes}};
 }
 

@@ -86,8 +86,8 @@ void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
 
     using ArchTag = Arch::Ascend950;
     using DispatchPolicy = Gemm::MmadPingpongTlaV2<ArchTag, true>;
-    using L1TileShape = Shape<_128, _256, _256>;
-    using L0TileShape = Shape<_128, _256, _64>;
+    using L1TileShape = Shape<_64, _256, _256>;
+    using L0TileShape = Shape<_64, _256, _64>;
 
     using TileCopy =
         Gemm::Tile::PackedTileCopyTla<ArchTag, ElementA, layout::RowMajor, ElementB, layout::RowMajor, ElementC, layout::RowMajor>;

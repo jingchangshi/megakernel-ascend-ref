@@ -49,8 +49,8 @@ int main(int argc, char* argv[]) {
 
     // ✅ 命令行参数：M N K
     int M = 256;
-    int N = 512;
-    int K = 6144;
+    int N = 128;
+    int K = 128;
     if (argc >= 4) {
         M = std::stoi(argv[1]);
         N = std::stoi(argv[2]);
