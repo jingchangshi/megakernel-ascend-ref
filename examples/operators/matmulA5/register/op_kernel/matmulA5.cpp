@@ -41,7 +41,7 @@ template<typename LayoutTagB>
 struct L1ConfigBalanced {
     static constexpr uint32_t TN = 128;
     static constexpr uint32_t TK = 128;
-    static constexpr uint32_t L0K = 32;
+    static constexpr uint32_t L0K = 128;
     using L1TileShape = Shape<Int<128>, Int<TN>, Int<TK>>;
     using L0TileShape = Shape<Int<128>, Int<TN>, Int<L0K>>;
 };
