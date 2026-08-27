@@ -55,6 +55,7 @@ def _impl_matmul_colmajor(A: torch.Tensor, B: torch.Tensor, rankSize: int) -> to
             print(f"{A.shape=} {B.shape=}", flush=True)
             assert(K == B.shape[1])
         A_2d = A.view(M, K)
+        print(f"[_impl_matmul_colmajor]  {A_2d.size()=} {B.size()=} {out.size()=} {A_2d.data_ptr()=} {B.data_ptr()=} {out.data_ptr()=}")
         opnode = OpNode.from_capture(
             #! note: 这个opName与MK DEFINE OP 对齐, _KERNEL_NAME与实现对齐.
             op_name="matmul_lmheadA5",
