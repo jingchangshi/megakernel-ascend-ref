@@ -766,8 +766,10 @@ static void handleVecPreLaunch(uint16_t tid)
             t.opId = opId;
             t.tileId = static_cast<uint16_t>(tileId);
             t.tileCnt = tileCnt;
+            t.taskMode = 0;
             t.scoreboradPtr = static_cast<void*>(sbBase + baseIndex + tileId);
             t.data = nullptr;
+            t.dependInfo = nullptr;
             lazy.indexAiv.push_back(&t);
             index = offset + ((g_index[tid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
         }
@@ -781,8 +783,10 @@ static void handleVecPreLaunch(uint16_t tid)
         t.opId = preload.opId;
         t.tileId = preload.tileId;
         t.tileCnt = preload.tileCnt;
+        t.taskMode = 0;
         t.scoreboradPtr = static_cast<void*>(static_cast<int*>(preload.scoreboardBasePtr) + preload.baseIndex + preload.tileId);
         t.data = nullptr;
+        t.dependInfo = nullptr;
         ++g_lctx.tileLaunchedCnt;
         MK_ASSERT(0 == rte_ring_enqueue(g_taskPrefetchQueueAiv, static_cast<void*>(&t)));
     }
@@ -808,8 +812,10 @@ static void handleNonVecPreLaunch(uint16_t tid)
             t.opId = opId;
             t.tileId = static_cast<uint16_t>(tileId);
             t.tileCnt = tileCnt;
+            t.taskMode = 0;
             t.scoreboradPtr = static_cast<void*>(sbBase + baseIndex + tileId);
             t.data = nullptr;
+            t.dependInfo = nullptr;
             lazy.indexAic.push_back(&t);
             index = offset + ((g_index[tid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
         }
@@ -824,8 +830,10 @@ static void handleNonVecPreLaunch(uint16_t tid)
         t.opId = preload.opId;
         t.tileId = preload.tileId;
         t.tileCnt = preload.tileCnt;
+        t.taskMode = 0;
         t.scoreboradPtr = static_cast<void*>(static_cast<int*>(preload.scoreboardBasePtr) + preload.baseIndex + preload.tileId);
         t.data = nullptr;
+        t.dependInfo = nullptr;
         MK_ASSERT(0 == rte_ring_enqueue(g_taskPrefetchQueueAic, static_cast<void*>(&t)));
     }
     preload.valid = OLD_PRELOAD_INFO;
@@ -1085,6 +1093,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
     g_tasks[index].opId = opCode;
     g_tasks[index].tileId = tileId;
     g_tasks[index].tileCnt = tileCnt;
+    g_tasks[index].taskMode = 0;
     g_tasks[index].scoreboradPtr = nullptr;
     g_tasks[index].data = data;
     g_tasks[index].dependInfo = (struct CounterSyncInfo *)dependInfo;
@@ -1185,17 +1194,11 @@ extern "C" int notifyPreTileRun(int cid, int opId, int tileId, int* sbp)
     return 0;
 }
 
-void reset_mq_global_info()
-{
-    std::fill(std::begin(g_tasks), std::end(g_tasks), TaskEle{});
-}
-
 void uninitialed()
 {
     std::lock_guard<std::mutex> guard(g_lk);
     if (g_inited) {
         g_inited = false;
-        reset_mq_global_info();
     }
 }
 
@@ -1334,7 +1337,6 @@ extern "C" int testFunc(void* _args)
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN);
             }
 #endif
-            memset(g_rings_pool, 0, sizeof(int8_t)*NUM_RINGS*MAX_BYTE_SIZE);
             g_taskQueueAic = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[0]);
             g_taskQueueAiv = rte_ring_create(MEGA_KERNEL_TASK_SIZE, 0, g_rings_pool[1]);
             g_taskPrefetchQueueAiv = rte_ring_create(128, 0, g_rings_pool[2]);
@@ -1378,7 +1380,16 @@ extern "C" int testFunc(void* _args)
         }
     }
     if (!tid) {
-        memset_s(g_mix_counter, MIX_COUNTER_SIZE, 0, MIX_COUNTER_SIZE);
+        // Each MIX op owns one 256-byte counter slot. Reset only slots used by
+        // this graph instead of writing the fixed 2 MiB backing array.
+        constexpr uint32_t mixSlotSize = 1U << OP_ID_SHIFT_BITS;
+        constexpr uint32_t maxMixOps = MIX_COUNTER_SIZE / mixSlotSize;
+        const uint32_t opCount = std::min(static_cast<uint32_t>(ctx->opLen), maxMixOps);
+        for (uint32_t opId = 0; opId < opCount; ++opId) {
+            if (ctx->opCtx[opId].type == OP_TYPE_MIX) {
+                memset_s(g_mix_counter + opId * mixSlotSize, mixSlotSize, 0, mixSlotSize);
+            }
+        }
     }
     pthread_barrier_wait(&g_barrier);
     PROFILE_END_L(prepare, LOG_LEVEL_0, curTid)
@@ -1814,10 +1825,12 @@ extern "C" int kernelLaunch(int opCode, int tileCnt, void* data)
             size_t offset = MEGA_KERNEL_TASK_SIZE * cpuId;
             size_t index = offset + ((g_index[cpuId]++) & (MEGA_KERNEL_TASK_SIZE - 1));
             g_tasks[index].opId = opCode;
+            g_tasks[index].tileId = 0;
             g_tasks[index].tileCnt = tileCnt;
             g_tasks[index].data = data;
             g_tasks[index].taskMode = MEGA_KERNEL_TASK_MODE;
             g_tasks[index].scoreboradPtr = nullptr;
+            g_tasks[index].dependInfo = nullptr;
             MK_ASSERT(0 == rte_ring_enqueue(g_taskQueue, (void*)index));
             ++g_lctx.tileLaunchedCnt;
         }
