@@ -92,12 +92,15 @@ inline __aicore__ void GetOneShotChunkInfo(
     uint32_t &chunkOffset,
     uint32_t &chunkLen)
 {
-    uint32_t baseRows = totalRows / rankSize;
-    uint32_t extraRows = totalRows % rankSize;
-    uint32_t chunkRows = baseRows + (chunkId < extraRows ? 1 : 0);
-    uint32_t rowOffset = chunkId * baseRows + (chunkId < extraRows ? chunkId : extraRows);
-    chunkOffset = rowOffset * rowSize;
-    chunkLen = chunkRows * rowSize;
+    // uint32_t baseRows = totalRows / rankSize;
+    // uint32_t extraRows = totalRows % rankSize;
+    // uint32_t chunkRows = baseRows + (chunkId < extraRows ? 1 : 0);
+    // uint32_t rowOffset = chunkId * baseRows + (chunkId < extraRows ? chunkId : extraRows);
+    // chunkOffset = rowOffset * rowSize;
+    // chunkLen = chunkRows * rowSize;
+    uint32_t totalCount = totalRows * rowSize;
+    uint32_t chunkLen = totalCount / rankSize;
+    uint32_t chunkLenOffset = chunkId * chunkLen;
 }
 
 template <typename T>
@@ -214,11 +217,14 @@ inline __aicore__ void allreduce_one(
     uint32_t chunkLen = 0;
     GetOneShotChunkInfo(totalRows, rowSize, rankSize, chunkId, chunkOffset, chunkLen);
 
-    // The sync region is cleared to zero before each launch, so a fixed
-    // generation value is sufficient to distinguish a fresh signal.
-    constexpr int32_t generation = 1;
+    // generation 跨轮自增，持久化在 sync_shmem 后半段的 per-chunk localEpoch 计数器里。
+    // 每轮 generation = *localEpoch + 1；reduce 结束写回 *localEpoch = generation + dcci。
+    // 这样 ready flag 残留的旧 generation 不会与新值相等，无需每轮清零。
     __gm__ int32_t *flags = reinterpret_cast<__gm__ int32_t *>(syncShmem);
     __gm__ int32_t *readyFlags = flags;
+    __gm__ int32_t *localEpochs = flags + rankSize * ONE_SHOT_FLAG_STRIDE;
+    __gm__ int32_t *localEpoch = localEpochs + chunkId * ONE_SHOT_FLAG_STRIDE;
+    int32_t generation = *localEpoch + 1;
 
     uint32_t ubSize = GetOneShotUbSize();
     uint32_t blockElements = ubSize / sizeof(T) / 2;
@@ -304,6 +310,11 @@ inline __aicore__ void allreduce_one(
 
         AscendC::PipeBarrier<PIPE_ALL>();
     }
+
+    // 持久化本轮 generation，供下一轮 +1。dcci 刷 shmem cacheline，保证本卡下次
+    // 读到最新值（localEpoch 仅供本卡本 chunk 读写，无跨卡竞争）。
+    *localEpoch = generation;
+    dcci(localEpoch, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
 #endif // MEGAKERNEL_ALLREDUCE_H

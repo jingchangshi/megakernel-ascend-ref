@@ -27,9 +27,13 @@ mk::SchemaBuilder defineAllReduceSchema() {
         .shape({dim("x", 0), dim("x", 1)})
         .poolHint(MemoryPool::ShmemRecyclable);
 
-    // sync_shmem: 每 rank 一个 ready flag 槽位，用于 OneShot 数据就绪同步
+    // sync_shmem: 前半段每 rank 一个 ready flag 槽位；后半段每 chunk 一个 localEpoch
+    //   计数器。  generation = *localEpoch + 1，跨轮自增，使 ready flag 残留的旧
+    //   generation 不会与新值相等，从而免清零。  layout (I32 words):
+    //     [0 .. rankSize*STRIDE)            readyFlags[peer * STRIDE]
+    //     [rankSize*STRIDE .. 2*rankSize*STRIDE)   localEpochs[chunkId * STRIDE]
     op.workspace("sync_shmem")
-        .shape({attr("rank_size") * cst(kFlagStride)})
+        .shape({attr("rank_size") * cst(2 * kFlagStride)})
         .dtype(DType::I32)
         .poolHint(MemoryPool::ShmemRecyclable);
 
@@ -57,12 +61,19 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
     opArgs.tilingData.rankSize = rankSize;
 
     // 按 token 行均分到各 rank (余数从前面的 chunk 补)
-    std::vector<int64_t> tokenSplits(rankSize, tokenCount / rankSize);
-    for (uint32_t chunkId = 0; chunkId < static_cast<uint32_t>(tokenCount % rankSize); ++chunkId) {
-        tokenSplits[chunkId] += 1;
-    }
+    if (rowSize >= rankSize)
+    {   
+        // 行数大于 rankSize，按行切分
+        std::vector<int64_t> tokenSplits(rankSize, tokenCount / rankSize);
+        for (uint32_t chunkId = 0; chunkId < static_cast<uint32_t>(tokenCount % rankSize); ++chunkId) {
+            tokenSplits[chunkId] += 1;
+        }
 
-    return {mk::TileSize{"y", std::vector<std::vector<int64_t>>{tokenSplits, {rowSize}}}};
+        return {mk::TileSize{"y", std::vector<std::vector<int64_t>>{tokenSplits, {rowSize}}}};
+    }else {
+        // 行数小于 rankSize, 按长度切分，并且改为均匀切分，无脑按照
+        return {mk::TileSize{"y", std::vector<int64_t>{1, rowSize / rankSize}}};
+    }
 }
 
 } // namespace mk::operators

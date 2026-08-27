@@ -264,7 +264,6 @@ class MegakernelRuntime(BaseRuntime):
         if self._session is None:
             raise RuntimeError("Session not built. Call build() first.")
         stream = self._get_current_stream()
-        self._session.clear_all_reduce_sync(stream)
         torch.npu.synchronize()
         dist.barrier()
         self._session.run(stream)

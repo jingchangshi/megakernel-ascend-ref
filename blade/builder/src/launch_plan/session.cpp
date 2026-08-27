@@ -185,29 +185,6 @@ void Session::build() {
     buildOpGraph();
     OpGraph graph = gb_->buildOpGraph();
 
-    allReduceSyncTensorIds_.clear();
-    for (const auto &op : graph.ops) {
-        if (op.type == "all_reduce") {
-            static const std::string syncSuffix = ".sync_shmem";
-            bool foundSyncWorkspace = false;
-            for (int tensorId : op.workspaces) {
-                const std::string &workspaceName = graph.tensor(tensorId).name;
-                if (workspaceName.size() >= syncSuffix.size() &&
-                    workspaceName.compare(
-                        workspaceName.size() - syncSuffix.size(),
-                        syncSuffix.size(), syncSuffix) == 0) {
-                    allReduceSyncTensorIds_.push_back(tensorId);
-                    foundSyncWorkspace = true;
-                    break;
-                }
-            }
-            if (!foundSyncWorkspace) {
-                throw std::runtime_error(
-                    "all_reduce is missing required sync_shmem workspace");
-            }
-        }
-    }
-
     LaunchPlanner compiler;
     CompileOptions opts;
     opts.mega_kernel_home = desc_.megaKernelHome;
@@ -286,26 +263,6 @@ void Session::run(uint64_t streamAddr) {
         0,
         false,
         graphId_));
-}
-
-void Session::clearAllReduceSync(uint64_t streamAddr) {
-    aclrtStream stream = reinterpret_cast<aclrtStream>(streamAddr);
-    if (useSkipInactive_) {
-        auto skipPlan = std::static_pointer_cast<LaunchPlan<callbacks::SkipInactiveCtx>>(skipPlan_);
-        auto skipBufferMgr = std::static_pointer_cast<BufferManager<callbacks::SkipInactiveCtx>>(skipBufferMgr_);
-        for (int tensorId : allReduceSyncTensorIds_) {
-            const size_t bytes = skipPlan->memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId)).bytes;
-            void *ptr = skipBufferMgr->devicePtr(tensorId);
-            MK_ASSERT(ACL_ERROR_NONE == aclrtMemsetAsync(ptr, bytes, 0, bytes, stream));
-        }
-        return;
-    }
-
-    for (int tensorId : allReduceSyncTensorIds_) {
-        const size_t bytes = plan_->memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId)).bytes;
-        void *ptr = bufferMgr_->devicePtr(tensorId);
-        MK_ASSERT(ACL_ERROR_NONE == aclrtMemsetAsync(ptr, bytes, 0, bytes, stream));
-    }
 }
 
 void* Session::getDevicePtr(const std::string& tensorName) {
