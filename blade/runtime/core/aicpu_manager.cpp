@@ -105,7 +105,7 @@ void profile_dump(int cpuid)
 {
     MK_ASSERT(cpuid < g_cpu_dim);
     char filename[256];
-    sprintf_s(filename, sizeof(filename), "/var/log/npu/hisi_logs/szx_raw_profile_%d.data", cpuid);
+    sprintf_s(filename, sizeof(filename), "/var/log/npu/hisi_logs/raw_profile_%d.data", cpuid);
 
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
@@ -144,8 +144,8 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 #ifdef ENABLE_PROFILE
     const char *cleanup_cmd =
         "rm -rf /var/log/npu/hisi_logs/mega_pk_log.log"
-        " /var/log/npu/hisi_logs/szx_raw_profile_*.data"
-        " /var/log/npu/hisi_logs/szx_raw_profile_aicore_*.data";
+        " /var/log/npu/hisi_logs/raw_profile_*.data"
+        " /var/log/npu/hisi_logs/raw_profile_aicore_*.data";
     FILE *cfp = popen(cleanup_cmd, "r");
     if (cfp) {
         char cbuf[256];
@@ -439,7 +439,7 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[256];
-    sprintf(filename, "/var/log/npu/hisi_logs/szx_raw_profile_aicore_%d.data", tid);
+    sprintf(filename, "/var/log/npu/hisi_logs/raw_profile_aicore_%d.data", tid);
     FILE* fp = fopen(filename, "a");
     if (fp == nullptr)
         return -1;
