@@ -108,7 +108,6 @@ class Glm52MegaKernel:
         return graph
 
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):
-        self._prepare_runtime_weights()
         self._last_forward_batch_info = forward_batch_info
         graph_cache_key = compute_graph_cache_key(forward_batch_info, input_ids)
         graph = self.model_cache.get_graph(graph_cache_key)
@@ -511,8 +510,12 @@ class Glm52MegaKernel:
             )
 
         if target_weight.device.type == "npu":
-            # 29 is ACL_FORMAT_FRACTAL_NZ, matching SGLang's
-            # npu_format_cast() default used by mlaprolog_preprocess_weight().
+            if torch_npu.get_npu_format(target_weight) == 29:
+                # Do not call contiguous() on framework-owned internal-format
+                # storage: even an apparently contiguous logical view may be
+                # materialized by torch_npu.
+                return target_weight
+            # Normalize other NPU views to a dense logical matrix.
             target_weight = torch_npu.npu_format_cast(target_weight, 2)
         return target_weight.contiguous()
 
