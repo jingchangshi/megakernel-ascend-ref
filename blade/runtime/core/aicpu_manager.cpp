@@ -1271,7 +1271,10 @@ void bind_thread_to_core(int core_id)
     pthread_setaffinity_np(pthread_self(), sizeof(cpu_set_t), &cpuset);
 }
 
-#define DEQUEUE_MAX 10U
+// A5 exposes enough cores for a scheduler thread to have well over ten idle
+// destinations. A larger fixed batch amortizes ring metadata traffic while
+// keeping the stack buffer and every dequeue request bound by the same value.
+#define DEQUEUE_MAX 32U
 
 extern "C" int testFunc(void* _args)
 {
