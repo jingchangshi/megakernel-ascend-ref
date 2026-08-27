@@ -33,9 +33,9 @@ def main():
     parser.add_argument("--rank", type=int, default=0, help="Rank within TP group")
     parser.add_argument("--device_id", type=int, default=3,
                         help="NPU device ID (defaults to rank %% available_devices)")
-    parser.add_argument("--num_layers", type=int, default=20,
+    parser.add_argument("--num_layers", type=int, default=15,
                         help="Number of transformer layers to build")
-    parser.add_argument("--iterations", type=int, default=30,
+    parser.add_argument("--iterations", type=int, default=100,
                         help="Number of forward iterations")
     parser.add_argument("--batch-size", type=int, default=NUM_TOKENS,
                         help="Number of input tokens in the synthetic execution batch")
@@ -44,7 +44,7 @@ def main():
     parser.add_argument(
         "--weights",
         choices=("synthetic", "real"),
-        default="synthetic",
+        default="real",
         help=("synthetic skips checkpoint I/O for fast execution smoke tests; "
               "real loads MODEL_PATH for numerical validation"),
     )
