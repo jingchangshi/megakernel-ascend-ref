@@ -30,7 +30,7 @@ void DefaultTilingStrategyA5(int m, int n, int k, int l1m_block, int l1n_block, 
     } else {
         tn = std::min(l1n_block, n);
     }
-    tn = std::min((int)tn, n);
+    tn = std::min((int)(tn), n);
     // Ceiling division ensures tilesN >= 1 (since tn <= n after capping)
     int tilesN = (n + (int)tn - 1) / (int)tn;
     if (tilesN > 0 && tilesN <= 14) {
@@ -63,10 +63,15 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     }
     tilingData.batchCount = 1;
 
-    int64_t tm, tn;
-    DefaultTilingStrategyA5(tilingData.M, tilingData.N, tilingData.K, 128, 128, 128, tm, tn);
-    std::vector<int64_t> sizes = {static_cast<int64_t>(tm), static_cast<int64_t>(tn)};
-    return {{"C", sizes}};
+    uint64_t totalTiles = (tilingData.M + 128 - 1) / 128 * ((tilingData.N + 256 - 1) / 256);
+    if (tilingData.N <= 512 && tilingData.K >= 2048) {
+        totalTiles = (tilingData.M + 32 - 1) / 32 * ((tilingData.N + 64 - 1) / 64);
+    } else if (tilingData.N > 512 && tilingData.K < 2048) {
+        totalTiles = (tilingData.M + 32 - 1) / 32 * ((tilingData.N + 256 - 1) / 256);
+    }
+    return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
+                                   static_cast<int64_t>(tilingData.N)},
+                             static_cast<int64_t>(totalTiles))};
 }
 
 } // namespace mk::operators

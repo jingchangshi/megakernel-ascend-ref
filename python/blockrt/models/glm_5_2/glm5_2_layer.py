@@ -542,7 +542,7 @@ class Glm52DecoderLayer(nn.Module):
         # They point at graph buffers and are materialized after graph.run().
         self._semantic_dump_tensors: dict[str, Tensor] = {}
 
-    def forward(self, forward_batch_info:ForwardBatchInfo, positions, hidden_state, residual, prev_topk_indices=None):
+    def forward(self, forward_batch_info:ForwardBatchInfo, positions, hidden_state, residual, prev_topk_indices=None, force_reuse_topk: bool | None=None,):
         # Tag all ops captured inside this layer with a ``layer{N}`` stage label
         # so their output tensors can be dumped per-layer after ``graph.run()``.
         _layer_token = _set_layer_id(f"layer{self.layer_idx}")
@@ -593,6 +593,7 @@ class Glm52DecoderLayer(nn.Module):
                 forward_batch_info,
                 hidden_state,
                 prev_topk_indices=prev_topk_indices,
+                force_reuse_topk= force_reuse_topk,
             )
             computed_attention_output = hidden_state
             semantic.update(self.self_attn._alignment_tensors)

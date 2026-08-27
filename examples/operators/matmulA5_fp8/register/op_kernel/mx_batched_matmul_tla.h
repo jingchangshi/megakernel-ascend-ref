@@ -49,9 +49,8 @@ public:
     static constexpr uint32_t L1_TILE_K = tla::get<2>(L1TileShape{});
 
     struct Params {
-        uint32_t batchCount;
         uint32_t tileId; // tile 代替核心分配任务
-        uint32_t tileN;// 总共多少 tile
+        uint32_t tileN;  // 总共多少 tile
         GemmCoord problemShape;
         GM_ADDR ptrA;
         LayoutA layoutA;
@@ -75,13 +74,12 @@ public:
 
         CATLASS_HOST_DEVICE
         Params(
-            uint32_t batchCount_, uint32_t tileId_, uint32_t tileN_, //add tile info
+            uint32_t tileId_, uint32_t tileN_,
             GemmCoord const& problemShape_, GM_ADDR ptrA_, LayoutA layoutA_, int64_t strideA_,
             GM_ADDR ptrB_, LayoutB layoutB_, int64_t strideB_, GM_ADDR ptrMxScaleA_, LayoutMxScaleA layoutMxScaleA_,
             int64_t strideMxScaleA_, GM_ADDR ptrMxScaleB_, LayoutMxScaleB layoutMxScaleB_, int64_t strideMxScaleB_,
             GM_ADDR ptrC_, LayoutC layoutC_, int64_t strideC_)
-            : batchCount(batchCount_),
-              tileId(tileId_), tileN(tileN_), //add tile info
+            : tileId(tileId_), tileN(tileN_),
               problemShape(problemShape_),
               ptrA(ptrA_),
               layoutA(layoutA_),
@@ -102,7 +100,6 @@ public:
     };
 
     struct Arguments {
-        uint32_t batchCount;
         uint32_t tileId;
         uint32_t tileN;
         GemmCoord problemShape;
@@ -141,8 +138,7 @@ public:
             static_cast<int64_t>(m) * static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(k) * MX_SCALE_COPY_GROUP_NUM);
         int64_t strideMxScaleB =
             static_cast<int64_t>(CeilDiv<MX_BASEK_FACTOR>(k) * MX_SCALE_COPY_GROUP_NUM) * static_cast<int64_t>(n);
-        Params params{args.batchCount,
-                      args.tileId,
+        Params params{args.tileId,
                       args.tileN,
                       args.problemShape,
                       args.ptrA,
@@ -174,7 +170,7 @@ public:
     CATLASS_DEVICE void operator()<AscendC::AIC>(Params const& params)
     {
         BlockScheduler matmulBlockScheduler(params.problemShape, MakeCoord(L1_TILE_M, L1_TILE_N));
-        uint32_t coreLoops = params.batchCount * matmulBlockScheduler.GetCoreLoops();
+        uint32_t coreLoops = matmulBlockScheduler.GetCoreLoops();
 
         Arch::Resource<MmadArchTag> resource;
         BlockMmad blockMmad(resource);
@@ -201,25 +197,17 @@ public:
         uint32_t coreNum = params.tileN;
 
         for (uint32_t loopIdx = coreIdx; loopIdx < coreLoops; loopIdx += coreNum) {
-            uint32_t batchIdx = matmulBlockScheduler.GetBatchIdx(loopIdx);
             GemmCoord blockCoord = matmulBlockScheduler.GetBlockCoord(loopIdx);
             GemmCoord actualBlockShape = matmulBlockScheduler.GetActualBlockShape(blockCoord);
 
-            // batchOffset
-            int64_t batchOffsetA = batchIdx * params.strideA;
-            int64_t batchOffsetB = batchIdx * params.strideB;
-            int64_t batchOffsetC = batchIdx * params.strideC;
-            int64_t batchOffsetMxScaleA = batchIdx * params.strideMxScaleA;
-            int64_t batchOffsetMxScaleB = batchIdx * params.strideMxScaleB;
-
             // Represent the full tensors
-            auto tensorA = tla::MakeTensor(gmA[batchOffsetA], params.layoutA, Arch::PositionGM{});
-            auto tensorB = tla::MakeTensor(gmB[batchOffsetB], params.layoutB, Arch::PositionGM{});
+            auto tensorA = tla::MakeTensor(gmA, params.layoutA, Arch::PositionGM{});
+            auto tensorB = tla::MakeTensor(gmB, params.layoutB, Arch::PositionGM{});
             auto tensorMxScaleA =
-                tla::MakeTensor(gmMxScaleA[batchOffsetMxScaleA], params.layoutMxScaleA, Arch::PositionGM{});
+                tla::MakeTensor(gmMxScaleA, params.layoutMxScaleA, Arch::PositionGM{});
             auto tensorMxScaleB =
-                tla::MakeTensor(gmMxScaleB[batchOffsetMxScaleB], params.layoutMxScaleB, Arch::PositionGM{});
-            auto tensorC = tla::MakeTensor(gmC[batchOffsetC], params.layoutC, Arch::PositionGM{});
+                tla::MakeTensor(gmMxScaleB, params.layoutMxScaleB, Arch::PositionGM{});
+            auto tensorC = tla::MakeTensor(gmC, params.layoutC, Arch::PositionGM{});
 
             auto tensorBlockA = GetTile(
                 tensorA, tla::MakeCoord(blockCoord.m() * L1_TILE_M, blockCoord.k() * L1_TILE_K),

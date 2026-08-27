@@ -15,7 +15,26 @@
 using namespace Catlass;
 using namespace tla;
 
-extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
+// LargeN (N大, K小)
+struct W4A8ConfigLargeN {
+    using L1TileShape = Shape<Int<32>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
+};
+
+// LargeK (N小, K大)
+struct W4A8ConfigLargeK {
+    using L1TileShape = Shape<Int<32>, Int<64>, Int<1024>>;
+    using L0TileShape = Shape<Int<32>, Int<64>, Int<512>>;
+};
+
+// Balanced
+struct W4A8ConfigBalanced {
+    using L1TileShape = Shape<Int<128>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<128>, Int<256>, Int<128>>;
+};
+
+template <typename L1Config>
+__aicore__ inline void tiled_matmulA5_w4a8_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
@@ -56,7 +75,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     using LayoutMxScaleB = layout::ColumnMajor;
     using LayoutC = layout::RowMajor;
 
-
     using ArchTag = Arch::Ascend950;
     constexpr bool enableUnitFlag = true;
     constexpr uint32_t L1_SCALE_FACTOR_K = 16;
@@ -65,8 +83,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     constexpr uint32_t L0A_STAGES = 2;
     constexpr uint32_t L0B_STAGES = 2;
     constexpr uint32_t L0C_STAGES = 1;
-    using L1TileShape = Shape<Int<128>, Int<256>, Int<256>>;
-    using L0TileShape = Shape<Int<128>, Int<256>, Int<128>>;
+    using L1TileShape = typename L1Config::L1TileShape;
+    using L0TileShape = typename L1Config::L0TileShape;
     using PrologueSrcType = Gemm::GemmType<ElementPrologueB, LayoutPrologueB>;
     using PrologueDstType = Gemm::GemmType<ElementB, LayoutB>;
 
@@ -94,8 +112,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
         Gemm::Kernel::A8W4MxBatchedMatmul<BlockMmad, BlockPrologue, BlockEpilogue, BlockScheduler>;
     using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
-
-    MatmulKernel::Params params{
+    typename MatmulKernel::Params params{
             batchCount, 
             (uint32_t)tId, (uint32_t)tCnt, 
             problemShape, 
@@ -107,6 +124,23 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
 
     MatmulKernel matmulOp;
     matmulOp(params);
+}
+
+// 根据 shape 选择配置
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+){
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    uint32_t n = (uint32_t)(args_ptr[1]);
+    uint32_t k = (uint32_t)(args_ptr[2]);
+    
+    if (n <= 512 && k >= 2048) {
+        tiled_matmulA5_w4a8_impl<W4A8ConfigLargeK>(ios, args, tId, tCnt);
+    } else if (n > 512 && k < 2048) {
+        tiled_matmulA5_w4a8_impl<W4A8ConfigLargeN>(ios, args, tId, tCnt);
+    } else {
+        tiled_matmulA5_w4a8_impl<W4A8ConfigBalanced>(ios, args, tId, tCnt);
+    }
 }
 
 extern "C" __global__ __aicore__ void tiled_matmulA5_w4a8(){
