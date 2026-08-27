@@ -6,8 +6,6 @@
 // compiled into libbuildGraph.so (x86), not the aarch64 callback .so.
 
 namespace {
-typedef void (*tileReadyImpl)(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uint64_t *, uint32_t> &cache, uint32_t opId, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, int32_t &completeNum);
-
 void tileReadyOfMoE(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uint64_t *, uint32_t> &cache, uint32_t opId, uint32_t index, std::vector<uint32_t> &launchGlobalIndex, int32_t &completeNum) {
     if (cache.first == nullptr) {
         // groupListAddrs[opId] is the device address of this op's groupList
@@ -54,8 +52,6 @@ void tileReadyOfMoE(mk::callbacks::SkipInactiveCtx &ctx, std::pair<uint64_t *, u
         ++completeNum;
     }
 }
-
-std::vector<tileReadyImpl> tileReadyImpls{tileReadyOfMoE};
 
 void propagateInactiveExperts(
     mk::callbacks::SkipInactiveCtx &ctx,
@@ -184,8 +180,20 @@ struct SkipInactivePolicy {
     }
 
     static void tileReady(mk::callbacks::SkipInactiveCtx &ctx,
-        const std::vector<uint32_t> &readyTiles,
+        std::vector<uint32_t> &readyTiles,
         std::vector<uint32_t> &launchTiles, std::vector<uint32_t> &completeTiles) {
+        // Active-expert dispatch and ordinary graph edges produce batches that
+        // need no per-tile policy. Avoid copying those indices one by one.
+        const bool allDirect = std::all_of(readyTiles.begin(), readyTiles.end(),
+            [&ctx](uint32_t index) {
+                return ctx.tiles[index].tileReadyImplIndex == -1;
+            });
+        if (allDirect) {
+            launchTiles.swap(readyTiles);
+            return;
+        }
+
+        launchTiles.reserve(readyTiles.size());
         int32_t completeNum = 0;
         uint32_t opId = 0;
         std::pair<uint64_t *, uint32_t> cache(nullptr, 0);
@@ -199,7 +207,9 @@ struct SkipInactivePolicy {
                 continue;
             }
             opId = tile.opId;
-            tileReadyImpls[tile.tileReadyImplIndex](ctx, cache, opId, index, launchTiles, completeNum);
+            // SkipInactive currently has one specialized tile-ready policy.
+            // Call it directly so the hot path has no dynamic function table.
+            tileReadyOfMoE(ctx, cache, opId, index, launchTiles, completeNum);
         }
         if (completeNum > 0) {
             const uint32_t inactiveExperts = completeNum / cache.second;
