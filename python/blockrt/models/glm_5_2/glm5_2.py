@@ -108,7 +108,6 @@ class Glm52MegaKernel:
         return graph
 
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):
-        self._prepare_runtime_weights()
         self._last_forward_batch_info = forward_batch_info
         graph_cache_key = compute_graph_cache_key(forward_batch_info, input_ids)
         graph = self.model_cache.get_graph(graph_cache_key)
