@@ -4,7 +4,7 @@
 #include <ostream>
 #include <cstdint>
 
-#ifndef __CCE_AICORE__
+#if !defined(__CCE_AICORE__) && !defined(__gm__)
 #define __gm__
 #endif
 
