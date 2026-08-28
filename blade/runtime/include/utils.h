@@ -69,7 +69,8 @@ struct __attribute__((aligned(64))) TaskEle {
     uint16_t opId;
     uint16_t tileId;
     uint16_t tileCnt;
-    uint16_t taskMode = 0; // default mode
+    uint8_t taskMode = 0; // default mode
+    uint8_t opType = 0; // aic/aiv/mix
     __gm__ void* scoreboradPtr = nullptr; // 存储下发核的cid
     __gm__ void *data = nullptr; // args ptr
     __gm__ struct CounterSyncInfo *dependInfo = nullptr;

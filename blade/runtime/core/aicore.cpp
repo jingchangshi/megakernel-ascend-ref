@@ -153,7 +153,7 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
             lastDMB = (uint32_t)dataMainBaseVal;
             continue;
         }
-        idx = ringIdx % TASK_RING_SIZE;
+        idx = ringIdx & (TASK_RING_SIZE - 1);
         ringIdx++;
 #else
         if (lastCond == lastDMB) {
@@ -161,7 +161,7 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
             lastDMB = (uint32_t)dataMainBaseVal;
             continue;
         }
-        idx = lastCond % TASK_RING_SIZE;
+        idx = lastCond & (TASK_RING_SIZE - 1);
 #endif
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
         __gm__ TaskEle *ringEle = &lctx->ring[idx];

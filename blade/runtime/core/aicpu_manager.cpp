@@ -222,7 +222,6 @@ struct AicpuLocal {
         uint16_t coreID;
         uint16_t subBlockID;
         uint16_t globalBlockID;
-        uint64_t runningTaskCnt;
         void* regBase;
         AicLocal* al;
         uint64_t finishedIdx; // lastDMB;  //DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
@@ -240,10 +239,14 @@ struct AicpuLocal {
     };
     struct __attribute__((aligned(64))) ThreadInfo {
         uint8_t dispatchSignal;
-        uint32_t startBID, endBID, lastBID;
+        uint32_t startBID, endBID, lastAicBID, lastAivBID;
         uint32_t unUsedAic, unUsedAiv;
         uint32_t runningAic, runningAiv;
         long threadTileLaunchCnt, threadTileFinishCnt;
+        uint64_t cubeIdleBitmap;  // bit=1 表示该 AIC(cube) 核空闲，bit = cid - cubeBitIdxBase
+        uint64_t vecIdleBitmap;   // bit=1 表示该 AIV(vec) 核空闲，bit = cid - vecBitIdxBase
+        uint32_t cubeBitIdxBase;  // = startBID
+        uint32_t vecBitIdxBase;   // = blockDim + startBID * vdc
         std::vector<PreloadInfo> readyInfo;
     };
     int32_t cpuDim, blockDim;
@@ -251,6 +254,7 @@ struct AicpuLocal {
     int32_t vdc;
     struct OpCtx* opCtx;
     std::vector<CoreInfo> coreInfo;  // 0-blockDim:cube ;blockDim-blockDim*3:vec
+    std::vector<uint16_t> fastCoreInfo_RunningTaskCnt; // increase cache hit rate
     std::vector<uint32_t> preloadFlags;
     std::vector<ThreadInfo> tInfo;
 
@@ -262,12 +266,12 @@ struct AicpuLocal {
 通路B：AICPU-(HBM r/w)-HBM-(HBM r/w)-AICore
 
 情况1：需要A通路实现fence
-	线程1： wA1 wB1
-	线程2： rB1 rA1
+    线程1： wA1 wB1
+    线程2： rB1 rA1
 
 情况2：需要B通路实现fence
-	线程1： wB1 wA1
-	线程2： rA1 rB1
+    线程1： wB1 wA1
+    线程2： rA1 rB1
 实际情况：现在只有通路B实现fence
 
 实现AICPU/AICore同步两种方式：
@@ -498,6 +502,7 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     const int totalHSCnt = totalDim + totalDim * vdc;
     const int totalCnt = ctx->aivCnt + ctx->aicCnt;
     g_lctx.coreInfo.resize(totalHSCnt);
+    g_lctx.fastCoreInfo_RunningTaskCnt.resize(totalHSCnt);
     g_lctx.preloadFlags.resize(totalHSCnt);
 
 #if MEGAKERNEL_KO_ENABLE
@@ -529,7 +534,7 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 ci.coreID = x.coreID & 0xFF;
                 ci.subBlockID = x.subBlockID;
                 ci.globalBlockID = x.globalBlockID;
-                ci.runningTaskCnt = 0;
+                g_lctx.fastCoreInfo_RunningTaskCnt[x.globalBlockID] = 0;
                 ci.finishedIdx = 0;
                 ci.ringConsumedIdx = 0;
                 ci.preNotifyPending = 0;
@@ -571,6 +576,8 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     mk_info("handshake done");
 }
 
+thread_local int curTid = 0;
+
 #if MEGAKERNEL_KO_ENABLE
 pthread_once_t g_doOnce = PTHREAD_ONCE_INIT;
 void onceRoutine()
@@ -597,6 +604,27 @@ void onceRoutine()
 int32_t getCIDToLaunch(int tid, uint32_t type)
 {
     auto& ti = g_lctx.tInfo[tid];
+    // lastBID 区分 AIC/AIV：AIC 用 lastAicBID 索引 [startBID,endBID)，AIV 用 lastAivBID 索引
+    // [blockDim+startBID*vdc, blockDim+endBID*vdc)，避免两类核共用一个游标相互覆盖，
+    // 导致每次在 AIC/AIV 间切换时另一侧 round-robin 起点被错误回退到 startId。
+    uint32_t& lastBID = (type == OP_TYPE_VEC) ? ti.lastAivBID : ti.lastAicBID;
+
+    // 快路径：存在空闲核，直接 ctz 定位（O(1)）
+    if (type == OP_TYPE_VEC) {
+        const uint64_t bm = ti.vecIdleBitmap;
+        if (bm) {
+            const int32_t cid = static_cast<int32_t>(ti.vecBitIdxBase) + __builtin_ctzll(bm);
+            lastBID = cid;
+            return cid;
+        }
+    } else {
+        const uint64_t bm = ti.cubeIdleBitmap;
+        if (bm) {
+            const int32_t cid = static_cast<int32_t>(ti.cubeBitIdxBase) + __builtin_ctzll(bm);
+            lastBID = cid;
+            return cid;
+        }
+    }
     int32_t startId = ti.startBID;
     int32_t endId = ti.endBID;
     // blockDim/vdc 在一次 run 内只初始化一次且不修改，缓存到局部变量避免循环内重复加载
@@ -607,56 +635,77 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
         endId = blockDim + ti.endBID * vdc;
     }
 
-    int32_t range = endId - startId;
+    const int32_t range = endId - startId;
 
-    // Round-robin: 从上次选中的下一个核开始搜索
-    int32_t robinOffset = (ti.lastBID >= startId && ti.lastBID < endId)
-                    ? (ti.lastBID - startId + 1) % range
-                    : 0;
+    // Round-robin: 从上次选中的下一个核开始搜索。
+    // robinOffset ∈ [1, range]，用一次比较-减法替代 % range（省去整数除法；range==0 时本分支不进入）。
+    int32_t robinOffset = 0;
+    if (lastBID >= startId && lastBID < endId) {
+        robinOffset = lastBID - startId + 1;
+        if (robinOffset >= range) {
+            robinOffset -= range;
+        }
+    }
 
     int32_t currId = startId + robinOffset;
-    auto* coreInfo = g_lctx.coreInfo.data();
-    uint64_t minRunningTaskCnt = coreInfo[currId].runningTaskCnt;
+    const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
+    uint64_t minRunningTaskCnt = fastCnt[currId];
 
     // i=0 对应的核 (startId + robinOffset) 已作为初始 currId/min 读取，从 i=1 开始扫描
     for (int i = 1; i < range; ++i) {
-        int32_t id = startId + (robinOffset + i) % range;
+        // robinOffset < range 且 i < range ⇒ off ∈ [1, 2*range)，至多一次回绕，
+        // 等价于 (robinOffset + i) % range 但省去整数除法（AArch64 上除法约 10+ 周期）。
+        int32_t off = robinOffset + i;
+        if (off >= range) {
+            off -= range;
+        }
+        int32_t id = startId + off;
 
-        auto& coreinfo = coreInfo[id];
-        if (coreinfo.runningTaskCnt < minRunningTaskCnt) {
-            minRunningTaskCnt = coreinfo.runningTaskCnt;
+        if (fastCnt[id] < minRunningTaskCnt) {
+            minRunningTaskCnt = fastCnt[id];
             currId = id;
         }
 
         if (minRunningTaskCnt == 0) {  // 空闲核直接选定
-            ti.lastBID = currId;
+            lastBID = currId;
             return currId;
         }
     }
 
-    ti.lastBID = currId;
+    lastBID = currId;
     return currId;
 }
 
-thread_local int curTid = 0;
-
-int doLaunch(uint32_t cid, const TaskEle& ele)
+// doLaunch 是下发通路最热函数，仅在本编译单元内调用（未在任何头文件声明、外部 TU 也不引用）。
+// 标记 static inline：编译器可将其内联进 testFunc 主调度循环及 lazyEnque* / dispatchTask 路径，
+// 从而把 g_lctx.blockDim、coreInfo/tInfo 基址等循环不变量提升出 MIX 的 vdc 次内层调用，
+// 并消除 MK_ASSERT(0 == doLaunch(...)) 处对返回值的判断与函数调用开销。
+static inline int doLaunch(uint32_t cid, const TaskEle& ele)
 {
     mk_debug("doLaunch: cid=%u opId=%u tileId=%u tileCnt=%u", cid, static_cast<unsigned int>(ele.opId),
         static_cast<unsigned int>(ele.tileId), static_cast<unsigned int>(ele.tileCnt));
     PROFILE_BEGIN_L(writeTask, LOG_LEVEL_2)
     auto& ci = g_lctx.coreInfo[cid];
-    ci.runningTaskCnt++;
+    // threadID 与后续计数器在同一 cacheline 内，先取到寄存器避免下面 g_thread_has_ide_* 再次从结构体加载 ci.threadID。
+    const uint16_t threadID = ci.threadID;
+    g_lctx.fastCoreInfo_RunningTaskCnt[cid]++;
 
-    auto& tInfo = g_lctx.tInfo[ci.threadID];  // ci.threadID
+    auto& tInfo = g_lctx.tInfo[threadID];  // ci.threadID
     tInfo.threadTileLaunchCnt++;
-    // ci.globalBlockID 与 g_lctx.blockDim 的比较在一次 doLaunch 内结果不变，缓存 isAic 避免重复加载 blockDim
-    const bool isAic = (ci.globalBlockID < g_lctx.blockDim);
-    if (ci.runningTaskCnt == 1) {
+    // coreInfo 按 globalBlockID 索引（handShakeAic 中 ci.globalBlockID = cid），故 cid 即 globalBlockID。
+    // 直接用寄存器中的 cid 与 blockDim 比较，省去对 ci.globalBlockID 的结构体字段加载。
+    const bool isAic = (cid < g_lctx.blockDim);
+    if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 1) {
         if (isAic) {
-            if (--tInfo.unUsedAic == 0) g_thread_has_ide_aic[ci.threadID].value = false;
+            tInfo.cubeIdleBitmap &= ~(1ULL << (cid - tInfo.cubeBitIdxBase));
+            if (--tInfo.unUsedAic == 0) {
+                g_thread_has_ide_aic[threadID].value = false;
+            }
         } else {
-            if (--tInfo.unUsedAiv == 0) g_thread_has_ide_aiv[ci.threadID].value = false;
+            tInfo.vecIdleBitmap &= ~(1ULL << (cid - tInfo.vecBitIdxBase));
+            if (--tInfo.unUsedAiv == 0) {
+                g_thread_has_ide_aiv[threadID].value = false;
+            }
         }
     }
 
@@ -670,8 +719,8 @@ int doLaunch(uint32_t cid, const TaskEle& ele)
 #else
     MK_ASSERT(ci.lastDMB - ci.finishedIdx < TASK_RING_SIZE);
 #endif
-    int idx = ci.lastDMB & (TASK_RING_SIZE - 1);
-    TaskEle* tgt = &ci.al->ring[idx];
+    const int idx = ci.lastDMB & (TASK_RING_SIZE - 1);
+    TaskEle* const tgt = &ci.al->ring[idx];
     *tgt = ele;
     uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(tgt), 64);
     asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
@@ -688,12 +737,16 @@ alignas(64) aligned_size_t_64 g_index[MAX_CPU_DIM];
 TaskEle g_tasks[MEGA_KERNEL_TASK_SIZE * MAX_CPU_DIM];
 std::mutex g_tasks_mtx;
 
+#if defined(ENABLE_PLATFORM_A3)
 #define LAZY_SIZE_MAX 16
-
-#ifdef ENABLE_PLATFORM_A3
 #define LAZY_AIC_ENQUEUE_MIN 10
 #define LAZY_AIV_ENQUEUE_MIN 12
+#elif defined(ENABLE_PLATFORM_A5)
+#define LAZY_SIZE_MAX 32
+#define LAZY_AIC_ENQUEUE_MIN 12
+#define LAZY_AIV_ENQUEUE_MIN 16
 #else
+#define LAZY_SIZE_MAX 16
 #define LAZY_AIC_ENQUEUE_MIN 10
 #define LAZY_AIV_ENQUEUE_MIN 10
 #endif
@@ -749,13 +802,12 @@ static void lazyEnqueAicTiles(uint16_t tid)
     int doCnt = std::min<size_t>(static_cast<size_t>(ci.unUsedAic), aicCnt);
     for (int i = 0; i < doCnt; ++i) {
         uint32_t currId = getCIDToLaunch(tid, OP_TYPE_CUBE);  // OP_TYPE_CUBE和 OP_TYPE_MIX
-        doLaunch(currId, *lazy.indexAic[i]);
-        const auto* aicIndex = lazy.indexAic[i];
-        const auto& opctx = g_lctx.opCtx[aicIndex->opId];
-        if (unlikely(opctx.type == OP_TYPE_MIX)) {
+        const auto* taskEle = lazy.indexAic[i];
+        doLaunch(currId, *taskEle);
+        if (taskEle->opType == OP_TYPE_MIX) {
             const uint32_t vecBase = blockDim + currId * vdc;
             for (uint32_t j = 0; j < vdc; ++j) {
-                MK_ASSERT(0 == doLaunch(vecBase + j, *aicIndex));
+                doLaunch(vecBase + j, *taskEle);
             }
         }
     }
@@ -782,8 +834,8 @@ static void handleVecPreLaunch(uint16_t tid)
             t.tileId = static_cast<uint16_t>(tileId);
             t.tileCnt = tileCnt;
             t.taskMode = 0;
-            t.scoreboradPtr = static_cast<void*>(sbBase + baseIndex + tileId);
             t.data = nullptr;
+            t.opType = static_cast<uint8_t>(OP_TYPE_VEC);
             t.dependInfo = nullptr;
             lazy.indexAiv.push_back(&t);
             index = offset + ((g_index[tid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
@@ -799,8 +851,8 @@ static void handleVecPreLaunch(uint16_t tid)
         t.tileId = preload.tileId;
         t.tileCnt = preload.tileCnt;
         t.taskMode = 0;
-        t.scoreboradPtr = static_cast<void*>(static_cast<int*>(preload.scoreboardBasePtr) + preload.baseIndex + preload.tileId);
         t.data = nullptr;
+        t.opType = static_cast<uint8_t>(OP_TYPE_VEC);
         t.dependInfo = nullptr;
         ++g_lctx.tileLaunchedCnt;
         MK_ASSERT(0 == rte_ring_enqueue(g_taskPrefetchQueueAiv, static_cast<void*>(&t)));
@@ -815,7 +867,8 @@ static void handleNonVecPreLaunch(uint16_t tid)
     auto& preload = g_preload_tileinfo[tid];
     auto& lazy = g_lazyTileInfo[tid];
     const int32_t vdc = g_lctx.vdc;
-    const int isMix = (g_lctx.opCtx[preload.opId].type == OP_TYPE_MIX);
+    const uint32_t opType = g_lctx.opCtx[preload.opId].type;
+    const int isMix = (opType == OP_TYPE_MIX);
     if (preload.tileId == -1) {
         const uint16_t tileCnt = preload.tileCnt;
         g_lctx.tileLaunchedCnt.fetch_add(tileCnt + isMix * tileCnt * vdc, std::memory_order_relaxed);
@@ -827,9 +880,9 @@ static void handleNonVecPreLaunch(uint16_t tid)
             t.opId = opId;
             t.tileId = static_cast<uint16_t>(tileId);
             t.tileCnt = tileCnt;
-            t.taskMode = 0;
-            t.scoreboradPtr = static_cast<void*>(sbBase + baseIndex + tileId);
             t.data = nullptr;
+            t.taskMode = 0;
+            t.opType = static_cast<uint8_t>(opType);
             t.dependInfo = nullptr;
             lazy.indexAic.push_back(&t);
             index = offset + ((g_index[tid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
@@ -846,8 +899,8 @@ static void handleNonVecPreLaunch(uint16_t tid)
         t.tileId = preload.tileId;
         t.tileCnt = preload.tileCnt;
         t.taskMode = 0;
-        t.scoreboradPtr = static_cast<void*>(static_cast<int*>(preload.scoreboardBasePtr) + preload.baseIndex + preload.tileId);
         t.data = nullptr;
+        t.opType = static_cast<uint8_t>(opType);
         t.dependInfo = nullptr;
         MK_ASSERT(0 == rte_ring_enqueue(g_taskPrefetchQueueAic, static_cast<void*>(&t)));
     }
@@ -936,7 +989,7 @@ void processTaskBatch(TileCallback cb, void* cbCtx, std::tuple<int, int, std::ve
 uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb)
 {
     auto& ci = g_lctx.coreInfo[cid];
-    if (likely(ci.runningTaskCnt == 0)) {
+    if (likely(g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 0)) {
         return 0;
     }
 
@@ -979,7 +1032,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
             ci.preNotifyPending = 1;
             ci.ringConsumedIdx++;
             callbackTriggered++;
-            if (likely(g_lctx.opCtx[task.opId].type != OP_TYPE_MIX)) {
+            if (task.opType != OP_TYPE_MIX) {
                 processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
             } else {
                 uint16_t hindex = (task.opId << OP_ID_SHIFT_BITS) + task.tileId;
@@ -996,7 +1049,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
         realCompletedTiles++;
         callbackTriggered++;
         mk_info("checkComplete: curTid=%d cid=%d opId: %d, tileId: %d\n", curTid, cid, task.opId, task.tileId);
-        if (likely(g_lctx.opCtx[task.opId].type != OP_TYPE_MIX)) {
+        if (task.opType != OP_TYPE_MIX) {
             processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
         } else {
             uint32_t hindex = (static_cast<uint32_t>(task.opId) << OP_ID_SHIFT_BITS) + task.tileId;
@@ -1012,13 +1065,15 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
     auto& tInfo = g_lctx.tInfo[ci.threadID];
     const uint64_t finishCnt = realCompletedTiles;
     const bool isAic = (cid < blockDim);
-    ci.runningTaskCnt -= finishCnt;
-    if (ci.runningTaskCnt == 0) {
+    g_lctx.fastCoreInfo_RunningTaskCnt[cid] -= static_cast<uint16_t>(finishCnt);
+    if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 0) {
         if (isAic) {
+            tInfo.cubeIdleBitmap |= (1ULL << (cid - tInfo.cubeBitIdxBase));
             if (tInfo.unUsedAic++ == 0) {
                 g_thread_has_ide_aic[ci.threadID].value = true;
             }
         } else {
+            tInfo.vecIdleBitmap |= (1ULL << (cid - tInfo.vecBitIdxBase));
             if (tInfo.unUsedAiv++ == 0) {
                 g_thread_has_ide_aiv[ci.threadID].value = true;
             }
@@ -1045,13 +1100,15 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
 #else
     auto& tInfo = g_lctx.tInfo[ci.threadID];
     uint64_t finishCnt = cond - ci.finishedIdx;
-    ci.runningTaskCnt -= finishCnt;
-    if (ci.runningTaskCnt == 0) {
+    g_lctx.fastCoreInfo_RunningTaskCnt[cid] -= static_cast<uint16_t>(finishCnt);
+    if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 0) {
         if (cid < g_lctx.blockDim) {
+            tInfo.cubeIdleBitmap |= (1ULL << (cid - tInfo.cubeBitIdxBase));
             if (tInfo.unUsedAic++ == 0) {
                 g_thread_has_ide_aic[ci.threadID].value = true;
             }
         } else {
+            tInfo.vecIdleBitmap |= (1ULL << (cid - tInfo.vecBitIdxBase));
             if (tInfo.unUsedAiv++ == 0) {
                 g_thread_has_ide_aiv[ci.threadID].value = true;
             }
@@ -1078,7 +1135,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
         size_t idx = static_cast<size_t>(i & (TASK_RING_SIZE - 1));
         const auto& task = ci.al->ring[idx];
         mk_info("checkComplete: curTid=%d cid=%d opId: %d, tileId: %d\n", curTid, cid, task.opId, task.tileId);
-        if (likely(g_lctx.opCtx[task.opId].type != OP_TYPE_MIX)) {
+        if (task.opType != OP_TYPE_MIX) {
             processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
         } else {
             uint32_t hindex = (static_cast<uint32_t>(task.opId) << OP_ID_SHIFT_BITS) + task.tileId;
@@ -1113,6 +1170,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
     g_tasks[index].data = data;
     g_tasks[index].dependInfo = (struct CounterSyncInfo *)dependInfo;
     const uint32_t opType = g_lctx.opCtx[opCode].type;
+    g_tasks[index].opType = static_cast<uint8_t>(opType);
     auto& lazy = g_lazyTileInfo[tid];
     if (opType == OP_TYPE_VEC) {
         lazy.indexAiv.push_back(&(g_tasks[index]));
@@ -1144,6 +1202,7 @@ extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, voi
     task.data = data;
     task.dependInfo = (struct CounterSyncInfo *)dependInfo;
     auto opType = g_lctx.opCtx[opCode].type;
+    task.opType = static_cast<uint8_t>(opType);
     if (opType == OP_TYPE_VEC) {
         g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
         uint32_t cId = getCIDToLaunch(curTid, OP_TYPE_VEC);
@@ -1377,6 +1436,16 @@ extern "C" int testFunc(void* _args)
                     x.unUsedAiv = x.unUsedAic * 2;
                     x.runningAic = 0;
                     x.runningAiv = 0;
+                    x.lastAicBID = 0;
+                    x.lastAivBID = 0;
+                    {
+                        const uint32_t cubeRange = x.endBID - x.startBID;
+                        const uint32_t vecRange  = cubeRange * static_cast<uint32_t>(g_lctx.vdc);
+                        x.cubeIdleBitmap = (cubeRange >= 64) ? ~0ULL : ((1ULL << cubeRange) - 1);
+                        x.vecIdleBitmap  = (vecRange  >= 64) ? ~0ULL : ((1ULL << vecRange) - 1);
+                        x.cubeBitIdxBase = x.startBID;
+                        x.vecBitIdxBase  = g_lctx.blockDim + x.startBID * g_lctx.vdc;
+                    }
                     x.readyInfo.reserve(ctx->aivCnt);
                     mk_info("thread %u startBID %u endBID %u", i, x.startBID, x.endBID);
                 }
@@ -1533,14 +1602,13 @@ extern "C" int testFunc(void* _args)
                 for (uint32_t j = 0; j < dequeueRet; j++) {
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
+                        uint32_t currId = getCIDToLaunch(tid, ele[j]->opType);
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
 
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
                         MK_ASSERT(0 == doLaunch(currId, *ele[j]));
 
-                        if (unlikely(opCtx.type == OP_TYPE_MIX)) {
+                        if (ele[j]->opType == OP_TYPE_MIX) {
                             const uint32_t vecBase = totalDim + currId * vdc;
                             for (uint32_t i = 0; i < vdc; ++i) {
                                 MK_ASSERT(0 == doLaunch(vecBase + i, *ele[j]));
@@ -1558,13 +1626,11 @@ extern "C" int testFunc(void* _args)
                             e.tileCnt = ele[j]->tileCnt;
                             e.tileId = static_cast<int>(bid);
                             e.dependInfo = ele[j]->dependInfo;
-                            MK_ASSERT(0 == doLaunch(bid, e));
-                            // mix mode
-                            auto& opCtx = ctx->opCtx[ele[j]->opId];
-                            if (opCtx.type == OP_TYPE_MIX) {
+                            doLaunch(bid, e);
+                            if (ele[j]->opType == OP_TYPE_MIX) {
                                 const uint32_t vecBase = totalDim + bid * vdc;
                                 for (uint32_t i = 0; i < vdc; ++i) {
-                                    MK_ASSERT(0 == doLaunch(vecBase + i, e));
+                                    doLaunch(vecBase + i, e);
                                 }
                             }
                         }
@@ -1601,13 +1667,11 @@ extern "C" int testFunc(void* _args)
                             e.tileCnt = ele[j]->tileCnt;
                             e.tileId = static_cast<int>(bid);
                             e.dependInfo = ele[j]->dependInfo;
-                            MK_ASSERT(0 == doLaunch(bid, e));
-                            // mix mode
-                            auto& opCtx = ctx->opCtx[ele[j]->opId];
-                            if (opCtx.type == OP_TYPE_MIX) {
+                            doLaunch(bid, e);
+                            if (ele[j]->opType == OP_TYPE_MIX) {
                                 const uint32_t vecBase = totalDim + bid * vdc;
                                 for (uint32_t i = 0; i < vdc; ++i) {
-                                    MK_ASSERT(0 == doLaunch(vecBase + i, e));
+                                    doLaunch(vecBase + i, e);
                                 }
                             }
                         }
