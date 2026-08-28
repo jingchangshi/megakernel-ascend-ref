@@ -25,7 +25,7 @@ namespace mk::callbacks {
 void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
     // Extract per-op groupList device addresses from the plan's opHandles.
     // For each tiled_grouped_matmul_up_gate op, io[2] is the groupList input
-    // (the cumsum output of moe_compute_expert_tokens).  We store these
+    // (the cumulative group list emitted by sort/count).  We store these
     // addresses into the plan's opaque storage buffer and point groupListAddrs
     // at it, so the callback can look up each op's groupList by opId without
     // any manual model-side ctx setup.
@@ -73,11 +73,11 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         }
     }
 
-    // Join the two critical producers used by active-expert dispatch:
-    //   init-routing.output X == gmm.X
-    //   cumsum.output == gmm.groupList
-    // The active list is emitted by the earlier sort/count op. init-routing
-    // depends on that op, so its completion also guarantees the list is ready.
+    // Dispatch after init-routing completes. Both the cumulative group list
+    // and active list are emitted by its sort/count ancestor, so this single
+    // transitive dependency guarantees all three GMM inputs are ready. Do not
+    // intercept sort/count itself: it must retain its ordinary edge to
+    // init-routing.
     // Search only preceding ops and keep the nearest match, which avoids
     // picking an earlier layer when recyclable buffers reuse an address.
     for (size_t gmmOp = 0; gmmOp < count; ++gmmOp) {
@@ -88,7 +88,7 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         const auto groupList = opHandles[gmmOp].io[2];
         const auto activeExperts = opHandles[gmmOp].io[5];
         uint32_t initRoutingOp = std::numeric_limits<uint32_t>::max();
-        uint32_t cumsumOp = std::numeric_limits<uint32_t>::max();
+        uint32_t groupListProducerOp = std::numeric_limits<uint32_t>::max();
 
         for (size_t producer = 0; producer < gmmOp; ++producer) {
             const uint32_t producerOp = static_cast<uint32_t>(producer);
@@ -100,28 +100,25 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
                 opTypeIs(producerOp, "moe_init_routing_v3");
             if (isInitRouting && opHandles[producer].io[4] == x) {
                 initRoutingOp = producerOp;
-            } else if (opTypeIs(producerOp, "cumsum") &&
-                opHandles[producer].io[1] == groupList) {
-                cumsumOp = producerOp;
+            } else if (opTypeIs(producerOp, "moe_sort_expertidx_and_token_count") &&
+                opHandles[producer].io[3] == groupList) {
+                groupListProducerOp = producerOp;
             }
         }
 
         const uint32_t invalid = std::numeric_limits<uint32_t>::max();
-        if (initRoutingOp == invalid || cumsumOp == invalid || activeExperts == nullptr ||
-            gmmForProducer[initRoutingOp] != invalid ||
-            gmmForProducer[cumsumOp] != invalid) {
-            mk_debug("[skip_inactive.prepare] active dispatch disabled gmm=%zu init=%u cumsum=%u",
-                   gmmOp, initRoutingOp, cumsumOp);
+        if (initRoutingOp == invalid || groupListProducerOp == invalid || activeExperts == nullptr ||
+            gmmForProducer[initRoutingOp] != invalid) {
+            mk_debug("[skip_inactive.prepare] active dispatch disabled gmm=%zu init=%u groupListProducer=%u",
+                   gmmOp, initRoutingOp, groupListProducerOp);
             continue;
         }
 
         gmmForProducer[initRoutingOp] = static_cast<uint32_t>(gmmOp);
-        gmmForProducer[cumsumOp] = static_cast<uint32_t>(gmmOp);
         producerParticipatesData[initRoutingOp] = 1;
-        producerParticipatesData[cumsumOp] = 1;
 
-        mk_debug("[skip_inactive.prepare] active dispatch gmm=%zu init=%u cumsum=%u",
-               gmmOp, initRoutingOp, cumsumOp);
+        mk_debug("[skip_inactive.prepare] active dispatch gmm=%zu init=%u groupListProducer=%u",
+               gmmOp, initRoutingOp, groupListProducerOp);
     }
     groupListAddrs = addrs;
     activeExpertAddrs = activeAddrs;

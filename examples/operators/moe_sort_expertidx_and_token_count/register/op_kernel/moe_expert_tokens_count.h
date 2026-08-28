@@ -176,10 +176,14 @@ __aicore__ inline void MoeExpertTokensCount::Process(uint16_t tileIdx, uint16_t 
 
         LocalTensor<int32_t> activeExpertsLocal = activeExpertsOutQueue_.AllocTensor<int32_t>();
         int32_t activeCount = 0;
+        int64_t cumulativeCount = 0;
         for (int64_t expert = 0; expert < expertCountElements_; ++expert) {
-            if (expertCountOutLocal.GetValue(expert) > 0) {
+            const int64_t expertCount = expertCountOutLocal.GetValue(expert);
+            if (expertCount > 0) {
                 activeExpertsLocal.SetValue(++activeCount, static_cast<int32_t>(expert));
             }
+            cumulativeCount += expertCount;
+            expertCountOutLocal.SetValue(expert, cumulativeCount);
         }
         activeExpertsLocal.SetValue(0, activeCount);
 

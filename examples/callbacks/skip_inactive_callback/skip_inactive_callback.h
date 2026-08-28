@@ -49,7 +49,7 @@ struct SkipInactiveCtx : CbCtxBase {
         return false;
     }
 
-    static constexpr uint8_t kDispatchProducerCount = 2;
+    static constexpr uint8_t kDispatchProducerCount = 1;
 
     bool hasActiveExpertDispatch(uint32_t gmmOpId) const {
         if (!gmmByProducer || !producerParticipates) {
