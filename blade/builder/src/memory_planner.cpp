@@ -44,8 +44,10 @@ struct MemoryBlock {
     size_t size;
     size_t offset{0};
     bool hasOffset{false};
+    int activeTensorId;
     std::vector<int> tensorIds;
-    explicit MemoryBlock(size_t size, int tensorId) : size(size), tensorIds{tensorId} {}
+    explicit MemoryBlock(size_t size, int tensorId)
+        : size(size), activeTensorId(tensorId), tensorIds{tensorId} {}
     void addTensorIds(const std::vector<int> &sharedTensorIds) { tensorIds.insert(tensorIds.end(), sharedTensorIds.begin(), sharedTensorIds.end()); }
 };
 using MemoryBlockPtr = std::shared_ptr<MemoryBlock>;
@@ -440,13 +442,17 @@ static void greedyMatch(CoarseNode *consumerCoarseNode, const std::unordered_set
             continue;
         }
 
-        // The coarse-node relation proves that this producer tensor can be
-        // reused by this consumer tensor.  It does not prove that every tensor
-        // already accumulated in either block has the same relation.  Merging
-        // such blocks transitively can therefore collapse overlapping tensor
-        // lifetimes onto one address.  Keep reuse pairwise until block-level
-        // lifetime compatibility is represented explicitly.
-        if (consumerBlock->tensorIds.size() != 1 || producerBlock->tensorIds.size() != 1) {
+        // A merged block represents a chronological reuse chain.  Only its
+        // latest occupant may release the block again; older tensor IDs are
+        // historical members whose producer records can still be reachable
+        // through another coarse path.  Reusing through such a stale record
+        // aliases the new tensor with the block's still-live occupant.
+        //
+        // The consumer must still be unassigned.  A non-singleton consumer
+        // block already has a reuse history, and joining two histories would
+        // require proving that every pair across both blocks is ordered.
+        if (producerBlock->activeTensorId != producerInfo.first.second ||
+            consumerBlock->tensorIds.size() != 1) {
             continue;
         }
         MemoryBlockPtr memoryBlock{nullptr};
@@ -460,6 +466,7 @@ static void greedyMatch(CoarseNode *consumerCoarseNode, const std::unordered_set
         for (auto tensorId : memoryBlock->tensorIds) {
             tensorMemoryInfos->at(tensorId) = memoryBlock;
         }
+        memoryBlock->activeTensorId = consumerInfo.second;
         // Moving tensor from producer to consumer
         producerInfo.second->produceTensorIds.erase(producerInfo.first.second);
     }
