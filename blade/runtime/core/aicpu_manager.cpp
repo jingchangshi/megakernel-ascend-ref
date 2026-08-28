@@ -38,6 +38,7 @@ uint64_t rdtsc_resolution_hz = 0;
 void* g_profile_base = nullptr;
 unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
 int g_cpu_dim = 0;
+bool g_aicore_profile_file_initialized[MAX_CPU_DIM] = {false};
 bool g_profile_enabled = false;
 int g_profile_filter_level = LOG_LEVEL_0;
 PreloadTaskInfo g_preload_tileinfo[MAX_CPU_DIM];
@@ -444,11 +445,15 @@ int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[256];
     sprintf(filename, "/var/log/npu/hisi_logs/raw_profile_aicore_%d.data", tid);
-    // Each scheduler thread owns a distinct AICore profile file. Replace the
-    // prior workload's file instead of relying on a global wildcard cleanup.
-    FILE* fp = fopen(filename, "w");
+    // AICore metric buffers are reset before every forward. Truncate stale
+    // data on the first dump in this process, then append each forward once so
+    // the final trace retains the original multi-iteration layout without
+    // duplicating events from earlier forwards.
+    const char *mode = g_aicore_profile_file_initialized[tid] ? "a" : "w";
+    FILE* fp = fopen(filename, mode);
     if (fp == nullptr)
         return -1;
+    g_aicore_profile_file_initialized[tid] = true;
 
     auto& ci = g_lctx.tInfo[tid];
     for (int cid = ci.startBID; cid < ci.endBID; ++cid) {
@@ -639,7 +644,7 @@ int doLaunch(uint32_t cid, const TaskEle& ele)
 {
     mk_debug("doLaunch: cid=%u opId=%u tileId=%u tileCnt=%u", cid, static_cast<unsigned int>(ele.opId),
         static_cast<unsigned int>(ele.tileId), static_cast<unsigned int>(ele.tileCnt));
-    PROFILE_BEGIN_L(writeTask, LOG_LEVEL_1)
+    PROFILE_BEGIN_L(writeTask, LOG_LEVEL_2)
     auto& ci = g_lctx.coreInfo[cid];
     ci.runningTaskCnt++;
 
@@ -670,11 +675,11 @@ int doLaunch(uint32_t cid, const TaskEle& ele)
     *tgt = ele;
     uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(tgt), 64);
     asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
-    PROFILE_END_L(writeTask, LOG_LEVEL_1, curTid)
+    PROFILE_END_L(writeTask, LOG_LEVEL_2, curTid)
 
-    PROFILE_BEGIN_L(updateDMB, LOG_LEVEL_1)
+    PROFILE_BEGIN_L(updateDMB, LOG_LEVEL_2)
     setRegStnpLow(ci, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
-    PROFILE_END_L(updateDMB, LOG_LEVEL_1, curTid)
+    PROFILE_END_L(updateDMB, LOG_LEVEL_2, curTid)
     return 0;
 }
 
@@ -889,9 +894,9 @@ void handleDispatchedTasks(TileCallback cb) {
     if (__atomic_exchange_n(&(ti.dispatchSignal), 0, __ATOMIC_ACQ_REL) == 0) {
         return;
     }
-    PROFILE_BEGIN_L(handleDispatchedTasksCB, LOG_LEVEL_1)
+    PROFILE_BEGIN_L(handleDispatchedTasksCB, LOG_LEVEL_2)
     cb(nullptr, -2, {}, 0, curTid, g_lctx.cpuDim);
-    PROFILE_END_L(handleDispatchedTasksCB, LOG_LEVEL_1, curTid)
+    PROFILE_END_L(handleDispatchedTasksCB, LOG_LEVEL_2, curTid)
     // The dispatched callback can discover downstream tiles and queue them
     // through lazyTileLaunch().  Flush both per-thread lazy queues just like
     // the normal completion-callback path; otherwise a sub-threshold tail can
@@ -915,9 +920,9 @@ void processTaskBatch(TileCallback cb, void* cbCtx, std::tuple<int, int, std::ve
     // lastCb starts each polling pass with a sentinel op and no tiles. Do not
     // enter the shared-object callback or flush lazy queues for that empty batch.
     if (!lastTileIds.empty()) {
-        PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_1)
+        PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_2)
         cb(cbCtx, lastOpId, lastTileIds, lastTileCnt, curTid, g_lctx.cpuDim);
-        PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_1, curTid)
+        PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_2, curTid)
         lazyTileEnque(threadID, true);
         lazyTileEnque(threadID, false);
         lastTileIds.clear();
@@ -1282,7 +1287,7 @@ extern "C" int testFunc(void* _args)
     auto args = (AicpuCtxArgs*)_args;
     auto ctx = (AicCtx*)args->ctx;
     INIT_PROFILE(args->aicpuDim, (ctx->profileFlags & MEGA_PROFILE_AICPU) != 0, ctx->profileFilterLevel)
-    PROFILE_BEGIN_L(prepare, LOG_LEVEL_0)
+    PROFILE_BEGIN_L(prepare, LOG_LEVEL_1)
     uint32_t flags = args->flags;
     TileCallback cb;
     void* cbData;
@@ -1405,7 +1410,7 @@ extern "C" int testFunc(void* _args)
         }
     }
     pthread_barrier_wait(&g_barrier);
-    PROFILE_END_L(prepare, LOG_LEVEL_0, curTid)
+    PROFILE_END_L(prepare, LOG_LEVEL_1, curTid)
     mk_info("barrier done");
 
     auto checkFinish = [&] {
@@ -1423,7 +1428,7 @@ extern "C" int testFunc(void* _args)
     uint32_t aicThresh = (ci.endBID - ci.startBID) * 2;
     uint32_t aivThresh = (ci.endBID - ci.startBID) * vdc * 2;
     // 调度主逻辑
-    PROFILE_BEGIN_L(firstCB, LOG_LEVEL_0)
+    PROFILE_BEGIN_L(firstCB, LOG_LEVEL_1)
     if (!tid) {
         if (flags == MEGA_KERNEL_NORMAL_MODE) {
             mk_debug("testFunc: calling first cb with opCode=-1 cbData=%p", args->cbData);
@@ -1442,9 +1447,9 @@ extern "C" int testFunc(void* _args)
     }
 
     pthread_barrier_wait(&g_barrier);
-    PROFILE_END_L(firstCB, LOG_LEVEL_0, curTid)
+    PROFILE_END_L(firstCB, LOG_LEVEL_1, curTid)
 
-    PROFILE_BEGIN_L(work, LOG_LEVEL_0)
+    PROFILE_BEGIN_L(work, LOG_LEVEL_1)
     int cidTmp = -1;
     int vidTmp = -1;
     uint32_t available = 0;
@@ -1456,7 +1461,7 @@ extern "C" int testFunc(void* _args)
     static thread_local std::tuple<int, int, std::vector<int>> lastCb;
 
     for (; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) || (checkFinish() == false);) {
-        PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_1)
+        PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_2)
         finishCnt = 0;
         // 关键优化: runningAic/runningAiv 是本线程所有核上正在运行的任务数。
         // doLaunch 同时 ++runningTaskCnt 与 ++runningAic/Aiv; checkComplete 同时 --runningTaskCnt 与
@@ -1474,10 +1479,10 @@ extern "C" int testFunc(void* _args)
                 }
             }
             if (finishCnt > 0) {
-                PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_1)
+                PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_2)
                 cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid,
                     static_cast<int>(totalThread));
-                PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_1, curTid)
+                PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_2, curTid)
                 lazyTileEnque(tid, true);
                 lazyTileEnque(tid, false);
                 g_lctx.tileFinishedCnt.fetch_add(finishCnt, std::memory_order_release);
@@ -1485,7 +1490,7 @@ extern "C" int testFunc(void* _args)
         }
         handleDispatchedTasks(cb);
 #if PRETILE_ENABLE
-        PROFILE_BEGIN_L(readyQue, LOG_LEVEL_0)
+        PROFILE_BEGIN_L(readyQue, LOG_LEVEL_2)
         for (size_t i = 0; i < ci.readyInfo.size();) {
             auto &info = ci.readyInfo[i];
             if (*(info.scoreboardPtr) != -1) {
@@ -1496,7 +1501,7 @@ extern "C" int testFunc(void* _args)
                 ++i;
             }
         }
-        PROFILE_END_L(readyQue, LOG_LEVEL_0, curTid)
+        PROFILE_END_L(readyQue, LOG_LEVEL_2, curTid)
 #endif
         auto hasIdeAic = [&] {
             for (uint32_t i = 0; i < totalThread; ++i) {
@@ -1515,8 +1520,8 @@ extern "C" int testFunc(void* _args)
             return false;
         };
 
-        PROFILE_END_L(checkComplete, LOG_LEVEL_1, curTid)
-        PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_1)
+        PROFILE_END_L(checkComplete, LOG_LEVEL_2, curTid)
+        PROFILE_BEGIN_L(doLaunch, LOG_LEVEL_2)
         bool hasNormTask = false;
         TaskEle* ele[DEQUEUE_MAX] = {nullptr};
         if ((ci.startBID < ci.endBID) && (ci.unUsedAic != 0 || (!hasIdeAic() && ci.runningAic <= aicThresh))) {
@@ -1565,7 +1570,7 @@ extern "C" int testFunc(void* _args)
                         }
                     }
                 }
-                PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
+                PROFILE_END_L(doLaunch, LOG_LEVEL_2, curTid)
                 hasNormTask = true;
             }
         }
@@ -1608,7 +1613,7 @@ extern "C" int testFunc(void* _args)
                         }
                     }
                 }
-                PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
+                PROFILE_END_L(doLaunch, LOG_LEVEL_2, curTid)
                 hasNormTask = true;
             }
         }
@@ -1635,7 +1640,7 @@ extern "C" int testFunc(void* _args)
                         PROFILE_END_L(enqueueAIV, LOG_LEVEL_2, curTid)
                     }
                 }
-                PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
+                PROFILE_END_L(doLaunch, LOG_LEVEL_2, curTid)
             }
         }
         // 不能获取正常任务，且存在空闲aic，进行预取操作
@@ -1665,12 +1670,12 @@ extern "C" int testFunc(void* _args)
                         }
                     }
                 }
-                PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
+                PROFILE_END_L(doLaunch, LOG_LEVEL_2, curTid)
             }
         }
     }
-    PROFILE_END_L(work, LOG_LEVEL_0, curTid);
-    PROFILE_BEGIN_L(quitLoop, LOG_LEVEL_0)
+    PROFILE_END_L(work, LOG_LEVEL_1, curTid);
+    PROFILE_BEGIN_L(quitLoop, LOG_LEVEL_1)
     TaskEle quitEle;
     quitEle.opId = QUIT_OPCODE;
     for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
@@ -1707,7 +1712,7 @@ extern "C" int testFunc(void* _args)
         return false;
     }
     mb();
-    PROFILE_END_L(quitLoop, LOG_LEVEL_0, curTid)
+    PROFILE_END_L(quitLoop, LOG_LEVEL_1, curTid)
     pthread_barrier_wait(&g_barrier);
     //quit all aicore
     uninitialed();

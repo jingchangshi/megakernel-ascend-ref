@@ -29,12 +29,12 @@ struct trace_event {
 #define PROFILE_EVENTS_PER_CPU (PROFILE_SPACE / sizeof(struct trace_event))
 
 typedef enum{
-    LOG_LEVEL_0 = 0, // prepare, firstcb, work
-    LOG_LEVEL_1 = 1, // in work: checkComplete, doLaunch（对应上发和下发通路）
-    LOG_LEVEL_2 = 2, // in checkComplete and doLaunch: readCond, getTask, writeTask, updateDMB
-    LOG_LEVEL_3 = 3, // in checkComplete: callback
-    LOG_LEVEL_4 = 4, // in callback: updateScoreboard, tileLaunch
-    LOG_LEVEL_5 = 5  // in callback: updateScoreboard, tileLaunch
+    LOG_LEVEL_0 = 0, // reserved: AICPU detail disabled, AICore profiling remains independent
+    LOG_LEVEL_1 = 1, // per-forward skeleton: prepare, firstCB, work, quitLoop
+    LOG_LEVEL_2 = 2, // scheduler detail: checkComplete, doLaunch, readCond, getTask, writeTask
+    LOG_LEVEL_3 = 3, // dispatched-task handling
+    LOG_LEVEL_4 = 4, // reserved for finer-grained AICPU events
+    LOG_LEVEL_5 = 5  // reserved for finer-grained AICPU events
 } profile_level_t;
 
 // enum{
