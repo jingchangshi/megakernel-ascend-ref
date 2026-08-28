@@ -264,9 +264,6 @@ class MegakernelRuntime(BaseRuntime):
         if self._session is None:
             raise RuntimeError("Session not built. Call build() first.")
         stream = self._get_current_stream()
-        torch.npu.synchronize()
-        dist.barrier()
-        self._session.run(stream)
 
     def get_output_ptr(self, tensor_name: str) -> int:
         if self._session is None:
