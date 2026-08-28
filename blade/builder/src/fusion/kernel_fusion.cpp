@@ -437,12 +437,8 @@ KernelFusionResult generateFusedKernel(
         std::fill(phaseNeedsWait.begin(), phaseNeedsWait.end(), 0);
         std::fill(phaseHasSuccessors.begin(), phaseHasSuccessors.end(), 0);
     }
-    const char *directArEnv = std::getenv("MK_FUSE_AR_ADD_RMS_DIRECT");
     const bool directAllReduceAddRms = laneLocalPipeline && phases.size() == 2 &&
-        phases[0].opType == "all_reduce" && phases[1].opType == "add_rms_norm" &&
-        directArEnv != nullptr &&
-        (std::string(directArEnv) == "1" || std::string(directArEnv) == "ON" ||
-         std::string(directArEnv) == "on" || std::string(directArEnv) == "true");
+        phases[0].opType == "all_reduce" && phases[1].opType == "add_rms_norm";
     uint32_t maxWaveTileCount = 0;
     for (const auto &wave : wavePlan.waves) {
         uint32_t waveTotal = 0;

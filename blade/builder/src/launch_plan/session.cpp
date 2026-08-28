@@ -64,17 +64,10 @@ void Session::buildOpGraph() {
         }
     }
 
-    // Experimental whole-graph optimization used by GLM decode: combine an
-    // all-reduce with the directly data-dependent add-rms-norm and, when
-    // present, its row-wise dynamic MX quantizer.  Besides fewer scheduled
-    // ops, this keeps each row in the same vector-core worker pipeline.  The
-    // environment gate keeps A/B runs deterministic while the optimization is
-    // being qualified.
-    const char *fusionEnv = std::getenv("MK_FUSE_ALLREDUCE_ADD_RMS");
-    const bool enableAllReduceAddRmsFusion = fusionEnv != nullptr &&
-        (std::string(fusionEnv) == "1" || std::string(fusionEnv) == "ON" ||
-         std::string(fusionEnv) == "on" || std::string(fusionEnv) == "true");
-    if (enableAllReduceAddRmsFusion) {
+    // Combine an all-reduce with the directly data-dependent add-rms-norm and,
+    // when present, its row-wise dynamic MX quantizer. Besides fewer scheduled
+    // ops, this keeps each row in the same vector-core worker pipeline.
+    {
         std::unordered_set<size_t> fusedConsumers;
         for (size_t producerIdx = 0; producerIdx < desc_.ops.size(); ++producerIdx) {
             const auto &producer = desc_.ops[producerIdx];
