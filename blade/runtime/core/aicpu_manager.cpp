@@ -639,7 +639,9 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
         // robinOffset < range 且 i < range ⇒ off ∈ [1, 2*range)，至多一次回绕，
         // 等价于 (robinOffset + i) % range 但省去整数除法（AArch64 上除法约 10+ 周期）。
         int32_t off = robinOffset + i;
-        if (off >= range) off -= range;
+        if (off >= range) {
+            off -= range;
+        }
         int32_t id = startId + off;
 
         if (fastCnt[id] < minRunningTaskCnt) {
@@ -679,10 +681,14 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 1) {
         if (isAic) {
             tInfo.cubeIdleBitmap &= ~(1ULL << (cid - tInfo.cubeBitIdxBase));
-            if (--tInfo.unUsedAic == 0) g_thread_has_ide_aic[threadID].value = false;
+            if (--tInfo.unUsedAic == 0) {
+                g_thread_has_ide_aic[threadID].value = false;
+            }
         } else {
             tInfo.vecIdleBitmap &= ~(1ULL << (cid - tInfo.vecBitIdxBase));
-            if (--tInfo.unUsedAiv == 0) g_thread_has_ide_aiv[threadID].value = false;
+            if (--tInfo.unUsedAiv == 0) {
+                g_thread_has_ide_aiv[threadID].value = false;
+            }
         }
     }
 
@@ -1416,7 +1422,7 @@ extern "C" int testFunc(void* _args)
                         const uint32_t cubeRange = x.endBID - x.startBID;
                         const uint32_t vecRange  = cubeRange * static_cast<uint32_t>(g_lctx.vdc);
                         x.cubeIdleBitmap = (cubeRange >= 64) ? ~0ULL : ((1ULL << cubeRange) - 1);
-                        x.vecIdleBitmap  = (vecRange  >= 64) ? ~0ULL : ((1ULL << vecRange ) - 1);
+                        x.vecIdleBitmap  = (vecRange  >= 64) ? ~0ULL : ((1ULL << vecRange) - 1);
                         x.cubeBitIdxBase = x.startBID;
                         x.vecBitIdxBase  = g_lctx.blockDim + x.startBID * g_lctx.vdc;
                     }

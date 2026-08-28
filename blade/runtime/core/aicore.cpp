@@ -195,7 +195,7 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         if (ele.opId == QUIT_OPCODE) {
             break;
         }
-		uint64_t t1 = profileAicore ? get_sys_cnt() : 0;
+        uint64_t t1 = profileAicore ? get_sys_cnt() : 0;
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
         uint16_t tileId = ele.tileId;
         uint16_t tileCnt = ele.tileCnt;
