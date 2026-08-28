@@ -82,10 +82,10 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
 {
     size_t flag_offset = 99 * MB_SIZE;
 
-    // 总共2*rankSize个flag，前rankSize个flag是remoteflag，后rankSize个flag是localFlag
+    // 前 rankSize 个是 remote flags，后 rankSize 个是 local flags；
+    // 再预留两个 generation flags 用于 input-ready 和 reduce-base-ready。
     __gm__ int32_t* flag_ptr = (__gm__ int32_t*)(shmemPtr + flag_offset);
     __gm__ int32_t* local_flag_ptr = flag_ptr + (i + rankSize) * FLAG_STRIDE;
-    __gm__ int32_t* local_wait_flag_ptr = flag_ptr + (rank + rankSize) * FLAG_STRIDE;
     int32_t local_flag_value = *local_flag_ptr;
     __gm__ int32_t* set_flag_ptr = nullptr;
     __gm__ int32_t* wait_flag_ptr = nullptr;
@@ -96,6 +96,9 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     // Phase 0: tile 0 把 inData(GM) 拷贝到 shmemPtr(shmem workspace)
     // 之后所有跨卡读取用 shmem_ptr(shmemPtr, i) 而非 shmem_ptr(inData, i)
     {
+        // Use the per-invocation generation instead of a permanent value of
+        // 1.  The workspace is reused by every all-reduce in the model; a
+        // constant ready flag lets later invocations consume stale input.
         __gm__ int32_t* ready_flag = flag_ptr + 2 * rankSize * FLAG_STRIDE;
         if (i == 0) {
             AscendC::GlobalTensor<T> gm_src;
@@ -104,11 +107,11 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
             shmem_dst.SetGlobalBuffer(reinterpret_cast<__gm__ T*>(shmemPtr));
             CopyGMToGM<T>(shmem_dst, gm_src, len, len);
             AscendC::PipeBarrier<PIPE_ALL>();
-            *ready_flag = 1;
-            dcci((__gm__ int32_t*)ready_flag, SINGLE_CACHE_LINE, CACHELINE_OUT);
-            shmemx_signal_op(ready_flag, 1, ACLSHMEM_SIGNAL_SET, rank);
+            shmemx_signal_op(
+                ready_flag, local_flag_value, ACLSHMEM_SIGNAL_SET, rank);
         } else {
-            shmem_signal_wait_until(ready_flag, ACLSHMEM_CMP_EQ, 1);
+            shmem_signal_wait_until(
+                ready_flag, ACLSHMEM_CMP_EQ, local_flag_value);
         }
     }
 
@@ -119,13 +122,22 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     src.SetGlobalBuffer(src_ptr + rank * len / rankSize);
     AscendC::GlobalTensor<T> dst;
     dst.SetGlobalBuffer(dst_ptr);
-    // 第rank个core：更新自己的第i个local flag，并copy自己的部分到shmem
+    // The rank tile initializes interData with this rank's own contribution.
+    // Other tiles must not issue atomic adds until that ordinary copy is
+    // complete.  Keep this readiness state separate from local_flag_ptr,
+    // which was already advanced at function entry and therefore cannot be
+    // used as a completion signal for the copy.
+    __gm__ int32_t* reduce_ready_flag =
+        flag_ptr + (2 * rankSize + 1) * FLAG_STRIDE;
     if (i == rank) {
         CopyGMToGM(dst, src, len / rankSize, len / rankSize);
-        shmemx_signal_op(local_wait_flag_ptr, local_flag_value, ACLSHMEM_SIGNAL_SET, rank);
+        shmemx_signal_op(
+            reduce_ready_flag, local_flag_value,
+            ACLSHMEM_SIGNAL_SET, rank);
     } else {        // 其他core：先等第rank个core完成普通写，再通知其他卡，等待其他卡的信号，再从其他卡搬运data
         // 等待 tile i==rank 完成本卡数据的普通写，避免 atomic add 被普通写覆盖
-        // shmem_signal_wait_until(local_wait_flag_ptr, ACLSHMEM_CMP_EQ, local_flag_value);
+        shmem_signal_wait_until(
+            reduce_ready_flag, ACLSHMEM_CMP_EQ, local_flag_value);
         shmemx_signal_op(local_flag_ptr, local_flag_value, ACLSHMEM_SIGNAL_SET, rank);
         // set第i卡的第rank个flag，
         set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;

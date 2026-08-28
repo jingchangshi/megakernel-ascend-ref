@@ -570,9 +570,25 @@ def load_glm5_2_weights(
             if w_key in weight_dict:
                 w = weight_dict[w_key]
                 n_part = w.shape[0] // tp_size
-                weight_dict[w_key] = w[
+                local_w = w[
                     tp_rank * n_part:(tp_rank + 1) * n_part
                 ].clone()
+                # TP8 produces a square q_b shard [2048, 2048].  On the
+                # current A5 loading path that square tensor reaches the
+                # MXFP8 NZ packer in [in, out] order; shape adaptation cannot
+                # detect the reversal because both dimensions are equal.
+                # Native ModelSlim retains the checkpoint source as
+                # [out, in].  Restore that contract before NZ packing while
+                # leaving weight_scale in its checkpoint [out, in/32] order.
+                # Non-square TP shards (for example TP4 [4096, 2048]) already
+                # have an unambiguous, validated orientation and are unchanged.
+                if local_w.shape[0] == local_w.shape[1]:
+                    local_w = local_w.transpose(0, 1).contiguous()
+                    _weight_debug(
+                        f"[q_b TP square orientation] {w_key=} "
+                        f"{tp_size=} {tp_rank=} shape={tuple(local_w.shape)}"
+                    )
+                weight_dict[w_key] = local_w
             s_key = f"model.layers.{layer_idx}.self_attn.q_b_proj.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
@@ -594,6 +610,12 @@ def load_glm5_2_weights(
             w_key = f"model.layers.{layer_idx}.self_attn.o_proj.weight"
             if w_key in weight_dict:
                 w = weight_dict[w_key]
+                if w.shape[1] % tp_size != 0:
+                    raise ValueError(
+                        f"Attention o_proj input dimension {w.shape[1]} is "
+                        f"not divisible by tp_size={tp_size}: key={w_key}, "
+                        f"shape={tuple(w.shape)}"
+                    )
                 k_part = w.shape[1] // tp_size
                 weight_dict[w_key] = w[
                     :, tp_rank * k_part:(tp_rank + 1) * k_part
@@ -601,6 +623,12 @@ def load_glm5_2_weights(
             s_key = f"model.layers.{layer_idx}.self_attn.o_proj.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
+                if s.shape[1] % tp_size != 0:
+                    raise ValueError(
+                        f"Attention o_proj scale K dimension {s.shape[1]} is "
+                        f"not divisible by tp_size={tp_size}: key={s_key}, "
+                        f"shape={tuple(s.shape)}"
+                    )
                 k_part = s.shape[1] // tp_size
                 weight_dict[s_key] = s[
                     :, tp_rank * k_part:(tp_rank + 1) * k_part
@@ -610,29 +638,64 @@ def load_glm5_2_weights(
             for proj in ("gate_proj", "up_proj"):
                 w_key = f"model.layers.{layer_idx}.mlp.{proj}.weight"
                 if w_key in weight_dict:
-                    w = weight_dict[w_key].permute(1,0)
-                    _weight_debug(f"[gate_proj/up_proj]w{weight_dict[w_key].shape=}")
-                    n_part = w.shape[1] // tp_size
-                    weight_dict[w_key] = w[:,tp_rank * n_part:(tp_rank + 1) * n_part].clone()
-                _weight_debug(f"[gate_proj/up_proj]{weight_dict[w_key].shape=}")
+                    # Checkpoint FP4 weights are packed ND [N, K/2].
+                    # gate/up are column-parallel, so shard the original N
+                    # dimension.  Do not transpose here: the subsequent
+                    # ND->NZ conversion expects the checkpoint's [N, K/2]
+                    # element order.
+                    w = weight_dict[w_key]
+                    if w.shape[0] % tp_size != 0:
+                        raise ValueError(
+                            f"Dense {proj} output dimension {w.shape[0]} is "
+                            f"not divisible by tp_size={tp_size}: key={w_key}, "
+                            f"shape={tuple(w.shape)}"
+                        )
+                    print(f"[gate_proj/up_proj]w{w.shape=}")
+                    n_part = w.shape[0] // tp_size
+                    weight_dict[w_key] = w[
+                        tp_rank * n_part:(tp_rank + 1) * n_part, :
+                    ].clone()
+                print(f"[gate_proj/up_proj]{weight_dict[w_key].shape=}")
 
                 s_key = f"model.layers.{layer_idx}.mlp.{proj}.weight_scale"
                 if s_key in weight_dict:
                     s = weight_dict[s_key]
-                    _weight_debug(f"[gate_proj/up_proj]s{weight_dict[s_key].shape=}")
+                    if s.shape[0] % tp_size != 0:
+                        raise ValueError(
+                            f"Dense {proj} scale output dimension {s.shape[0]} "
+                            f"is not divisible by tp_size={tp_size}: "
+                            f"key={s_key}, shape={tuple(s.shape)}"
+                        )
+                    print(f"[gate_proj/up_proj]s{weight_dict[s_key].shape=}")
                     n_part = s.shape[0] // tp_size
                     weight_dict[s_key] = s[tp_rank * n_part:(tp_rank + 1) * n_part].clone()
                 _weight_debug(f"[gate_proj/up_proj]{weight_dict[s_key].shape=}")
 
             w_key = f"model.layers.{layer_idx}.mlp.down_proj.weight"
             if w_key in weight_dict:
-                w = weight_dict[w_key].permute(1,0)
-                k_part = w.shape[0] // tp_size
-                weight_dict[w_key] = w[tp_rank * k_part:(tp_rank + 1) * k_part].clone()        
+                # down_proj is row-parallel.  Its checkpoint layout is also
+                # [N, K/2], so shard packed K in dim 1 and preserve N.
+                w = weight_dict[w_key]
+                if w.shape[1] % tp_size != 0:
+                    raise ValueError(
+                        f"Dense down_proj packed K dimension {w.shape[1]} is "
+                        f"not divisible by tp_size={tp_size}: key={w_key}, "
+                        f"shape={tuple(w.shape)}"
+                    )
+                k_part = w.shape[1] // tp_size
+                weight_dict[w_key] = w[
+                    :, tp_rank * k_part:(tp_rank + 1) * k_part
+                ].clone()
 
             s_key = f"model.layers.{layer_idx}.mlp.down_proj.weight_scale"
             if s_key in weight_dict:
                 s = weight_dict[s_key]
+                if s.shape[1] % tp_size != 0:
+                    raise ValueError(
+                        f"Dense down_proj scale K dimension {s.shape[1]} is "
+                        f"not divisible by tp_size={tp_size}: key={s_key}, "
+                        f"shape={tuple(s.shape)}"
+                    )
                 kg_part = s.shape[1] // tp_size
                 weight_dict[s_key] = s[:, tp_rank * kg_part:(tp_rank + 1) * kg_part].clone()
                 
@@ -654,7 +717,7 @@ def load_glm5_2_weights(
                 f"layer={layer_idx}, gate={tuple(gate_w.shape)}, "
                 f"up={tuple(up_w.shape)}"
             )
-        # gate_w/up_w are [N, packed_K] after the TP transpose above. SwiGLU
+        # gate_w/up_w are [N/tp_size, packed_K] after TP slicing. SwiGLU
         # fuses the two output projections, so concatenate N (dim 0), not the
         # packed input dimension. For TP=1 this is [24576, 3072].
         fused = torch.empty(

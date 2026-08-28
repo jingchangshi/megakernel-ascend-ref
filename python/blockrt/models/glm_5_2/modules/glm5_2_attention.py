@@ -574,11 +574,19 @@ class Glm52Attention(nn.Module):
         # todo
         attn_mm_fp8_scale = attn_mm_fp8_scale.reshape(attn_mm_fp8_scale.shape[0], -1)
 
-        o_output = self.o_proj(attn_mm_fp8_out, attn_mm_fp8_scale)
+        o_proj_local_output = self.o_proj(
+            attn_mm_fp8_out, attn_mm_fp8_scale
+        )
+        alignment_tensors["attention_o_proj_local_output"] = (
+            o_proj_local_output
+        )
 
         if self.world_size > 1:
-            o_output = self.all_reduce(o_output)
+            o_output = self.all_reduce(o_proj_local_output)
+        else:
+            o_output = o_proj_local_output
 
+        alignment_tensors["attention_allreduce_output"] = o_output
         alignment_tensors["attention_output"] = o_output
         self._alignment_tensors = alignment_tensors
 
