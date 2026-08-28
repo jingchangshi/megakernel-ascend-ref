@@ -75,6 +75,11 @@ class Glm52MegaKernel:
         finalize_modules = []
         for layer in self.model.model.layers:
             layer.self_attn.preprocess_weights()
+            # preprocess_weights replaces the original KV-B parameter with
+            # derived runtime tensors. Return its now-unused cached allocation
+            # after each layer so a full 78-layer conversion does not retain
+            # every released block until the end of this loop.
+            torch.npu.empty_cache()
             experts = getattr(getattr(layer, "mlp", None), "experts", None)
             finalize = getattr(experts, "finalize_routing", None)
             if finalize is not None:
@@ -95,6 +100,11 @@ class Glm52MegaKernel:
         self._runtime_weights_prepared = True
 
     def __capture(self, forward_batch_info:ForwardBatchInfo, input_ids:torch.Tensor, positions, intermediate_tensors, inputs_embeds = None):
+        # Finalize derived attention weights and bind every MoE layer to one
+        # shared routing workspace before capture.  Without this call each
+        # MoeFinalizeRouting lazily allocates its own 128 MiB workspace while
+        # tracing, which adds roughly 9.75 GiB for a 78-layer model.
+        self._prepare_runtime_weights()
         with DAGCapture() as cap:
             self.outs = self.model.forward(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
         #print(f"{cap._nodes=}")
