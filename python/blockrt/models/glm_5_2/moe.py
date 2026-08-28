@@ -47,7 +47,8 @@ class MoeGating(nn.Module):
         elif (self.workspace.shape != workspace_shape) or (self.workspace.dtype != torch.float32):
             self.workspace = torch.empty(workspace_shape, dtype = torch.float32, device = x.device)
         if self.e_score_correction_bias is None:
-            self.e_score_correction_bias = torch.zeros(self.num_experts, dtype = x.dtype)
+            # self.e_score_correction_bias = torch.zeros(self.num_experts, dtype = x.dtype)
+            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
         # moe_gating_topk is an FP32-input A5 kernel.  The generic
         # matmul_colmajor path preserves the BF16 activation dtype, so feeding
         # its output to moe_gating_topk makes the kernel reinterpret packed
