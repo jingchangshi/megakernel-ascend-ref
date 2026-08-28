@@ -5,7 +5,8 @@ import torch
 import torch.distributed as dist
 
 
-DEFAULT_SHMEM_SIZE = 1 << 33
+DEFAULT_SHMEM_BUFFER_BYTES = 100 * 1024 * 1024
+ACLSHMEM_HEAP_ALIGNMENT_BYTES = 1 << 30
 DEFAULT_SHMEM_IP_PORT = "tcp://127.0.0.1:9563"
 DEFAULT_SHMEM_ENGINE = ash.OpEngineType.MTE
 
@@ -52,7 +53,7 @@ def shard_local(
 def init_shemm(
     rank,
     world_size,
-    mem_size = DEFAULT_SHMEM_SIZE,
+    mem_size = None,
     ip_port = DEFAULT_SHMEM_IP_PORT,
     engine_type = DEFAULT_SHMEM_ENGINE
 ):
@@ -69,6 +70,18 @@ def init_shemm(
     if ret != 0:
         raise ValueError("[ERROR] set_conf_store_tls failed")
 
+    if mem_size is None:
+        mem_size = (
+            (DEFAULT_SHMEM_BUFFER_BYTES + ACLSHMEM_HEAP_ALIGNMENT_BYTES - 1)
+            // ACLSHMEM_HEAP_ALIGNMENT_BYTES
+            * ACLSHMEM_HEAP_ALIGNMENT_BYTES
+        )
+    if mem_size < DEFAULT_SHMEM_BUFFER_BYTES:
+        raise ValueError(
+            f"shmem heap ({mem_size} bytes) is smaller than the symmetric "
+            f"buffer ({DEFAULT_SHMEM_BUFFER_BYTES} bytes)"
+        )
+
     attributes = ash.InitAttr()
     attributes.my_rank = rank
     attributes.n_ranks = world_size
@@ -82,24 +95,26 @@ def init_shemm(
         raise ValueError(f"[ERROR] aclshmem_init failed with code {ret}")
     print(f"rank:{rank} init shemm success", flush=True)
 
-    shmem_tensor = create_shmem_tensor()
+    shmem_tensor = create_shmem_tensor(DEFAULT_SHMEM_BUFFER_BYTES)
     setattr(builtins, _SHMEM_KEY, shmem_tensor)
 
 
-def create_shmem_tensor():
+def create_shmem_tensor(buffer_bytes=DEFAULT_SHMEM_BUFFER_BYTES):
     """Get the global shmem tensor (singleton).
 
-    On first call allocates a 100 MB shmem tensor and caches it on
+    On first call allocates the requested shmem buffer and caches it on
     ``builtins`` so that all subsequent callers reuse the same buffer.
     """
     cached = getattr(builtins, _SHMEM_KEY, None)
     if cached is not None:
         return cached
     cur_dev = torch.npu.current_device()
+    dtype = torch.bfloat16
+    element_size = torch.empty((), dtype=dtype).element_size()
+    if buffer_bytes <= 0 or buffer_bytes % element_size != 0:
+        raise ValueError("shmem buffer size must be a positive dtype-aligned byte count")
     ptr = ash.aclshmem_create_tensor(
-        [100 * 1024 * 1024],
-        dtype=torch.bfloat16,
-        device_id=cur_dev,
+        [buffer_bytes // element_size], dtype=dtype, device_id=cur_dev,
     )
     if ptr is None:
         raise RuntimeError(
