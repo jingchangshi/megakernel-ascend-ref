@@ -174,7 +174,7 @@ struct SkipInactivePolicy {
         }
 
         propagateInactiveExperts(ctx, gmmOpId, ctx.numExperts - activeCount);
-        __atomic_store_n(ctx.gmmReadyCount + gmmOpId, 0, __ATOMIC_RELAXED); // 改成 atomic_add
+        __atomic_store_n(ctx.gmmReadyCount + gmmOpId, 0, __ATOMIC_RELAXED);
         return true;
     }
 

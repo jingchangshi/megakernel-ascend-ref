@@ -169,10 +169,6 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
     set_atomic_none();
     while (true) {
-//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-//        uint64_t t9 = get_sys_cnt();
-//#endif
-
 #ifdef LOAD_BALANCE
         if (ringIdx == lastDMB) {
             __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
@@ -190,14 +186,6 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         idx = lastCond & (TASK_RING_SIZE - 1);
 #endif
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
-
-//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-//        AddMetricStatistic(metrics, 0, 5555, t9);
-//#endif
-//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-//        uint64_t t8 = get_sys_cnt();
-//#endif
-
         __gm__ TaskEle *p = &lctx->ring[idx];
         ele.opId = p->opId;
         ele.tileId = p->tileId;
@@ -207,18 +195,6 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
         if (ele.opId == QUIT_OPCODE) {
             break;
         }
-        // 废弃特性
-        //ele.scoreboradPtr = lctx->ring[idx].scoreboradPtr;
-        //uint32_t oldFlag = preloadFlag;
-        //while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
-        //    __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
-        //    preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
-        //}
-//#if defined(ENABLE_PROFILE) && defined(ENABLE_PROFILE_AICORE)
-//        AddMetricStatistic(metrics, ele.opId, 6666, t8);
-//#endif
-
-
 		uint64_t t1 = profileAicore ? get_sys_cnt() : 0;
         __gm__ OpCtx *oc = &ctx->opCtx[ele.opId];
         uint16_t tileId = ele.tileId;

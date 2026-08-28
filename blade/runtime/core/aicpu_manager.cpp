@@ -34,8 +34,6 @@
 #include "aicpu_manager.h"
 #include "aicpu_prof.h"
 
-//#define LOAD_BALANCE
-
 uint64_t rdtsc_resolution_hz = 0;
 void* g_profile_base = nullptr;
 unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE] = {0};
@@ -780,7 +778,6 @@ static void lazyEnqueAicTiles(uint16_t tid)
 
     int doCnt = std::min<size_t>(static_cast<size_t>(ci.unUsedAic), aicCnt);
     for (int i = 0; i < doCnt; ++i) {
-        //PROFILE_BEGIN_L(mixLaunchLoop, LOG_LEVEL_0)
         uint32_t currId = getCIDToLaunch(tid, OP_TYPE_CUBE);  // OP_TYPE_CUBE和 OP_TYPE_MIX
         const auto* taskEle = lazy.indexAic[i];
         doLaunch(currId, *taskEle);
@@ -790,7 +787,6 @@ static void lazyEnqueAicTiles(uint16_t tid)
                 doLaunch(vecBase + j, *taskEle);
             }
         }
-        //PROFILE_END_L(mixLaunchLoop, LOG_LEVEL_0, curTid);
     }
 
     lazy.indexAic.clear();
@@ -1659,64 +1655,6 @@ extern "C" int testFunc(void* _args)
                 hasNormTask = true;
             }
         }
-/*
-        // 不能获取正常任务，且存在空闲aiv，进行预取操作
-        if (!hasNormTask && ci.unUsedAiv != 0) {
-            uint32_t dequeueRet = rte_ring_dequeue_burst_elem(
-                g_taskPrefetchQueueAiv, (void**)(&ele[0]), sizeof(TaskEle *),
-                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
-            // PROFILE_END_L(dequeueRte, LOG_LEVEL_0, curTid)
-            if (dequeueRet > 0) {
-                for (uint32_t j = 0; j < dequeueRet; j++) {
-                    if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
-                        PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
-                        *static_cast<int*>(ele[j]->scoreboradPtr) = static_cast<int>(currId);
-                        uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(ele[j]->scoreboradPtr), 64);
-                        asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
-                        PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
-
-                        PROFILE_BEGIN_L(enqueueAIV, LOG_LEVEL_2)
-                        // mk_debug("prelaunch op %d tile %d sbptr %p", ele[j]->opId, ele[j]->tileId, ele[j]->scoreboradPtr)
-                        MK_ASSERT(0 == doLaunch(currId, *ele[j]));
-                        PROFILE_END_L(enqueueAIV, LOG_LEVEL_2, curTid)
-                    }
-                }
-                PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
-            }
-        }
-        // 不能获取正常任务，且存在空闲aic，进行预取操作
-        if (!hasNormTask && ci.unUsedAic != 0) {
-            uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskPrefetchQueueAic, (void**)(&ele[0]),
-                sizeof(TaskEle *), std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
-            if (dequeueRet > 0) {
-                for (uint32_t j = 0; j < dequeueRet; j++) {
-                    if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
-                        PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
-                        *static_cast<int*>(ele[j]->scoreboradPtr) = static_cast<int>(currId);
-                        uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(ele[j]->scoreboradPtr), 64);
-                        asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
-                        PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
-
-                        PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
-                        // mk_debug("prelaunch op %d tile %d sbptr %p dequeueRet %d", ele[j]->opId, ele[j]->tileId, ele[j]->scoreboradPtr, dequeueRet)
-                        MK_ASSERT(0 == doLaunch(currId, *ele[j]));
-                        PROFILE_END_L(enqueueAIC, LOG_LEVEL_2, curTid)
-                        if (unlikely(opCtx.type == OP_TYPE_MIX)) {
-                            const uint32_t vecBase = totalDim + currId * vdc;
-                            for (uint32_t i = 0; i < vdc; ++i) {
-                                MK_ASSERT(0 == doLaunch(vecBase + i, *ele[j]));
-                            }
-                        }
-                    }
-                }
-                PROFILE_END_L(doLaunch, LOG_LEVEL_1, curTid)
-            }
-        }
-*/
     }
     PROFILE_END_L(work, LOG_LEVEL_0, curTid);
     PROFILE_BEGIN_L(quitLoop, LOG_LEVEL_0)
