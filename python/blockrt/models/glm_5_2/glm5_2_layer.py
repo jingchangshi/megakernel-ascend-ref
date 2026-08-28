@@ -315,16 +315,15 @@ class Glm52MoEExpert(nn.Module):
         self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, 16, False)
         self.finalize_routing = MoeFinalizeRouting()
         self.compute_expert_tokens = Cumsum()
-        self.compact_active_experts = CompactActiveExperts()
         self._alignment_tensors: dict[str, Tensor] = {}
 
     def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor,
                 skip1: Tensor | None = None) -> Tensor:
-        expandedXOut, expandedRowIdxOut, expertCounts, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
+        expandedXOut, expandedRowIdxOut, expertCounts, expanded_scale, activeExperts = self.init_routing(hidden_states, expert_idx_out)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
         # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
-        # raw count vector, so the graph can execute them in parallel.
-        activeExperts = self.compact_active_experts(expertCounts)
+        # The sort/count kernel also emits the compact active-expert list, so
+        # only the prefix sum remains as a separate routing-side operation.
         expertCumsum = self.compute_expert_tokens(expertCounts)
         routedInput = expandedXOut
         gateUpOut, ready_expert = self.up_proj(

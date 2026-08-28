@@ -58,7 +58,7 @@ ascendc_lib.define("moe_compute_expert_tokens(Tensor sorted_experts, int num_exp
 ascendc_lib.define("moe_finalize_routing_v2(Tensor expanded_x, Tensor expanded_row_idx, Tensor skip1, Tensor skip2, Tensor bias, Tensor scales, Tensor expert_idx, Tensor user_ws) -> Tensor")
 ascendc_lib.define("moe_gating_topk_softmax(Tensor gating, int k=8) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("moe_init_routing(Tensor x, Tensor expert_idx, Tensor expended_row_idx, Tensor sort_expert_and_token_count, int num_experts) -> (Tensor, Tensor)")
-ascendc_lib.define("moe_sort_expertidx_and_token_count(Tensor expert_idx, int num_experts) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("moe_sort_expertidx_and_token_count(Tensor expert_idx, int num_experts) -> (Tensor, Tensor, Tensor, Tensor)")
 ascendc_lib.define("reshape_and_cache_nd(Tensor keyIn, Tensor valueIn, Tensor keyCache, Tensor valueCache, Tensor slotMapping, int kv_heads, int head_dim) -> (Tensor, Tensor)")
 ascendc_lib.define("rms_norm(Tensor x, Tensor gamma, float epsilon=1e-5) -> Tensor")
 ascendc_lib.define("rope(Tensor position, Tensor query, Tensor key, Tensor cos_sin_cache, int head_size=0, int rotary_dim=0) -> (Tensor, Tensor)")

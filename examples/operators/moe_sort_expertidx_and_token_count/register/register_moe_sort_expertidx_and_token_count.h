@@ -282,4 +282,4 @@ private:
 
 } // namespace mk::operators
 
-MK_DECLARE_OP(moe_sort_expertidx_and_token_count, 3);
+MK_DECLARE_OP(moe_sort_expertidx_and_token_count, 4);

@@ -30,7 +30,7 @@ constexpr int64_t KEY_VALUE_MODE_DIM_NUM = 2LL;
 class MoeExpertTokensCount {
 public:
     __aicore__ inline MoeExpertTokensCount(){};
-    __aicore__ inline void Init(GM_ADDR expertTokensCount, GM_ADDR workspace,
+    __aicore__ inline void Init(GM_ADDR expertTokensCount, GM_ADDR activeExperts, GM_ADDR workspace,
                                 const MoeSortExpertIdxAndTokenCountTilingData *tilingData, TPipe *tPipe);
     __aicore__ inline void Process(uint16_t tileIdx, uint16_t tileNum);
 
@@ -45,6 +45,7 @@ private:
 private:
     GlobalTensor<int32_t> sortedExpertIdxGm_;
     GlobalTensor<int64_t> expertTokensCountGm_;
+    GlobalTensor<int32_t> activeExpertsGm_;
     GlobalTensor<int32_t> expertTotalCountGm_;
     GlobalTensor<int32_t> expertIdxValueGm_;
     TPipe *pipe_;
@@ -52,6 +53,7 @@ private:
     // TQue<QuePosition::VECIN, 1> sortedExpertIdxInQueue_;
     TQue<QuePosition::VECOUT, 1> expertIdxCountOutQueue_;
     TQue<QuePosition::VECOUT, 1> expertTotalCountQueue_;
+    TQue<QuePosition::VECOUT, 1> activeExpertsOutQueue_;
 
     const MoeExpertTokensCountTilingData *expertTokensCountTilingData_;
     int64_t blockIdx_;
@@ -135,13 +137,14 @@ __aicore__ inline void MoeExpertTokensCount::InitBasicParams(const MoeSortExpert
     expertCountElements_ = actualExpertNum_;
 }
 
-__aicore__ inline void MoeExpertTokensCount::Init(GM_ADDR expertTokensCount, GM_ADDR workspace, const MoeSortExpertIdxAndTokenCountTilingData *tilingData, TPipe *tPipe)
+__aicore__ inline void MoeExpertTokensCount::Init(GM_ADDR expertTokensCount, GM_ADDR activeExperts, GM_ADDR workspace, const MoeSortExpertIdxAndTokenCountTilingData *tilingData, TPipe *tPipe)
 {
     InitBasicParams(tilingData, tPipe);
     // int64_t sortUsedLength = Align(tilingData->vbsComputeParamsOp.lastCorePerLoopElements, sizeof(int32_t)) * NUM_TWO;
     sortedExpertIdxGm_.SetGlobalBuffer((__gm__ int32_t *)workspace);
 
     expertTokensCountGm_.SetGlobalBuffer((__gm__ int64_t *)expertTokensCount);
+    activeExpertsGm_.SetGlobalBuffer((__gm__ int32_t *)activeExperts);
     expertTotalCountGm_.SetGlobalBuffer((__gm__ int32_t *)workspace +
                                             Align(tilingData->n * tilingData->k, sizeof(int32_t)) * 2 +
                                             Align(actualExpertNum_, sizeof(int32_t)));
@@ -149,6 +152,7 @@ __aicore__ inline void MoeExpertTokensCount::Init(GM_ADDR expertTokensCount, GM_
     pipe_->InitBuffer(expertIdxCountOutQueue_, 1, 256 * sizeof(int64_t));
     // pipe_->InitBuffer(sortedExpertIdxInQueue_, 1, AlignBytes(sortedExpertIdxInLen, sizeof(int32_t)));
     pipe_->InitBuffer(expertTotalCountQueue_, 1, AlignBytes(1, sizeof(int32_t)));
+    pipe_->InitBuffer(activeExpertsOutQueue_, 1, AlignBytes(257, sizeof(int32_t)));
 }
 
 __aicore__ inline void MoeExpertTokensCount::Process(uint16_t tileIdx, uint16_t tileNum)
@@ -170,12 +174,25 @@ __aicore__ inline void MoeExpertTokensCount::Process(uint16_t tileIdx, uint16_t 
         LocalTensor<int32_t> expertTotalCountLocal = expertTotalCountQueue_.AllocTensor<int32_t>();
         expertTotalCountLocal.SetValue(0, static_cast<int32_t>(curCoreElements_));
 
+        LocalTensor<int32_t> activeExpertsLocal = activeExpertsOutQueue_.AllocTensor<int32_t>();
+        int32_t activeCount = 0;
+        for (int64_t expert = 0; expert < expertCountElements_; ++expert) {
+            if (expertCountOutLocal.GetValue(expert) > 0) {
+                activeExpertsLocal.SetValue(++activeCount, static_cast<int32_t>(expert));
+            }
+        }
+        activeExpertsLocal.SetValue(0, activeCount);
+
         AscendC::DataCopyExtParams copyParams{static_cast<uint16_t>(1),
             static_cast<uint32_t>(expertCountElements_ * sizeof(int64_t)), 0, 0, 0};
 
         AscendC::PipeBarrier<PIPE_ALL>();
         AscendC::DataCopyPad(expertTokensCountGm_, expertCountOutLocal, copyParams);
         AscendC::PipeBarrier<PIPE_ALL>();
+        copyParams.blockLen = static_cast<uint32_t>((activeCount + 1) * sizeof(int32_t));
+        AscendC::DataCopyPad(activeExpertsGm_, activeExpertsLocal, copyParams);
+        AscendC::PipeBarrier<PIPE_ALL>();
+        activeExpertsOutQueue_.FreeTensor(activeExpertsLocal);
         expertIdxCountOutQueue_.FreeTensor(expertCountOutLocal);
 
         copyParams.blockLen = sizeof(int32_t);

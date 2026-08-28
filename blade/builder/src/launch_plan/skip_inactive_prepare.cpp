@@ -73,10 +73,11 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         }
     }
 
-    // Join the three producers used by active-expert dispatch:
+    // Join the two critical producers used by active-expert dispatch:
     //   init-routing.output X == gmm.X
     //   cumsum.output == gmm.groupList
-    //   compact.output == gmm.activeExperts
+    // The active list is emitted by the earlier sort/count op. init-routing
+    // depends on that op, so its completion also guarantees the list is ready.
     // Search only preceding ops and keep the nearest match, which avoids
     // picking an earlier layer when recyclable buffers reuse an address.
     for (size_t gmmOp = 0; gmmOp < count; ++gmmOp) {
@@ -88,7 +89,6 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         const auto activeExperts = opHandles[gmmOp].io[5];
         uint32_t initRoutingOp = std::numeric_limits<uint32_t>::max();
         uint32_t cumsumOp = std::numeric_limits<uint32_t>::max();
-        uint32_t compactOp = std::numeric_limits<uint32_t>::max();
 
         for (size_t producer = 0; producer < gmmOp; ++producer) {
             const uint32_t producerOp = static_cast<uint32_t>(producer);
@@ -103,31 +103,25 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
             } else if (opTypeIs(producerOp, "cumsum") &&
                 opHandles[producer].io[1] == groupList) {
                 cumsumOp = producerOp;
-            } else if (opTypeIs(producerOp, "compact_active_experts") &&
-                       opHandles[producer].io[1] == activeExperts) {
-                compactOp = producerOp;
             }
         }
 
         const uint32_t invalid = std::numeric_limits<uint32_t>::max();
-        if (initRoutingOp == invalid || cumsumOp == invalid || compactOp == invalid ||
+        if (initRoutingOp == invalid || cumsumOp == invalid || activeExperts == nullptr ||
             gmmForProducer[initRoutingOp] != invalid ||
-            gmmForProducer[cumsumOp] != invalid ||
-            gmmForProducer[compactOp] != invalid) {
-            mk_debug("[skip_inactive.prepare] active dispatch disabled gmm=%zu init=%u cumsum=%u compact=%u",
-                   gmmOp, initRoutingOp, cumsumOp, compactOp);
+            gmmForProducer[cumsumOp] != invalid) {
+            mk_debug("[skip_inactive.prepare] active dispatch disabled gmm=%zu init=%u cumsum=%u",
+                   gmmOp, initRoutingOp, cumsumOp);
             continue;
         }
 
         gmmForProducer[initRoutingOp] = static_cast<uint32_t>(gmmOp);
         gmmForProducer[cumsumOp] = static_cast<uint32_t>(gmmOp);
-        gmmForProducer[compactOp] = static_cast<uint32_t>(gmmOp);
         producerParticipatesData[initRoutingOp] = 1;
         producerParticipatesData[cumsumOp] = 1;
-        producerParticipatesData[compactOp] = 1;
 
-        mk_debug("[skip_inactive.prepare] active dispatch gmm=%zu init=%u cumsum=%u compact=%u",
-               gmmOp, initRoutingOp, cumsumOp, compactOp);
+        mk_debug("[skip_inactive.prepare] active dispatch gmm=%zu init=%u cumsum=%u",
+               gmmOp, initRoutingOp, cumsumOp);
     }
     groupListAddrs = addrs;
     activeExpertAddrs = activeAddrs;

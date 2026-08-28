@@ -122,8 +122,8 @@ struct SkipInactivePolicy {
         __atomic_store_n(
             ctx.producerTileReadyCount + producer, 0, __ATOMIC_RELEASE);
 
-        // Open the active-expert gate only after init-routing, cumsum and
-        // compact have each completed all of their tiles.
+        // Open the active-expert gate after init-routing and cumsum. The
+        // active list is produced by sort/count, an ancestor of init-routing.
         const uint8_t completed = __atomic_add_fetch(
             ctx.gmmReadyCount + gmmOpId, static_cast<uint8_t>(1),
             __ATOMIC_ACQ_REL);
