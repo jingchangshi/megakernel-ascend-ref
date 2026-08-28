@@ -627,7 +627,9 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
     int32_t robinOffset = 0;
     if (lastBID >= startId && lastBID < endId) {
         robinOffset = lastBID - startId + 1;
-        if (robinOffset >= range) robinOffset -= range;
+        if (robinOffset >= range) {
+            robinOffset -= range;
+        }
     }
 
     int32_t currId = startId + robinOffset;
