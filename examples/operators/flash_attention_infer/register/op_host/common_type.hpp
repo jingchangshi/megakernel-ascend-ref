@@ -1,4 +1,6 @@
 #pragma once
+
+#include <cstdint>
  
 enum class MaskType { NO_MASK = 0, MASK_SPEC = 1 };
  
