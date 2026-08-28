@@ -189,10 +189,7 @@ def compute_graph_cache_key(
     bs = batch_size if batch_size is not None else (
         getattr(fbi, "batch_size", None) if fbi is not None else None
     )
-    sl = seq_len if seq_len is not None else (
-        int(fbi.q_seq_len) if fbi is not None and getattr(fbi, "q_seq_len", None) is not None
-        else None
-    )
+    sl = seq_len
     num_blocks = int(fbi.num_blocks) if fbi is not None and getattr(fbi, "num_blocks", None) is not None else 0
     mask_type = int(fbi.mask_type) if fbi is not None and getattr(fbi, "mask_type", None) is not None else 0
 
