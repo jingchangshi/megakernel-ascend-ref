@@ -236,6 +236,11 @@ void pyAclrtBuildAndRun(int output_id, std::string lib_file, int device_id, int 
 
 PYBIND11_MODULE(ascendmk_rt, m) {
     m.doc() = "Unified Binding for registry and graph";
+#ifdef ENABLE_TENSOR_DUMP
+    m.attr("TENSOR_DUMP_ENABLED") = true;
+#else
+    m.attr("TENSOR_DUMP_ENABLED") = false;
+#endif
 
     m.def("aclrt_add_tensor", &pyAclrtAddTensor, py::arg("name"), py::arg("py_tensor"));
 

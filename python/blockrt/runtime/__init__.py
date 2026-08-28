@@ -87,6 +87,7 @@ class MegakernelRuntime(BaseRuntime):
         self._registered_schemas: set[str] = set()
         self._tensor_name_map: dict[int, str] = {}
         self._session = None
+        self._capture_memory_stats: dict[str, int | bool] = {}
         # SkipInactive callback params.  When num_experts != 0, the Session
         # builds a LaunchPlan<SkipInactiveCtx> and the callback skips tiles
         # of inactive experts.  0 = use default CbCtxBase (no skipping).
@@ -266,6 +267,10 @@ class MegakernelRuntime(BaseRuntime):
     @property
     def tensor_name_map(self) -> dict[int, str]:
         return self._tensor_name_map
+
+    @property
+    def capture_memory_stats(self) -> dict[str, int | bool]:
+        return dict(self._capture_memory_stats)
 
     def _get_current_stream(self) -> int:
         # According to torch_npu, the content of a torch.npu.Stream is essentilly an rtStream_t

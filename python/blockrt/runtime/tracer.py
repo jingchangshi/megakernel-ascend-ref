@@ -12,7 +12,7 @@ from typing import Any
 import torch
 
 from blockrt.ops.registry import _capture_ctx, _get_layer_id
-from blockrt.opnode import OpNode, _resolve_tensor_id
+from blockrt.opnode import OpNode, _resolve_tensor, _resolve_tensor_id
 
 __all__ = ["DAGCapture"]
 
@@ -25,8 +25,19 @@ class DAGCapture:
     """
 
     def __init__(self) -> None:
+        from ascendmk_rt import TENSOR_DUMP_ENABLED
+
         self._nodes: list[OpNode] = []
         self._token: object | None = None
+        self._release_intermediate_storage = not TENSOR_DUMP_ENABLED
+        self._released_tensor_count = 0
+        self._released_storage_bytes = 0
+        # Captured outputs initially need a real tensor so arbitrary model
+        # Python can inspect shape/dtype/device and create the next op. Once an
+        # output is consumed by another captured op it is an internal tensor:
+        # C++ owns its runtime storage, so keeping the eager NPU allocation is
+        # pure duplication. Values are canonical base tensors to handle views.
+        self._releasable_outputs: dict[int, torch.Tensor] = {}
 
     # ── context manager ────────────────────────────────────────────────────
 
@@ -57,6 +68,31 @@ class DAGCapture:
         Tensor | tuple[Tensor]
             输出张量（单数返回 tensor，多个返回 tuple）。
         """
+        # Release storage of previously produced intermediates as soon as a
+        # downstream captured op consumes them. resize_(0) preserves tensor
+        # identity, shape, dtype and device, which are all the graph builder
+        # needs, while returning the allocation to PyTorch's caching allocator.
+        for tensor in node.inputs:
+            tensor_id = _resolve_tensor_id(tensor)
+            produced = self._releasable_outputs.pop(tensor_id, None)
+            if (self._release_intermediate_storage and produced is not None and
+                    produced.untyped_storage().nbytes() != 0):
+                released_bytes = produced.untyped_storage().nbytes()
+                produced.untyped_storage().resize_(0)
+                self._released_tensor_count += 1
+                self._released_storage_bytes += released_bytes
+
+        input_storage_ids = {
+            tensor.untyped_storage()._cdata for tensor in node.inputs
+        }
+        for tensor in node.outputs:
+            tensor_id = _resolve_tensor_id(tensor)
+            # detach()/as_strided() aliases do not necessarily expose a
+            # Python _base chain. Compare the underlying StorageImpl identity
+            # so in-place/cache outputs are never treated as disposable.
+            if tensor.untyped_storage()._cdata not in input_storage_ids:
+                self._releasable_outputs[tensor_id] = _resolve_tensor(tensor)
+
         self._nodes.append(node)
         # Stamp the decoder-layer id from the active context so captured
         # nodes can be grouped per-layer for dumping.
@@ -76,6 +112,11 @@ class DAGCapture:
         from blockrt.runtime import MegakernelRuntime
         runtime = MegakernelRuntime(**runtime_kwargs)
         runtime.build(self)
+        runtime._capture_memory_stats = {
+            "released_tensor_count": self._released_tensor_count,
+            "released_storage_bytes": self._released_storage_bytes,
+            "tensor_dump_enabled": not self._release_intermediate_storage,
+        }
         return runtime
 
     # ── topological sort ───────────────────────────────────────────────────
