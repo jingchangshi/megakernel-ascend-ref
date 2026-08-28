@@ -24,9 +24,15 @@ void Session::buildOpGraph() {
     descIdxToGraphId_.resize(desc_.tensors.size(), -1);
 
     std::unordered_set<int> outputDescIdxs;
-    for (const auto& od : desc_.ops)
-        for (int idx : od.outputIndices)
+    std::unordered_set<int> consumedDescIdxs;
+    for (const auto& od : desc_.ops) {
+        for (int idx : od.outputIndices) {
             outputDescIdxs.insert(idx);
+        }
+        for (int idx : od.inputIndices) {
+            consumedDescIdxs.insert(idx);
+        }
+    }
 
     for (size_t i = 0; i < desc_.tensors.size(); ++i) {
         if (outputDescIdxs.count(static_cast<int>(i))) continue;
@@ -64,7 +70,19 @@ void Session::buildOpGraph() {
             const int descIdx = od.outputIndices[j];
             const int graphTensorId = result.outputs[j];
             descIdxToGraphId_[descIdx] = graphTensorId;
-            if (descIdx >= 0 && static_cast<size_t>(descIdx) < desc_.tensorAddrs.size() && desc_.tensorAddrs[descIdx] != 0) {
+            // Python capture tensors are eager allocations, but only graph
+            // boundary outputs must keep those addresses. Binding every
+            // intermediate output as External overrides the operator's
+            // Recyclable pool and disables memory planning for Python graphs.
+            // Tensor-dump builds intentionally retain all eager addresses so
+            // every captured intermediate remains observable from Python.
+            bool bindCapturedOutput = consumedDescIdxs.count(descIdx) == 0;
+#ifdef ENABLE_TENSOR_DUMP
+            bindCapturedOutput = true;
+#endif
+            if (bindCapturedOutput && descIdx >= 0 &&
+                static_cast<size_t>(descIdx) < desc_.tensorAddrs.size() &&
+                desc_.tensorAddrs[descIdx] != 0) {
                 auto graphOutput = gb_->tensor(graphTensorId);
                 graphOutput.pool(MemoryPool::External).addr(reinterpret_cast<void*>(desc_.tensorAddrs[descIdx]));
             }

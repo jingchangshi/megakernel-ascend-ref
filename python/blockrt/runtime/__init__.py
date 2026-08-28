@@ -168,25 +168,16 @@ class MegakernelRuntime(BaseRuntime):
         tensor_names: list[str] = []
         tensor_addrs: list[int] = []
         op_counts: dict[str, int] = {}
-        output_ids = self._collect_output_ids()
-
         for node in self._nodes:
             count = op_counts.get(node.op_name, 0)
             op_counts[node.op_name] = count + 1
             self._register_op_tensors(
-                node, count, output_ids, tensors, tensor_names, tensor_addrs,
+                node, count, tensors, tensor_names, tensor_addrs,
             )
         return self._assemble_session_desc(tensors, tensor_names, tensor_addrs)
 
-    def _collect_output_ids(self) -> set[int]:
-        ids: set[int] = set()
-        for node in self._nodes:
-            for t in node.outputs:
-                ids.add(_resolve_tensor_id(t))
-        return ids
-
     def _register_op_tensors(
-        self, node, count, output_ids, tensors, tensor_names, tensor_addrs,
+        self, node, count, tensors, tensor_names, tensor_addrs,
     ) -> None:
         for j, t in enumerate(node.outputs):
             if _resolve_tensor_id(t) in self._tensor_map:
@@ -200,13 +191,10 @@ class MegakernelRuntime(BaseRuntime):
             if tid in self._tensor_map:
                 continue
             name = f"{node.op_name}_{count}_input{j}"
-            # Always bind the Python-side NPU data_ptr as the External address.
-            # Previously this was `0 if tid in output_ids else t.data_ptr()`,
-            # which let C++ allocate divergent memory for intermediate tensors
-            # whenever capture order was non-topological (consumer registered
-            # before producer).  Since the output loop already registers every
-            # produced tensor as External with t.data_ptr(), inputs must use the
-            # same address to keep Python dump <-> C++ kernel I/O consistent.
+            # Preserve the captured address in SessionDesc. The C++ Session
+            # decides from graph connectivity whether this is a real graph
+            # boundary (External) or an intermediate owned by the recyclable
+            # pool. Tensor-dump builds deliberately bind every captured output.
             addr = t.data_ptr()
             self._add_tensor(t, name, addr, tensors, tensor_names, tensor_addrs)
 
