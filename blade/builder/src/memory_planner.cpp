@@ -427,13 +427,35 @@ static void greedyMatch(CoarseNode *consumerCoarseNode, const std::unordered_set
         consumerMaxHeap.erase(consumerMaxHeap.begin());
         auto producerInfo = *producerMaxHeap.begin();
         producerMaxHeap.erase(producerMaxHeap.begin());
+        auto consumerBlock = tensorMemoryInfos->at(consumerInfo.second);
+        auto producerBlock = tensorMemoryInfos->at(producerInfo.first.second);
+
+        // A block can reach this consumer through more than one coarse path.
+        // Once both tensors already belong to that block there is nothing to
+        // merge.  Appending a block's tensorIds to itself doubles the member
+        // list on every such match and makes large repeated-layer graphs spend
+        // effectively unbounded time in memory planning.
+        if (consumerBlock == producerBlock) {
+            producerInfo.second->produceTensorIds.erase(producerInfo.first.second);
+            continue;
+        }
+
+        // The coarse-node relation proves that this producer tensor can be
+        // reused by this consumer tensor.  It does not prove that every tensor
+        // already accumulated in either block has the same relation.  Merging
+        // such blocks transitively can therefore collapse overlapping tensor
+        // lifetimes onto one address.  Keep reuse pairwise until block-level
+        // lifetime compatibility is represented explicitly.
+        if (consumerBlock->tensorIds.size() != 1 || producerBlock->tensorIds.size() != 1) {
+            continue;
+        }
         MemoryBlockPtr memoryBlock{nullptr};
         if (consumerInfo.first > producerInfo.first.first) {
-            tensorMemoryInfos->at(consumerInfo.second)->addTensorIds(tensorMemoryInfos->at(producerInfo.first.second)->tensorIds);
-            memoryBlock = tensorMemoryInfos->at(consumerInfo.second);
+            consumerBlock->addTensorIds(producerBlock->tensorIds);
+            memoryBlock = consumerBlock;
         } else {
-            tensorMemoryInfos->at(producerInfo.first.second)->addTensorIds(tensorMemoryInfos->at(consumerInfo.second)->tensorIds);
-            memoryBlock = tensorMemoryInfos->at(producerInfo.first.second);
+            producerBlock->addTensorIds(consumerBlock->tensorIds);
+            memoryBlock = producerBlock;
         }
         for (auto tensorId : memoryBlock->tensorIds) {
             tensorMemoryInfos->at(tensorId) = memoryBlock;

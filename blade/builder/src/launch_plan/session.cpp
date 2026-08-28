@@ -80,11 +80,24 @@ void Session::buildOpGraph() {
 #ifdef ENABLE_TENSOR_DUMP
             bindCapturedOutput = true;
 #endif
-            if (bindCapturedOutput && descIdx >= 0 &&
+            const bool hasCapturedAddr =
+                descIdx >= 0 &&
                 static_cast<size_t>(descIdx) < desc_.tensorAddrs.size() &&
-                desc_.tensorAddrs[descIdx] != 0) {
-                auto graphOutput = gb_->tensor(graphTensorId);
-                graphOutput.pool(MemoryPool::External).addr(reinterpret_cast<void*>(desc_.tensorAddrs[descIdx]));
+                desc_.tensorAddrs[descIdx] != 0;
+            auto graphOutput = gb_->tensor(graphTensorId);
+            if (bindCapturedOutput && hasCapturedAddr) {
+                graphOutput.pool(MemoryPool::External).addr(
+                    reinterpret_cast<void*>(desc_.tensorAddrs[descIdx]));
+            } else if (!hasCapturedAddr && consumedDescIdxs.count(descIdx) != 0) {
+                // Python releases eager storage for captured intermediates.
+                // Some standalone operator schemas use External for their
+                // output (for example all_gather), but that address is no
+                // longer valid once the storage was released.  A consumed,
+                // address-less output is graph-owned and must be allocated by
+                // the recyclable pool.  Aliased/in-place outputs retain a
+                // non-zero captured address and therefore keep their schema
+                // pool semantics.
+                graphOutput.pool(MemoryPool::Recyclable);
             }
         }
     }

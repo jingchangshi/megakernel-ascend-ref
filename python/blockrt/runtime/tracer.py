@@ -32,6 +32,7 @@ class DAGCapture:
         self._release_intermediate_storage = not TENSOR_DUMP_ENABLED
         self._released_tensor_count = 0
         self._released_storage_bytes = 0
+        self._released_tensor_ids: set[int] = set()
         # Captured outputs initially need a real tensor so arbitrary model
         # Python can inspect shape/dtype/device and create the next op. Once an
         # output is consumed by another captured op it is an internal tensor:
@@ -79,6 +80,7 @@ class DAGCapture:
                     produced.untyped_storage().nbytes() != 0):
                 released_bytes = produced.untyped_storage().nbytes()
                 produced.untyped_storage().resize_(0)
+                self._released_tensor_ids.add(tensor_id)
                 self._released_tensor_count += 1
                 self._released_storage_bytes += released_bytes
 
