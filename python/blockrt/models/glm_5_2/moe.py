@@ -86,8 +86,8 @@ class MoeFinalizeRouting(nn.Module):
         self.user_ws = None
 
     def forward(self, expanded_x, expanded_row_idx, expert_idx, scales):
-        if self.skip1 is None:
-            self.skip1 = torch.zeros([scales.shape[0], expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
+        # skip1 shape需要随Batch-size变化
+        self.skip1 = torch.zeros([scales.shape[0], expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
         if self.skip2 is None:
             self.skip2 = torch.zeros([0, expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
         if self.bias is None:
