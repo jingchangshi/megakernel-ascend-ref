@@ -99,8 +99,8 @@ inline __aicore__ void GetOneShotChunkInfo(
     // chunkOffset = rowOffset * rowSize;
     // chunkLen = chunkRows * rowSize;
     uint32_t totalCount = totalRows * rowSize;
-    uint32_t chunkLen = totalCount / rankSize;
-    uint32_t chunkLenOffset = chunkId * chunkLen;
+    chunkLen = totalCount / rankSize;
+    chunkOffset = chunkId * chunkLen;
 }
 
 template <typename T>
