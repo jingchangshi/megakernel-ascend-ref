@@ -6,6 +6,7 @@ namespace mk::operators {
 
 namespace {
 constexpr int64_t kFlagStride = ALL_REDUCE_SYNC_FLAG_STRIDE;
+constexpr int64_t kMaxRank = 8;
 }
 
 mk::SchemaBuilder defineAllReduceSchema() {
@@ -33,7 +34,7 @@ mk::SchemaBuilder defineAllReduceSchema() {
     //     [0 .. rankSize*STRIDE)            readyFlags[peer * STRIDE]
     //     [rankSize*STRIDE .. 2*rankSize*STRIDE)   localEpochs[chunkId * STRIDE]
     op.workspace("sync_shmem")
-        .shape({attr("rank_size") * cst(2 * kFlagStride)})
+        .shape({cst(2 * kMaxRank * kFlagStride)})
         .dtype(DType::I32)
         .poolHint(MemoryPool::ShmemRecyclable);
 
@@ -61,7 +62,7 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
     opArgs.tilingData.rankSize = rankSize;
 
     // 按 token 行均分到各 rank (余数从前面的 chunk 补)
-    if (rowSize >= rankSize)
+    if (tokenCount >= rankSize)
     {   
         // 行数大于 rankSize，按行切分
         std::vector<int64_t> tokenSplits(rankSize, tokenCount / rankSize);
@@ -72,7 +73,7 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
         return {mk::TileSize{"y", std::vector<std::vector<int64_t>>{tokenSplits, {rowSize}}}};
     }else {
         // 行数小于 rankSize, 按长度切分，并且改为均匀切分，无脑按照
-        return {mk::TileSize{"y", std::vector<int64_t>{1, rowSize / rankSize}}};
+        return {mk::TileSize{"y", std::vector<int64_t>{1, tokenCount * robashwSize / rankSize}}};
     }
 }
 
