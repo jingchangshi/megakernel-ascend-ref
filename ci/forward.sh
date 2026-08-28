@@ -10,7 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
-FORWARD_TIMEOUT=${FORWARD_TIMEOUT:-600}
+FORWARD_TIMEOUT=${FORWARD_TIMEOUT:-300}
 
 run_forward_glm() {
     local tp_size=${#device_ids[@]}
@@ -21,6 +21,7 @@ run_forward_glm() {
     local start_time
     start_time=$(date +%s%N)
 
+    log_step "运行 GLM 测试 (test_forward.py) ..."
     local -a pids=()
     local rank
     for rank in $(seq 0 $((tp_size - 1))); do
@@ -35,6 +36,16 @@ run_forward_glm() {
     for pid in "${pids[@]}"; do
         wait "$pid" || rc=1
     done
+
+    log_step "运行 MTP 测试 (run_mtp_tp2.sh) ..."
+    local mtp_script="${PROJECT_DIR}/examples/models/glm_5_2/run_mtp_tp2.sh"
+    export MTP_TEST_ARGS="--iterations 100"
+    export MTP_TP_LOG_DIR="${OUTPUT_DIR}/mtp_logs"
+    if ! timeout "${FORWARD_TIMEOUT}" \
+        bash "${mtp_script}" "${device_ids[@]}" \
+        >> "${log_file}" 2>&1; then
+        rc=1
+    fi
 
     local end_time
     end_time=$(date +%s%N)

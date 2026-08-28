@@ -80,6 +80,9 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     // Phase 0: tile 0 把本卡 inData(GM) 拷贝到 shmemPtr(shmem workspace)
     // 之后其他卡通过 shmem_ptr(shmemPtr, i) 读取本卡数据
     {
+        // The shmem workspace is reused across forwards.  Synchronize with
+        // this invocation's generation; a permanent value of 1 makes every
+        // invocation after the first consume stale shmem input.
         __gm__ int32_t* ready_flag = flag_ptr + 2 * rankSize * AG_FLAG_STRIDE;
         if (i == 0) {
             AscendC::GlobalTensor<uint8_t> gm_src;
@@ -88,11 +91,12 @@ inline __aicore__ void all_gather_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
             shmem_dst.SetGlobalBuffer(reinterpret_cast<__gm__ uint8_t*>(shmemPtr));
             ag_CopyGMToGM<uint8_t>(shmem_dst, gm_src, len, len);
             AscendC::PipeBarrier<PIPE_ALL>();
-            *ready_flag = 1;
-            dcci((__gm__ int32_t*)ready_flag, SINGLE_CACHE_LINE, CACHELINE_OUT);
-            shmemx_signal_op(ready_flag, 1, ACLSHMEM_SIGNAL_SET, rank);
+            shmemx_signal_op(
+                ready_flag, local_flag_value,
+                ACLSHMEM_SIGNAL_SET, rank);
         } else {
-            shmem_signal_wait_until(ready_flag, ACLSHMEM_CMP_EQ, 1);
+            shmem_signal_wait_until(
+                ready_flag, ACLSHMEM_CMP_EQ, local_flag_value);
         }
     }
 

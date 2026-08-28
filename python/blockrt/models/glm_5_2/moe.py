@@ -47,7 +47,8 @@ class MoeGating(nn.Module):
         elif (self.workspace.shape != workspace_shape) or (self.workspace.dtype != torch.float32):
             self.workspace = torch.empty(workspace_shape, dtype = torch.float32, device = x.device)
         if self.e_score_correction_bias is None:
-            self.e_score_correction_bias = torch.zeros(self.num_experts, dtype = x.dtype)
+            # self.e_score_correction_bias = torch.zeros(self.num_experts, dtype = x.dtype)
+            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
         # moe_gating_topk is an FP32-input A5 kernel.  The generic
         # matmul_colmajor path preserves the BF16 activation dtype, so feeding
         # its output to moe_gating_topk makes the kernel reinterpret packed
@@ -85,8 +86,17 @@ class MoeFinalizeRouting(nn.Module):
         self.user_ws = None
 
     def forward(self, expanded_x, expanded_row_idx, expert_idx, scales, skip1=None):
-        if skip1 is None and self.skip1 is None:
-            self.skip1 = torch.zeros([scales.shape[0], expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
+        if skip1 is None:
+            skip1_shape = (scales.shape[0], expanded_x.shape[1])
+            if (
+                self.skip1 is None
+                or tuple(self.skip1.shape) != skip1_shape
+                or self.skip1.dtype != expanded_x.dtype
+                or self.skip1.device != expanded_x.device
+            ):
+                self.skip1 = torch.zeros(
+                    skip1_shape, dtype=expanded_x.dtype, device=expanded_x.device
+                )
         if self.skip2 is None:
             self.skip2 = torch.zeros([0, expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
         if self.bias is None:
