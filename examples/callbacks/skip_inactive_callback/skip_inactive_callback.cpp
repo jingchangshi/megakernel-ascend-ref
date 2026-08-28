@@ -122,10 +122,11 @@ struct SkipInactivePolicy {
         __atomic_store_n(
             ctx.producerTileReadyCount + producer, 0, __ATOMIC_RELEASE);
 
-        // init-routing, cumsum and compact are all single-tile producers in
-        // this path. Intercept all three static fanouts and open the active
-        // expert gate only after the third completion event.
-        const int32_t completed = atomic_add(ctx.gmmReadyCount + gmmOpId, 1);
+        // Open the active-expert gate only after init-routing, cumsum and
+        // compact have each completed all of their tiles.
+        const uint8_t completed = __atomic_add_fetch(
+            ctx.gmmReadyCount + gmmOpId, static_cast<uint8_t>(1),
+            __ATOMIC_ACQ_REL);
         if (completed < mk::callbacks::SkipInactiveCtx::kDispatchProducerCount) {
             return true;
         }

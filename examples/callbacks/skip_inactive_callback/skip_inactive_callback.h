@@ -29,7 +29,7 @@ struct SkipInactiveCtx : CbCtxBase {
     const uint64_t *activeExpertAddrs{nullptr}; // compact [count, ids...] per GMM op
     const uint32_t *gmmByProducer{nullptr};     // init/cumsum/compact op -> GMM op
     const uint8_t *producerParticipates{nullptr}; // 1 for each joined producer
-    int32_t *gmmReadyCount{nullptr};             // completed joined producers per GMM
+    uint8_t *gmmReadyCount{nullptr};             // completed joined producers per GMM
     uint32_t *producerTileReadyCount{nullptr};   // completed tiles per joined producer
     uint32_t numExperts{0};                   // experts per layer (for tilesPerExpert)
     uint32_t skipSteps{0};                    // ops between up_gate and down
@@ -85,7 +85,7 @@ struct SkipInactiveCtx : CbCtxBase {
             cursor = alignUp(cursor, alignof(uint32_t));
             cursor += static_cast<size_t>(opCount) * sizeof(uint32_t);
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
-            cursor += static_cast<size_t>(opCount) * sizeof(int32_t);
+            cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
             cursor = alignUp(cursor, alignof(uint32_t));
             cursor += static_cast<size_t>(opCount) * sizeof(uint32_t);
         }
@@ -147,9 +147,8 @@ struct SkipInactiveCtx : CbCtxBase {
                         static_cast<size_t>(opCount) * sizeof(uint8_t));
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
             // gmmReadyCount is runtime state and must start clear on every plan.
-            cursor = alignUp(cursor, alignof(int32_t));
             std::memset(blob.data() + cursor, 0,
-                        static_cast<size_t>(opCount) * sizeof(int32_t));
+                        static_cast<size_t>(opCount) * sizeof(uint8_t));
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
             cursor = alignUp(cursor, alignof(uint32_t));
             // A joined producer contributes to gmmReadyCount only after all
@@ -187,8 +186,7 @@ struct SkipInactiveCtx : CbCtxBase {
             cursor += static_cast<size_t>(opCount) * sizeof(uint32_t);
             producerParticipates = reinterpret_cast<const uint8_t *>(bytes + cursor);
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
-            gmmReadyCount = const_cast<int32_t *>(
-                reinterpret_cast<const int32_t *>(bytes + cursor));
+            gmmReadyCount = const_cast<uint8_t *>(bytes + cursor);
             cursor += static_cast<size_t>(opCount) * sizeof(uint8_t);
             cursor = alignUp(cursor, alignof(uint32_t));
             producerTileReadyCount = reinterpret_cast<uint32_t *>(
