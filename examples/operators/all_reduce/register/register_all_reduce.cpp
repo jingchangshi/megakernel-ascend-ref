@@ -72,8 +72,9 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
 
         return {mk::TileSize{"y", std::vector<std::vector<int64_t>>{tokenSplits, {rowSize}}}};
     }else {
-        // 行数小于 rankSize, 按长度切分，并且改为均匀切分，无脑按照
-        return {mk::TileSize{"y", std::vector<int64_t>{1, tokenCount * robashwSize / rankSize}}};
+        // 行数小于 rankSize, 按长度切分，并且改为均匀切分
+        std::vector<int64_t> tokenSplits{1, tokenCount * rowSize / static_cast<int64_t>(rankSize)};
+        return {mk::TileSize{"y", tokenSplits}};
     }
 }
 
