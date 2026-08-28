@@ -19,6 +19,7 @@ struct KernelMeta {
     const char *sourcePath = "";
     // int tileOpType = TileOpTypeCube;
     MK_KernelType tileOpType = MK_KernelType::CUBE;
+    bool staticFusion = false;
 };
 
 inline void appendGraphTensorInput(
@@ -259,6 +260,7 @@ void callGraphTensorOp(std::string_view opType,
             meta.objectName,                                                            \
             meta.sourcePath,                                                            \
             meta.tileOpType,                                                            \
+            meta.staticFusion,                                                         \
             tilingFunc,                                                                 \
             mk::op_defs::Name::outputCount,                                             \
         };                                                                              \

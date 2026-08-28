@@ -543,6 +543,7 @@ OpGraph GraphBuilder::buildOpGraph()
                 artifact.objectFile,
                 "",
                 artifact.fusionResult.ioLayout.fusedOpType,
+                false,
                 [fusedTileCount, origOps = std::move(origOps)](const OpTilingContext &ctx)
                     -> InternalOpTilingResult {
                     std::vector<TileSize> tileSizes;

@@ -122,6 +122,7 @@ void pyAclrtRegistryTritonOp(const std::string op_type,
         .objectName = object_name,
         .sourcePath = binary_file_path,
         .tileOpType = kernel_type_val,
+        .staticFusion = false,
         .tilingFunc =
             [op_type](const mk::OpTilingContext &ctx) -> mk::detail::SerializedTilingPayload {
                 auto tilingResult = mk::globalOpRegistry().getOpTiling(op_type);
@@ -315,7 +316,8 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         .def_readwrite("aicpuBlockDim", &mk::SessionDesc::aicpuBlockDim)
         .def_readwrite("aicoreBlockDim", &mk::SessionDesc::aicoreBlockDim)
         .def_readwrite("numExperts", &mk::SessionDesc::numExperts)
-        .def_readwrite("skipSteps", &mk::SessionDesc::skipSteps);
+        .def_readwrite("skipSteps", &mk::SessionDesc::skipSteps)
+        .def_readwrite("enableStaticFusion", &mk::SessionDesc::enableStaticFusion);
 
     py::class_<mk::Session>(m, "Session")
         .def("build", &mk::Session::build)

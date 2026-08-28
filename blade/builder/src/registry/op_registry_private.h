@@ -27,6 +27,7 @@ struct OpRegistryEntry {
     std::string tileOpSourcePath;
     // int tileOpType{TileOpTypeCube};
     MK_KernelType tileOpType{MK_KernelType::CUBE};
+    bool staticFusion{false};
     InternalOpTilingFn tilingFunc;
 };
 

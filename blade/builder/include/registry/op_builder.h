@@ -36,6 +36,13 @@ struct OpTilingContext {
 
 std::vector<int64_t> defaultTilingSizes(const OpTilingContext &ctx);
 
+struct OpStaticFusionInfo {
+    bool enabled{false};
+    MK_KernelType tileOpType{MK_KernelType::CUBE};
+};
+
+OpStaticFusionInfo getOpStaticFusionInfo(const std::string &opType);
+
 namespace detail {
 
 struct SchemaBuilderState;
@@ -184,6 +191,7 @@ struct OpDefinition {
     std::string sourcePath;
     // int tileOpType{TileOpTypeCube};
     MK_KernelType tileOpType{MK_KernelType::CUBE};
+    bool staticFusion{false};
     TilingFunc<TilingData> tilingFunc;
     size_t expectedOutputCount{0};
 };
@@ -198,6 +206,7 @@ struct SerializedOpDefinition {
     std::string sourcePath;
     // int tileOpType{TileOpTypeCube};
     MK_KernelType tileOpType{MK_KernelType::CUBE};
+    bool staticFusion{false};
     std::function<SerializedTilingPayload(const OpTilingContext &)> tilingFunc;
     size_t expectedOutputCount{0};
 };
@@ -216,6 +225,7 @@ void registerOp(OpDefinition<TilingData> def) {
         .objectName = std::move(def.objectName),
         .sourcePath = std::move(def.sourcePath),
         .tileOpType = def.tileOpType,
+        .staticFusion = def.staticFusion,
         .tilingFunc =
             [tilingFunc = std::move(def.tilingFunc)](
                 const OpTilingContext &ctx) -> detail::SerializedTilingPayload {

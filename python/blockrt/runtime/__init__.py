@@ -72,6 +72,7 @@ class MegakernelRuntime(BaseRuntime):
         callback: str | None = "libdefault_callback.so",
         num_experts: int = 0,
         skip_steps: int = 0,
+        enable_static_fusion: bool = False,
     ) -> None:
         from blockrt.runtime.compiler.cache import GlobalKernelCache
 
@@ -91,6 +92,7 @@ class MegakernelRuntime(BaseRuntime):
         # of inactive experts.  0 = use default CbCtxBase (no skipping).
         self._num_experts = num_experts
         self._skip_steps = skip_steps
+        self._enable_static_fusion = enable_static_fusion
 
     # ── callback .so resolution ───────────────────────────────────────────
 
@@ -239,6 +241,7 @@ class MegakernelRuntime(BaseRuntime):
         desc.aicpuBlockDim = 2
         desc.numExperts = self._num_experts
         desc.skipSteps = self._skip_steps
+        desc.enableStaticFusion = self._enable_static_fusion
         return desc
 
     # ── build / run ───────────────────────────────────────────────────────

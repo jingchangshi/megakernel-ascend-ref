@@ -103,7 +103,8 @@ class Glm52MegaKernel:
         graph = cap.build(device_id=self.device_id,
                           callback="libskip_inactive_callback.so",
                           num_experts=num_experts,
-                          skip_steps=skip_steps)
+                          skip_steps=skip_steps,
+                          enable_static_fusion=True)
         self._last_graph = graph
         return graph
 

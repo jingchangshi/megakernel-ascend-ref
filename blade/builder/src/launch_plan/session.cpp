@@ -9,6 +9,7 @@
 
 #include "skip_inactive_callback.h"  // SkipInactiveCtx (for numExperts!=0 path)
 #include "tiling/tile_graph_debug.h"
+#include "registry/op_builder.h"
 
 namespace mk {
 
@@ -40,7 +41,11 @@ void Session::buildOpGraph() {
     }
 
     std::vector<int> graphOpIds;
+    std::vector<std::vector<int>> graphInputTensorIds;
+    std::vector<std::vector<int>> graphOutputTensorIds;
     graphOpIds.reserve(desc_.ops.size());
+    graphInputTensorIds.reserve(desc_.ops.size());
+    graphOutputTensorIds.reserve(desc_.ops.size());
     for (size_t opIdx = 0; opIdx < desc_.ops.size(); ++opIdx) {
         const auto& od = desc_.ops[opIdx];
 
@@ -52,6 +57,8 @@ void Session::buildOpGraph() {
         mk_info("od.op_type=%s,  op_name=%s", od.op_type.c_str(), od.op_name.c_str());
         OpResult result = gb_->addOpWithShapeInfer(od.op_type, od.op_name, inputGraphIds, od.attrs, od.inputShapes);
         graphOpIds.push_back(result.opId);
+        graphInputTensorIds.push_back(inputGraphIds);
+        graphOutputTensorIds.push_back(result.outputs);
 
         for (size_t j = 0; j < od.outputIndices.size() && j < result.outputs.size(); ++j) {
             const int descIdx = od.outputIndices[j];
@@ -64,34 +71,53 @@ void Session::buildOpGraph() {
         }
     }
 
-    // Combine an all-reduce with the directly data-dependent add-rms-norm and,
-    // when present, its row-wise dynamic MX quantizer. Besides fewer scheduled
-    // ops, this keeps each row in the same vector-core worker pipeline.
-    {
-        std::unordered_set<size_t> fusedConsumers;
-        for (size_t producerIdx = 0; producerIdx < desc_.ops.size(); ++producerIdx) {
-            const auto &producer = desc_.ops[producerIdx];
-            if (producer.op_type != "all_reduce" || producer.outputIndices.empty()) {
-                continue;
+    // Form static-fusion groups from graph connectivity and operator-owned
+    // capability metadata. Session does not encode knowledge of particular
+    // operator pairs: any connected component of opted-in operators with the
+    // same AICore type is eligible.
+    if (desc_.enableStaticFusion) {
+        const size_t opCount = desc_.ops.size();
+        std::vector<OpStaticFusionInfo> fusionInfo(opCount);
+        for (size_t opIdx = 0; opIdx < opCount; ++opIdx) {
+            fusionInfo[opIdx] = getOpStaticFusionInfo(desc_.ops[opIdx].op_type);
+        }
+
+        // Build disjoint local groups in topological order. Taking a connected
+        // component here would transitively absorb long residual chains even
+        // though each individual producer/consumer edge is valid.
+        std::vector<uint8_t> fused(opCount, 0);
+        std::unordered_map<int, size_t> producerByTensor;
+        for (size_t consumerIdx = 0; consumerIdx < opCount; ++consumerIdx) {
+            const auto &consumerInfo = fusionInfo[consumerIdx];
+            if (consumerInfo.enabled && !fused[consumerIdx]) {
+                size_t selectedProducer = opCount;
+                for (int tensorIdx : graphInputTensorIds[consumerIdx]) {
+                    auto producerIt = producerByTensor.find(tensorIdx);
+                    if (producerIt == producerByTensor.end()) {
+                        continue;
+                    }
+                    const size_t producerIdx = producerIt->second;
+                    const auto &producerInfo = fusionInfo[producerIdx];
+                    if (fused[producerIdx] || !producerInfo.enabled ||
+                        producerInfo.tileOpType != consumerInfo.tileOpType) {
+                        continue;
+                    }
+                    if (selectedProducer == opCount || producerIdx > selectedProducer) {
+                        selectedProducer = producerIdx;
+                    }
+                }
+                if (selectedProducer != opCount) {
+                    gb_->fuseOps(
+                        {graphOpIds[selectedProducer], graphOpIds[consumerIdx]},
+                        FusionOptions{desc_.aicoreBlockDim});
+                    fused[selectedProducer] = 1;
+                    fused[consumerIdx] = 1;
+                }
             }
-            const int reducedTensor = producer.outputIndices.front();
-            for (size_t consumerIdx = producerIdx + 1;
-                 consumerIdx < desc_.ops.size(); ++consumerIdx) {
-                const auto &consumer = desc_.ops[consumerIdx];
-                if (consumer.op_type != "add_rms_norm" ||
-                    fusedConsumers.count(consumerIdx) != 0) {
-                    continue;
-                }
-                if (std::find(consumer.inputIndices.begin(), consumer.inputIndices.end(),
-                              reducedTensor) == consumer.inputIndices.end()) {
-                    continue;
-                }
-                std::vector<int> fusionGroup;
-                fusionGroup.push_back(graphOpIds[producerIdx]);
-                fusionGroup.push_back(graphOpIds[consumerIdx]);
-                gb_->fuseOps(fusionGroup, FusionOptions{desc_.aicoreBlockDim});
-                fusedConsumers.insert(consumerIdx);
-                break;
+            // Graph tensor IDs are SSA-like even when the runtime descriptor
+            // indices backing them are reused for in-place updates.
+            for (int tensorIdx : graphOutputTensorIds[consumerIdx]) {
+                producerByTensor[tensorIdx] = consumerIdx;
             }
         }
     }
