@@ -36,6 +36,8 @@ def main():
                         help="NPU device ID (defaults to rank %% available_devices)")
     # parser.add_argument("--dump", type=bool, default=False, help="Dump layer outputs")
     parser.add_argument("--num-spec-steps", type=int, default=7)
+    parser.add_argument("--iterations", type=int, default=20000,
+                        help="Number of forward iterations")
     args = parser.parse_args()
 
     # dump_enable = tp_size = args.dump
@@ -154,7 +156,7 @@ def main():
         for step in range(1, args.num_spec_steps)
     ]
 
-    for i in range(20000):
+    for i in range(args.iterations):
         output = mtp_graph_runner(
             first_batch_info=first_batch_info,
             input_ids=input_ids,
