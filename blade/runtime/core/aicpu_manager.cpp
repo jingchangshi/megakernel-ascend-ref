@@ -879,9 +879,9 @@ std::mutex g_tasks_mtx;
 #define LAZY_AIC_ENQUEUE_MIN 24
 #define LAZY_AIV_ENQUEUE_MIN 48
 #else
-#define LAZY_SIZE_MAX 16
-#define LAZY_AIC_ENQUEUE_MIN 10
-#define LAZY_AIV_ENQUEUE_MIN 10
+#define LAZY_SIZE_MAX 48
+#define LAZY_AIC_ENQUEUE_MIN 24
+#define LAZY_AIV_ENQUEUE_MIN 48
 #endif
 
 struct __attribute__((aligned(64))) LazyTileInfo {
