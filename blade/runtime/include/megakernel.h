@@ -1,16 +1,18 @@
 #pragma once
 #include <acl/acl.h>
-#include <string>
+#include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
+
 
 #include "launch_plan/launch_plan.h"
 using OpHandle = mk::OpHandle;
 
-typedef int (*TileCallback)(void* cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt);
+typedef int (*TileCallback)(void *cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt);
 
 #ifdef __cplusplus
-extern "C"{
+extern "C" {
 #endif
 
 /*
@@ -27,9 +29,18 @@ extern "C"{
  * 后续launch的scoreboard已由前一次launch尾部异步清零完毕。
  */
 __attribute__((visibility("default"))) int aclrtLaunchMega(OpHandle oh[], size_t opLen,
-                   uint32_t blockDim, uint32_t aicpuBlockDim,
-                   aclrtStream aicpuStream, const std::string &cb, void *cbCtx, size_t cbCtxSize,
-                    uint32_t flags, bool refreshCtx = false);
+    uint32_t blockDim, uint32_t aicpuBlockDim,
+    aclrtStream aicpuStream, const std::string &cb, void *cbCtx, size_t cbCtxSize,
+    uint32_t flags, bool refreshCtx = false);
+
+// Identity-aware entry point used by graph Sessions. This is a separate symbol
+// so the existing aclrtLaunchMega C ABI remains compatible with legacy callers.
+__attribute__((visibility("default"))) int aclrtLaunchMegaWithGraphId(
+    OpHandle oh[], size_t opLen,
+    uint32_t blockDim, uint32_t aicpuBlockDim,
+    aclrtStream aicpuStream, const std::string &cb, void *cbCtx,
+    size_t cbCtxSize, uint32_t flags, bool refreshCtx,
+    uint64_t graphId);
 
 __attribute__((visibility("default"))) int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data);
 

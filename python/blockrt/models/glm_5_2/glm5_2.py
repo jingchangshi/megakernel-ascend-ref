@@ -1,12 +1,20 @@
 from dataclasses import dataclass
 
 import torch
+import torch.nn as nn
 import torch_npu
 from blockrt.runtime.tracer import DAGCapture
 
-from blockrt.models.glm_5_2.glm5_2_model import Glm52MegaModel
+from blockrt.models.glm_5_2.glm5_2_model import Embedding, Glm52MegaModel
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
-from blockrt.models.model_cache import compute_graph_cache_key, ModelCache, GraphCacheKey
+from blockrt.models.model_cache import compute_graph_cache_key, ModelCache
+from blockrt.models.glm_5_2.modules.glm5_2_mtp import (
+    Glm52MTPDraftOutput,
+    Glm52MTPModel,
+    Glm52MTPProposer,
+)
+from blockrt.models.glm_5_2.modules.glm5_2_mtp_graph import Glm52MTPGraphRunner
+from blockrt.ops.registry import _reset_layer_id, _set_layer_id
 
 def _tensor_to_numpy(t: torch.Tensor):
     """Copy a device tensor to host as a numpy array, casting non-numpy dtypes
@@ -34,6 +42,230 @@ def _tensor_to_numpy(t: torch.Tensor):
     return t.numpy()
 
 class Glm52MegaKernel:
+    BF16 = "bf16"
+    W4A8_MXFP = "w4a8_mxfp"
+    W8A8_MXFP8 = "w8a8_mxfp8"
+
+    @classmethod
+    def _infer_mxfp_weight_scheme(
+        cls,
+        key: str,
+        weight: torch.Tensor,
+        scale: torch.Tensor | None,
+        logical_k: int,
+        logical_n: int,
+    ) -> str:
+        """Infer W4/W8 without changing an older weight representation.
+
+        Supported W4 inputs include the old MegaKernel-native 4-D packed
+        tensor, serialized 2-D packed tensors, and the newer SGLang logical
+        [K, N] view over packed storage. W8 may be [N, K] or SGLang's [K, N]
+        transpose view. Physical storage size remains authoritative because
+        a logical W4 view and a real W8 tensor can have the same visible shape.
+        """
+
+        if logical_k <= 0 or logical_n <= 0:
+            raise RuntimeError(
+                f"Invalid logical geometry for {key}: "
+                f"K={logical_k}, N={logical_n}."
+            )
+        if logical_k % 64 or logical_n % 16:
+            raise RuntimeError(
+                "MegaKernel MXFP MLP dimensions must be aligned to K=64 "
+                f"and N=16: key={key}, K={logical_k}, N={logical_n}."
+            )
+        logical_elements = int(logical_k) * int(logical_n)
+        packed_w4_bytes = logical_elements // 2
+        mxfp8_bytes = logical_elements
+        storage_bytes = int(weight.untyped_storage().nbytes())
+        source_shape = tuple(weight.shape)
+
+        w8_shapes = {
+            (logical_n, logical_k),
+            (logical_k, logical_n),
+        }
+
+        if weight.dtype in {torch.float16, torch.bfloat16, torch.float32}:
+            expected_bytes = logical_elements * int(weight.element_size())
+            if (
+                scale is None
+                and storage_bytes == expected_bytes
+                and source_shape in w8_shapes
+            ):
+                return cls.BF16
+            raise RuntimeError(
+                "Floating-point MLP weight does not match a BF16-compatible "
+                f"projection: key={key}, source_shape={source_shape}, "
+                f"source_dtype={weight.dtype}, "
+                f"source_storage_bytes={storage_bytes}, "
+                f"expected_storage_bytes={expected_bytes}, "
+                f"has_weight_scale={scale is not None}."
+            )
+
+        if scale is None:
+            scale_key = f"{key[:-len('.weight')]}.weight_scale"
+            raise RuntimeError(
+                "MX quantized MLP weight has no matching scale: "
+                f"weight={key}, expected={scale_key} or {scale_key}_inv."
+            )
+        w4_shapes = {
+            # Original MegaKernel/SGLang handoff: physical packed storage is
+            # already in the exact block layout declared by W4A8Linear.
+            (logical_k // 64, logical_n // 16, 16, 32),
+            # Serialized/raw packed matrices, including a transpose view.
+            (logical_n, logical_k // 2),
+            (logical_k // 2, logical_n),
+            # Newer torch_npu revisions may expose full logical metadata while
+            # retaining packed FP4 physical storage.
+            (logical_k, logical_n),
+        }
+
+        if not (
+            scale.dtype == torch.uint8
+            and int(scale.untyped_storage().nbytes())
+            == logical_elements // 32
+            and tuple(scale.shape)
+            in {
+                (logical_n, logical_k // 32),
+                (logical_k // 32, logical_n),
+                (logical_n, logical_k // 64, 2),
+                (logical_k // 64, logical_n, 2),
+            }
+        ):
+            raise RuntimeError(
+                "MXFP weight scale does not match its logical projection: "
+                f"weight={key}, scale_shape={tuple(scale.shape)}, "
+                f"scale_dtype={scale.dtype}, "
+                f"scale_storage_bytes={scale.untyped_storage().nbytes()}, "
+                f"logical_k={logical_k}, logical_n={logical_n}, "
+                f"expected_scale_bytes={logical_elements // 32}."
+            )
+
+        is_w8 = (
+            storage_bytes == mxfp8_bytes
+            and source_shape in w8_shapes
+            and weight.dtype == torch.float8_e4m3fn
+        )
+        w4_container_dtypes = {
+            torch.uint8,
+            torch.int8,
+            torch.float8_e4m3fn,
+        }
+        packed_fp4_dtype = getattr(torch, "float4_e2m1fn_x2", None)
+        if packed_fp4_dtype is not None:
+            w4_container_dtypes.add(packed_fp4_dtype)
+
+        is_w4 = (
+            storage_bytes == packed_w4_bytes
+            and source_shape in w4_shapes
+            and weight.dtype in w4_container_dtypes
+        )
+
+        if is_w8:
+            return cls.W8A8_MXFP8
+
+        if is_w4:
+            return cls.W4A8_MXFP
+
+        raise RuntimeError(
+            "Cannot infer the MegaKernel MLP quantization scheme from the "
+            "SGLang rank-local tensor: "
+            f"key={key}, source_shape={source_shape}, "
+            f"source_dtype={weight.dtype}, "
+            f"source_stride={tuple(weight.stride())}, "
+            f"source_storage_bytes={storage_bytes}, "
+            f"logical_k={logical_k}, logical_n={logical_n}, "
+            f"expected_w4_bytes={packed_w4_bytes}, "
+            f"expected_w8_bytes={mxfp8_bytes}."
+        )
+
+    @classmethod
+    def _configure_mlp_quantization_plan(
+        cls,
+        model_args: ModelArgsGLM5,
+        weight_dict: dict[str, torch.Tensor],
+        tp_size: int,
+    ) -> None:
+        """Build a per-module W4/W8 plan before meta model construction."""
+
+        tp_size = int(tp_size)
+        hidden_size = int(model_args.hidden_size)
+        dense_size = int(model_args.intermediate_size) // tp_size
+        shared_size = int(model_args.moe_intermediate_size) // tp_size
+        first_moe_layer = int(model_args.first_k_dense_replace)
+        num_layers = int(model_args.num_hidden_layers)
+        plan: dict[str, str] = {}
+
+        for layer_id in range(num_layers):
+            if layer_id < first_moe_layer:
+                module_prefix = f"model.layers.{layer_id}.mlp"
+                local_intermediate = dense_size
+            else:
+                module_prefix = (
+                    f"model.layers.{layer_id}.mlp.shared_experts"
+                )
+                local_intermediate = shared_size
+
+            gate_key = f"{module_prefix}.gate_up_proj.weight"
+            down_key = f"{module_prefix}.down_proj.weight"
+            if gate_key not in weight_dict or down_key not in weight_dict:
+                missing = [
+                    key
+                    for key in (gate_key, down_key)
+                    if key not in weight_dict
+                ]
+                raise RuntimeError(
+                    "Cannot build the mixed MLP quantization plan because "
+                    f"SGLang did not hand off {missing}."
+                )
+
+            gate_scheme = cls._infer_mxfp_weight_scheme(
+                gate_key,
+                weight_dict[gate_key],
+                weight_dict.get(
+                    f"{module_prefix}.gate_up_proj.weight_scale",
+                    weight_dict.get(
+                        f"{module_prefix}.gate_up_proj.weight_scale_inv"
+                    ),
+                ),
+                logical_k=hidden_size,
+                logical_n=2 * local_intermediate,
+            )
+            down_scheme = cls._infer_mxfp_weight_scheme(
+                down_key,
+                weight_dict[down_key],
+                weight_dict.get(
+                    f"{module_prefix}.down_proj.weight_scale",
+                    weight_dict.get(
+                        f"{module_prefix}.down_proj.weight_scale_inv"
+                    ),
+                ),
+                logical_k=local_intermediate,
+                logical_n=hidden_size,
+            )
+            if gate_scheme != down_scheme:
+                raise RuntimeError(
+                    "Mixed quantization inside one MLP module is not "
+                    "supported: "
+                    f"module={module_prefix}, gate_up={gate_scheme}, "
+                    f"down={down_scheme}."
+                )
+
+            plan[module_prefix] = gate_scheme
+
+        model_args.mlp_quantization_plan = plan
+        counts = {
+            scheme: sum(value == scheme for value in plan.values())
+            for scheme in (cls.BF16, cls.W4A8_MXFP, cls.W8A8_MXFP8)
+        }
+        print(
+            "[Glm52MegaKernel] inferred rank-local MLP quantization plan: "
+            f"BF16={counts[cls.BF16]}, "
+            f"W4A8_MXFP={counts[cls.W4A8_MXFP]}, "
+            f"W8A8_MXFP8={counts[cls.W8A8_MXFP8]}",
+            flush=True,
+        )
+
     def __init__(self, model_args: ModelArgsGLM5, weight_dict=None, tp_size: int = 1, tp_rank: int = 0):
         """Build a GLM5.2 megakernel model.
 
@@ -43,15 +275,25 @@ class Glm52MegaKernel:
         data.  The tensors intentionally contain unspecified values, so this
         mode validates graph construction and execution, not numerical output.
         """
-        self.weight_dict = None
+        self.weight_dict = weight_dict
         self.outs = None
+        self.last_hidden_states = None
         self.device_id = torch.npu.current_device()
         self.model_cache = ModelCache()
+        # ModelCache owns all target graphs.  Keep the graph-bound logits and
+        # final hidden tensor together under the same cache key so decode and
+        # TARGET_VERIFY never need a second hidden-state graph/cache.
+        self._graph_outputs = {}
         self.q_lora_rank = int(model_args.q_lora_rank)
         self._last_graph = None
         self._runtime_weights_prepared = False
-        self._moe_finalize_workspace = None
         self._last_forward_batch_info = None
+        if weight_dict is not None:
+            self._configure_mlp_quantization_plan(
+                model_args,
+                weight_dict,
+                tp_size,
+            )
         with torch.device("meta"):
             self.model = Glm52MegaModel(model_args, weight_dict, tp_size=tp_size, tp_rank=tp_rank)
         device = torch.npu.current_stream().device
@@ -106,7 +348,25 @@ class Glm52MegaKernel:
         # tracing, which adds roughly 9.75 GiB for a 78-layer model.
         self._prepare_runtime_weights()
         with DAGCapture() as cap:
-            self.outs = self.model.forward(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
+            hidden_states = self.model.model(
+                forward_batch_info,
+                input_ids,
+                positions,
+                intermediate_tensors,
+                inputs_embeds,
+            )
+            # TARGET_VERIFY feeds this tensor into SGLang's eager MTP path.
+            # It is also consumed by lm_head below, so mark it as a public graph
+            # output before that consumption would release its eager storage.
+            cap.retain_output(hidden_states)
+            _lm_token = _set_layer_id("lm_head")
+            try:
+                self.outs = self.model.lm_head(hidden_states)
+            finally:
+                _reset_layer_id(_lm_token)
+            # Retain the final-normalized target hidden tensor produced by this
+            # same graph.  SGLang consumes it only for TARGET_VERIFY/MTP.
+            self.last_hidden_states = hidden_states
         #print(f"{cap._nodes=}")
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
         skip_steps = 2 if num_experts else 0  # up_gate → swiglu → down_proj: skip 2 on inactive
@@ -121,15 +381,31 @@ class Glm52MegaKernel:
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):
         self._last_forward_batch_info = forward_batch_info
         graph_cache_key = compute_graph_cache_key(forward_batch_info, input_ids)
+        key_hash = getattr(graph_cache_key, "hash", None)
+        graph_output_key = (
+            int(key_hash()) if callable(key_hash) else hash(graph_cache_key)
+        )
         graph = self.model_cache.get_graph(graph_cache_key)
         if graph is None:
             print("[forward]rebuild graph", flush = True)
             graph = self.__capture(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
             self.model_cache.insert_graph(graph_cache_key, graph)
+            self._graph_outputs[graph_output_key] = (
+                self.outs,
+                self.last_hidden_states,
+            )
             torch.npu.synchronize()
             print("[forward]cached graph", flush=True)
         else:
-            print("[forward]use exist graph", flush=True)
+            pass
+            #print("[forward]use exist graph", flush=True)
+        outputs = self._graph_outputs.get(graph_output_key)
+        if outputs is None:
+            raise RuntimeError(
+                "MegaKernel graph cache has no matching logits/hidden outputs: "
+                f"key={graph_output_key}."
+            )
+        self.outs, self.last_hidden_states = outputs
         # run内部直接获取并使用当前stream
         graph.run()
         return self.outs
@@ -539,19 +815,84 @@ class Glm52MegaKernel:
             weight.ndim >= 2
             and meta_t.ndim == weight.ndim + 2
             and tuple(meta_t.shape[-2:]) == (16, 32)
-            and weight.numel() == meta_t.numel()
             and tuple(weight.shape[:-2]) == tuple(meta_t.shape[:-4])
         ):
             raise RuntimeError(
                 "Cannot adapt dense tensor layout: "
                 f"source_shape={tuple(weight.shape)}, "
-                f"target_shape={tuple(meta_t.shape)}"
+                f"source_dtype={weight.dtype}, "
+                f"source_numel={weight.numel()}, "
+                f"target_shape={tuple(meta_t.shape)}, "
+                f"target_dtype={meta_t.dtype}, "
+                f"target_numel={meta_t.numel()}"
             )
 
         batch_shape = tuple(weight.shape[:-2])
         batch_ndim = len(batch_shape)
         outer_0 = int(meta_t.shape[-4])
         outer_1 = int(meta_t.shape[-3])
+
+        # ModelSlim may expose a post-processed W4 tensor as logical [K, N]
+        # while its storage remains FP4x2 packed. Rebind that storage to the
+        # explicit physical MegaKernel shape without copying it. A real W8
+        # tensor has twice the physical storage and is rejected here; its
+        # module must have been constructed as MxFp8Linear by the plan above.
+        processed_fp4_shape = (
+            *batch_shape,
+            outer_0 * 64,
+            outer_1 * 16,
+        )
+        if tuple(weight.shape) == processed_fp4_shape:
+            required_bytes = int(meta_t.numel()) * int(meta_t.element_size())
+            source_storage = weight.untyped_storage()
+            source_bytes = int(source_storage.nbytes())
+            storage_offset = int(weight.storage_offset())
+            if (
+                meta_t.dtype != torch.uint8
+                or storage_offset != 0
+                or source_bytes != required_bytes
+            ):
+                raise RuntimeError(
+                    "The logical [K, N] source is not a zero-copy packed-FP4 "
+                    "storage match for the MegaKernel target: "
+                    f"source_shape={tuple(weight.shape)}, "
+                    f"source_dtype={weight.dtype}, "
+                    f"source_stride={tuple(weight.stride())}, "
+                    f"source_storage_offset={storage_offset}, "
+                    f"source_storage_bytes={source_bytes}, "
+                    f"target_shape={tuple(meta_t.shape)}, "
+                    f"target_dtype={meta_t.dtype}, "
+                    f"required_target_bytes={required_bytes}."
+                )
+
+            packed = torch.empty(
+                (0,), dtype=meta_t.dtype, device=weight.device
+            )
+            packed.set_(
+                source_storage,
+                0,
+                tuple(meta_t.shape),
+                tuple(meta_t.stride()),
+            )
+            if packed.untyped_storage().data_ptr() != source_storage.data_ptr():
+                raise RuntimeError(
+                    "Creating the MegaKernel packed-FP4 view unexpectedly "
+                    "changed the source storage pointer."
+                )
+            return packed
+
+        if weight.numel() != meta_t.numel():
+            raise RuntimeError(
+                "Cannot adapt dense tensor layout without copying or "
+                "requantizing: "
+                f"source_shape={tuple(weight.shape)}, "
+                f"source_dtype={weight.dtype}, "
+                f"source_numel={weight.numel()}, "
+                f"source_storage_bytes={weight.untyped_storage().nbytes()}, "
+                f"target_shape={tuple(meta_t.shape)}, "
+                f"target_dtype={meta_t.dtype}, "
+                f"target_numel={meta_t.numel()}"
+            )
 
         def supported_logical_shape(matrix_shape):
             return matrix_shape in (
@@ -653,6 +994,19 @@ class Glm52MegaKernel:
         ):
             return weight.reshape(meta_t.shape)
 
+        if (
+            weight.ndim == 2
+            and meta_t.ndim == 3
+            and int(meta_t.shape[-1]) == 2
+        ):
+            output_major = weight.transpose(0, 1)
+            if (
+                int(output_major.shape[0]) == int(meta_t.shape[0])
+                and int(output_major.shape[1])
+                == int(meta_t.shape[1]) * int(meta_t.shape[2])
+            ):
+                return output_major.reshape(meta_t.shape)
+
         return weight
 
     @staticmethod
@@ -748,6 +1102,7 @@ class Glm52MegaKernel:
         dtype_mismatch = []
 
         for key, meta_t in target_sd.items():
+            print(f"[Debug] {key} shape is {tuple(meta_t.shape)}")
             if key not in weights_dict:
                 missing.append((key, tuple(meta_t.shape), meta_t.dtype))
                 continue
@@ -782,7 +1137,6 @@ class Glm52MegaKernel:
                 dtype_mismatch.append((key, meta_t.dtype, weight.dtype))
                 continue
 
-            print(f"[Debug] {key} shape is {tuple(meta_t.shape)}")
             new_sd[key] = weight
 
         if missing or shape_mismatch or dtype_mismatch:
@@ -814,3 +1168,383 @@ class Glm52MegaKernel:
 
         # assign=True后不做数据拷贝和buffer申请
         self.model.load_state_dict(new_sd, strict=True, assign=True)
+
+    def clear_graph_cache(self) -> None:
+        self.model_cache.clear()
+        self._graph_outputs.clear()
+        self.outs = None
+        self.last_hidden_states = None
+
+
+class _Glm52MTPRuntimeModel(nn.Module):
+    """Only the modules needed by the SGLang NextN worker."""
+
+    def __init__(
+        self,
+        model_args: ModelArgsGLM5,
+        tp_size: int,
+        tp_rank: int,
+    ) -> None:
+        super().__init__()
+        # Keep the embedding lookup inside the MegaKernel MTP DAG.  SGLang
+        # passes the target-shared embedding Parameter through the MTP weight
+        # dictionary; load_state_dict(assign=True) below binds this module to
+        # that exact storage instead of allocating a second table.
+        self.embed_tokens = Embedding(
+            model_args.vocab_size,
+            model_args.hidden_size,
+            1,
+            0,
+        )
+        self.mtp_model = Glm52MTPModel(
+            model_args,
+            tp_size=tp_size,
+            tp_rank=tp_rank,
+        )
+
+
+class _Glm52SGLangMTPProposer(Glm52MTPProposer):
+    """One-step proposer that leaves logits and sampling to SGLang.
+
+    The upstream proposer used by ``test_mtp.py`` owns an autoregressive loop,
+    executes the MTP vocabulary head and samples with argmax.  SGLang already
+    performs that loop and must preserve its logits processor and sampler, so
+    this adapter stops after the selected recurrent hidden states.  It keeps
+    the upstream call signature so ``Glm52MTPGraphRunner`` can be reused
+    without changing the reorganized MTP modules.
+    """
+
+    def forward(
+        self,
+        first_batch_info: ForwardBatchInfo,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        target_hidden_states: torch.Tensor,
+        token_indices_to_sample: torch.Tensor,
+        num_spec_steps: int,
+        *,
+        next_batch_infos=None,
+        draft_token_ids_tensor: torch.Tensor | None = None,
+        later_sample_indices: torch.Tensor | None = None,
+        position_zero: torch.Tensor | None = None,
+        return_step_logits: bool = False,
+    ) -> Glm52MTPDraftOutput:
+        del next_batch_infos, later_sample_indices
+        if num_spec_steps != 1:
+            raise ValueError(
+                "SGLang invokes the MTP proposer once per draft step, got "
+                f"num_spec_steps={num_spec_steps}."
+            )
+        if return_step_logits:
+            raise ValueError("SGLang owns MTP logits processing.")
+        if draft_token_ids_tensor is None:
+            raise ValueError("draft_token_ids_tensor must be preallocated.")
+        if draft_token_ids_tensor.shape != (
+            num_spec_steps,
+            token_indices_to_sample.numel(),
+        ):
+            raise ValueError(
+                "Invalid draft token buffer shape: "
+                f"got={tuple(draft_token_ids_tensor.shape)}, expected="
+                f"{(num_spec_steps, token_indices_to_sample.numel())}."
+            )
+
+        token_hidden = self.token_embedder(input_ids)
+        _, recurrent_hidden_states, _ = self.mtp_model(
+            first_batch_info,
+            positions,
+            token_hidden,
+            target_hidden_states,
+            position_zero=position_zero,
+            spec_step_idx=0,
+            prev_topk_indices=None,
+            force_reuse_topk=False,
+        )
+        selected_hidden_states = self._select_rows(
+            recurrent_hidden_states,
+            token_indices_to_sample,
+        )
+        _, selected_positions = torch.ops.mk_ascendc.index(
+            positions.reshape(-1, 1),
+            token_indices_to_sample,
+        )
+        return Glm52MTPDraftOutput(
+            # The buffer is part of the upstream output contract but is not
+            # consumed by the SGLang phase API.
+            token_ids=draft_token_ids_tensor.swapaxes(0, 1),
+            final_hidden_states=selected_hidden_states,
+            final_positions=selected_positions.reshape(-1),
+            first_topk_indices=None,
+            step_logits=None,
+        )
+
+
+@dataclass
+class Glm52MTPPhaseOutput:
+    hidden_states: torch.Tensor
+    dsa_topk_indices: torch.Tensor | None
+
+
+class Glm52MTPMegaKernel(Glm52MegaKernel):
+    """Standalone MegaKernel runtime for an SGLang GLM-5.2 NextN worker.
+
+    Unlike ``Glm52MegaKernel``, this class never constructs the target model's
+    body/final norm/LM head. It owns the MTP layers plus a lightweight BlockRT
+    embedding module whose Parameter aliases the target MegaKernel embedding
+    storage. The lookup therefore executes inside the MTP DAG without a second
+    embedding allocation.
+    """
+
+    def __init__(
+        self,
+        model_args: ModelArgsGLM5,
+        weight_dict,
+        tp_size: int = 1,
+        tp_rank: int = 0,
+    ) -> None:
+        if int(model_args.num_nextn_predict_layers) <= 0:
+            raise ValueError(
+                "Glm52MTPMegaKernel requires num_nextn_predict_layers > 0"
+            )
+        self.weight_dict = weight_dict
+        self.device_id = torch.npu.current_device()
+        self.model_args = model_args
+        self.tp_size = int(tp_size)
+        self.tp_rank = int(tp_rank)
+        with torch.device("meta"):
+            self.model = _Glm52MTPRuntimeModel(
+                model_args,
+                tp_size=tp_size,
+                tp_rank=tp_rank,
+            )
+        with torch.device(torch.npu.current_stream().device):
+            self.load_weights(weight_dict)
+
+        self.param_dict = dict(self.model.named_parameters())
+        self._mtp_proposer = _Glm52SGLangMTPProposer(
+            self.model.mtp_model,
+            token_embedder=self.model.embed_tokens,
+        )
+        num_experts = int(getattr(model_args, "n_routed_experts", 0))
+        self._mtp_graph_runner = Glm52MTPGraphRunner(
+            proposer=self._mtp_proposer,
+            device_id=self.device_id,
+            num_experts=num_experts,
+            skip_steps=2 if num_experts else 0,
+            cache_capacity=16,
+        )
+        self._all_token_indices = {}
+
+    def _map_sglang_mtp_weight_name(self, name: str) -> str | None:
+        """Map post-processed SGLang NextN names to this runtime's names."""
+
+        if name.startswith("mtp_model."):
+            return name
+        if name.startswith("embed_tokens."):
+            return name
+        if name.startswith("model.embed_tokens."):
+            return "embed_tokens." + name[len("model.embed_tokens.") :]
+        if name.startswith("lm_head."):
+            return (
+                "mtp_model.layers.0.shared_head.head."
+                + name[len("lm_head.") :]
+            )
+        if name.startswith("model.shared_head."):
+            return (
+                "mtp_model.layers.0.shared_head."
+                + name[len("model.shared_head.") :]
+            )
+        for module_name in ("enorm", "hnorm", "eh_proj"):
+            prefix = f"model.{module_name}."
+            if name.startswith(prefix):
+                return (
+                    f"mtp_model.layers.0.{module_name}." + name[len(prefix) :]
+                )
+        if name.startswith("model.decoder."):
+            return (
+                "mtp_model.layers.0.mtp_block."
+                + name[len("model.decoder.") :]
+            )
+
+        layer_prefix = "model.layers."
+        if name.startswith(layer_prefix):
+            layer_text, relative_name = name[len(layer_prefix) :].split(".", 1)
+            layer_id = int(layer_text)
+            mtp_start = int(self.model.mtp_model.mtp_start_layer_idx)
+            layer_offset = layer_id - mtp_start
+            if not 0 <= layer_offset < self.model.mtp_model.num_mtp_layers:
+                return None
+            local_prefix = f"mtp_model.layers.{layer_offset}."
+            if relative_name.startswith("embed_tokens."):
+                return None
+            if relative_name.startswith(
+                ("enorm.", "hnorm.", "eh_proj.", "shared_head.")
+            ):
+                return local_prefix + relative_name
+            return local_prefix + "mtp_block." + relative_name
+        return None
+
+    def load_weights(self, weights_dict) -> None:
+        mapped_weights = {}
+        for source_name, tensor in dict(weights_dict).items():
+            target_name = self._map_sglang_mtp_weight_name(source_name)
+            if target_name is None:
+                continue
+            if target_name in mapped_weights:
+                raise RuntimeError(
+                    "Multiple SGLang MTP tensors map to the same MegaKernel "
+                    f"parameter: {target_name!r}."
+                )
+            mapped_weights[target_name] = tensor
+
+        print(
+            "[Glm52MTPMegaKernel] mapped "
+            f"{len(mapped_weights)}/{len(weights_dict)} SGLang state tensors",
+            flush=True,
+        )
+
+        for key in list(mapped_weights):
+            if key.endswith("weight_scale_inv"):
+                mapped = key[: -len("_inv")]
+                if mapped not in mapped_weights:
+                    mapped_weights[mapped] = mapped_weights.pop(key)
+
+        target_sd = self.model.state_dict()
+        self._expand_sglang_fused_qkv_a_weights(mapped_weights, target_sd)
+
+        new_sd = {}
+        missing = []
+        shape_mismatch = []
+        dtype_mismatch = []
+        for key, meta_t in target_sd.items():
+            if key not in mapped_weights:
+                missing.append((key, tuple(meta_t.shape), meta_t.dtype))
+                continue
+            weight = self._adapt_weight(key, mapped_weights[key], meta_t)
+            if tuple(meta_t.shape) != tuple(weight.shape):
+                shape_mismatch.append(
+                    (key, tuple(meta_t.shape), tuple(weight.shape))
+                )
+                continue
+            if meta_t.dtype != weight.dtype:
+                dtype_mismatch.append((key, meta_t.dtype, weight.dtype))
+                continue
+            new_sd[key] = weight
+
+        if missing or shape_mismatch or dtype_mismatch:
+            for key, shape, dtype in missing:
+                print(
+                    f"[MTP Weight Missing] {key} target shape is {shape}, "
+                    f"target dtype is {dtype}",
+                    flush=True,
+                )
+            for key, expected, actual in shape_mismatch:
+                print(
+                    f"[MTP Weight Shape Mismatch] {key} target shape is "
+                    f"{expected}, but get {actual}",
+                    flush=True,
+                )
+            for key, expected, actual in dtype_mismatch:
+                print(
+                    f"[MTP Weight dtype Mismatch] {key} target dtype is "
+                    f"{expected}, but get {actual}",
+                    flush=True,
+                )
+            raise RuntimeError(
+                "SGLang NextN weights are not compatible with "
+                "Glm52MTPMegaKernel after adaptation: "
+                f"missing={len(missing)}, "
+                f"shape_mismatch={len(shape_mismatch)}, "
+                f"dtype_mismatch={len(dtype_mismatch)}"
+            )
+
+        self.model.load_state_dict(new_sd, strict=True, assign=True)
+
+    def run_mtp_sequence(
+        self,
+        first_batch_info: ForwardBatchInfo,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        target_hidden_states: torch.Tensor,
+        token_indices_to_sample: torch.Tensor,
+        num_spec_steps: int,
+        next_batch_infos: tuple[ForwardBatchInfo, ...] | None = None,
+        return_step_logits: bool = False,
+    ) -> Glm52MTPDraftOutput:
+        if num_spec_steps != 1:
+            raise ValueError(
+                "The SGLang MegaKernel MTP façade executes exactly one draft "
+                f"step per scheduler call, got num_spec_steps={num_spec_steps}."
+            )
+        return self._mtp_graph_runner(
+            first_batch_info=first_batch_info,
+            input_ids=input_ids,
+            positions=positions,
+            target_hidden_states=target_hidden_states,
+            token_indices_to_sample=token_indices_to_sample,
+            num_spec_steps=num_spec_steps,
+            next_batch_infos=next_batch_infos,
+            return_step_logits=return_step_logits,
+        )
+
+    def forward_mtp_phase(
+        self,
+        phase: str,
+        batch_info: ForwardBatchInfo,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        previous_hidden_states: torch.Tensor,
+        prev_dsa_topk_indices: torch.Tensor | None = None,
+        capture_dsa_topk_indices: bool = False,
+    ) -> Glm52MTPPhaseOutput:
+        del phase, prev_dsa_topk_indices
+        if (
+            previous_hidden_states.ndim != 2
+            or previous_hidden_states.shape[0] != input_ids.numel()
+        ):
+            raise ValueError(
+                "previous_hidden_states must match the flattened MTP token "
+                "layout, got "
+                f"shape={tuple(previous_hidden_states.shape)}, "
+                f"num_tokens={input_ids.numel()}."
+            )
+        if capture_dsa_topk_indices:
+            raise ValueError(
+                "The SGLang one-step MTP phase does not export DSA top-k "
+                "indices; the current integration recomputes them per step."
+            )
+        # SGLang performs logits processing and sampling after this call.  Ask
+        # the existing one-step runner for every input row so the returned
+        # normalized hidden states retain the flattened SGLang token layout.
+        index_key = (int(input_ids.numel()), input_ids.device)
+        token_indices_to_sample = self._all_token_indices.get(index_key)
+        if token_indices_to_sample is None:
+            token_indices_to_sample = torch.arange(
+                input_ids.numel(),
+                device=input_ids.device,
+                dtype=torch.int64,
+            )
+            self._all_token_indices[index_key] = token_indices_to_sample
+        output = self.run_mtp_sequence(
+            first_batch_info=batch_info,
+            input_ids=input_ids,
+            positions=positions,
+            target_hidden_states=previous_hidden_states,
+            token_indices_to_sample=token_indices_to_sample,
+            num_spec_steps=1,
+            next_batch_infos=None,
+            return_step_logits=False,
+        )
+        return Glm52MTPPhaseOutput(
+            hidden_states=output.final_hidden_states[: input_ids.numel()],
+            dsa_topk_indices=None,
+        )
+
+    def clear_graph_cache(self) -> None:
+        self._mtp_graph_runner.graph_cache.clear()
+
+    def close(self) -> None:
+        self.clear_graph_cache()
+        self._all_token_indices.clear()
+        self._mtp_proposer = None
+        self._mtp_graph_runner = None

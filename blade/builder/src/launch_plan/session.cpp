@@ -3,6 +3,7 @@
 #include <acl/acl.h>
 #include <algorithm>
 #include <cstdlib>
+#include <atomic>
 #include <stdexcept>
 #include <iostream>
 #include <fstream>
@@ -13,9 +14,17 @@
 
 namespace mk {
 
+namespace {
+
+// Zero is reserved for callers that do not provide graph identity.
+std::atomic<uint64_t> gNextGraphId{1};
+
+} // namespace
+
 Session::Session(SessionDesc desc)
     : desc_(std::move(desc)),
-      useSkipInactive_(desc_.numExperts != 0) {}
+      useSkipInactive_(desc_.numExperts != 0),
+      graphId_(gNextGraphId.fetch_add(1, std::memory_order_relaxed)) {}
 
 Session::~Session() = default;
 
@@ -228,7 +237,7 @@ void Session::run(uint64_t streamAddr) {
     aclrtStream stream = reinterpret_cast<aclrtStream>(streamAddr);
     if (useSkipInactive_) {
         auto skipPlan = std::static_pointer_cast<LaunchPlan<callbacks::SkipInactiveCtx>>(skipPlan_);
-        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(
+        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMegaWithGraphId(
             skipPlan->opHandles.data(),
             skipPlan->opHandles.size(),
             desc_.aicoreBlockDim,
@@ -237,10 +246,12 @@ void Session::run(uint64_t streamAddr) {
             desc_.callbackLibPath,
             skipPlan->serializedCbCtx.data(),
             skipPlan->serializedCbCtx.size(),
-            0));
+            0,
+            false,
+            graphId_));
         return;
     }
-    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(
+    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMegaWithGraphId(
         plan_->opHandles.data(),
         plan_->opHandles.size(),
         desc_.aicoreBlockDim,
@@ -249,7 +260,9 @@ void Session::run(uint64_t streamAddr) {
         desc_.callbackLibPath,
         plan_->serializedCbCtx.data(),
         plan_->serializedCbCtx.size(),
-        0));
+        0,
+        false,
+        graphId_));
 }
 
 void* Session::getDevicePtr(const std::string& tensorName) {
