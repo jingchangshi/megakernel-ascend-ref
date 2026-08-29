@@ -137,8 +137,8 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
             ACLSHMEM_SIGNAL_SET, rank);
     } else {        // 其他core：先等第rank个core完成普通写，再通知其他卡，等待其他卡的信号，再从其他卡搬运data
         // 等待 tile i==rank 完成本卡数据的普通写，避免 atomic add 被普通写覆盖
-        shmem_signal_wait_until(
-            reduce_ready_flag, ACLSHMEM_CMP_EQ, local_flag_value);
+        // shmem_signal_wait_until(
+        //    reduce_ready_flag, ACLSHMEM_CMP_EQ, local_flag_value);
         shmemx_signal_op(local_flag_ptr, local_flag_value, ACLSHMEM_SIGNAL_SET, rank);
         // set第i卡的第rank个flag，
         set_flag_ptr = flag_ptr + rank * FLAG_STRIDE;
