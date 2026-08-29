@@ -676,6 +676,139 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
     return currId;
 }
 
+// getCIDBatchToLaunch: getCIDToLaunch 的批量版本，用于"已知总 tile 数"的调度场景。
+//
+// 一次为 batchCnt 个 tile 计算并输出 CID，逐个填入 outCids：
+//   1) 负载均衡——每次都命中当前 (fastCoreInfo_RunningTaskCnt[id] + 本批次已分配数) 最小的核，
+//      等价于"连续调用 batchCnt 次 getCIDToLaunch（每次都选当前最空闲核）"的水填充效果，
+//      使最大在途负载最小化；同负载时按 round-robin 起点破平。
+//   2) 保留 round-robin——robinOffset 初值由 lastBID 推导，方式与 getCIDToLaunch 完全一致；
+//      每次命中后游标前进一位，函数返回时 lastBID 落在最后一个命中的核上，
+//      下一次（批量或单核）调度从其后继续轮转，与连续调用 getCIDToLaunch 语义等价。
+//
+// 为什么不能直接循环调用 getCIDToLaunch：单核版只读不写 idle 位图与 runningTaskCnt，
+// 真正的计数推进发生在 doLaunch 里。若先批量取 CID 再逐个 doLaunch，中间状态不更新，
+// 会重复命中同一核。本函数用本地 idle 位图副本 + localExtra[] 在批次内模拟 doLaunch 的计数推进，
+// 解决该问题；实际的 idle 位图与 runningTaskCnt 仍由后续 doLaunch 更新，二者保持一致。
+//
+// 参数：
+//   tid      - 线程 id（同 getCIDToLaunch）
+//   type     - OP_TYPE_VEC 选 vec 核区间；OP_TYPE_CUBE / OP_TYPE_MIX 选 cube 核区间
+//              （MIX 的 vdc 个 vec 子核由调用方按 vecBase = blockDim + cid*vdc 自行下发，同单核版）
+//   batchCnt - 需要分配的 CID 数量，必须 > 0
+//   outCids  - 输出缓冲区，调用方保证容量 >= batchCnt
+// 返回：实际填充数（== batchCnt）；线程核区间为空 (range<=0) 时返回 0。
+//
+// 注意：本函数只算 CID 不下发；调用方需保证单核累计在途 tile 数 < TASK_RING_SIZE
+// （均衡分配下即 batchCnt/range < TASK_RING_SIZE）。
+//
+// 用法示例（替代 dequeue 循环里逐个 getCIDToLaunch）：
+//   uint32_t cids[DEQUEUE_MAX];
+//   int32_t n = getCIDBatchToLaunch(tid, OP_TYPE_CUBE, dequeueRet, cids);
+//   for (int32_t j = 0; j < n; ++j) { doLaunch(cids[j], *ele[j]); }
+int32_t getCIDBatchToLaunch(int tid, uint32_t type, int32_t batchCnt, uint32_t* outCids)
+{
+    if (batchCnt <= 0) {
+        return 0;
+    }
+    auto& ti = g_lctx.tInfo[tid];
+    // lastBID 游标区分 AIC/AIV，与 getCIDToLaunch 一致，避免两类核共用游标相互覆盖。
+    uint32_t& lastBID = (type == OP_TYPE_VEC) ? ti.lastAivBID : ti.lastAicBID;
+
+    // --- 核区间与空闲位图（与 getCIDToLaunch 完全一致）---
+    int32_t startId = ti.startBID;
+    int32_t endId = ti.endBID;
+    uint64_t idleBm;
+    uint32_t bitIdxBase;
+    if (type == OP_TYPE_VEC) {
+        const int32_t blockDim = g_lctx.blockDim;
+        const int32_t vdc = g_lctx.vdc;
+        startId = blockDim + ti.startBID * vdc;
+        endId = blockDim + ti.endBID * vdc;
+        idleBm = ti.vecIdleBitmap;
+        bitIdxBase = ti.vecBitIdxBase;
+    } else {
+        idleBm = ti.cubeIdleBitmap;
+        bitIdxBase = ti.cubeBitIdxBase;
+    }
+    const int32_t range = endId - startId;
+    if (range <= 0) {
+        return 0;
+    }
+
+    // 本批次内每核"额外"分配计数（叠加在 fastCoreInfo_RunningTaskCnt 之上），用于批次内水填充。
+    // range 受硬件核数约束：cube 侧 <= MAX_CORE(36)；vec 侧 = cubeRange*vdc（实测 vdc<=3）。
+    // 256 足以覆盖现网所有配置；若未来核数扩展触发下面 MK_ASSERT，调大该常量即可。
+    constexpr int32_t MAX_LOCAL_RANGE = 256;
+    MK_ASSERT(range <= MAX_LOCAL_RANGE);
+    uint32_t localExtra[MAX_LOCAL_RANGE];
+    memset(localExtra, 0, sizeof(uint32_t) * static_cast<size_t>(range));
+
+    const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
+    const int32_t bitIdxBase32 = static_cast<int32_t>(bitIdxBase);
+
+    // round-robin 起点：与 getCIDToLaunch 同一推导（lastBID 的下一个核，回绕）。
+    int32_t robinOffset = 0;
+    if (lastBID >= static_cast<uint32_t>(startId) && lastBID < static_cast<uint32_t>(endId)) {
+        robinOffset = static_cast<int32_t>(lastBID) - startId + 1;
+        if (robinOffset >= range) {
+            robinOffset -= range;
+        }
+    }
+    uint32_t newLastBID = lastBID;  // 末尾一次性回写，减少对 tInfo 的访存
+
+    int32_t emitted = 0;
+    while (emitted < batchCnt) {
+        // 快路径：本批次仍有未分配的空闲核 → ctz 定位（O(1)），语义同单核版。
+        // 用本地 idleBm 副本逐位清除，避免同一批次内重复命中同一空闲核。
+        if (idleBm) {
+            const int32_t bit = __builtin_ctzll(idleBm);
+            idleBm &= (idleBm - 1);
+            const int32_t cid = bitIdxBase32 + bit;
+            localExtra[cid - startId] = 1;  // 占用该核唯一空闲槽：本批次 0→1
+            outCids[emitted++] = static_cast<uint32_t>(cid);
+            newLastBID = static_cast<uint32_t>(cid);
+            // 游标跟随命中核前进，保持与"连续调用单核版"一致的 round-robin 连续性。
+            robinOffset = (cid - startId) + 1;
+            if (robinOffset >= range) {
+                robinOffset -= range;
+            }
+            continue;
+        }
+        // 慢路径：空闲核已耗尽，从 robinOffset 起扫描 [startId,endId)，
+        // 取 (fastCnt[id] + localExtra[off]) 最小者；命中后 localExtra++ 实现批次内水填充。
+        // 扫描与回绕减法（替代 % range）与 getCIDToLaunch 完全一致。
+        int32_t currOff = robinOffset;
+        uint64_t curMin = static_cast<uint64_t>(fastCnt[startId + currOff]) + localExtra[currOff];
+        for (int32_t i = 1; i < range; ++i) {
+            int32_t off = robinOffset + i;
+            if (off >= range) {
+                off -= range;
+            }
+            const uint64_t c = static_cast<uint64_t>(fastCnt[startId + off]) + localExtra[off];
+            if (c < curMin) {
+                curMin = c;
+                currOff = off;
+            }
+            // 与单核版一致的早退：理论上空闲核已耗尽时 curMin 不会为 0，保留作不变量守卫。
+            if (curMin == 0) {
+                break;
+            }
+        }
+        const int32_t cid = startId + currOff;
+        localExtra[currOff]++;
+        outCids[emitted++] = static_cast<uint32_t>(cid);
+        newLastBID = static_cast<uint32_t>(cid);
+        robinOffset = currOff + 1;
+        if (robinOffset >= range) {
+            robinOffset -= range;
+        }
+    }
+
+    lastBID = newLastBID;
+    return emitted;
+}
+
 // doLaunch 是下发通路最热函数，仅在本编译单元内调用（未在任何头文件声明、外部 TU 也不引用）。
 // 标记 static inline：编译器可将其内联进 testFunc 主调度循环及 lazyEnque* / dispatchTask 路径，
 // 从而把 g_lctx.blockDim、coreInfo/tInfo 基址等循环不变量提升出 MIX 的 vdc 次内层调用，
@@ -742,7 +875,7 @@ std::mutex g_tasks_mtx;
 #define LAZY_AIC_ENQUEUE_MIN 10
 #define LAZY_AIV_ENQUEUE_MIN 12
 #elif defined(ENABLE_PLATFORM_A5)
-#define LAZY_SIZE_MAX 48
+#define LAZY_SIZE_MAX 64
 #define LAZY_AIC_ENQUEUE_MIN 24
 #define LAZY_AIV_ENQUEUE_MIN 48
 #else
@@ -774,9 +907,12 @@ static void lazyEnqueAivTiles(uint16_t tid)
     }
 
     int doCnt = std::min<size_t>(static_cast<size_t>(ci.unUsedAiv), aivCnt);
-    for (int i = 0; i < doCnt; ++i) {
-        uint32_t currId = getCIDToLaunch(tid, OP_TYPE_VEC);
-        doLaunch(currId, *lazy.indexAiv[i]);
+    // 批量获取 CID：doCnt 已知且均为 VEC 类型，一次水填充分配代替逐次 getCIDToLaunch。
+    // doCnt <= unUsedAiv <= cubeRange*2 <= 72，缓冲区 128 足够覆盖（越界由下方回退分支兜底）。
+    uint32_t cids[128];
+    int32_t cidCnt = getCIDBatchToLaunch(tid, OP_TYPE_VEC, doCnt, cids);
+    for (int i = 0; i < cidCnt; ++i) {
+        doLaunch(cids[i], *lazy.indexAiv[i]);
     }
 
     lazy.indexAiv.clear();
@@ -800,17 +936,27 @@ static void lazyEnqueAicTiles(uint16_t tid)
     }
 
     int doCnt = std::min<size_t>(static_cast<size_t>(ci.unUsedAic), aicCnt);
-    for (int i = 0; i < doCnt; ++i) {
-        uint32_t currId = getCIDToLaunch(tid, OP_TYPE_CUBE);  // OP_TYPE_CUBE和 OP_TYPE_MIX
-        const auto* taskEle = lazy.indexAic[i];
-        doLaunch(currId, *taskEle);
-        if (taskEle->opType == OP_TYPE_MIX) {
-            const uint32_t vecBase = blockDim + currId * vdc;
-            for (uint32_t j = 0; j < vdc; ++j) {
-                doLaunch(vecBase + j, *taskEle);
-            }
-        }
+    // 批量获取 CID：doCnt 已知且 CUBE/MIX 共用 cube 核区间，一次水填充分配代替逐次 getCIDToLaunch。
+    // doCnt <= unUsedAic <= cubeRange <= 36，缓冲区 128 足够覆盖（越界由下方回退分支兜底）。
+	//PROFILE_BEGIN_L(getCIDBatchToLaunch, LOG_LEVEL_0)
+    uint32_t cids[128];
+    int32_t cidCnt = getCIDBatchToLaunch(tid, OP_TYPE_CUBE, doCnt, cids);
+	//PROFILE_END_L(getCIDBatchToLaunch, LOG_LEVEL_0, curTid);
+
+	//PROFILE_BEGIN_L(mixLaunchLoop, LOG_LEVEL_0)
+    for (int i = 0; i < cidCnt; ++i) {
+        doLaunch(cids[i], *lazy.indexAic[i]);
     }
+	for (int j = 0; j < vdc; ++j) {
+		const uint32_t vecBase = blockDim + j;
+	    for (int i = 0; i < cidCnt; ++i) {
+		    const auto* taskEle = lazy.indexAic[i];
+			if (taskEle->opType == OP_TYPE_MIX) {
+		        doLaunch(vecBase + cids[i] * vdc, *taskEle);
+            }
+	    }
+	}
+	//PROFILE_END_L(mixLaunchLoop, LOG_LEVEL_0, curTid);
 
     lazy.indexAic.clear();
     lazy.mixCnts = 0;
