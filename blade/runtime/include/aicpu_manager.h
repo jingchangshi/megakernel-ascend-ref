@@ -25,7 +25,7 @@ inline std::mutex queue_mtx;
 inline std::queue<void *> mq_data_queue;
 inline std::once_flag aicpu_agent_flag;
 
-#define MEGA_KERNEL_TASK_SIZE 1024  // must be power of two
+#define MEGA_KERNEL_TASK_SIZE 2048  // must be power of two
 
 #define MEGA_KERNEL_TASK_MODE 1
 
