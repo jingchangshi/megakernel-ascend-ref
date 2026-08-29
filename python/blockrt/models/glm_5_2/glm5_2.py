@@ -1229,12 +1229,26 @@ class _Glm52SGLangMTPProposer(Glm52MTPProposer):
         position_zero: torch.Tensor | None = None,
         return_step_logits: bool = False,
     ) -> Glm52MTPDraftOutput:
-        del next_batch_infos, later_sample_indices
-        if num_spec_steps != 1:
-            raise ValueError(
-                "SGLang invokes the MTP proposer once per draft step, got "
-                f"num_spec_steps={num_spec_steps}."
+        if num_spec_steps > 1:
+            # The fused SGLang path is restricted to a linear top-k=1 chain,
+            # so its recurrent sampling is exactly the native proposer's
+            # argmax loop.  Keep the one-step phase adapter below for the
+            # ordinary path where SGLang owns logits processing.
+            return super().forward(
+                first_batch_info=first_batch_info,
+                input_ids=input_ids,
+                positions=positions,
+                target_hidden_states=target_hidden_states,
+                token_indices_to_sample=token_indices_to_sample,
+                num_spec_steps=num_spec_steps,
+                next_batch_infos=next_batch_infos,
+                draft_token_ids_tensor=draft_token_ids_tensor,
+                later_sample_indices=later_sample_indices,
+                position_zero=position_zero,
+                return_step_logits=return_step_logits,
             )
+        if num_spec_steps != 1:
+            raise ValueError(f"num_spec_steps must be positive, got {num_spec_steps}.")
         if return_step_logits:
             raise ValueError("SGLang owns MTP logits processing.")
         if draft_token_ids_tensor is None:
@@ -1471,10 +1485,19 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
         next_batch_infos: tuple[ForwardBatchInfo, ...] | None = None,
         return_step_logits: bool = False,
     ) -> Glm52MTPDraftOutput:
-        if num_spec_steps != 1:
+        if num_spec_steps <= 0:
             raise ValueError(
-                "The SGLang MegaKernel MTP façade executes exactly one draft "
-                f"step per scheduler call, got num_spec_steps={num_spec_steps}."
+                f"num_spec_steps must be positive, got {num_spec_steps}."
+            )
+        if num_spec_steps > 1 and (
+            next_batch_infos is None
+            or len(next_batch_infos) < num_spec_steps - 1
+        ):
+            raise ValueError(
+                "A recurrent MTP sequence requires one ForwardBatchInfo for "
+                "every step after the first: "
+                f"num_spec_steps={num_spec_steps}, "
+                f"next_batch_infos={len(next_batch_infos or ())}."
             )
         return self._mtp_graph_runner(
             first_batch_info=first_batch_info,
@@ -1485,6 +1508,56 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
             num_spec_steps=num_spec_steps,
             next_batch_infos=next_batch_infos,
             return_step_logits=return_step_logits,
+        )
+
+    def forward_mtp_sequence(
+        self,
+        phase: str,
+        first_batch_info: ForwardBatchInfo,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        previous_hidden_states: torch.Tensor,
+        num_forward_steps: int,
+        next_batch_infos: tuple[ForwardBatchInfo, ...] | None = None,
+    ) -> Glm52MTPDraftOutput:
+        """Run SGLang's greedy recurrent draft suffix in one MegaKernel DAG."""
+
+        if phase != "mtp_decode":
+            raise ValueError(
+                "Recurrent MegaKernel MTP only supports mtp_decode, got "
+                f"{phase!r}."
+            )
+        if previous_hidden_states.ndim != 2:
+            raise ValueError(
+                "previous_hidden_states must be two-dimensional, got "
+                f"shape={tuple(previous_hidden_states.shape)}."
+            )
+        batch_size = int(input_ids.numel())
+        if previous_hidden_states.shape[0] != batch_size:
+            raise ValueError(
+                "previous_hidden_states must match the recurrent MTP input: "
+                f"rows={previous_hidden_states.shape[0]}, tokens={batch_size}."
+            )
+
+        index_key = (batch_size, input_ids.device)
+        token_indices_to_sample = self._all_token_indices.get(index_key)
+        if token_indices_to_sample is None:
+            token_indices_to_sample = torch.arange(
+                batch_size,
+                device=input_ids.device,
+                dtype=torch.int64,
+            )
+            self._all_token_indices[index_key] = token_indices_to_sample
+
+        return self.run_mtp_sequence(
+            first_batch_info=first_batch_info,
+            input_ids=input_ids,
+            positions=positions,
+            target_hidden_states=previous_hidden_states,
+            token_indices_to_sample=token_indices_to_sample,
+            num_spec_steps=num_forward_steps,
+            next_batch_infos=next_batch_infos,
+            return_step_logits=False,
         )
 
     def forward_mtp_phase(

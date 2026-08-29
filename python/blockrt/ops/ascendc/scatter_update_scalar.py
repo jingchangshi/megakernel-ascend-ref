@@ -1,4 +1,4 @@
-"""``scatter_update_scalar`` — AscendC in-place single-row update.
+"""``scatter_update_scalar`` — AscendC functional single-row update.
 
 Under DAG capture records an ``OpNode`` with the pre-compiled kernel bundle.
 In eager mode calls the C++ host wrapper directly via pybind11.
@@ -37,12 +37,12 @@ def _impl_scatter_update_scalar(Data: Tensor, index: int, Updates: Tensor) -> Te
     """Capture-aware AscendC scatter_update_scalar.
 
     Args:
-        Data: Base tensor, shape ``(M, N)`` (updated in place, returned).
+        Data: Base tensor, shape ``(M, N)``.
         index: Single ``int`` selecting one row of ``Data``'s first dimension.
         Updates: Single row ``(1, N)`` used to replace ``Data[index, :]``.
 
     Returns:
-        ``y``: In-place updated ``Data``.
+        ``y``: Updated copy of ``Data``.
     """
     ctx = _get_capture_context()
     if ctx is not None:

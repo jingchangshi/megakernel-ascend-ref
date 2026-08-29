@@ -61,8 +61,11 @@ std::vector<mk::TileSize> ScatterUpdateScalarTilingFunc(
     } else if (dtype == DType::I8 || dtype == DType::U8) {
         t.dtypeKey = 1;
         t.dtypeSize = 1;
-    } else if (dtype == DType::I64) {
+    } else if (dtype == DType::I32) {
         t.dtypeKey = 4;
+        t.dtypeSize = 4;
+    } else if (dtype == DType::I64) {
+        t.dtypeKey = 5;
         t.dtypeSize = 8;
     } else {
         t.dtypeKey = 1;

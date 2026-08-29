@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * ScatterUpdateScalar Kernel - indices 为一个数（attr 标量），选中 data 第一维
  * 一行，把 updates 单行 [1,N] 整行替换进 data[index, :]。
- * 支持 FP32/BF16/INT8/INT64/FP8（模板化，按 tiling->dtypeKey 分派）。
+ * 支持 FP32/BF16/INT8/INT32/INT64/FP8（模板化，按 tiling->dtypeKey 分派）。
  */
 #ifndef SCATTER_UPDATE_SCALAR_H
 #define SCATTER_UPDATE_SCALAR_H
@@ -26,8 +26,9 @@ private:
     __aicore__ inline void CopyRow(GlobalTensor<T>& dst, uint32_t dstRow,
                                    GlobalTensor<T>& src, uint32_t srcRow);
 
-    GlobalTensor<T> dataGm;      // in-place：y 与 data 共享同一 GM buffer
+    GlobalTensor<T> dataGm;
     GlobalTensor<T> updatesGm;   // 单行 [1, N]
+    GlobalTensor<T> yGm;
 
     TPipe pipe;
     TQue<QuePosition::VECIN, 2> inQueueX;
@@ -45,7 +46,6 @@ __aicore__ inline void KernelScatterUpdateScalar<T>::Init(
     const __gm__ ScatterUpdateScalarTilingData* tiling,
     uint16_t tId, uint16_t tCnt)
 {
-    (void)y;   // in-place：数据写入 dataGm（即 y 的同一块 GM）
     (void)tId;
     (void)tCnt;
     totalRows = tiling->totalRows;
@@ -54,6 +54,7 @@ __aicore__ inline void KernelScatterUpdateScalar<T>::Init(
 
     dataGm.SetGlobalBuffer((__gm__ T*)data, totalRows * rowSize);
     updatesGm.SetGlobalBuffer((__gm__ T*)updates, rowSize);
+    yGm.SetGlobalBuffer((__gm__ T*)y, totalRows * rowSize);
 
     rowBytes = rowSize * sizeof(T);
     multipleRows = 32;
@@ -93,7 +94,13 @@ __aicore__ inline void KernelScatterUpdateScalar<T>::Process()
     if (idx < 0) idx += totalRows;
     uint32_t dstRow = static_cast<uint32_t>(idx);
 
-    CopyRow(dataGm, dstRow, updatesGm, 0);
+    // The graph memory planner is allowed to allocate a distinct output
+    // buffer even when eager capture used aliasing storage.  Preserve all
+    // untouched rows explicitly, then apply the selected-row update to y.
+    for (uint32_t row = 0; row < totalRows; ++row) {
+        CopyRow(yGm, row, dataGm, row);
+    }
+    CopyRow(yGm, dstRow, updatesGm, 0);
     PipeBarrier<PIPE_ALL>();
 }
 

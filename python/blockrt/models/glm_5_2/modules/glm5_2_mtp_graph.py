@@ -106,6 +106,12 @@ class Glm52MTPGraphRunner(nn.Module):
                 position_zero = position_zero,
                 return_step_logits=return_step_logits,
                 )
+            # These tensors cross the MegaKernel/SGLang ABI.  They are graph
+            # outputs even when no later captured op consumes them, and their
+            # eager storage must stay alive for SGLang's tree construction.
+            capture.retain_output(output.token_ids)
+            capture.retain_output(output.final_hidden_states)
+            capture.retain_output(output.final_positions)
         #=============
 
         print("\n===== MTP DAG NODES =====", flush=True)
@@ -197,6 +203,13 @@ class Glm52MTPGraphRunner(nn.Module):
             pass
             #print("[forward]use exist graph", flush=True)
         graph.run()
+        # The returned tensors are consumed immediately by SGLang's Triton
+        # tree-build/verify kernels.  MegaKernel and torch_npu do not expose a
+        # cross-runtime completion event here, so make the public-output ABI
+        # boundary explicit before another runtime reads graph-owned buffers.
+        # This also reports a failing MTP node at this call site instead of at
+        # an unrelated asynchronous verify kernel several launches later.
+        torch.npu.current_stream().synchronize()
         return self._outputs[key_hash]
 
 
