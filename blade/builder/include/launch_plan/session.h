@@ -75,6 +75,10 @@ private:
     std::shared_ptr<void> skipPlan_;
     std::shared_ptr<void> skipBufferMgr_;
     bool useSkipInactive_{false};
+    // Stable process-local identity passed to the runtime. The runtime owns one
+    // active AIC/CB context per device, so it must refresh that context whenever
+    // execution switches between target, draft, or shape-specialized sessions.
+    uint64_t graphId_{0};
 
     std::vector<int> descIdxToGraphId_;
     std::unordered_map<int, std::vector<size_t>> tensorIdToOpIndices_;

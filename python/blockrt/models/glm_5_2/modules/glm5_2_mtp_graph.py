@@ -194,7 +194,8 @@ class Glm52MTPGraphRunner(nn.Module):
             torch.npu.synchronize()
             print("[forward]cached graph", flush=True)
         else:
-            print("[forward]use exist graph", flush=True)
+            pass
+            #print("[forward]use exist graph", flush=True)
         graph.run()
         return self._outputs[key_hash]
 

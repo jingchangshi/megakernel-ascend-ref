@@ -69,6 +69,12 @@ struct DevEnv {
     bool ctxCopied = false;
     bool cbDataCopied = false;
     bool scoreboardPreCleared = false; // true when scoreboard has been async-zeroed at end of previous launch
+    // The device has a single active AicCtx/callback buffer. Track which
+    // Session populated it so graph switches cannot take the IO-only path.
+    uint64_t activeGraphId = 0;
+    size_t activeOpLen = 0;
+    size_t activeCbDataSize = 0;
+    uint32_t activeBlockDim = 0;
     uint32_t ioTableOffset = 0;
     DevPtr aicProfSts = nullptr;
     uint32_t profileFlags = 0;
@@ -804,7 +810,6 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
 #endif
-    g_mutex.unlock();
     HOST_PROF_END_L(mega_launch_post_event_sync, 1)
     mk_info("aclrtLaunchMega OK\n");
     return 0;
@@ -814,6 +819,19 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                     uint32_t blockDim, uint32_t aicpuBlockDim,
                     aclrtStream aicpuStream, const std::string &cb, void *cbData,
                     size_t cbDataSize, uint32_t flags, bool refreshCtx)
+{
+    // No graph identity is available through the legacy ABI. Passing zero
+    // makes the identity-aware path conservatively refresh every launch.
+    return aclrtLaunchMegaWithGraphId(oh, opLen, blockDim, aicpuBlockDim,
+                                      aicpuStream, cb, cbData, cbDataSize,
+                                      flags, refreshCtx, 0);
+}
+
+int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
+                               uint32_t blockDim, uint32_t aicpuBlockDim,
+                               aclrtStream aicpuStream, const std::string &cb,
+                               void *cbData, size_t cbDataSize, uint32_t flags,
+                               bool refreshCtx, uint64_t graphId)
 {
     HOST_PROF_INIT(1000000);
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
@@ -836,11 +854,34 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
     HOST_PROF_BEGIN_L(mega_init_ctx, 1)
     DevEnv &env = g_devEnv[devId];
 
+    // opCtx, tiling data, ioTableOffset and callback data all live in one
+    // per-device allocation. They may only be reused when the same Session is
+    // launched again. Legacy callers (graphId == 0) are conservatively
+    // refreshed on every launch because their graph identity is unknown.
+    const bool topologyChanged = env.activeOpLen != opLen ||
+                                 env.activeCbDataSize != cbDataSize ||
+                                 env.activeBlockDim != blockDim;
+    const bool graphChanged = graphId == 0 || env.activeGraphId != graphId ||
+                              topologyChanged;
+    const bool effectiveRefreshCtx = refreshCtx || graphChanged;
+    if (graphChanged) {
+        mk_info("MegaKernel graph switch: active=%" PRIu64
+                " (ops=%zu, cb=%zu, block=%u), next=%" PRIu64
+                " (ops=%zu, cb=%zu, block=%u); forcing full context refresh\n",
+                env.activeGraphId, env.activeOpLen, env.activeCbDataSize,
+                env.activeBlockDim, graphId, opLen, cbDataSize, blockDim);
+    }
+
     // init ctx
-    if ((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize, aicpuStream, refreshCtx))) {
+    if ((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize,
+                             aicpuStream, effectiveRefreshCtx))) {
         mk_err("mega init ctx wrong\n");
         return ret;
     }
+    env.activeGraphId = graphId;
+    env.activeOpLen = opLen;
+    env.activeCbDataSize = cbDataSize;
+    env.activeBlockDim = blockDim;
     HOST_PROF_END_L(mega_init_ctx, 1)
     ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
     HOST_PROF_END_L(aclrtLaunchMega, 0)
