@@ -628,6 +628,8 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(add)
     mk_add_operator(layer_norm_v4 vec)
     mk_add_example(layer_norm_v4)
+    mk_add_operator(layer_norm_v4_a5 vec)
+    mk_add_example(layer_norm_v4_a5)
     mk_add_operator(scatter_update vec)
     mk_add_example(scatter_update)
     mk_add_operator(arg_max_v2 vec)

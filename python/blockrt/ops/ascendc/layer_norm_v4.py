@@ -19,8 +19,8 @@ from blockrt.ops.ascendc import blockrt_ops
 
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
-_KERNEL_O = kernel_object_path("layer_norm_v4")
-_KERNEL_NAME = "mega_layer_norm_v4"
+_KERNEL_O = kernel_object_path("layer_norm_v4_a5")
+_KERNEL_NAME = "mega_layer_norm_v4_a5"
 
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
