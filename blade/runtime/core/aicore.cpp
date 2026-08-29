@@ -31,12 +31,17 @@ inline [aicore] uint32_t GetStatus(__gm__ AicLocal *lctx)
 
 inline [aicore] void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, uint16_t tileId, int64_t t1)
 {
-    if (m && m->taskCount < AICORE_MAX_EVENT_NUMS) {
-        m->tasks[m->taskCount].opId = opId;
-        m->tasks[m->taskCount].tileId = tileId;
-        m->tasks[m->taskCount].execStart = t1;
-        m->tasks[m->taskCount].execEnd = get_sys_cnt();
-        m->taskCount++;
+    if (m == nullptr) {
+        return;
+    }
+    int taskCnt = m->taskCount;
+    if (taskCnt < AICORE_MAX_EVENT_NUMS) {
+        __gm__ struct TaskStat *taskStat = &(m->tasks[taskCnt]);
+        taskStat->opId = opId;
+        taskStat->tileId = tileId;
+        taskStat->execStart = t1;
+        taskStat->execEnd = get_sys_cnt();
+        m->taskCount = taskCnt + 1;
     }
 }
 
@@ -46,73 +51,64 @@ inline [aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics)
     if (m == nullptr) {
         return;
     }
-    for (uint32_t i = 0; i < m->taskCount; i++) {
-        dcci(&m->tasks[i], SINGLE_CACHE_LINE, CACHELINE_OUT);
+    uint32_t cnt = m->taskCount;
+    volatile __gm__ struct TaskStat *taskBase = m->tasks;
+    for (uint32_t i = 0; i < cnt; i++) {
+        dcci(&taskBase[i], SINGLE_CACHE_LINE, CACHELINE_OUT);
     }
     m->isMetricStop = 1;
     dcci(m, SINGLE_CACHE_LINE, CACHELINE_OUT);
 }
 
-inline [aicore] bool syncCounter(__gm__ struct CounterSyncInfo *info)
+inline [aicore] void syncCounter(__gm__ struct CounterSyncInfo *info, uint16_t myCount)
 {
 #ifdef ENABLE_PLATFORM_A5
-    const int count = info->myCount;
-    // GLM graphs overwhelmingly have a single counter dependency. Avoid the
-    // pending bitmap setup and nested scan for this hot case.
-    if (count == 1) {
-        while (AscendC::ReadGmByPassDCache(
-                   (__gm__ int32_t *)(info->myCounter[0])) != 0) {
-        }
-        return true;
+	if (myCount == 1) {
+        while (AscendC::ReadGmByPassDCache((__gm__ int32_t *)(info->myCounter[0])) != 0) {}
+		return;
     }
-    bool pending[MY_COUNTER_MAX_NUM];
-    for (int i = 0; i < count; i++) {
-        pending[i] = true;
+    uint8_t pendingBits = 0;
+    for (int i = 0; i < myCount; i++) {
+        pendingBits |= (1u << i);
     }
-    int pendingCount = count;
 
-    int loopCnt = 0;
-    while (pendingCount > 0) {
-        for (int i = 0; i < count; i++) {
-            if (pending[i]) {
+    while (pendingBits != 0) {
+        for (int i = 0; i < myCount; i++) {
+            if (pendingBits & (1u << i)) {
                 int32_t ret = AscendC::ReadGmByPassDCache(
                     (__gm__ int32_t *)(info->myCounter[i]));
                 if (ret == 0) {
-                    pending[i] = false;
-                    pendingCount--;
+                    pendingBits &= ~(1u << i);
                 }
             }
         }
-        loopCnt++;
+        __asm__ __volatile__("");
     }
 #else
     int curIdx = 0;
-    int32_t ret;
     while (curIdx < info->myCount) {
-        __asm__ __volatile__(""); //  防止编译器优化dcci
-        dcci((__gm__ int32_t *)(info->myCounter[curIdx]), SINGLE_CACHE_LINE, CACHELINE_OUT);
+        __gm__ int32_t *counterPtr = (__gm__ int32_t *)(info->myCounter[curIdx]);
+        dcci(counterPtr, SINGLE_CACHE_LINE, CACHELINE_OUT);
         __asm__ __volatile__("");
-        if ((ret = *(info->myCounter[curIdx])) == 0) {
+        if ((*counterPtr) == 0) {
             curIdx++;
         }
     }
 #endif
-    return true;
 }
 
-inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info)
+inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint16_t depCount)
 {
 #ifdef ENABLE_PLATFORM_A5
-    for (int i = 0; i < info->depCount; ++i) {
+    for (int i = 0; i < depCount; ++i) {
         atomicAdd((__gm__ int32_t *)info->depList[i], -1);
     }
 #else
     set_atomic_none();
     set_atomic_add();
     set_atomic_s32();
-    for (int i = 0; i < info->depCount; ++i) {
+    for (int i = 0; i < depCount; ++i) {
         st_atomic(-1, info->depList[i]);
-        __asm__ __volatile__(""); //  防止编译器优化dcci
         dcci((__gm__ int32_t *)(info->depList[i]), SINGLE_CACHE_LINE, CACHELINE_OUT);
         __asm__ __volatile__("");
     }
@@ -131,12 +127,19 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
         metrics = &(ctx->profSts)[BlockIdx];
     }
 
-    uint64_t lastCond = 0, idx;
-    // ringIdx is dedicated to ring consumption while lastCond tracks AICore
-    // completion notifications. Pre-dispatch can update lastCond twice per
-    // tile, so the two counters must remain independent.
+    uint64_t lastCond = 0;
     uint64_t ringIdx = 0;
-    uint32_t lastDMB = 0, preloadFlag = 0;
+    uint32_t lastDMB = 0;
+
+#if defined(ENABLE_PRE_DISPATCH)
+    bool hasSyncInfo = false;
+    uint16_t myCount = 0;
+    uint16_t skipPreDispatch = 0;
+    uint16_t nextTileSkipPreDispatch = 0;
+    uint16_t depCount = 0;
+    __gm__ struct CounterSyncInfo *localSyncInfo = nullptr;
+#endif
+
     TaskEle ele;
     SetStatus(lctx, STAGE_START_LOOP);
     uint64_t dataMainBaseVal = 0;
@@ -153,7 +156,11 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
             lastDMB = (uint32_t)dataMainBaseVal;
             continue;
         }
-        idx = ringIdx & (TASK_RING_SIZE - 1);
+        uint64_t t9 = 0;
+        if constexpr (PROFILE_AICORE) {
+            t9 = get_sys_cnt();
+        }
+        uint64_t idx = ringIdx & (TASK_RING_SIZE - 1);
         ringIdx++;
 #else
         if (lastCond == lastDMB) {
@@ -161,7 +168,11 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
             lastDMB = (uint32_t)dataMainBaseVal;
             continue;
         }
-        idx = lastCond & (TASK_RING_SIZE - 1);
+		uint64_t t9 = 0;
+        if constexpr (PROFILE_AICORE) {
+            t9 = get_sys_cnt();
+        }
+        uint64_t idx = lastCond & (TASK_RING_SIZE - 1);
 #endif
         dcci((__gm__ void *)&lctx->ring[idx], SINGLE_CACHE_LINE, CACHELINE_OUT);
         __gm__ TaskEle *ringEle = &lctx->ring[idx];
@@ -185,40 +196,14 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
         uint32_t tilingOffset = oc->tiling_offset;
         MK_KernelType kernelType = oc->kernel_type;
 
-        uint32_t oldFlag = preloadFlag;
-        while (ele.scoreboradPtr != nullptr && oldFlag == preloadFlag) {
-            __asm__ volatile("MOV %0, DATA_MAIN_BASE\n" : "+l"(dataMainBaseVal));
-            preloadFlag = (uint32_t)(dataMainBaseVal >> 32);
-        }
-
-#if defined(ENABLE_PRE_DISPATCH)
-        __gm__ CounterSyncInfo *localSyncInfo =
-            reinterpret_cast<__gm__ CounterSyncInfo *>(ele.dependInfo);
-        if (localSyncInfo != nullptr && localSyncInfo->skipPreDispatch == 0 && localSyncInfo->myCount > 0) {
-            if constexpr (PROFILE_AICORE) {
-                uint64_t t0 = get_sys_cnt();
-                bool isReady = syncCounter(localSyncInfo);
-                if (isReady) {
-                    AddMetricStatistic(metrics, ele.opId, 8888, t0);
-                }
-            } else {
-                syncCounter(localSyncInfo);
-            }
-        }
-        if (localSyncInfo != nullptr && localSyncInfo->nextTileSkipPreDispatch == 0) {
-            set_cond(++lastCond);
-        }
-#endif
-        uint64_t t1 = 0;
-        if constexpr (PROFILE_AICORE) {
-            t1 = get_sys_cnt();
-        }
         uint16_t tileId = ele.tileId;
         uint16_t tileCnt = ele.tileCnt;
-        __gm__ int64_t *args_ptr = reinterpret_cast<__gm__ int64_t *>(
-            reinterpret_cast<__gm__ uint8_t *>(ctx) + argsOffset);
         int32_t tileid = tileId;
         int32_t tilecnt = tileCnt;
+
+		__gm__ uint8_t *ctxBase = reinterpret_cast<__gm__ uint8_t *>(ctx);
+        __gm__ uint8_t *ios = ctxBase + argsOffset;
+        __gm__ uint8_t *args = ctxBase + tilingOffset;
 #if defined(__AIV__)
         uintptr_t func = (uintptr_t)opAddr + mixAivOffset;
 #else
@@ -227,12 +212,56 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
 #if __ENABLE_ASCENDC_PRINTF__
         AscendC::printf("enter aicore oc->addr=%p oc->mix_aiv_offset %p func=%p \n", opAddr, mixAivOffset, func);
 #endif
-        __gm__ uint8_t *ios = reinterpret_cast<__gm__ uint8_t *>(ctx) + argsOffset;
-        __gm__ uint8_t *args = reinterpret_cast<__gm__ uint8_t *>(ctx) + tilingOffset;
+#if defined(ENABLE_PRE_DISPATCH)
+        localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
+        hasSyncInfo = (localSyncInfo != nullptr);
+        if (hasSyncInfo) {
+            myCount = localSyncInfo->myCount;
+            skipPreDispatch = localSyncInfo->skipPreDispatch;
+            nextTileSkipPreDispatch = localSyncInfo->nextTileSkipPreDispatch;
+            depCount = localSyncInfo->depCount;
+        } else {
+            myCount = 0;
+            skipPreDispatch = 0;
+            nextTileSkipPreDispatch = 0;
+            depCount = 0;
+        }
+#endif
+        if constexpr (PROFILE_AICORE) {
+            // 头开销
+            pipe_barrier(PIPE_ALL);
+            AddMetricStatistic(metrics, ele.opId, 7777, t9);
+        }
+        // 预下发poll: 轮询前向依赖算子是否满足
+#if defined(ENABLE_PRE_DISPATCH)
+        if (hasSyncInfo) {
+            // 计数器同步: 自旋等自己的计数器归零
+            if (skipPreDispatch == 0 && myCount > 0) {
+                if constexpr (PROFILE_AICORE) {
+                    uint64_t t0 = get_sys_cnt();
+                    syncCounter(localSyncInfo, myCount);
+                    AddMetricStatistic(metrics, ele.opId, 8888, t0);
+                } else {
+                    syncCounter(localSyncInfo, myCount);
+                }
+            }
+            // 提前通知 AI CPU 做下一批调度
+            if (nextTileSkipPreDispatch == 0) {
+                set_cond(++lastCond);
+            }
+        }
+#endif
+        uint64_t t1 = 0;
+        if constexpr (PROFILE_AICORE) {
+            t1 = get_sys_cnt();
+        }
+
         if (static_cast<uint32_t>(kernelType) & TRITON_FLAG) {
             TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(func);
             GM_ADDR usrWorkspace = (GM_ADDR)(ctx->workspace);
-            tritonFunc(ctx->fftsAddr, (GM_ADDR)0, (GM_ADDR)usrWorkspace, args_ptr, tileid, tilecnt);
+            tritonFunc(ctx->fftsAddr, (GM_ADDR)0, (GM_ADDR)usrWorkspace,
+                       reinterpret_cast<__gm__ int64_t *>(ctxBase + argsOffset),
+                       tileid, tilecnt);
             pipe_barrier(PIPE_ALL);
         } else {
             AscendCFunc ascendCFunc = reinterpret_cast<AscendCFunc>(func);
@@ -249,17 +278,17 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
 #ifdef LOAD_BALANCE
         set_cond(++lastCond);
 #else
-        if (localSyncInfo == nullptr || localSyncInfo->nextTileSkipPreDispatch == 1) {
+        if (!hasSyncInfo || nextTileSkipPreDispatch == 1) {
             set_cond(++lastCond);
         }
 #endif
-        if (localSyncInfo != nullptr && localSyncInfo->depCount > 0) {
+        if (depCount > 0) {
             if constexpr (PROFILE_AICORE) {
                 uint64_t t2 = get_sys_cnt();
-                notifyDownstream(localSyncInfo);
+                notifyDownstream(localSyncInfo, depCount);
                 AddMetricStatistic(metrics, ele.opId, 9999, t2);
             } else {
-                notifyDownstream(localSyncInfo);
+                notifyDownstream(localSyncInfo, depCount);
             }
         }
 #else
