@@ -80,8 +80,8 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     static constexpr uint32_t SIZE_MAGNIFICATION = 2;
 
     // shape & type
-    using L1TileShape = Shape<Int<64>, Int<256>, Int<256>>;
-    using L0TileShape = Shape<Int<64>, Int<256>, Int<128>>;
+    using L1TileShape = Shape<Int<32>, Int<256>, Int<512>>;
+    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
     using PrologueSrcType = Gemm::GemmType<ElementPrologueB, LayoutPrologueB>;
     using PrologueDstType = Gemm::GemmType<ElementB, LayoutB>;
 

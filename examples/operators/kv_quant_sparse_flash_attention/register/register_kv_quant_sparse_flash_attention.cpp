@@ -28,17 +28,15 @@ mk::SchemaBuilder defineKvQuantSparseFlashAttentionSchema()
         .like(op.input("query"))
         .shape({dim("query", 0), dim("query", 1), dim("query", 2), cst(512)})
         .poolHint(MemoryPool::Recyclable);
-    op.coarse();
-    // todo, due to reshape
-    // op.outputTile("attention_out")
-    //     .tileDims("b", "s1", "n1", "d")
-    //     .reads("query", {axismap::dim("b"), axismap::dim("s1"), axismap::dim("n1"), axismap::all()})
-    //     .reads("key", {axismap::all(), axismap::all(), axismap::all(), axismap::all()})
-    //     .reads("value", {axismap::all(), axismap::all(), axismap::all(), axismap::all()})
-    //     .reads("sparse_indices", {axismap::dim("b"), axismap::dim("s1"), axismap::all(), axismap::all()})
-    //     .reads("block_table", {axismap::all(), axismap::all()})
-    //     .reads("actual_seq_lengths_query", {axismap::all()})
-    //     .reads("actual_seq_lengths_kv", {axismap::all()});
+    op.outputTile("attention_out")
+        .tileDims("b", "s1", "n1", "d")
+        .reads("query", {axismap::dim("b"), axismap::dim("s1"), axismap::dim("n1"), axismap::all()})
+        .reads("key", {axismap::all(), axismap::all(), axismap::all(), axismap::all()})
+        .reads("value", {axismap::all(), axismap::all(), axismap::all(), axismap::all()})
+        .reads("sparse_indices", {axismap::dim("b"), axismap::dim("s1"), axismap::all(), axismap::all()})
+        .reads("block_table", {axismap::dim("b"), axismap::all()})
+        .reads("actual_seq_lengths_query", {axismap::dim("b")})
+        .reads("actual_seq_lengths_kv", {axismap::dim("b")});
     return op;
 }
 

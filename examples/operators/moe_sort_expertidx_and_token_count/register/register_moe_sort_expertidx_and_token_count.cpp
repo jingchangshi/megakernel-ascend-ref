@@ -9,10 +9,11 @@ mk::SchemaBuilder defineMoeSortExpertIdxAndTokenCountSchema() {
     int64_t expertNum = 256;
     auto op = schemaBuilder("moe_sort_expertidx_and_token_count")
         .inputs("expertIdx")
-        .outputs("sortExpertAndTokenCount", "expandedRowIdx", "expertTokensCountOrCumsum");
+        .outputs("sortExpertAndTokenCount", "expandedRowIdx", "expertTokensCountOrCumsum", "activeExperts");
     op.output("sortExpertAndTokenCount").shape({dim("expertIdx", 0) * dim("expertIdx", 1) *2 + expertNum*2}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
     op.output("expandedRowIdx").shape({dim("expertIdx", 0) * dim("expertIdx", 1)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
     op.output("expertTokensCountOrCumsum").shape({cst(256)}).dtype(DType::I64).poolHint(MemoryPool::Recyclable);
+    op.output("activeExperts").shape({cst(257)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
     op.coarse();
     return op;
 }
@@ -125,6 +126,7 @@ std::vector<mk::TileSize> MoeSortExpertIdxAndTokenCountTilingFunc(
         tiles.push_back(mk::TileSize{"sortExpertAndTokenCount", std::vector<int64_t>{workspaceLength}});
         tiles.push_back(mk::TileSize{"expandedRowIdx", std::vector<int64_t>{perCoreM}});
         tiles.push_back(mk::TileSize{"expertTokensCountOrCumsum", std::vector<int64_t>{expertTokensCountOrCumsumLength}});
+        tiles.push_back(mk::TileSize{"activeExperts", std::vector<int64_t>{expertNum + 1}});
     }
     return tiles;
 }

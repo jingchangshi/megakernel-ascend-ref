@@ -32,7 +32,7 @@ _kernel_bundle = KernelBundle(
 
 def _impl_moe_sort_expertidx_and_token_count(
     expert_idx: Tensor, num_experts: int
-) -> Tuple[Tensor, Tensor, Tensor]:
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
     """Capture-aware AscendC moe_sort_expertidx_and_token_count.
 
     Returns ``(expanded_x, expanded_row_idx, expanded_expert_idx)``.
@@ -52,11 +52,13 @@ def _impl_moe_sort_expertidx_and_token_count(
             total, dtype = torch.int32, device=expert_idx.device)
         expanded_expert_idx = torch.empty(
             num_experts, dtype = torch.int64, device=expert_idx.device)
+        active_experts = torch.empty(
+            num_experts + 1, dtype=torch.int32, device=expert_idx.device)
 
         opnode = OpNode.from_capture(
             op_name="moe_sort_expertidx_and_token_count",
             inputs=[expert_idx],
-            outputs=[sort_expert_and_token_count, expanded_row_idx, expanded_expert_idx],
+            outputs=[sort_expert_and_token_count, expanded_row_idx, expanded_expert_idx, active_experts],
             kernel_bundle=_kernel_bundle,
         )
         return ctx.record(opnode)

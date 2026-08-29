@@ -29,8 +29,8 @@ struct W4A8ConfigLargeK {
 
 // Balanced
 struct W4A8ConfigBalanced {
-    using L1TileShape = Shape<Int<32>, Int<128>, Int<256>>;
-    using L0TileShape = Shape<Int<32>, Int<128>, Int<128>>;
+    using L1TileShape = Shape<Int<128>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<128>, Int<256>, Int<128>>;
 };
 
 template <typename L1Config>
@@ -83,10 +83,8 @@ __aicore__ inline void tiled_matmulA5_w4a8_impl(
     constexpr uint32_t L0A_STAGES = 2;
     constexpr uint32_t L0B_STAGES = 2;
     constexpr uint32_t L0C_STAGES = 1;
-
     using L1TileShape = typename L1Config::L1TileShape;
     using L0TileShape = typename L1Config::L0TileShape;
-
     using PrologueSrcType = Gemm::GemmType<ElementPrologueB, LayoutPrologueB>;
     using PrologueDstType = Gemm::GemmType<ElementB, LayoutB>;
 

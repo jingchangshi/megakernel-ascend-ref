@@ -211,7 +211,15 @@ std::string buildFusionSignature(
     }
     oss << "|sourcePaths:";
     for (const auto &path : fusionResult.sourcePaths) {
-        oss << path << ";";
+        std::string sourcePath = path;
+        if (!sourcePath.empty() && sourcePath.front() != '/') {
+            sourcePath = std::string(MK_PROJECT_SOURCE_DIR) + "/" + sourcePath;
+        }
+        // The generated translation unit includes operator sources by path.
+        // Hash their contents as well, otherwise changing an implementation
+        // can incorrectly reuse a stale fused object whose generated wrapper
+        // text is unchanged.
+        oss << path << "@" << hexHash(readTextFile(sourcePath)) << ";";
     }
     oss << "|source:" << fusionResult.source;
     return oss.str();
@@ -246,6 +254,17 @@ StaticFusionArtifact compileOrLoadFusedKernel(
         "-I" + toolkits + "/aarch64-linux/include "
         "-I" + toolkits + "/aarch64-linux/tikcpp/tikcfw "
         "-I" + std::string(TRDPARTY_SRC_DIR) + "/catlass/include";
+#ifdef ENABLE_PLATFORM_A5
+    includes += " -I" + std::string(TRDPARTY_SRC_DIR) + "/catlass_a5/include"
+        " -I" + toolkits +
+        "/opp/built-in/op_impl/ai_core/tbe/impl/ascendc/common/catlass/include";
+#endif
+    if (const char *shmemHome = std::getenv("SHMEM_HOME_PATH")) {
+        const std::string shmem(shmemHome);
+        includes += " -I" + shmem + "/shmem/include"
+            " -I" + shmem + "/memfabric_hybrid/include/smem/device"
+            " -I" + shmem + "/shmem/src/device";
+    }
     std::unordered_set<std::string> addedDirs;
     for (const auto &sp : fusionResult.sourcePaths) {
         std::string dir = projectDir + "/" + sp;
@@ -258,19 +277,35 @@ StaticFusionArtifact compileOrLoadFusedKernel(
     const std::string flags =
         "-c -O2 -xcce -std=c++17 "
         "--cce-aicore-only "
+#ifdef ENABLE_PLATFORM_A5
+        "-DENABLE_PLATFORM_A5 -DCATLASS_ARCH=3510 ";
+#else
         "-DCATLASS_ARCH=2201 ";
+#endif
         // "-D__ENABLE_ASCENDC_PRINTF__ "
         // "-DASCENDC_DUMP";
     std::string arch;
     switch (fusionResult.ioLayout.fusedOpType) {
         case MK_KernelType::CUBE:
+#ifdef ENABLE_PLATFORM_A5
+            arch = "dav-c310-cube";
+#else
             arch = "dav-c220-cube";
+#endif
             break;
         case MK_KernelType::VEC:
+#ifdef ENABLE_PLATFORM_A5
+            arch = "dav-c310-vec";
+#else
             arch = "dav-c220-vec";
+#endif
             break;
         default:
+#ifdef ENABLE_PLATFORM_A5
+            arch = "dav-c310";
+#else
             arch = "dav-c220";
+#endif
             break;
     }
     const std::string cmd1 =

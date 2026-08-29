@@ -19,6 +19,7 @@ from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
 import numpy as np
 import time
+import json
 
 MODEL_PATH = "/mnt/share/weights/GLM-5-mxw4a8-mtp/"
 NUM_TOKENS = 8
@@ -39,6 +40,10 @@ def main():
                         help="Number of forward iterations")
     parser.add_argument("--batch-size", type=int, default=NUM_TOKENS,
                         help="Number of input tokens in the synthetic execution batch")
+    parser.add_argument(
+        "--batch-sizes", type=str, default="",
+        help="Comma-separated batch sizes to run sequentially in one process/model cache",
+    )
     parser.add_argument("--print_output", action="store_true",
                         help="Print the full output tensor after each iteration")
     parser.add_argument(
@@ -49,6 +54,10 @@ def main():
               "real loads MODEL_PATH for numerical validation"),
     )
     parser.add_argument("--dump", action="store_true", help="Dump layer outputs")
+    parser.add_argument(
+        "--report-memory", action="store_true",
+        help="Report NPU allocated/reserved/peak memory and capture reuse stats",
+    )
     args = parser.parse_args()
 
     dump_enable = args.dump
@@ -101,72 +110,107 @@ def main():
     # ── Create model ─────────────────────────────────────────────────────
     glm5_mega = Glm52MegaKernel(modle_args, glm52_weight, tp_size=tp_size, tp_rank=rank)
 
-    # ── Forward ──────────────────────────────────────────────────────────
-    num_tokens = args.batch_size
-    input_ids = torch.full((num_tokens,), 1, dtype=torch.int32).npu()
-    positions = torch.arange(num_tokens, dtype=torch.int64).npu()
-    intermediate_tensors = None
-    inputs_embeds = None
-    forward_batch_info = ForwardBatchInfo
-    forward_batch_info.attention_output_overrides = None
-    forward_batch_info.mlp_input_overrides = None
-    forward_batch_info.gate_up_output_overrides = None
-    forward_batch_info.swiglu_output_overrides = None
-    forward_batch_info.mla_cos_cache = torch.empty((num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
-    forward_batch_info.mla_sin_cache = torch.empty((num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
-    # k_cache / v_cache: per-layer lists (ForwardBatchInfo.k_cache: list[Tensor]).
-    # Each layer's Glm52Attention.prepare_attn indexes k_cache[self.layer_id].
-    forward_batch_info.k_cache = [
+    batch_sizes = (
+        [int(value) for value in args.batch_sizes.split(",") if value.strip()]
+        if args.batch_sizes else [args.batch_size]
+    )
+    if not batch_sizes or any(value <= 0 for value in batch_sizes):
+        raise ValueError("batch sizes must be positive integers")
+
+    # Persistent model state is shared by every cached BS graph, matching the
+    # service path. Only request-shaped tensors are recreated per batch size.
+    shared_k_cache = [
         torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
-    forward_batch_info.v_cache = [
+    shared_v_cache = [
         torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
-    forward_batch_info.slot_mapping = torch.arange(4, 4 + num_tokens, 1).reshape(num_tokens, 1).to(torch.int64).npu()
-    # Per-token base indexer RoPE values: [cos(32), sin(32)].
-    forward_batch_info.index_cos_sin_cache = torch.empty(
-        (num_tokens, 64), dtype=torch.bfloat16
-    ).npu()
-    forward_batch_info.index_rope_positions = torch.arange(
-        num_tokens, dtype=torch.int64
-    ).npu()
-    forward_batch_info.q_seq_len = torch.from_numpy(np.array([num_tokens])).to(torch.int32).npu()
-    forward_batch_info.kv_seq_len = torch.from_numpy(np.array([4 + num_tokens])).to(torch.int32).npu()
-    block_table = np.zeros((1, BLOCK_NUM), dtype=np.int32) - 1
-    block_table[0, 0] = 0
-    forward_batch_info.block_tables = torch.from_numpy(block_table).npu()
-    # index_k_buffer / index_k_scale_buffer: per-layer lists (ForwardBatchInfo
-    # fields are list[Tensor]).  DSAIndexer.forward indexes by self.layer_id.
-    forward_batch_info.index_k_buffer = [
+    shared_index_k_buffer = [
         torch.empty(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
-    forward_batch_info.index_k_scale_buffer = [
+    shared_index_k_scale_buffer = [
         torch.empty(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
         for _ in range(num_layers)
     ]
 
-    print(f"[rank {rank}] {input_ids.shape=}", flush=True)
-    for i in range(args.iterations):
-        print(f"[rank {rank}] forward iteration {i + 1}/{args.iterations} begin", flush=True)
-        torch.npu.synchronize()
-        start = time.perf_counter_ns()
-        output = glm5_mega.forward(
-            forward_batch_info, input_ids, positions,
-            intermediate_tensors, inputs_embeds,
-        )
-        torch.npu.synchronize()
-        end = time.perf_counter_ns()
-        elapsed_ms = (end - start) / 1_000_000
-        print(f"[rank {rank}] forward iteration {i + 1}/{args.iterations} end, spend time: {elapsed_ms:.2f} ms", flush=True)
-        print(f"[rank {rank}] {output.shape=}", flush=True)
-        if args.print_output:
-            print(f"[rank {rank}] {output=}", flush=True)
-    print(f"[rank {rank}] {output.shape=}", flush=True)
-    if args.print_output:
-        print(f"[rank {rank}] {output=}", flush=True)
+    for num_tokens in batch_sizes:
+        input_ids = torch.full((num_tokens,), 1, dtype=torch.int32).npu()
+        positions = torch.arange(num_tokens, dtype=torch.int64).npu()
+        forward_batch_info = ForwardBatchInfo
+        forward_batch_info.attention_output_overrides = None
+        forward_batch_info.mlp_input_overrides = None
+        forward_batch_info.gate_up_output_overrides = None
+        forward_batch_info.swiglu_output_overrides = None
+        forward_batch_info.mla_cos_cache = torch.empty(
+            (num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
+        forward_batch_info.mla_sin_cache = torch.empty(
+            (num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
+        forward_batch_info.k_cache = shared_k_cache
+        forward_batch_info.v_cache = shared_v_cache
+        forward_batch_info.slot_mapping = torch.arange(
+            4, 4 + num_tokens, dtype=torch.int64).reshape(num_tokens, 1).npu()
+        forward_batch_info.index_cos_sin_cache = torch.empty(
+            (num_tokens, 64), dtype=torch.bfloat16).npu()
+        forward_batch_info.index_rope_positions = torch.arange(
+            num_tokens, dtype=torch.int64).npu()
+        forward_batch_info.q_seq_len = torch.tensor(
+            [num_tokens], dtype=torch.int32).npu()
+        forward_batch_info.kv_seq_len = torch.tensor(
+            [4 + num_tokens], dtype=torch.int32).npu()
+        block_table = np.full((1, BLOCK_NUM), -1, dtype=np.int32)
+        block_table[0, 0] = 0
+        forward_batch_info.block_tables = torch.from_numpy(block_table).npu()
+        forward_batch_info.index_k_buffer = shared_index_k_buffer
+        forward_batch_info.index_k_scale_buffer = shared_index_k_scale_buffer
+
+        print(f"[rank {rank}] batch_size={num_tokens} {input_ids.shape=}", flush=True)
+        if args.report_memory:
+            torch.npu.synchronize()
+            torch.npu.reset_peak_memory_stats(device)
+            memory_before = {
+                "allocated": torch.npu.memory_allocated(device),
+                "reserved": torch.npu.memory_reserved(device),
+            }
+
+        for i in range(args.iterations):
+            print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} begin", flush=True)
+            torch.npu.synchronize()
+            start = time.perf_counter_ns()
+            output = glm5_mega.forward(
+                forward_batch_info, input_ids, positions, None, None,
+            )
+            torch.npu.synchronize()
+            elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
+            print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} end, spend time: {elapsed_ms:.2f} ms", flush=True)
+            print(f"[rank {rank}] {output.shape=}", flush=True)
+            if args.print_output:
+                print(f"[rank {rank}] {output=}", flush=True)
+            if args.report_memory:
+                graph = getattr(glm5_mega, "_last_graph", None)
+                after_allocated = torch.npu.memory_allocated(device)
+                after_reserved = torch.npu.memory_reserved(device)
+                report = {
+                    "rank": rank,
+                    "device": device_id,
+                    "batch_size": num_tokens,
+                    "iteration": i + 1,
+                    "resident_graphs": len(glm5_mega.model_cache),
+                    "before_allocated": memory_before["allocated"],
+                    "before_reserved": memory_before["reserved"],
+                    "after_allocated": after_allocated,
+                    "after_reserved": after_reserved,
+                    "graph_allocated_delta": after_allocated - memory_before["allocated"],
+                    "graph_reserved_delta": after_reserved - memory_before["reserved"],
+                    "peak_allocated": torch.npu.max_memory_allocated(device),
+                    "peak_reserved": torch.npu.max_memory_reserved(device),
+                }
+                if graph is not None:
+                    report.update(graph.capture_memory_stats)
+                print(f"[MEMORY_REUSE] {json.dumps(report, sort_keys=True)}", flush=True)
+
     if dump_enable:
         glm5_mega.dump_layer_outputs("./mk_dump")
 

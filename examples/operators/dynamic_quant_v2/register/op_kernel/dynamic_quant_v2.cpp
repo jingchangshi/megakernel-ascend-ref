@@ -16,7 +16,7 @@ constexpr uint32_t ALIGN_BYTES = 32;
 constexpr uint32_t ALIGN_ELEM = ALIGN_BYTES / sizeof(uint16_t);
 constexpr uint16_t VL = AscendC::VECTOR_REG_WIDTH / sizeof(float);
 
-constexpr uint32_t DOUBLE_BUFFER = 2;
+constexpr uint32_t DOUBLE_BUFFER = 1;
 
 __aicore__ static inline uint32_t AlignedD(uint32_t D) {
     return (D + ALIGN_ELEM - 1) / ALIGN_ELEM * ALIGN_ELEM;
@@ -181,14 +181,8 @@ __aicore__ inline void DynamicQuantV2Op::Process() {
     if (blockIdx_ >= static_cast<int32_t>(coreNum_))
         return;
 
-    if (loopCnt_ > 0) {
-        CopyIn(multiRowNum_, 0);
-    }
-
     for (int32_t i = 0; i < loopCnt_; i++) {
-        if (i + 1 < loopCnt_) {
-            CopyIn(multiRowNum_, i + 1);
-        }
+        CopyIn(multiRowNum_, i);
         Compute(multiRowNum_);
         CopyOut(multiRowNum_, i);
     }

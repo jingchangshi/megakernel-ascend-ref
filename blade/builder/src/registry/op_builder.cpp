@@ -514,6 +514,14 @@ static OpTileSpec lowerAsOpTileSpec(const SchemaBuilderState &state,
 
 namespace mk {
 
+OpStaticFusionInfo getOpStaticFusionInfo(const std::string &opType) {
+    const auto *entry = globalOpRegistry().find(opType);
+    if (entry == nullptr) {
+        return {};
+    }
+    return {entry->staticFusion, entry->tileOpType};
+}
+
 TensorHandle TensorHandle::slice(int64_t index) const {
     return slice(0, index);
 }
@@ -904,6 +912,7 @@ void registerOpSerialized(SerializedOpDefinition def) {
             std::move(def.objectName),
             std::move(def.sourcePath),
             def.tileOpType,
+            def.staticFusion,
             [tilingFunc = std::move(def.tilingFunc)](
                 const OpTilingContext &ctx) -> InternalOpTilingResult {
                 SerializedTilingPayload payload = tilingFunc(ctx);

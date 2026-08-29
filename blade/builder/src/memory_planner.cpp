@@ -44,8 +44,10 @@ struct MemoryBlock {
     size_t size;
     size_t offset{0};
     bool hasOffset{false};
+    int activeTensorId;
     std::vector<int> tensorIds;
-    explicit MemoryBlock(size_t size, int tensorId) : size(size), tensorIds{tensorId} {}
+    explicit MemoryBlock(size_t size, int tensorId)
+        : size(size), activeTensorId(tensorId), tensorIds{tensorId} {}
     void addTensorIds(const std::vector<int> &sharedTensorIds) { tensorIds.insert(tensorIds.end(), sharedTensorIds.begin(), sharedTensorIds.end()); }
 };
 using MemoryBlockPtr = std::shared_ptr<MemoryBlock>;
@@ -427,17 +429,44 @@ static void greedyMatch(CoarseNode *consumerCoarseNode, const std::unordered_set
         consumerMaxHeap.erase(consumerMaxHeap.begin());
         auto producerInfo = *producerMaxHeap.begin();
         producerMaxHeap.erase(producerMaxHeap.begin());
+        auto consumerBlock = tensorMemoryInfos->at(consumerInfo.second);
+        auto producerBlock = tensorMemoryInfos->at(producerInfo.first.second);
+
+        // A block can reach this consumer through more than one coarse path.
+        // Once both tensors already belong to that block there is nothing to
+        // merge.  Appending a block's tensorIds to itself doubles the member
+        // list on every such match and makes large repeated-layer graphs spend
+        // effectively unbounded time in memory planning.
+        if (consumerBlock == producerBlock) {
+            producerInfo.second->produceTensorIds.erase(producerInfo.first.second);
+            continue;
+        }
+
+        // A merged block represents a chronological reuse chain.  Only its
+        // latest occupant may release the block again; older tensor IDs are
+        // historical members whose producer records can still be reachable
+        // through another coarse path.  Reusing through such a stale record
+        // aliases the new tensor with the block's still-live occupant.
+        //
+        // The consumer must still be unassigned.  A non-singleton consumer
+        // block already has a reuse history, and joining two histories would
+        // require proving that every pair across both blocks is ordered.
+        if (producerBlock->activeTensorId != producerInfo.first.second ||
+            consumerBlock->tensorIds.size() != 1) {
+            continue;
+        }
         MemoryBlockPtr memoryBlock{nullptr};
         if (consumerInfo.first > producerInfo.first.first) {
-            tensorMemoryInfos->at(consumerInfo.second)->addTensorIds(tensorMemoryInfos->at(producerInfo.first.second)->tensorIds);
-            memoryBlock = tensorMemoryInfos->at(consumerInfo.second);
+            consumerBlock->addTensorIds(producerBlock->tensorIds);
+            memoryBlock = consumerBlock;
         } else {
-            tensorMemoryInfos->at(producerInfo.first.second)->addTensorIds(tensorMemoryInfos->at(consumerInfo.second)->tensorIds);
-            memoryBlock = tensorMemoryInfos->at(producerInfo.first.second);
+            producerBlock->addTensorIds(consumerBlock->tensorIds);
+            memoryBlock = producerBlock;
         }
         for (auto tensorId : memoryBlock->tensorIds) {
             tensorMemoryInfos->at(tensorId) = memoryBlock;
         }
+        memoryBlock->activeTensorId = consumerInfo.second;
         // Moving tensor from producer to consumer
         producerInfo.second->produceTensorIds.erase(producerInfo.first.second);
     }

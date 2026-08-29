@@ -24,6 +24,7 @@ Makefile
 
 # Logs
 *.log
+logs/
 
 # IDE/editor
 .vscode/

@@ -72,6 +72,7 @@ class MegakernelRuntime(BaseRuntime):
         callback: str | None = "libdefault_callback.so",
         num_experts: int = 0,
         skip_steps: int = 0,
+        enable_static_fusion: bool = False,
     ) -> None:
         from blockrt.runtime.compiler.cache import GlobalKernelCache
 
@@ -86,11 +87,14 @@ class MegakernelRuntime(BaseRuntime):
         self._registered_schemas: set[str] = set()
         self._tensor_name_map: dict[int, str] = {}
         self._session = None
+        self._capture_memory_stats: dict[str, int | bool] = {}
+        self._released_tensor_ids: set[int] = set()
         # SkipInactive callback params.  When num_experts != 0, the Session
         # builds a LaunchPlan<SkipInactiveCtx> and the callback skips tiles
         # of inactive experts.  0 = use default CbCtxBase (no skipping).
         self._num_experts = num_experts
         self._skip_steps = skip_steps
+        self._enable_static_fusion = enable_static_fusion
 
     # ── callback .so resolution ───────────────────────────────────────────
 
@@ -166,46 +170,36 @@ class MegakernelRuntime(BaseRuntime):
         tensor_names: list[str] = []
         tensor_addrs: list[int] = []
         op_counts: dict[str, int] = {}
-        output_ids = self._collect_output_ids()
-
         for node in self._nodes:
             count = op_counts.get(node.op_name, 0)
             op_counts[node.op_name] = count + 1
             self._register_op_tensors(
-                node, count, output_ids, tensors, tensor_names, tensor_addrs,
+                node, count, tensors, tensor_names, tensor_addrs,
             )
         return self._assemble_session_desc(tensors, tensor_names, tensor_addrs)
 
-    def _collect_output_ids(self) -> set[int]:
-        ids: set[int] = set()
-        for node in self._nodes:
-            for t in node.outputs:
-                ids.add(_resolve_tensor_id(t))
-        return ids
-
     def _register_op_tensors(
-        self, node, count, output_ids, tensors, tensor_names, tensor_addrs,
+        self, node, count, tensors, tensor_names, tensor_addrs,
     ) -> None:
         for j, t in enumerate(node.outputs):
-            if _resolve_tensor_id(t) in self._tensor_map:
+            tid = _resolve_tensor_id(t)
+            if tid in self._tensor_map:
                 continue
             name = f"{node.op_name}_{count}_output"
             if len(node.outputs) > 1:
                 name += str(j)
-            self._add_tensor(t, name, t.data_ptr(), tensors, tensor_names, tensor_addrs)
+            addr = 0 if tid in self._released_tensor_ids else t.data_ptr()
+            self._add_tensor(t, name, addr, tensors, tensor_names, tensor_addrs)
         for j, t in enumerate(node.inputs):
             tid = _resolve_tensor_id(t)
             if tid in self._tensor_map:
                 continue
             name = f"{node.op_name}_{count}_input{j}"
-            # Always bind the Python-side NPU data_ptr as the External address.
-            # Previously this was `0 if tid in output_ids else t.data_ptr()`,
-            # which let C++ allocate divergent memory for intermediate tensors
-            # whenever capture order was non-topological (consumer registered
-            # before producer).  Since the output loop already registers every
-            # produced tensor as External with t.data_ptr(), inputs must use the
-            # same address to keep Python dump <-> C++ kernel I/O consistent.
-            addr = t.data_ptr()
+            # Preserve the captured address in SessionDesc. The C++ Session
+            # decides from graph connectivity whether this is a real graph
+            # boundary (External) or an intermediate owned by the recyclable
+            # pool. Tensor-dump builds deliberately bind every captured output.
+            addr = 0 if tid in self._released_tensor_ids else t.data_ptr()
             self._add_tensor(t, name, addr, tensors, tensor_names, tensor_addrs)
 
     def _add_tensor(
@@ -239,12 +233,19 @@ class MegakernelRuntime(BaseRuntime):
         desc.aicpuBlockDim = 2
         desc.numExperts = self._num_experts
         desc.skipSteps = self._skip_steps
+        desc.enableStaticFusion = self._enable_static_fusion
         return desc
 
     # ── build / run ───────────────────────────────────────────────────────
 
     def build(self, dag) -> None:
         self._nodes = list(dag._nodes) if hasattr(dag, "_nodes") else list(dag)
+        # Storage.resize_(0) does not guarantee that data_ptr() becomes null.
+        # Carry capture ownership explicitly so SessionDesc never exposes a
+        # stale eager address for graph-owned intermediates.
+        self._released_tensor_ids = set(
+            getattr(dag, "_released_tensor_ids", ()),
+        )
         self._compile_and_register_kernels()
         from ascendmk_rt import create_session
         import builtins
@@ -275,6 +276,10 @@ class MegakernelRuntime(BaseRuntime):
     @property
     def tensor_name_map(self) -> dict[int, str]:
         return self._tensor_name_map
+
+    @property
+    def capture_memory_stats(self) -> dict[str, int | bool]:
+        return dict(self._capture_memory_stats)
 
     def _get_current_stream(self) -> int:
         # According to torch_npu, the content of a torch.npu.Stream is essentilly an rtStream_t

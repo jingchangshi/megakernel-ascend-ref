@@ -23,6 +23,20 @@ set(CCEC ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ccec)
 set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ld.lld)
 set(SHMEM_HOME_PATH "$ENV{SHMEM_HOME_PATH}")
 
+# ccec delegates host-example linking to lld.  On distro layouts where
+# /usr/lib64/libm.so is a linker script containing absolute /lib64 paths but
+# /lib64 itself is absent (for example this aarch64 container), prefer the
+# multiarch directory containing the real libc shared objects.
+set(CCEC_HOST_LIB_FLAGS "")
+if(CMAKE_LIBRARY_ARCHITECTURE)
+    set(CCEC_HOST_MULTIARCH_DIR "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(CCEC_HOST_MULTIARCH_DIR "/usr/lib/aarch64-linux-gnu")
+endif()
+if(CCEC_HOST_MULTIARCH_DIR AND EXISTS "${CCEC_HOST_MULTIARCH_DIR}/libm.so.6")
+    list(APPEND CCEC_HOST_LIB_FLAGS "-L${CCEC_HOST_MULTIARCH_DIR}")
+endif()
+
 option(BUILD_KERNELS "Recompile AscendC kernels with ccec" ON)
 option(BUILD_BLOCKRT "Build PyTorch blockrt_ops extension" ON)
 
@@ -272,6 +286,7 @@ function(mk_add_example EXAMPLE_NAME)
         COMMAND ${CCEC}
             ${EXAMPLE_OBJ}
             ${REGISTER_OBJ}
+            ${CCEC_HOST_LIB_FLAGS}
             -L${TORCH_LIB_DIR}
             -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
             -L${MK_OUTPUT_DIR}/lib
@@ -412,6 +427,7 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
         COMMAND ${CCEC}
             ${EXAMPLE_OBJ}
             ${REGISTER_OBJ}
+            ${CCEC_HOST_LIB_FLAGS}
             -L${TORCH_LIB_DIR}
             -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
             -L${MK_OUTPUT_DIR}/lib

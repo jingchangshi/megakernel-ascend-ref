@@ -314,17 +314,14 @@ class Glm52MoEExpert(nn.Module):
         )
         self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, 16, False)
         self.finalize_routing = MoeFinalizeRouting()
-        self.compute_expert_tokens = Cumsum()
-        self.compact_active_experts = CompactActiveExperts()
         self._alignment_tensors: dict[str, Tensor] = {}
 
-    def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor) -> Tensor:
-        expandedXOut, expandedRowIdxOut, expertCounts, expanded_scale = self.init_routing(hidden_states, expert_idx_out)
+    def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor,
+                skip1: Tensor | None = None) -> Tensor:
+        expandedXOut, expandedRowIdxOut, expertCumsum, expanded_scale, activeExperts = self.init_routing(hidden_states, expert_idx_out)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
-        # expertTokensCountOrCumsumOut后面cumsum结果作为grouplist
-        # raw count vector, so the graph can execute them in parallel.
-        activeExperts = self.compact_active_experts(expertCounts)
-        expertCumsum = self.compute_expert_tokens(expertCounts)
+        # Sort/count emits the cumulative group list together with the active
+        # expert list; no standalone prefix-sum tile is needed.
         routedInput = expandedXOut
         gateUpOut, ready_expert = self.up_proj(
             routedInput,
@@ -347,13 +344,13 @@ class Glm52MoEExpert(nn.Module):
             self.w2_weight_scale,
         )
         x_out = self.finalize_routing(
-            downOut, expandedRowIdxOut, expert_idx_out, topk_out
+            downOut, expandedRowIdxOut, expert_idx_out, topk_out, skip1=skip1
         )
         self._alignment_tensors = {
             "routed_expanded_input": routedInput,
             "routed_expanded_input_scale": expanded_scale,
             "routed_expanded_row_idx": expandedRowIdxOut,
-            "routed_expert_counts": expertCounts,
+            "routed_expert_counts": expertCumsum,
             "routed_active_experts": activeExperts,
             "routed_expert_cumsum": expertCumsum,
             "routed_gate_up_output": gateUpOut,
@@ -435,15 +432,6 @@ class Glm52MoE(nn.Module):
             ),
         )
 
-        computed_routed = self.experts(hidden_states, routed_weights, routed_ids)
-        routed_for_add = self._use_override(
-            "moe_routed_output",
-            computed_routed,
-            self._layer_override(
-                forward_batch_info, "moe_routed_output_overrides", self.layer_idx
-            ),
-        )
-
         computed_shared = self.shared_experts(
             hidden_states,
             gate_up_override=self._layer_override(
@@ -465,7 +453,25 @@ class Glm52MoE(nn.Module):
             ),
         )
 
-        added = torch.ops.mk_ascendc.add(routed_for_add, shared_for_add)
+        routed_override = self._layer_override(
+            forward_batch_info, "moe_routed_output_overrides", self.layer_idx
+        )
+        # Finalize already supports adding skip1. Feed the shared-expert branch
+        # there on the normal path; routed-stage overrides still need the
+        # standalone add because they represent the pre-shared result.
+        fuse_shared = routed_override is None
+        computed_routed = self.experts(
+            hidden_states, routed_weights, routed_ids,
+            skip1=shared_for_add if fuse_shared else None,
+        )
+        routed_for_add = self._use_override(
+            "moe_routed_output", computed_routed, routed_override
+        )
+
+        if fuse_shared:
+            added = routed_for_add
+        else:
+            added = torch.ops.mk_ascendc.add(routed_for_add, shared_for_add)
         reduced = self.all_reduce(added)
         self._alignment_tensors = {
             "input_moeOp": hidden_states,

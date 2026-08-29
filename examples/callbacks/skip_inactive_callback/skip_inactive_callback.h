@@ -27,7 +27,7 @@ namespace callbacks {
 struct SkipInactiveCtx : CbCtxBase {
     const uint64_t *groupListAddrs{nullptr};  // device addr per op, size = opCount
     const uint64_t *activeExpertAddrs{nullptr}; // compact [count, ids...] per GMM op
-    const uint32_t *gmmByProducer{nullptr};     // init/cumsum/compact op -> GMM op
+    const uint32_t *gmmByProducer{nullptr};     // init/cumsum op -> GMM op
     const uint8_t *producerParticipates{nullptr}; // 1 for each joined producer
     uint8_t *gmmReadyCount{nullptr};             // completed joined producers per GMM
     uint32_t *producerTileReadyCount{nullptr};   // completed tiles per joined producer
@@ -49,7 +49,7 @@ struct SkipInactiveCtx : CbCtxBase {
         return false;
     }
 
-    static constexpr uint8_t kDispatchProducerCount = 3;
+    static constexpr uint8_t kDispatchProducerCount = 1;
 
     bool hasActiveExpertDispatch(uint32_t gmmOpId) const {
         if (!gmmByProducer || !producerParticipates) {

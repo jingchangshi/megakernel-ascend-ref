@@ -1,6 +1,7 @@
 #include "fusion/kernel_fusion.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <sstream>
 #include <stdexcept>
@@ -296,10 +297,14 @@ KernelFusionResult generateFusedKernel(
             }
         }
 
-        // IO slots: each phase gets its full original io (inputs + outputs),
-        // concatenated without sharing. Intermediate tensors may appear twice.
+        // IO slots: each phase gets its full original io (inputs + outputs +
+        // workspaces), concatenated without sharing. Intermediate tensors may
+        // appear twice. Keep this count exactly aligned with GraphBuilder's
+        // fusedInputs layout; otherwise every phase following an op with a
+        // workspace reads shifted pointers.
         const uint32_t ioCount =
-            static_cast<uint32_t>(op.inputs.size() + op.outputs.size());
+            static_cast<uint32_t>(
+                op.inputs.size() + op.outputs.size() + op.workspaces.size());
 
         phases.push_back(PhaseInfo{
             opId, op.type, entry->tileOpSourcePath,
@@ -395,6 +400,43 @@ KernelFusionResult generateFusedKernel(
         }
     }
     const WavePlan wavePlan = buildWavePlan(originalGraph, originalPlan, phases);
+
+    // A one-to-one phase chain does not need the HBM scoreboard.  Every worker
+    // executes the same logical tile ids in each wave, so phase p tile i has
+    // returned on that worker before phase p+1 tile i is called.  This covers
+    // the GLM all_reduce -> add_rms_norm -> dynamic_mx_quant decode pipeline.
+    // Keeping the test structural makes the fast path safe for other chains
+    // with the same tile contract as well.
+    bool laneLocalPipeline = phases.size() >= 2 &&
+        phases.front().tileCount > 0 &&
+        wavePlan.phaseWave.size() == phases.size() &&
+        colIdx.size() == phases.front().tileCount * (phases.size() - 1);
+    if (laneLocalPipeline) {
+        for (size_t pi = 1; pi < phases.size(); ++pi) {
+            if (phases[pi].tileCount != phases.front().tileCount ||
+                wavePlan.phaseWave[pi] != wavePlan.phaseWave[pi - 1] + 1) {
+                laneLocalPipeline = false;
+                break;
+            }
+            for (uint32_t i = 0; i < phases.front().tileCount; ++i) {
+                const uint32_t src = phases[pi - 1].innerTileStart + i;
+                const uint32_t expectedDst = phases[pi].innerTileStart + i;
+                if (rowPtr[src + 1] - rowPtr[src] != 1 ||
+                    colIdx[rowPtr[src]] != expectedDst ||
+                    indegree[expectedDst] != 1) {
+                    laneLocalPipeline = false;
+                    break;
+                }
+            }
+            if (!laneLocalPipeline) {
+                break;
+            }
+        }
+    }
+    if (laneLocalPipeline) {
+        std::fill(phaseNeedsWait.begin(), phaseNeedsWait.end(), 0);
+        std::fill(phaseHasSuccessors.begin(), phaseHasSuccessors.end(), 0);
+    }
     uint32_t maxWaveTileCount = 0;
     for (const auto &wave : wavePlan.waves) {
         uint32_t waveTotal = 0;
@@ -419,6 +461,7 @@ KernelFusionResult generateFusedKernel(
     os << "\n// Inner total: " << innerTotal
        << "  Worker tiles: " << workerTileCount
        << "  Edges: " << rowPtr[innerTotal]
+       << "  Lane-local pipeline: " << (laneLocalPipeline ? "yes" : "no")
        << "  Cores: " << opts.numCores << "\n// Waves:";
     for (size_t wi = 0; wi < wavePlan.waves.size(); ++wi) {
         os << " [" << wi << ":";

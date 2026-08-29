@@ -8,9 +8,9 @@ class MoeInitRouting(nn.Module):
         
         self.num_experts = num_experts
     def forward(self, x, expert_idx):
-        sort_expert_and_token_count, expanded_row_idx, expanded_expert_idx = torch.ops.mk_ascendc.moe_sort_expertidx_and_token_count(expert_idx, self.num_experts)
+        sort_expert_and_token_count, expanded_row_idx, expanded_expert_idx, active_experts = torch.ops.mk_ascendc.moe_sort_expertidx_and_token_count(expert_idx, self.num_experts)
         expended_x, expended_x_scale = torch.ops.mk_ascendc.moe_init_routing(x, expert_idx, expanded_row_idx, sort_expert_and_token_count, self.num_experts)
-        return expended_x, expanded_row_idx, expanded_expert_idx, expended_x_scale
+        return expended_x, expanded_row_idx, expanded_expert_idx, expended_x_scale, active_experts
 
 class MoeGating(nn.Module):
     def __init__(self, prefix = "", topk = 8, dtype = torch.bfloat16, hidden_size = 2048, num_experts = 256, with_bias = False):
@@ -85,9 +85,18 @@ class MoeFinalizeRouting(nn.Module):
         self.bias = None
         self.user_ws = None
 
-    def forward(self, expanded_x, expanded_row_idx, expert_idx, scales):
-        # skip1 shape需要随Batch-size变化
-        self.skip1 = torch.zeros([scales.shape[0], expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
+    def forward(self, expanded_x, expanded_row_idx, expert_idx, scales, skip1=None):
+        if skip1 is None:
+            skip1_shape = (scales.shape[0], expanded_x.shape[1])
+            if (
+                self.skip1 is None
+                or tuple(self.skip1.shape) != skip1_shape
+                or self.skip1.dtype != expanded_x.dtype
+                or self.skip1.device != expanded_x.device
+            ):
+                self.skip1 = torch.zeros(
+                    skip1_shape, dtype=expanded_x.dtype, device=expanded_x.device
+                )
         if self.skip2 is None:
             self.skip2 = torch.zeros([0, expanded_x.shape[1]], dtype=expanded_x.dtype).npu()
         if self.bias is None:
@@ -97,7 +106,7 @@ class MoeFinalizeRouting(nn.Module):
 
         return torch.ops.mk_ascendc.moe_finalize_routing_v2(
             expanded_x, expanded_row_idx,
-            self.skip1, self.skip2,
+            self.skip1 if skip1 is None else skip1, self.skip2,
             self.bias, scales,
             expert_idx,
             self.user_ws)

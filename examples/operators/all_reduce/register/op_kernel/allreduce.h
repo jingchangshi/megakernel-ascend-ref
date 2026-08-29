@@ -77,8 +77,8 @@ inline __aicore__ void CopyGMToGM(
     AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID0);
     AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID1);
 }
-template<typename T>
-inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
+template<typename T, bool COPY_ALLGATHER_OUTPUT = true>
+inline __aicore__ GM_ADDR all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR shmemPtr, uint32_t len, uint32_t rank, uint32_t rankSize, uint32_t i)
 {
     size_t flag_offset = 99 * MB_SIZE;
 
@@ -93,8 +93,8 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
     local_flag_value += 1;
     *local_flag_ptr = local_flag_value;
     dcci((__gm__ int32_t *)local_flag_ptr, SINGLE_CACHE_LINE, CACHELINE_OUT);
-    // Phase 0: tile 0 把 inData(GM) 拷贝到 shmemPtr(shmem workspace)
-    // 之后所有跨卡读取用 shmem_ptr(shmemPtr, i) 而非 shmem_ptr(inData, i)
+    // Phase 0: tile 0 stages inData into the SHMEM workspace.  The other tiles
+    // wait for the versioned ready flag before starting cross-rank reads.
     {
         // Use the per-invocation generation instead of a permanent value of
         // 1.  The workspace is reused by every all-reduce in the model; a
@@ -180,10 +180,13 @@ inline __aicore__ void all_reduce_shmem(GM_ADDR inData, GM_ADDR outData, GM_ADDR
 
     // 从第i个卡搬运data
     src_ptr = reinterpret_cast<__gm__ T*>(shmem_ptr(interData, i));
-    dst_ptr = reinterpret_cast<__gm__ T*>(outData) + i * len / rankSize;
     src.SetGlobalBuffer(src_ptr);
-    dst.SetGlobalBuffer(dst_ptr);
-    CopyGMToGM(dst, src, len / rankSize, len / rankSize);
-    AscendC::PipeBarrier<PIPE_ALL>();
+    if constexpr (COPY_ALLGATHER_OUTPUT) {
+        dst_ptr = reinterpret_cast<__gm__ T*>(outData) + i * len / rankSize;
+        dst.SetGlobalBuffer(dst_ptr);
+        CopyGMToGM(dst, src, len / rankSize, len / rankSize);
+        AscendC::PipeBarrier<PIPE_ALL>();
+    }
+    return reinterpret_cast<GM_ADDR>(src_ptr);
 }
 #endif //MEGAKERNEL_ALLREDUCE_H

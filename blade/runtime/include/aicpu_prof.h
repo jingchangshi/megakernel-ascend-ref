@@ -26,13 +26,15 @@ struct trace_event {
     uint64_t dur;
 };
 
+#define PROFILE_EVENTS_PER_CPU (PROFILE_SPACE / sizeof(struct trace_event))
+
 typedef enum{
-    LOG_LEVEL_0 = 0, // prepare, firstcb, work
-    LOG_LEVEL_1 = 1, // in work: checkComplete, doLaunch（对应上发和下发通路）
-    LOG_LEVEL_2 = 2, // in checkComplete and doLaunch: readCond, getTask, writeTask, updateDMB
-    LOG_LEVEL_3 = 3, // in checkComplete: callback
-    LOG_LEVEL_4 = 4, // in callback: updateScoreboard, tileLaunch
-    LOG_LEVEL_5 = 5  // in callback: updateScoreboard, tileLaunch
+    LOG_LEVEL_0 = 0, // reserved: AICPU detail disabled, AICore profiling remains independent
+    LOG_LEVEL_1 = 1, // per-forward skeleton: prepare, firstCB, work, quitLoop
+    LOG_LEVEL_2 = 2, // scheduler detail: checkComplete, doLaunch, readCond, getTask, writeTask
+    LOG_LEVEL_3 = 3, // dispatched-task handling
+    LOG_LEVEL_4 = 4, // reserved for finer-grained AICPU events
+    LOG_LEVEL_5 = 5  // reserved for finer-grained AICPU events
 } profile_level_t;
 
 // enum{
@@ -89,10 +91,13 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     uint64_t tpEnd##EVENT_ID = 0; \
     if (g_profile_enabled && LEVEL <= g_profile_filter_level) { \
         TRACE_END(EVENT_ID) \
-        profile_record((PROFILE_SPACE * cpuid) + (g_cur_event_id[cpuid * LONG_STRIPE] * sizeof(struct trace_event)), \
-            'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
-            rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
-        g_cur_event_id[cpuid * LONG_STRIPE]++; \
+        unsigned long int *eventId = &g_cur_event_id[(cpuid) * LONG_STRIPE]; \
+        if (*eventId < PROFILE_EVENTS_PER_CPU) { \
+            profile_record((PROFILE_SPACE * (cpuid)) + (*eventId * sizeof(struct trace_event)), \
+                'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
+                rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
+            ++(*eventId); \
+        } \
     }
 
 #define PROFILE_BEGIN(EVENT_ID) PROFILE_BEGIN_L(EVENT_ID, LOG_LEVEL_0)

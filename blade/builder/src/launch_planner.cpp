@@ -212,9 +212,25 @@ static BuiltCbCtxData buildCbCtxData(
         for (const uint32_t prevTileId : prevTiles) {
             uint32_t prevOpId = storage.tilesBuf[prevTileId].opId;
             if (prevOpId == UINT16_MAX) {
+                if (info.myCount >= MY_COUNTER_MAX_NUM) {
+                    throw std::runtime_error(
+                        "pre-dispatch myCounter overflow at global tile " + std::to_string(i) +
+                        " (opId=" + std::to_string(tile.opId) +
+                        ", tileId=" + std::to_string(tile.tileId) +
+                        ", predecessors=" + std::to_string(prevTiles.size()) +
+                        ", capacity=" + std::to_string(MY_COUNTER_MAX_NUM) + ")");
+                }
                 info.myCounter[info.myCount++] = static_cast<uint64_t>(prevTileId * COUNTER_INTERVAL);
             } else {
                 if (!hasMySelf) {
+                    if (info.myCount >= MY_COUNTER_MAX_NUM) {
+                        throw std::runtime_error(
+                            "pre-dispatch myCounter overflow at global tile " + std::to_string(i) +
+                            " (opId=" + std::to_string(tile.opId) +
+                            ", tileId=" + std::to_string(tile.tileId) +
+                            ", predecessors=" + std::to_string(prevTiles.size()) +
+                            ", capacity=" + std::to_string(MY_COUNTER_MAX_NUM) + ")");
+                    }
                     info.myCounter[info.myCount++] = static_cast<uint64_t>(i * COUNTER_INTERVAL);
                     hasMySelf = true;
                 }

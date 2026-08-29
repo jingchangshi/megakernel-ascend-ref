@@ -7,6 +7,7 @@ from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.models.glm_5_2.layernorm import RMSNorm
 from blockrt.models.glm_5_2.glm5_2_layer import Glm52DecoderLayer
 from blockrt.models.glm_5_2.linear import Linear, ParallelLinear
+from blockrt.ops.registry import _get_capture_context
 ops = torch.ops.mk_ascendc
 
 @dataclass
@@ -303,6 +304,7 @@ class Glm52MTPProposer(nn.Module):
         current_hidden = target_hidden_states  #下一步计算需要
         sample_indices = token_indices_to_sample
         first_topk_indices = None
+        capture = _get_capture_context()
 
         for step in range(num_spec_steps):
             token_hidden = self.token_embedder(current_input_ids)
@@ -320,6 +322,8 @@ class Glm52MTPProposer(nn.Module):
             )
             sampled_logits_hidden = self._select_rows(logits_hidden, sample_indices) #[X,H] ,[M] -->[M,H]
             logits = self.mtp_model.compute_logits(sampled_logits_hidden, step)
+            if return_step_logits and capture is not None:
+                capture.retain_output(logits)
             
             # token = logits.argmax(dim=-1).to(torch.int64)
             token = torch.ops.mk_ascendc.argmax_v2(logits) # [bs , vocab] --> [bs]
@@ -346,6 +350,8 @@ class Glm52MTPProposer(nn.Module):
                 first_topk_indices = self._select_topk_rows(
                     topk_indices, sample_indices
                 ) #还是四维的
+                if capture is not None:
+                    capture.retain_output(first_topk_indices)
                 
             if step + 1 == num_spec_steps:
                 current_hidden = selected_recycle

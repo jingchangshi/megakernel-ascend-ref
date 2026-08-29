@@ -121,6 +121,32 @@ extern "C" __attribute__((noinline)) __aicore__ void add_rms_norm_impl(__gm__ ui
     }
 }
 
+// Address-based BF16 entry used by the direct all-reduce fusion.  It avoids
+// materializing the reduced shard in an intermediate local-GM tensor: x1Base
+// is chosen so the regular tile offset lands directly on the remote symmetric
+// shard returned by all_reduce_shmem<..., false>().
+inline __aicore__ void add_rms_norm_bf16_addr_impl(
+    GM_ADDR x1Base, GM_ADDR x2, GM_ADDR gamma,
+    GM_ADDR y, GM_ADDR x, GM_ADDR rstd,
+    __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt)
+{
+    AddRmsNormForwardTilingData tilingData;
+    __gm__ AddRmsNormForwardTilingData* ptr =
+        (__gm__ AddRmsNormForwardTilingData*)args;
+    tilingData.numRow = ptr->numRow;
+    tilingData.numCol = ptr->numCol;
+    tilingData.blockFactor = ptr->blockFactor;
+    tilingData.rowFactor = ptr->rowFactor;
+    tilingData.ubFactor = ptr->ubFactor;
+    tilingData.epsilon = ptr->epsilon;
+    tilingData.avgFactor = ptr->avgFactor;
+    tilingData.tilingkey = ptr->tilingkey;
+
+    KernelAddRmsNorm<bfloat16_t> op;
+    op.Init(x1Base, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+    op.Process();
+}
+
 extern "C" __global__ __aicore__ void add_rms_norm()
 {
     add_rms_norm_impl(nullptr, nullptr, 0, 0);

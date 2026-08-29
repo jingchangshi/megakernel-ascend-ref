@@ -16,6 +16,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_sort_expertidx_and_toke
     GM_ADDR sortExpertAndTokenCount = (GM_ADDR)(ios_ptr[1]);
     GM_ADDR expandedRowIdx = (GM_ADDR)(ios_ptr[2]);
     GM_ADDR expandedExpertTokensCount = (GM_ADDR)(ios_ptr[3]);
+    GM_ADDR activeExperts = (GM_ADDR)(ios_ptr[4]);
 
     if (args == nullptr) {
         return;
@@ -33,7 +34,8 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_sort_expertidx_and_toke
     AscendC::PipeBarrier<PIPE_ALL>();
 
     MoeExpertTokensCount expertTokensCountOp;
-    expertTokensCountOp.Init(expandedExpertTokensCount, sortExpertAndTokenCount, tilingDataConstPtr, &pipe);
+    expertTokensCountOp.Init(expandedExpertTokensCount, activeExperts,
+        sortExpertAndTokenCount, tilingDataConstPtr, &pipe);
     expertTokensCountOp.Process(tileIdx, tileNum);
 }
 

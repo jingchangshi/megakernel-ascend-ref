@@ -20,7 +20,17 @@ TP_SIZE=${#DEVS[@]}
 NUM_LAYERS="${NUM_LAYERS:-20}"
 ITERATIONS="${ITERATIONS:-100}"
 BATCH_SIZE="${BATCH_SIZE:-8}"
+BATCH_SIZES="${BATCH_SIZES:-}"
 WEIGHTS="${WEIGHTS:-real}"
+REPORT_MEMORY="${REPORT_MEMORY:-0}"
+REPORT_MEMORY_ARGS=()
+if [[ "$REPORT_MEMORY" == "1" ]]; then
+    REPORT_MEMORY_ARGS+=(--report-memory)
+fi
+BATCH_SIZES_ARGS=()
+if [[ -n "$BATCH_SIZES" ]]; then
+    BATCH_SIZES_ARGS+=(--batch-sizes "$BATCH_SIZES")
+fi
 RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
 LOG_DIR="${LOG_DIR:-$SCRIPT_DIR/../../../logs/glm_5_2/$RUN_ID}"
 mkdir -p "$LOG_DIR"
@@ -43,7 +53,9 @@ for i in "${!DEVS[@]}"; do
         --num_layers "$NUM_LAYERS" \
         --iterations "$ITERATIONS" \
         --batch-size "$BATCH_SIZE" \
+        "${BATCH_SIZES_ARGS[@]}" \
         --weights "$WEIGHTS" \
+        "${REPORT_MEMORY_ARGS[@]}" \
         > "$log" 2>&1 &
     PIDS[$i]=$!
     LOGS[$i]="$log"

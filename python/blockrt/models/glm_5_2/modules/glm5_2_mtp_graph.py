@@ -126,6 +126,7 @@ class Glm52MTPGraphRunner(nn.Module):
             callback="libskip_inactive_callback.so",
             num_experts=self.num_experts,
             skip_steps=self.skip_steps,
+            enable_static_fusion=True,
         )
         return graph, output
 
