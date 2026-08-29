@@ -129,7 +129,11 @@ function(mk_add_operator OP_NAME ARCH_KIND)
 
     # ── 编译内核 .o ──────────────────────────────────────────────────
     set(KERNEL_SRC "${OP_KERNEL_DIR}/${OP_NAME}.cpp")
-    file(GLOB KERNEL_HEADERS "${OP_KERNEL_DIR}/*.hpp")
+    file(GLOB KERNEL_HEADERS
+        "${OP_KERNEL_DIR}/*.hpp"
+        "${OP_KERNEL_DIR}/*.h"
+        "${OP_HOST_DIR}/*.hpp"
+        "${OP_HOST_DIR}/*.h")
 
     set(KERNEL_TMP_OBJ "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}/register/${OP_NAME}.tmp.o")
     set(KERNEL_OBJ "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}/register/${OP_NAME}.o")
@@ -228,6 +232,9 @@ function(mk_add_example EXAMPLE_NAME)
     set(OP_HOST_DIR "${OP_REGISTER_DIR}/op_host")
     set(OP_API_DIR "${OP_HOST_DIR}/op_api")
     set(OP_KERNEL_DIR "${OP_REGISTER_DIR}/op_kernel")
+    file(GLOB_RECURSE EXAMPLE_HEADERS
+        "${OP_REGISTER_DIR}/*.h"
+        "${OP_REGISTER_DIR}/*.hpp")
 
     set(REGISTER_SRC "${OP_REGISTER_DIR}/register_${EXAMPLE_NAME}.cpp")
     set(REGISTER_OBJ "${${EXAMPLE_NAME}_BUILD_DIR}/register_${EXAMPLE_NAME}.o")
@@ -251,7 +258,7 @@ function(mk_add_example EXAMPLE_NAME)
             ${LIBMEGA_EXTRA_FLAGS}
             -o ${REGISTER_OBJ}
             ${REGISTER_SRC}
-        DEPENDS ${REGISTER_SRC}
+        DEPENDS ${REGISTER_SRC} ${EXAMPLE_HEADERS}
         WORKING_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR}
         COMMENT "Compiling ${EXAMPLE_NAME} registration with host compiler"
         VERBATIM
@@ -270,7 +277,7 @@ function(mk_add_example EXAMPLE_NAME)
             ${LIBMEGA_EXTRA_FLAGS}
             -o ${EXAMPLE_OBJ}
             ${EXAMPLE_SRC}
-        DEPENDS ${EXAMPLE_SRC}
+        DEPENDS ${EXAMPLE_SRC} ${EXAMPLE_HEADERS}
         WORKING_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR}
         COMMENT "ccec compile: ${EXAMPLE_NAME}.cpp → ${EXAMPLE_NAME}.o"
         VERBATIM
@@ -345,6 +352,9 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
     set(OP_HOST_DIR "${OP_REGISTER_DIR}/op_host")
     set(OP_API_DIR "${OP_HOST_DIR}/op_api")
     set(OP_KERNEL_DIR "${OP_REGISTER_DIR}/op_kernel")
+    file(GLOB_RECURSE EXAMPLE_HEADERS
+        "${OP_REGISTER_DIR}/*.h"
+        "${OP_REGISTER_DIR}/*.hpp")
 
     set(REGISTER_SRC "${OP_REGISTER_DIR}/register_${EXAMPLE_NAME}.cpp")
     set(REGISTER_OBJ "${${EXAMPLE_NAME}_BUILD_DIR}/register_${EXAMPLE_NAME}.o")
@@ -374,7 +384,7 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             ${LIBMEGA_EXTRA_FLAGS}
             -o ${REGISTER_OBJ}
             ${REGISTER_SRC}
-        DEPENDS ${REGISTER_SRC}
+        DEPENDS ${REGISTER_SRC} ${EXAMPLE_HEADERS}
         WORKING_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR}
         COMMENT "Compiling ${EXAMPLE_NAME} registration with host compiler"
         VERBATIM
@@ -412,7 +422,7 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             ${LIBMEGA_EXTRA_FLAGS}
             -o ${EXAMPLE_OBJ}
             ${EXAMPLE_SRC}
-        DEPENDS ${EXAMPLE_SRC}
+        DEPENDS ${EXAMPLE_SRC} ${EXAMPLE_HEADERS}
         WORKING_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR}
         COMMENT "ccec compile: ${EXAMPLE_NAME}.cpp → ${EXAMPLE_NAME}.o"
         VERBATIM
