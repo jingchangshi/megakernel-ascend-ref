@@ -263,7 +263,7 @@ class MegakernelRuntime(BaseRuntime):
     def run(self) -> None:
         if self._session is None:
             raise RuntimeError("Session not built. Call build() first.")
-        stream = self._get_current_stream()
+        self._session.run(self._get_current_stream())
 
     def get_output_ptr(self, tensor_name: str) -> int:
         if self._session is None:
