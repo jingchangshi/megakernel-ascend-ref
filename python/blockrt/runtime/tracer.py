@@ -33,6 +33,10 @@ class DAGCapture:
         self._released_tensor_count = 0
         self._released_storage_bytes = 0
         self._released_tensor_ids: set[int] = set()
+        # Some tensors are both graph intermediates and public model outputs.
+        # Keep those eager buffers alive so graph.run() can materialize the
+        # result into storage that remains readable by Python.
+        self._retained_outputs: dict[int, torch.Tensor] = {}
         # Captured outputs initially need a real tensor so arbitrary model
         # Python can inspect shape/dtype/device and create the next op. Once an
         # output is consumed by another captured op it is an internal tensor:
@@ -103,6 +107,23 @@ class DAGCapture:
         if len(outputs) == 1:
             return outputs[0]
         return tuple(outputs)
+
+    def retain_output(self, tensor: torch.Tensor) -> torch.Tensor:
+        """Preserve storage for a captured tensor exposed as a model output.
+
+        Call this before a downstream captured op consumes ``tensor``.
+        Ordinary intermediates remain eligible for eager-storage release.
+        """
+        base = _resolve_tensor(tensor)
+        tensor_id = id(base)
+        if tensor_id in self._released_tensor_ids:
+            raise RuntimeError(
+                "captured output storage was already released; "
+                "retain_output() must be called before its first consumer"
+            )
+        self._releasable_outputs.pop(tensor_id, None)
+        self._retained_outputs[tensor_id] = base
+        return tensor
 
     # ── build ──────────────────────────────────────────────────────────────
 
