@@ -55,8 +55,8 @@ if __name__ == "__main__":
     print(f"使用设备: NPU {DEVICE_ID}")
     
     TOTAL_TOKENS = 256
-    HIDDEN_SIZE = 128
-    EPS = 1e-5
+    HIDDEN_SIZE = 6144
+    EPS = 1e-6
     
     print(f"配置: TOTAL_TOKENS={TOTAL_TOKENS}, HIDDEN_SIZE={HIDDEN_SIZE}, EPS={EPS}")
     print("-" * 50)

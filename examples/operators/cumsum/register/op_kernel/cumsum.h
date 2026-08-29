@@ -1,5 +1,5 @@
-#ifndef CUMSUM_H
-#define CUMSUM_H
+#ifndef CUMSUM_SKLANSKY_H
+#define CUMSUM_SKLANSKY_H
 
 #include "kernel_operator.h"
 #include "../op_host/cumsum_tiling.h"
@@ -14,6 +14,7 @@ constexpr uint32_t regBlock = 8;
 constexpr uint32_t bufferNum = 2;
 constexpr uint32_t queDepth = 2;
 
+constexpr uint32_t USE_SKLANSKY = 1;  // 1: 使用Sklansky, 0: 使用逐行累加
 
 __aicore__ inline void InsertSync(const HardEvent& event)
 {
@@ -44,7 +45,6 @@ __aicore__ inline void InsertSync(const HardEvent& event)
     }
 }
 
-
 template <typename T>
 class KernelCumsumVec {
 public:
@@ -70,9 +70,13 @@ private:
     __aicore__ inline void CumCopyOut(const GlobalTensor<T>& dst, const LocalTensor<T>& src,
                                        CopyPara& copyPara);
 
-    __aicore__ inline void VecCumsum(const LocalTensor<T>& inLocal, 
-                                      const LocalTensor<T>& outLocal,
-                                      uint32_t rLen, uint32_t raSize);
+    __aicore__ inline void SklanskyCumsum1D(const LocalTensor<T>& inLocal,
+                                             const LocalTensor<T>& outLocal,
+                                             uint32_t totalLen);
+
+    __aicore__ inline void VecCumsumLineByLine(const LocalTensor<T>& inLocal, 
+                                                const LocalTensor<T>& outLocal,
+                                                uint32_t rLen, uint32_t raSize);
 
     TPipe pipe;
     TQue<QuePosition::VECIN, queDepth> inQue;
@@ -151,7 +155,12 @@ __aicore__ inline void KernelCumsumVec<T>::Process()
     CumCopyIn(inLocal, xGm, copyPara);
     InsertSync(HardEvent::MTE2_V);
 
-    VecCumsum(inLocal, outLocal, rLen, raSize);
+#if USE_SKLANSKY
+    // 二分累加算法
+    SklanskyCumsum1D(inLocal, outLocal, rLen);
+#else
+    VecCumsumLineByLine(inLocal, outLocal, rLen, raSize);
+#endif
 
     InsertSync(HardEvent::V_MTE2);
     InsertSync(HardEvent::V_MTE3);
@@ -211,14 +220,116 @@ __aicore__ inline void KernelCumsumVec<T>::CumCopyOut(const GlobalTensor<T>& dst
     DataCopyPad(dst, src, copyParams);
 }
 
+// Sklansky 二分累加算法
 template <typename T>
-__aicore__ inline void KernelCumsumVec<T>::VecCumsum(const LocalTensor<T>& inLocal, 
-                                                      const LocalTensor<T>& outLocal,
-                                                      uint32_t rLen, uint32_t raSize)
+__aicore__ inline void KernelCumsumVec<T>::SklanskyCumsum1D(const LocalTensor<T>& inLocal,
+                                                              const LocalTensor<T>& outLocal,
+                                                              uint32_t totalLen)
+{
+    constexpr uint32_t VEC_ELEM = 256 / sizeof(T);  // int64: 32, int32: 64
+    const uint32_t numVec = (totalLen + VEC_ELEM - 1) / VEC_ELEM;
+    const uint32_t lastVecElem = totalLen - (numVec - 1) * VEC_ELEM;
+
+    __local_mem__ T* srcPtr = (__local_mem__ T*)inLocal.GetPhyAddr();
+    __local_mem__ T* dstPtr = (__local_mem__ T*)outLocal.GetPhyAddr();
+
+    for (uint32_t vecIdx = 0; vecIdx < numVec; vecIdx++) {
+        uint32_t offset = vecIdx * VEC_ELEM;
+        uint32_t elemCount = (vecIdx == numVec - 1) ? lastVecElem : VEC_ELEM;
+        
+        DataCopy(outLocal[offset], inLocal[offset], elemCount);
+    }
+
+    __VEC_SCOPE__ {
+        MicroAPI::RegTensor<T> regA, regB;
+        MicroAPI::MaskReg mask;
+        
+        for (uint16_t stride = 1; stride < (uint16_t)totalLen; stride *= 2) {
+            for (uint16_t i = 0; i + stride < (uint16_t)totalLen; i += 2 * stride) {
+                uint16_t srcVecIdx = i / VEC_ELEM;
+                uint16_t srcElemIdx = i % VEC_ELEM;
+                uint16_t dstVecIdx = (i + stride) / VEC_ELEM;
+                uint16_t dstElemIdx = (i + stride) % VEC_ELEM;
+                
+                uint16_t processLen = stride;
+                uint16_t remainingLen = (uint16_t)(totalLen - i - stride);
+                if (processLen > remainingLen) {
+                    processLen = remainingLen;
+                }
+                
+                if (srcVecIdx == dstVecIdx && dstElemIdx + processLen <= VEC_ELEM) {
+                    uint32_t maskValue = processLen;
+                    mask = MicroAPI::UpdateMask<T>(maskValue);
+                    MicroAPI::DataCopy(regA, dstPtr + srcVecIdx * VEC_ELEM + srcElemIdx);
+                    MicroAPI::DataCopy(regB, dstPtr + dstVecIdx * VEC_ELEM + dstElemIdx);
+                    MicroAPI::Add(regB, regB, regA, mask);
+                    MicroAPI::DataCopy(dstPtr + dstVecIdx * VEC_ELEM + dstElemIdx, regB, mask);
+                } else {
+                    uint16_t remaining = processLen;
+                    uint16_t curSrcVec = srcVecIdx;
+                    uint16_t curSrcElem = srcElemIdx;
+                    uint16_t curDstVec = dstVecIdx;
+                    uint16_t curDstElem = dstElemIdx;
+                    
+                    while (remaining > 0) {
+                        uint16_t maxElem = curSrcElem;
+                        if (curDstElem > maxElem) {
+                            maxElem = curDstElem;
+                        }
+                        uint16_t curLen = VEC_ELEM - maxElem;
+                        if (curLen > remaining) {
+                            curLen = remaining;
+                        }
+                        
+                        uint32_t maskValue = curLen;
+                        mask = MicroAPI::UpdateMask<T>(maskValue);
+                        MicroAPI::DataCopy(regA, dstPtr + curSrcVec * VEC_ELEM + curSrcElem);
+                        MicroAPI::DataCopy(regB, dstPtr + curDstVec * VEC_ELEM + curDstElem);
+                        MicroAPI::Add(regB, regB, regA, mask);
+                        MicroAPI::DataCopy(dstPtr + curDstVec * VEC_ELEM + curDstElem, regB, mask);
+                        
+                        remaining -= curLen;
+                        if (curSrcElem + curLen >= VEC_ELEM) {
+                            curSrcVec++;
+                            curSrcElem = 0;
+                        } else {
+                            curSrcElem += curLen;
+                        }
+                        if (curDstElem + curLen >= VEC_ELEM) {
+                            curDstVec++;
+                            curDstElem = 0;
+                        } else {
+                            curDstElem += curLen;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (isExclusive) {
+        for (int32_t i = (int32_t)totalLen - 1; i > 0; i--) {
+            outLocal.SetValue(i, outLocal.GetValue(i - 1));
+        }
+        outLocal.SetValue(0, (T)0);
+    }
+    
+    if (isReverse) {
+        for (uint32_t i = 0; i < totalLen / 2; i++) {
+            T temp = outLocal.GetValue(i);
+            outLocal.SetValue(i, outLocal.GetValue(totalLen - 1 - i));
+            outLocal.SetValue(totalLen - 1 - i, temp);
+        }
+    }
+}
+
+template <typename T>
+__aicore__ inline void KernelCumsumVec<T>::VecCumsumLineByLine(const LocalTensor<T>& inLocal, 
+                                                                const LocalTensor<T>& outLocal,
+                                                                uint32_t rLen, uint32_t raSize)
 {
     static constexpr uint32_t regElem = GetVecLen() / sizeof(T);
     
-    uint16_t aLpCnt = 1;
     uint32_t actualRASize = raSize;
 
     __local_mem__ T* srcPtr = (__local_mem__ T*)inLocal.GetPhyAddr();
@@ -227,7 +338,8 @@ __aicore__ inline void KernelCumsumVec<T>::VecCumsum(const LocalTensor<T>& inLoc
     __VEC_SCOPE__ {
         MicroAPI::RegTensor<T> xSrc;
         MicroAPI::RegTensor<T> yDst;
-        MicroAPI::MaskReg mask = MicroAPI::UpdateMask<T>(actualRASize);
+        uint32_t maskValue = actualRASize;
+        MicroAPI::MaskReg mask = MicroAPI::UpdateMask<T>(maskValue);
 
         MicroAPI::Duplicate(yDst, (T)0);
 
@@ -236,13 +348,13 @@ __aicore__ inline void KernelCumsumVec<T>::VecCumsum(const LocalTensor<T>& inLoc
                 MicroAPI::DataCopy(xSrc, srcPtr + 0 * raLenBA);
                 MicroAPI::DataCopy(dstPtr + 0 * raLenBA, yDst, mask);
                 
-                for (uint32_t rIdx = 1; rIdx < rLen; rIdx++) {
+                for (uint16_t rIdx = 1; rIdx < (uint16_t)rLen; rIdx++) {
                     MicroAPI::DataCopy(xSrc, srcPtr + rIdx * raLenBA);
                     MicroAPI::Add(yDst, yDst, xSrc, mask);
                     MicroAPI::DataCopy(dstPtr + rIdx * raLenBA, yDst, mask);
                 }
             } else {
-                for (uint32_t rIdx = 0; rIdx < rLen; rIdx++) {
+                for (uint16_t rIdx = 0; rIdx < (uint16_t)rLen; rIdx++) {
                     MicroAPI::DataCopy(xSrc, srcPtr + rIdx * raLenBA);
                     MicroAPI::Add(yDst, yDst, xSrc, mask);
                     MicroAPI::DataCopy(dstPtr + rIdx * raLenBA, yDst, mask);
@@ -253,13 +365,13 @@ __aicore__ inline void KernelCumsumVec<T>::VecCumsum(const LocalTensor<T>& inLoc
                 MicroAPI::DataCopy(xSrc, srcPtr + (rLen - 1) * raLenBA);
                 MicroAPI::DataCopy(dstPtr + (rLen - 1) * raLenBA, yDst, mask);
                 
-                for (int32_t rIdx = (int32_t)rLen - 2; rIdx >= 0; rIdx--) {
+                for (int16_t rIdx = (int16_t)rLen - 2; rIdx >= 0; rIdx--) {
                     MicroAPI::DataCopy(xSrc, srcPtr + rIdx * raLenBA);
                     MicroAPI::Add(yDst, yDst, xSrc, mask);
                     MicroAPI::DataCopy(dstPtr + rIdx * raLenBA, yDst, mask);
                 }
             } else {
-                for (int32_t rIdx = (int32_t)rLen - 1; rIdx >= 0; rIdx--) {
+                for (int16_t rIdx = (int16_t)rLen - 1; rIdx >= 0; rIdx--) {
                     MicroAPI::DataCopy(xSrc, srcPtr + rIdx * raLenBA);
                     MicroAPI::Add(yDst, yDst, xSrc, mask);
                     MicroAPI::DataCopy(dstPtr + rIdx * raLenBA, yDst, mask);
@@ -271,5 +383,4 @@ __aicore__ inline void KernelCumsumVec<T>::VecCumsum(const LocalTensor<T>& inLoc
 
 } // namespace Cumsum
 
-
-#endif // CUMSUM_H
+#endif // CUMSUM_SKLANSKY_H
