@@ -13,6 +13,20 @@ def torch_scatter_update_scalar_golden(data: torch.Tensor, index: int, update: t
     result[index] = update
     return result
 
+
+def test_mtp_int32_contract():
+    """MTP feeds int32 argmax results into an int32 draft-token buffer."""
+    data = torch.full((4, 2), -1, dtype=torch.int32, device="npu")
+    updates = torch.tensor([[1234, 5678]], dtype=torch.int32, device="npu")
+
+    actual = torch.ops.mk_ascendc.scatter_update_scalar(data, 2, updates)
+
+    torch.npu.synchronize()
+    expected = torch_scatter_update_scalar_golden(
+        torch.full((4, 2), -1, dtype=torch.int32), 2, updates.cpu()
+    )
+    assert torch.equal(actual.cpu(), expected)
+
 # ==========================================
 # Module 封装
 # ==========================================
@@ -60,8 +74,7 @@ if __name__ == "__main__":
     data_golden = data.clone()
     updates_golden = updates.clone()
 
-    kernel.forward(data, index, updates)
-    npu_y = data
+    npu_y = kernel.forward(data, index, updates)
     torch.npu.synchronize()
 
     golden_y = torch_scatter_update_scalar_golden(data_golden.cpu(), index, updates_golden.cpu())

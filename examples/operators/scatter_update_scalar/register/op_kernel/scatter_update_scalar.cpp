@@ -1,7 +1,8 @@
 /*
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
- * ScatterUpdateScalar Kernel 入口 - 支持 FP32/BF16/INT8/INT64/FP8
- * ios 槽位：[data, updates, y] （2 输入 + 1 输出，indices 为 attr 标量）
+ * ScatterUpdateScalar Kernel 入口 - 支持 FP32/BF16/INT8/INT32/INT64/FP8
+ * ios 槽位：[data, updates, y] （2 输入 + 1 输出，indices 为 attr 标量）。
+ * y 可由图内存规划器分配到与 data 不同的地址，kernel 必须写 y。
  */
 
 #include "scatter_update_scalar.h"
@@ -12,6 +13,7 @@ using namespace mk::operators;
 template class KernelScatterUpdateScalar<float>;
 template class KernelScatterUpdateScalar<bfloat16_t>;
 template class KernelScatterUpdateScalar<int8_t>;
+template class KernelScatterUpdateScalar<int32_t>;
 template class KernelScatterUpdateScalar<int64_t>;
 
 extern "C" __attribute__((noinline)) __aicore__ void scatter_update_scalar_impl(
@@ -40,6 +42,11 @@ extern "C" __attribute__((noinline)) __aicore__ void scatter_update_scalar_impl(
         op.Init(data, updates, y, tiling, tId, tCnt);
         op.Process();
     } else if (dtypeKey == 4) {
+        // int32
+        KernelScatterUpdateScalar<int32_t> op;
+        op.Init(data, updates, y, tiling, tId, tCnt);
+        op.Process();
+    } else if (dtypeKey == 5) {
         // int64
         KernelScatterUpdateScalar<int64_t> op;
         op.Init(data, updates, y, tiling, tId, tCnt);

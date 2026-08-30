@@ -69,8 +69,24 @@ struct DevEnv {
     bool ctxCopied = false;
     bool cbDataCopied = false;
     bool scoreboardPreCleared = false; // true when scoreboard has been async-zeroed at end of previous launch
-    // The device has a single active AicCtx/callback buffer. Track which
-    // Session populated it so graph switches cannot take the IO-only path.
+    struct GraphContextState {
+        DevPtr aicCtx = nullptr;
+        DevPtr cbData = nullptr;
+        uint64_t cbDependScoreBoardOffset = 0;
+        uint64_t cbDependScoreBoardSize = 0;
+        bool ctxCopied = false;
+        bool cbDataCopied = false;
+        bool scoreboardPreCleared = false;
+        size_t opLen = 0;
+        size_t cbDataSize = 0;
+        uint32_t blockDim = 0;
+        uint32_t ioTableOffset = 0;
+        uint32_t cbDataCapacity = 0;
+    };
+    // A draft/verify pipeline alternates Sessions on every decode step. Keep
+    // their immutable AicCtx and callback buffers resident independently;
+    // only the graph's IO address table needs refreshing on a cache hit.
+    std::unordered_map<uint64_t, GraphContextState> graphContexts;
     uint64_t activeGraphId = 0;
     size_t activeOpLen = 0;
     size_t activeCbDataSize = 0;
@@ -89,6 +105,65 @@ struct DevEnv {
     bool dav3510RegsCached = false;
     DevEnv() {}
 } g_devEnv[16];
+
+void save_active_graph_context(DevEnv &env)
+{
+    auto &state = env.graphContexts[env.activeGraphId];
+    state.aicCtx = env.aicCtx;
+    state.cbData = env.cbData;
+    state.cbDependScoreBoardOffset = env.cbDependScoreBoardOffset;
+    state.cbDependScoreBoardSize = env.cbDependScoreBoardSize;
+    state.ctxCopied = env.ctxCopied;
+    state.cbDataCopied = env.cbDataCopied;
+    state.scoreboardPreCleared = env.scoreboardPreCleared;
+    state.opLen = env.activeOpLen;
+    state.cbDataSize = env.activeCbDataSize;
+    state.blockDim = env.activeBlockDim;
+    state.ioTableOffset = env.ioTableOffset;
+    state.cbDataCapacity = env.cbDataCapacity;
+}
+
+void load_graph_context(DevEnv &env, uint64_t graphId,
+                        const DevEnv::GraphContextState &state)
+{
+    env.aicCtx = state.aicCtx;
+    env.cbData = state.cbData;
+    env.cbDependScoreBoardOffset = state.cbDependScoreBoardOffset;
+    env.cbDependScoreBoardSize = state.cbDependScoreBoardSize;
+    env.ctxCopied = state.ctxCopied;
+    env.cbDataCopied = state.cbDataCopied;
+    env.scoreboardPreCleared = state.scoreboardPreCleared;
+    env.activeGraphId = graphId;
+    env.activeOpLen = state.opLen;
+    env.activeCbDataSize = state.cbDataSize;
+    env.activeBlockDim = state.blockDim;
+    env.ioTableOffset = state.ioTableOffset;
+    env.cbDataCapacity = state.cbDataCapacity;
+}
+
+int activate_graph_context(DevEnv &env, uint64_t graphId)
+{
+    if (env.activeGraphId == graphId) {
+        return 0;
+    }
+
+    save_active_graph_context(env);
+    auto found = env.graphContexts.find(graphId);
+    if (found != env.graphContexts.end()) {
+        load_graph_context(env, graphId, found->second);
+        return 0;
+    }
+
+    DevEnv::GraphContextState state;
+    MK_ASSERT(0 == aclrtMalloc(&state.aicCtx, MEGA_MAX_AIC_CTX_SIZE,
+                               ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtMalloc(&state.cbData, MEGA_DEFAULT_CB_CTX_SIZE,
+                               ACL_MEM_MALLOC_HUGE_FIRST));
+    state.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
+    auto inserted = env.graphContexts.emplace(graphId, state);
+    load_graph_context(env, graphId, inserted.first->second);
+    return 0;
+}
 
 int mega_register_kernel(void **hdl)
 {
@@ -735,6 +810,9 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         env.profileFlags = profileFlags;
         env.profileFilterLevel = profileFilterLevel;
         env.ctxCopied = false;
+        for (auto &entry : env.graphContexts) {
+            entry.second.ctxCopied = false;
+        }
         refreshCtx = true;
         mk_info("MegaKernel profiling: aicpu=%s aicore=%s filter_level=%d\n",
                 (profileFlags & MEGA_PROFILE_AICPU) ? "ON" : "OFF",
@@ -854,27 +932,29 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     HOST_PROF_BEGIN_L(mega_init_ctx, 1)
     DevEnv &env = g_devEnv[devId];
 
-    // opCtx, tiling data, ioTableOffset and callback data all live in one
-    // per-device allocation. They may only be reused when the same Session is
-    // launched again. Legacy callers (graphId == 0) are conservatively
-    // refreshed on every launch because their graph identity is unknown.
+    const uint64_t previousGraphId = env.activeGraphId;
+    const bool contextCached = env.activeGraphId == graphId ||
+                               env.graphContexts.find(graphId) != env.graphContexts.end();
+    if ((ret = activate_graph_context(env, graphId))) {
+        mk_err("mega activate graph context wrong\n");
+        return ret;
+    }
+
+    // Topology metadata is graph-local. A cached graph switch reuses its full
+    // context and callback data, while setup_or_update_ctx below still updates
+    // the IO table with the current external tensor addresses.
     const bool topologyChanged = env.activeOpLen != opLen ||
-                                 env.activeCbDataSize != cbDataSize ||
-                                 env.activeBlockDim != blockDim;
-    const bool graphChanged = graphId == 0 || env.activeGraphId != graphId ||
-                              topologyChanged;
-    const bool effectiveRefreshCtx = refreshCtx || graphChanged;
-    if (graphChanged) {
-        mk_info("MegaKernel graph switch: active=%" PRIu64
-                " (ops=%zu, cb=%zu, block=%u), next=%" PRIu64
-                " (ops=%zu, cb=%zu, block=%u); forcing full context refresh\n",
-                env.activeGraphId, env.activeOpLen, env.activeCbDataSize,
-                env.activeBlockDim, graphId, opLen, cbDataSize, blockDim);
+        env.activeCbDataSize != cbDataSize || env.activeBlockDim != blockDim;
+    const bool graphChanged = previousGraphId != graphId;
+    const bool effectiveRefreshCtx = refreshCtx || graphId == 0 || (!contextCached) || topologyChanged;
+    if (graphChanged || topologyChanged) {
+        mk_info("[graph-switch]active=%llx,next=%llx(ops=%zu,cb=%zu,block=%u),context=%d,refresh=%d\n",
+            previousGraphId, graphId, opLen, cbDataSize, blockDim, contextCached, effectiveRefreshCtx);
     }
 
     // init ctx
     if ((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize,
-                             aicpuStream, effectiveRefreshCtx))) {
+        aicpuStream, effectiveRefreshCtx))) {
         mk_err("mega init ctx wrong\n");
         return ret;
     }
@@ -882,6 +962,7 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     env.activeOpLen = opLen;
     env.activeCbDataSize = cbDataSize;
     env.activeBlockDim = blockDim;
+    save_active_graph_context(env);
     HOST_PROF_END_L(mega_init_ctx, 1)
     ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
     HOST_PROF_END_L(aclrtLaunchMega, 0)
