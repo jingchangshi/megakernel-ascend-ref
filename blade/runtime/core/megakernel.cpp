@@ -58,6 +58,10 @@ struct DevEnv {
     std::unordered_map<std::string, OpInfo> opMap;
 
     aclrtEvent ev;
+    // Joins the AICore and AICPU streams without blocking the host.  `ev`
+    // carries the AICPU completion to the private AICore stream; `doneEv`
+    // then carries the joined completion back to the caller's stream.
+    aclrtEvent doneEv;
 
     void *aicHdl = nullptr;
     DevPtr aicCtx = nullptr;
@@ -206,6 +210,7 @@ int mega_init_device(uint32_t devId)
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.doneEv, ACL_EVENT_SYNC));
     env.inited = true;
     return 0;
 }
@@ -757,14 +762,11 @@ int setup_or_update_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t block
                                             ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
         env.ctxCopied = true;
     } else {
-        const size_t ioBytes = sizeof(void *) * OpHandle::kIoCapacity;
-        const size_t ioTableBytes = opLen * ioBytes;
-        char *io_start = static_cast<char *>(g_aicCopyBuf) + env.ioTableOffset;
-        for (size_t i = 0; i < opLen; i++) {
-            memcpy_s(io_start + i * ioBytes, ioBytes, oh[i].io, ioBytes);
-        }
-        MK_ASSERT(0 == aclrtMemcpyAsync(static_cast<char *>(env.aicCtx) + env.ioTableOffset, ioTableBytes, io_start, ioTableBytes,
-                                        ACL_MEMCPY_HOST_TO_DEVICE, env.aicStream));
+        // A Session owns a stable LaunchPlan: graphId identifies both the DAG
+        // and its bound tensor addresses.  Dynamic inputs are written into
+        // those stable buffers by the framework.  Rebuilding and uploading
+        // the complete IO table on every replay adds a large H2D transfer
+        // (hundreds of KB for GLM-5.2) without changing any address.
     }
     return 0;
 }
@@ -887,6 +889,8 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
 #else
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
     MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
+    MK_ASSERT(0 == aclrtRecordEvent(env.doneEv, g_devEnv[devId].aicStream));
+    MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.doneEv));
 #endif
     HOST_PROF_END_L(mega_launch_post_event_sync, 1)
     mk_info("aclrtLaunchMega OK\n");

@@ -203,13 +203,9 @@ class Glm52MTPGraphRunner(nn.Module):
             pass
             #print("[forward]use exist graph", flush=True)
         graph.run()
-        # The returned tensors are consumed immediately by SGLang's Triton
-        # tree-build/verify kernels.  MegaKernel and torch_npu do not expose a
-        # cross-runtime completion event here, so make the public-output ABI
-        # boundary explicit before another runtime reads graph-owned buffers.
-        # This also reports a failing MTP node at this call site instead of at
-        # an unrelated asynchronous verify kernel several launches later.
-        torch.npu.current_stream().synchronize()
+        # MegaKernel joins its private AICore stream back into the caller's
+        # stream with a device-side completion event.  Consumers submitted by
+        # SGLang therefore remain ordered without blocking the Python thread.
         return self._outputs[key_hash]
 
 
