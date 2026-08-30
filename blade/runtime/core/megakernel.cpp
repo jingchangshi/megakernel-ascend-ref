@@ -944,23 +944,17 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     // context and callback data, while setup_or_update_ctx below still updates
     // the IO table with the current external tensor addresses.
     const bool topologyChanged = env.activeOpLen != opLen ||
-                                 env.activeCbDataSize != cbDataSize ||
-                                 env.activeBlockDim != blockDim;
+        env.activeCbDataSize != cbDataSize || env.activeBlockDim != blockDim;
     const bool graphChanged = previousGraphId != graphId;
-    const bool effectiveRefreshCtx = refreshCtx || graphId == 0 ||
-                                     !contextCached || topologyChanged;
+    const bool effectiveRefreshCtx = refreshCtx || graphId == 0 || (!contextCached) || topologyChanged;
     if (graphChanged || topologyChanged) {
-        mk_info("MegaKernel graph switch: active=%" PRIu64
-                ", next=%" PRIu64 " (ops=%zu, cb=%zu, block=%u); "
-                "context=%s refresh=%s\n",
-                previousGraphId, graphId, opLen, cbDataSize, blockDim,
-                contextCached ? "cached" : "new",
-                effectiveRefreshCtx ? "full" : "io-only");
+        mk_info("[graph-switch]active=%llx,next=%llx(ops=%zu,cb=%zu,block=%u),context=%d,refresh=%d\n",
+            previousGraphId, graphId, opLen, cbDataSize, blockDim, contextCached, effectiveRefreshCtx);
     }
 
     // init ctx
     if ((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize,
-                             aicpuStream, effectiveRefreshCtx))) {
+        aicpuStream, effectiveRefreshCtx))) {
         mk_err("mega init ctx wrong\n");
         return ret;
     }
