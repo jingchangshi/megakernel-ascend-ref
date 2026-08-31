@@ -7,7 +7,7 @@ import torch.distributed as dist
 
 DEFAULT_SHMEM_BUFFER_BYTES = 100 * 1024 * 1024
 ACLSHMEM_HEAP_ALIGNMENT_BYTES = 1 << 30
-DEFAULT_SHMEM_IP_PORT = "tcp://127.0.0.1:9563"
+DEFAULT_SHMEM_IP_PORT = "tcp://127.0.0.1:9456"
 DEFAULT_SHMEM_ENGINE = ash.OpEngineType.MTE
 
 # Singleton key stored on builtins — survives import path differences

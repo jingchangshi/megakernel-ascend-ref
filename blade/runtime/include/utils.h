@@ -3,6 +3,7 @@
 #include <string>
 #include <ostream>
 #include <cstdint>
+//#include "aicpu_prof.h"
 
 #if !defined(__CCE_AICORE__) && !defined(__gm__)
 #define __gm__
@@ -50,20 +51,49 @@ struct Metrics {
   TaskStat tasks[AICORE_MAX_EVENT_NUMS];
 };
 
-#define COUNTER_DEP_MAX_NUM 768
-#define MY_COUNTER_MAX_NUM 8
+#define COUNTER_DEP_MAX_NUM 8
+#define MY_COUNTER_MAX_NUM 4
+
+// TaskEle::launchMeta high 32 bits. Keep the pre-dispatch hot fields in the
+// task ring cacheline so AICore does not have to fetch the CounterSyncInfo
+// header before deciding whether to wait/notify.
+constexpr uint32_t TASK_SYNC_MY_COUNT_MASK = 0xFU;
+constexpr uint32_t TASK_SYNC_DEP_COUNT_SHIFT = 4U;
+constexpr uint32_t TASK_SYNC_DEP_COUNT_MASK = 0x3FFU;
+constexpr uint32_t TASK_SYNC_SKIP_SHIFT = 14U;
+constexpr uint32_t TASK_SYNC_NEXT_SKIP_SHIFT = 15U;
+
+// Sentinel stored in OpCtx.syncMeta when an op's tiles do NOT share a single
+// unified syncMeta (myCount/depCount/skipPreDispatch/nextTileSkipPreDispatch
+// differ across tiles). Then host falls back to reading dependInfo's four
+// fields per tile; AICore itself only ever reads syncMeta from launchMeta high
+// 32 bits. uint32_t -1 == 0xFFFFFFFF.
+constexpr uint32_t SYNC_META_SENTINEL = 0xFFFFFFFFu;
 
 // 同步信息: 每个 tile 一个 CounterSyncInfo
 // 同步: AI Core 自旋等待 *myCounter == 0
 // 通知: AI Core 对出边计数器 atomic_sub(depList[i], 1)
-struct __attribute__((aligned(64))) CounterSyncInfo {
+// myCounter/depList 存的是相对 counters 首地址的"字节偏移"(uint32), 不再存绝对指针;
+// AI Core 通过 AicCtx.countersBase + offset 重建计数器绝对地址, 以压缩本结构体体积.
+struct __attribute__((aligned(64))) CounterSyncInfo { // 总大小=2+2(pad)+4*4+2+2+2+2(pad)+4*8=64bytes
     uint16_t myCount;
-    __gm__ uint8_t *myCounter[MY_COUNTER_MAX_NUM];      // 指向 counters[tileGlobal], 自身节点+虚拟节点
-    uint16_t depCount;                                  // 出边数
+    uint32_t myCounter[MY_COUNTER_MAX_NUM];      // 相对 countersBase 的字节偏移, 自身节点+虚拟节点
+    uint16_t depCount;                           // 出边数
     uint16_t skipPreDispatch;
     uint16_t nextTileSkipPreDispatch;
-    __gm__ uint8_t *depList[COUNTER_DEP_MAX_NUM];       // 指向 dst 计数器的指针列表
+    uint32_t depList[COUNTER_DEP_MAX_NUM];       // 相对 countersBase 的字节偏移, 指向 dst 计数器
 };
+
+// Pack opId/tileId/tileCnt into the single dispatchHeader word that AICore reads
+// from the task ring (aicore.cpp RunTaskLoop). Every TaskEle that reaches doLaunch
+// (and is copied into the ring via `*tgt = ele`) MUST carry a dispatchHeader built
+// by this helper; AICore no longer reads the individual opId/tileId/tileCnt fields.
+static inline uint64_t packDispatchHeader(uint16_t opId, uint16_t tileId, uint16_t tileCnt)
+{
+    return static_cast<uint64_t>(opId)
+         | (static_cast<uint64_t>(tileId) << 16U)
+         | (static_cast<uint64_t>(tileCnt) << 32U);
+}
 
 struct __attribute__((aligned(64))) TaskEle {
     uint16_t opId;
@@ -71,11 +101,22 @@ struct __attribute__((aligned(64))) TaskEle {
     uint16_t tileCnt;
     uint8_t taskMode = 0; // default mode
     uint8_t opType = 0; // aic/aiv/mix
-    __gm__ void* scoreboradPtr = nullptr; // 存储下发核的cid
+    uint64_t dispatchHeader; // packed opId/tileId/tileCnt in an AICore ring slot
+    uint64_t launchMeta = 0; // low 32 bits: MK_KernelType; high 32 bits: packed pre-dispatch metadata.
     __gm__ void *data = nullptr; // args ptr
     __gm__ struct CounterSyncInfo *dependInfo = nullptr;
+    // OpCtx hot fields inlined into the ring cacheline so AICore never fetches
+    // OpCtx. Filled by host (aicpu_manager) from g_lctx.opCtx[opCode] when the
+    // TaskEle is constructed; AICore reads them from ringEle directly. These 24B
+    // exactly fill the 64B cacheline (40B used above + 24B here).
+    void *addr = nullptr;                // device kernel func addr (OpCtx.addr, default AS — gets uintptr_t-cast & called, must match OpCtx.addr's non-__gm__ void*)
+    int64_t mix_aiv_offset = 0;           // AIV func offset (OpCtx.mix_aiv_offset)
+    uint32_t args_offset = 0;             // ios region offset (OpCtx.args_offset)
+    uint32_t tiling_offset = 0;           // args region offset (OpCtx.tiling_offset)
     TaskEle() = default;
-    TaskEle(uint16_t opIdIN, uint16_t tileIdIn, uint16_t tileCntIn): opId(opIdIN), tileId(tileIdIn), tileCnt(tileCntIn){};
+    TaskEle(uint16_t opIdIN, uint16_t tileIdIn, uint16_t tileCntIn)
+        : opId(opIdIN), tileId(tileIdIn), tileCnt(tileCntIn),
+          dispatchHeader(packDispatchHeader(opIdIN, tileIdIn, tileCntIn)){};
 
 };
 
@@ -154,6 +195,60 @@ inline std::ostream& operator<<(std::ostream& os, MK_KernelType type)
     return os;
 }
 
+// Pure-scalar pack of the pre-dispatch sync metadata (launchMeta high 32 bits).
+// Shared by runtime (packLaunchMeta) and builder (launch_planner per-op
+// aggregation) so both sides agree on the exact bit layout. Host-safe: no
+// __gm__/CCE dependency, usable from builder code.
+static inline uint32_t packSyncMeta(uint32_t myCount, uint32_t depCount,
+                                    uint32_t skipPreDispatch, uint32_t nextTileSkipPreDispatch)
+{
+    return myCount
+         | (depCount << TASK_SYNC_DEP_COUNT_SHIFT)
+         | (skipPreDispatch << TASK_SYNC_SKIP_SHIFT)
+         | ((nextTileSkipPreDispatch != 0) << TASK_SYNC_NEXT_SKIP_SHIFT);
+}
+
+// Pack the per-launch metadata AICore reads from the task ring cacheline so it
+// can decide wait/notify without first fetching the CounterSyncInfo header.
+//   low  32 bits : MK_KernelType (full kernel_type, incl. TRITON_FLAG)
+//   high 32 bits : syncMeta AICore reads from here (it does NOT fetch OpCtx;
+//                  addr/args_offset/tiling_offset/mix_aiv_offset ride in TaskEle).
+// opSyncMeta is OpCtx.syncMeta for this op:
+//   != SYNC_META_SENTINEL : all tiles share one syncMeta; use it directly and
+//                           SKIP the dependInfo four-field read (host hot-path
+//                           saving). Built by builder's per-op aggregation.
+//   == SYNC_META_SENTINEL : tiles differ; fall back to reading dependInfo's four
+//                           fields per tile and packing them via packSyncMeta.
+// Every TaskEle that reaches doLaunch MUST carry a launchMeta built by this helper.
+static inline uint64_t packLaunchMeta(MK_KernelType kernelType,
+                                      __gm__ const CounterSyncInfo *dependInfo,
+                                      uint32_t opSyncMeta, int curTid)
+{
+    uint32_t syncMeta = 0;
+#if defined(ENABLE_PRE_DISPATCH)
+    if (opSyncMeta != SYNC_META_SENTINEL) {
+        // Unified: builder pre-aggregated, reuse directly.
+        syncMeta = opSyncMeta;
+    } else if (dependInfo != nullptr) {
+		//PROFILE_BEGIN_L(fecthDepInfo1, LOG_LEVEL_1)
+		uint32_t myCount = static_cast<uint32_t>(dependInfo->myCount);
+        //PROFILE_END_L(fecthDepInfo1, LOG_LEVEL_1, curTid);
+		//PROFILE_BEGIN_L(fecthDepInfo2, LOG_LEVEL_1)
+		uint32_t depCount = static_cast<uint32_t>(dependInfo->depCount);
+		uint32_t skipPreDispatch = static_cast<uint32_t>(dependInfo->skipPreDispatch);
+		uint32_t nextTileSkipPreDispatch = static_cast<uint32_t>(dependInfo->nextTileSkipPreDispatch);
+		//PROFILE_END_L(fecthDepInfo2, LOG_LEVEL_1, curTid);
+
+        syncMeta = packSyncMeta(myCount, depCount, skipPreDispatch, nextTileSkipPreDispatch);
+    }
+#else
+    (void)dependInfo;
+    (void)opSyncMeta;
+#endif
+    return static_cast<uint64_t>(static_cast<uint32_t>(kernelType))
+         | (static_cast<uint64_t>(syncMeta) << 32U);
+}
+
 inline bool is_triton_op_type(MK_KernelType type)
 {
     return (static_cast<uint32_t>(type) & TRITON_FLAG) != 0;
@@ -188,6 +283,13 @@ struct __attribute__((aligned(64))) OpCtx{
     uint32_t tiling_offset;
     uint32_t type;
     MK_KernelType kernel_type;
+    // Per-op unified pre-dispatch syncMeta (packed myCount/depCount/skip/nextSkip),
+    // valid for all tiles of this op when != SYNC_META_SENTINEL. Host (aicpu
+    // packLaunchMeta) then uses it directly as launchMeta high 32 bits, skipping
+    // the per-tile dependInfo four-field read. == SYNC_META_SENTINEL means tiles
+    // differ; host falls back to reading dependInfo per tile. AICore does NOT read
+    // this field — it reads syncMeta only from launchMeta high 32 bits.
+    uint32_t syncMeta;
     char _end_pos[0];
 };
 
@@ -204,6 +306,9 @@ struct AicCtx{
     uint64_t fftsAddr;
     uint16_t ioCapacity;
     uintptr_t workspace;
+    // counters 数组在 GM 中的首地址(device addr). CounterSyncInfo.myCounter/depList 存的
+    // 是相对此地址的字节偏移, AI Core 用 countersBase + offset 重建计数器绝对地址.
+    __gm__ uint8_t *countersBase = nullptr;
     struct OpCtx opCtx[0];
 };
 
