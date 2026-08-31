@@ -28,7 +28,7 @@ static std::vector<mk::TileSize> MatmulFP8TransBTilingFunc(
 
     // Cap tile sizes to dimension sizes (single-tile case for the default
     // 256×256 example), matching the L1TileShape 256×256 used by the kernel.
-    tilingData.TM = std::min<uint64_t>(256, tilingData.M);
+    tilingData.TM = std::min<uint64_t>(64, tilingData.M);
     tilingData.TN = std::min<uint64_t>(256, tilingData.N);
 
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};

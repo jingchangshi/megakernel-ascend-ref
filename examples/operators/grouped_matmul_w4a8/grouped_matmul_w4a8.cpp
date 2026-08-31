@@ -123,7 +123,7 @@ static float dequantize_fp4(uint8_t idx, float scale) {
 
 // ============================================================================
 // 生成量化后的 Golden (在 CPU 上模拟量化矩阵乘法)
-// ScaleB 布局: [N, K_blocks]（原来的布局，不改）
+// ScaleB 布局: [numGroups, N_pad, K_blocks/2, 2]
 // ============================================================================
 static std::vector<float> computeQuantizedGolden(
     const std::vector<uint8_t>& a_quant,
@@ -147,7 +147,7 @@ static std::vector<float> computeQuantizedGolden(
     }
     
     // 2. 反量化 B: b_quant (FP4) × b_scale → FP32
-    // ScaleB 布局: [N, K_blocks]
+    // ScaleB 布局: [numGroups, N_pad, K_blocks/2, 2]
     std::vector<float> b_dequant(numGroups * K * N);
     
     for (int g = 0; g < numGroups; g++) {
@@ -176,7 +176,9 @@ static std::vector<float> computeQuantizedGolden(
                     fp4_idx = (byte_val >> 4) & 0x0F;
                 }
                 
-                // ✅ ScaleB 布局: [N, K_blocks]（原来的，不改）
+                // ✅ ScaleB 布局: [numGroups, N_pad, K_blocks/2, 2]
+                // 注意: K_blocks/2 是因为 E8M0 的 scale 是按 64 个 K 元素分组的
+                int k_blk_scale_idx = k_blk / 2;  // 每 2 个 K_blk 共用一个 scale
                 float scale = e8m0_to_float(b_scale[g * N * K_blocks + n * K_blocks + k_blk]);
                 b_dequant[g * K * N + n * K + k] = dequantize_fp4(fp4_idx, scale);
             }
@@ -248,7 +250,7 @@ static TestData generateTestData(int M, int K, int N, int numGroups,
     groupListCumsum.reserve(numGroups);
     int cumsum = 0;
     for (int i = 0; i < numGroups; i++) {
-        cumsum += (int)groupListSizes[i];
+        cumsum = (int)groupListSizes[i];
         groupListCumsum.push_back(cumsum);
     }
     
@@ -274,6 +276,7 @@ static TestData generateTestData(int M, int K, int N, int numGroups,
     
     // ========================================================================
     // 2. 量化 A: FP8_E4M3, per-row/per-block scale
+    // ScaleA 布局: [M, K_blocks/2, 2]
     // ========================================================================
     data.a_quant.resize(M * K);
     data.a_scale.resize(M * data.K_blocks);
@@ -315,7 +318,7 @@ static TestData generateTestData(int M, int K, int N, int numGroups,
     
     // ========================================================================
     // 3. 量化 B: FP4_E2M1, per-column/per-block scale, Weight4BitnZ 布局
-    // ScaleB 布局: [N, K_blocks]（原来的，不改）
+    // ScaleB 布局: [numGroups, N_pad, K_blocks/2, 2]
     // ========================================================================
     int nz_flat_rows = numGroups * data.K_blocks * data.N_blocks * 16;
     int nz_flat_cols = 16;
@@ -348,7 +351,7 @@ static TestData generateTestData(int M, int K, int N, int numGroups,
                     scale = 1.0f;
                     exp = 0;
                 }
-                // ✅ ScaleB 布局: [N_pad, K_blocks]（原来的，不改）
+                // ✅ ScaleB 布局: [numGroups, N_pad, K_blocks/2, 2]
                 data.b_scale[g * data.N_pad * data.K_blocks + n_idx * data.K_blocks + k_blk] = 
                     encode_e8m0_scale(exp);
                 
@@ -468,50 +471,70 @@ static int runGroupedMatmulTest(
     size_t sizeB = numGroups * K_blocks * N_blocks * 16 * 16;
     size_t sizeMxScaleA = M * K_blocks;
     size_t sizeMxScaleB = numGroups * testData.N_pad * K_blocks;
-    size_t sizeC = M * N * 2;
+    size_t sizeC = M * N * 2;  // BF16 输出
     size_t sizeGroupList = numGroups * sizeof(int64_t);
+    size_t sizeExpertDepend = numGroups * sizeof(int64_t);  // 新增
     
     std::cout << "Data sizes: A=" << sizeA << " B=" << sizeB 
               << " sA=" << sizeMxScaleA << " sB=" << sizeMxScaleB 
               << " C=" << sizeC << std::endl;
 
-    uint8_t *dGroupList, *dA, *dB, *dScaleA, *dScaleB, *dC;
+    uint8_t *dGroupList, *dA, *dB, *dScaleA, *dScaleB, *dC, *dExpertDepend;
     ACL_CHECK(aclrtMalloc((void**)&dGroupList, sizeGroupList, ACL_MEM_MALLOC_HUGE_FIRST));
     ACL_CHECK(aclrtMalloc((void**)&dA, sizeA, ACL_MEM_MALLOC_HUGE_FIRST));
     ACL_CHECK(aclrtMalloc((void**)&dB, sizeB, ACL_MEM_MALLOC_HUGE_FIRST));
     ACL_CHECK(aclrtMalloc((void**)&dScaleA, sizeMxScaleA, ACL_MEM_MALLOC_HUGE_FIRST));
     ACL_CHECK(aclrtMalloc((void**)&dScaleB, sizeMxScaleB, ACL_MEM_MALLOC_HUGE_FIRST));
     ACL_CHECK(aclrtMalloc((void**)&dC, sizeC, ACL_MEM_MALLOC_HUGE_FIRST));
+    ACL_CHECK(aclrtMalloc((void**)&dExpertDepend, sizeExpertDepend, ACL_MEM_MALLOC_HUGE_FIRST));
 
     ACL_CHECK(aclrtMemcpy(dA, sizeA, testData.a_quant.data(), sizeA, ACL_MEMCPY_HOST_TO_DEVICE));
     ACL_CHECK(aclrtMemcpy(dB, sizeB, testData.b_quant.data(), sizeB, ACL_MEMCPY_HOST_TO_DEVICE));
     ACL_CHECK(aclrtMemcpy(dScaleA, sizeMxScaleA, testData.a_scale.data(), sizeMxScaleA, ACL_MEMCPY_HOST_TO_DEVICE));
     ACL_CHECK(aclrtMemcpy(dScaleB, sizeMxScaleB, testData.b_scale.data(), sizeMxScaleB, ACL_MEMCPY_HOST_TO_DEVICE));
     ACL_CHECK(aclrtMemcpy(dGroupList, sizeGroupList, groupListSizes.data(), sizeGroupList, ACL_MEMCPY_HOST_TO_DEVICE));
+    
+    // 初始化 expert_depend
+    std::vector<int64_t> expertDepend(numGroups);
+    for (int i = 0; i < numGroups; i++) {
+        expertDepend[i] = i;  // 或者其他合适的值
+    }
+    ACL_CHECK(aclrtMemcpy(dExpertDepend, sizeExpertDepend, expertDepend.data(), sizeExpertDepend, ACL_MEMCPY_HOST_TO_DEVICE));
 
     GraphBuilder gb;
     
+    // 输入 A: [M, K] FP8_E4M3
     GraphTensor inputA = gb.tensor("A", {M, K}, DType::FP8_E4M3)
         .pool(MemoryPool::Recyclable);
     
+    // 输入 B: [numGroups, K_blocks, N_blocks, 16, 32] U8
     GraphTensor inputB = gb.tensor("B", {numGroups, K_blocks, N_blocks, 16, 32}, DType::U8)
         .pool(MemoryPool::External).addr(dB);
     
+    // groupList: [numGroups] I64
     GraphTensor groupListTensor = gb.tensor("groupList", {numGroups}, DType::I64)
         .pool(MemoryPool::External).addr(dGroupList);
     
+    // scaleA: [M, K_blocks/2, 2] FP8_E8M0
     GraphTensor scaleATensor = gb.tensor("scaleA", {M, K_blocks/2, 2}, DType::FP8_E8M0)
         .pool(MemoryPool::External).addr(dScaleA);
     
+    // scaleB: [numGroups, N_pad, K_blocks/2, 2] FP8_E8M0
     GraphTensor scaleBTensor = gb.tensor("scaleB", {numGroups, testData.N_pad, K_blocks/2, 2}, DType::FP8_E8M0)
         .pool(MemoryPool::External).addr(dScaleB);
+    
+    // expert_depend: [numGroups] I64
+    GraphTensor expertDependTensor = gb.tensor("expert_depend", {numGroups}, DType::I64)
+        .pool(MemoryPool::External).addr(dExpertDepend);
 
     OpAttributes gmmAttrs;
     gmmAttrs.items["num_experts"] = static_cast<int64_t>(numGroups);
 
+    // 现在传入 6 个输入
     auto grouped_mm = mk::ops::tiled_grouped_matmul_gateup_w4a8(
-        gmmAttrs, inputA, inputB, groupListTensor, scaleATensor, scaleBTensor);
+        gmmAttrs, inputA, inputB, groupListTensor, scaleATensor, scaleBTensor, expertDependTensor);
     grouped_mm.output(0).pool(MemoryPool::External).addr(dC);
+    grouped_mm.output(1).pool(MemoryPool::External);  // expert 输出
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner planner;
@@ -538,6 +561,7 @@ static int runGroupedMatmulTest(
     bufferManager.updateTensorAddress("groupList", dGroupList);
     bufferManager.updateTensorAddress("scaleA", dScaleA);
     bufferManager.updateTensorAddress("scaleB", dScaleB);
+    bufferManager.updateTensorAddress("expert_depend", dExpertDepend);
     bufferManager.bindOpHandles();
 
     aclError launchErr = aclrtLaunchMega(
@@ -553,6 +577,7 @@ static int runGroupedMatmulTest(
         ACL_CHECK(aclrtFree(dScaleA));
         ACL_CHECK(aclrtFree(dScaleB));
         ACL_CHECK(aclrtFree(dGroupList));
+        ACL_CHECK(aclrtFree(dExpertDepend));
         return 1;
     }
 
@@ -602,6 +627,7 @@ static int runGroupedMatmulTest(
     ACL_CHECK(aclrtFree(dScaleA));
     ACL_CHECK(aclrtFree(dScaleB));
     ACL_CHECK(aclrtFree(dGroupList));
+    ACL_CHECK(aclrtFree(dExpertDepend));
     
     return errorIndices.empty() ? 0 : 1;
 }
@@ -623,7 +649,11 @@ int main() {
 
     {
         const int M = 2048, K = 256, N = 6144, numGroups = 256;
-        std::vector<int64_t> groupList(256,8);
+        int perGroupM = 8; 
+        std::vector<int64_t> groupList(numGroups);
+        for (int i = 0; i < numGroups; i++) {
+            groupList[i] = (i + 1) * perGroupM;
+        }
         failures += runGroupedMatmulTest(M, K, N, numGroups, groupList, stm, deviceId);
     }
 
