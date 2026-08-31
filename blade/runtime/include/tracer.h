@@ -74,7 +74,9 @@ static __always_inline uint64_t __arm64_cntvct(void)
 static __always_inline uint64_t rdtsc(void)
 {
     asm volatile("isb" : : : "memory");
-    return __arm64_cntvct();
+    uint64_t res = __arm64_cntvct();
+    asm volatile("isb" : : : "memory");
+    return res;
 }
 
 static __always_inline uint64_t __arm64_cntfrq(void)

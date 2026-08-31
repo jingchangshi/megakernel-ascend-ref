@@ -75,7 +75,7 @@ def main():
     # ── Distributed init ─────────────────────────────────────────────────
     dist.init_process_group(
         backend="hccl",
-        init_method="tcp://127.0.0.1:8884",
+        init_method="tcp://127.0.0.1:8145",
         rank=rank,
         world_size=tp_size,
     )
