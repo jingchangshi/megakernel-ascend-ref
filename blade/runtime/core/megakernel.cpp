@@ -76,6 +76,11 @@ struct DevEnv {
     struct GraphContextState {
         DevPtr aicCtx = nullptr;
         DevPtr cbData = nullptr;
+        // Draft and target cached graphs can be in flight concurrently. Keep
+        // their stream-join events graph-local so alternating replays never
+        // re-record an event that still belongs to the preceding graph.
+        aclrtEvent ev = nullptr;
+        aclrtEvent doneEv = nullptr;
         uint64_t cbDependScoreBoardOffset = 0;
         uint64_t cbDependScoreBoardSize = 0;
         bool ctxCopied = false;
@@ -115,6 +120,8 @@ void save_active_graph_context(DevEnv &env)
     auto &state = env.graphContexts[env.activeGraphId];
     state.aicCtx = env.aicCtx;
     state.cbData = env.cbData;
+    state.ev = env.ev;
+    state.doneEv = env.doneEv;
     state.cbDependScoreBoardOffset = env.cbDependScoreBoardOffset;
     state.cbDependScoreBoardSize = env.cbDependScoreBoardSize;
     state.ctxCopied = env.ctxCopied;
@@ -132,6 +139,8 @@ void load_graph_context(DevEnv &env, uint64_t graphId,
 {
     env.aicCtx = state.aicCtx;
     env.cbData = state.cbData;
+    env.ev = state.ev;
+    env.doneEv = state.doneEv;
     env.cbDependScoreBoardOffset = state.cbDependScoreBoardOffset;
     env.cbDependScoreBoardSize = state.cbDependScoreBoardSize;
     env.ctxCopied = state.ctxCopied;
@@ -163,6 +172,8 @@ int activate_graph_context(DevEnv &env, uint64_t graphId)
                                ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == aclrtMalloc(&state.cbData, MEGA_DEFAULT_CB_CTX_SIZE,
                                ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.ev, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.doneEv, ACL_EVENT_SYNC));
     state.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     auto inserted = env.graphContexts.emplace(graphId, state);
     load_graph_context(env, graphId, inserted.first->second);

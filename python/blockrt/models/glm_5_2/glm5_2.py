@@ -1214,6 +1214,12 @@ class _Glm52SGLangMTPProposer(Glm52MTPProposer):
     without changing the reorganized MTP modules.
     """
 
+    # forward_mtp_sequence supplies one row per request at every recurrent
+    # step. Rows are already in batch order and decode positions are strictly
+    # positive, so the generic gather and position-zero masking are redundant.
+    identity_recurrent_sampling = True
+    skip_position_zero_mask = True
+
     def forward(
         self,
         first_batch_info: ForwardBatchInfo,

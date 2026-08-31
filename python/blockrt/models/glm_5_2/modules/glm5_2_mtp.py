@@ -89,6 +89,7 @@ class Glm52MTPDecoderLayer(nn.Module):
         position_zero: torch.Tensor,
         prev_topk_indices: torch.Tensor | None = None,
         force_reuse_topk: bool | None = None,
+        mask_position_zero: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         if token_hidden.shape != previous_hidden_states.shape:
             raise ValueError(
@@ -97,9 +98,10 @@ class Glm52MTPDecoderLayer(nn.Module):
                 f"{previous_hidden_states.shape}"
             )
 
-        mask = torch.ops.mk_ascendc.equal(positions, 0) #[X] -> [X]
-        zero_hidden = torch.ops.mk_ascendc.zeros_like(token_hidden) #[X,H]
-        token_hidden = torch.ops.mk_ascendc.select_v2(mask, zero_hidden, token_hidden) #[X,H]
+        if mask_position_zero:
+            mask = torch.ops.mk_ascendc.equal(positions, 0) #[X] -> [X]
+            zero_hidden = torch.ops.mk_ascendc.zeros_like(token_hidden) #[X,H]
+            token_hidden = torch.ops.mk_ascendc.select_v2(mask, zero_hidden, token_hidden) #[X,H]
 
         token_hidden, _ = self.enorm(token_hidden)
         previous_hidden_states, _ = self.hnorm(previous_hidden_states)
@@ -206,12 +208,14 @@ class Glm52MTPModel(nn.Module):
         spec_step_idx: int = 0,
         prev_topk_indices: torch.Tensor | None = None,
         force_reuse_topk: bool | None = None,
+        mask_position_zero: bool = True,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
         current_step_idx = spec_step_idx % self.num_mtp_layers
         layer = self.layers[current_step_idx]
         return layer(
             forward_batch_info, positions, token_hidden,
-            previous_hidden_states, position_zero, prev_topk_indices, force_reuse_topk,
+            previous_hidden_states, position_zero, prev_topk_indices,
+            force_reuse_topk, mask_position_zero,
         )
 
 
@@ -305,6 +309,12 @@ class Glm52MTPProposer(nn.Module):
         sample_indices = token_indices_to_sample
         first_topk_indices = None
         capture = _get_capture_context()
+        identity_recurrent_sampling = bool(
+            getattr(self, "identity_recurrent_sampling", False)
+        )
+        skip_position_zero_mask = bool(
+            getattr(self, "skip_position_zero_mask", False)
+        )
 
         for step in range(num_spec_steps):
             token_hidden = self.token_embedder(current_input_ids)
@@ -319,8 +329,13 @@ class Glm52MTPProposer(nn.Module):
                 force_reuse_topk=(
                     step > 0 and self.mtp_model.index_share_for_mtp_iteration
                 ),
+                mask_position_zero=not skip_position_zero_mask,
             )
-            sampled_logits_hidden = self._select_rows(logits_hidden, sample_indices) #[X,H] ,[M] -->[M,H]
+            sampled_logits_hidden = (
+                logits_hidden
+                if identity_recurrent_sampling
+                else self._select_rows(logits_hidden, sample_indices)
+            ) #[X,H] ,[M] -->[M,H]
             logits = self.mtp_model.compute_logits(sampled_logits_hidden, step)
             if return_step_logits and capture is not None:
                 capture.retain_output(logits)
@@ -337,12 +352,19 @@ class Glm52MTPProposer(nn.Module):
             if return_step_logits:
                 step_logits.append(logits)
 
-            selected_recycle = self._select_rows(recycle_hidden, sample_indices) #[X,H] [M]-->[M,H]
-            #TODO：index 直接返回selected_position+1
-            
-            selected_positions_add1,selected_positions = torch.ops.mk_ascendc.index(current_positions.reshape(-1, 1), sample_indices)#[B,1] [n] -->[n,1]
-            selected_positions = selected_positions.reshape(-1)
-            selected_positions_add1 = selected_positions_add1.reshape(-1)
+            selected_recycle = (
+                recycle_hidden
+                if identity_recurrent_sampling
+                else self._select_rows(recycle_hidden, sample_indices)
+            ) #[X,H] [M]-->[M,H]
+            if identity_recurrent_sampling:
+                selected_positions = current_positions
+                selected_positions_add1 = None
+            else:
+                #TODO：index 直接返回selected_position+1
+                selected_positions_add1,selected_positions = torch.ops.mk_ascendc.index(current_positions.reshape(-1, 1), sample_indices)#[B,1] [n] -->[n,1]
+                selected_positions = selected_positions.reshape(-1)
+                selected_positions_add1 = selected_positions_add1.reshape(-1)
             
             # selected_positions = current_positions.reshape(-1)[sample_indices] #[B],[M] --> [M] 
             if step == 0 and topk_indices is not None:
@@ -363,8 +385,14 @@ class Glm52MTPProposer(nn.Module):
             
             current_input_ids = token
             current_hidden = selected_recycle
-            # 融入到index算子中了
-            current_positions = selected_positions_add1
+            # Fused decode already supplies stable metadata for every recurrent
+            # step. Reuse its exact position view instead of selecting rows and
+            # materializing position + 1 inside the graph.
+            current_positions = (
+                next_batch_infos[step].index_rope_positions
+                if identity_recurrent_sampling
+                else selected_positions_add1
+            )
 
             # sample_indices = torch.arange(batch_size, device=token.device)在外定义好了
             sample_indices = later_sample_indices # batch > 1的时候使用，每个batch对应的当前位置的tensor
