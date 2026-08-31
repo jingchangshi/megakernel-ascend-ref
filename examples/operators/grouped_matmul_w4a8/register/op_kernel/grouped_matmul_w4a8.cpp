@@ -22,9 +22,36 @@
 using namespace Catlass;
 using namespace tla;
 
-extern "C" __attribute__((noinline)) __aicore__ 
-void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, 
-                                uint16_t tId , uint16_t tCnt) {
+// ============================================================================
+// TileShape 配置
+// ============================================================================
+
+// LargeN (N大, K小)
+struct W4A8GroupedConfigLargeN {
+    using L1TileShape = Shape<Int<64>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<64>, Int<256>, Int<128>>;
+};
+
+// LargeK (N小, K大)
+struct W4A8GroupedConfigLargeK {
+    using L1TileShape = Shape<Int<64>, Int<64>, Int<1024>>;
+    using L0TileShape = Shape<Int<64>, Int<64>, Int<512>>;
+};
+
+// Balanced
+struct W4A8GroupedConfigBalanced {
+    using L1TileShape = Shape<Int<128>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<128>, Int<256>, Int<128>>;
+};
+
+// ============================================================================
+// 模板化的 Grouped Matmul 实现
+// ============================================================================
+template <typename L1Config>
+__aicore__ inline void tiled_grouped_matmul_w4a8_impl(
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, 
+    uint16_t tId, uint16_t tCnt) {
+    
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios; 
     __gm__ uint8_t *deviceA = (__gm__ uint8_t*)(ios_ptr[0]); 
     __gm__ uint8_t *deviceB = (__gm__ uint8_t*)(ios_ptr[1]); 
@@ -42,7 +69,6 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     uint32_t problemCount = (uint32_t)(args_ptr[3]); 
     uint32_t mxScaleK = CeilDiv<MX_SCALE_GROUP_NUM>(k);
 
-    //AscendC::printf("tiled_grouped_matmul_w4a8_impl core id = %d\n", AscendC::GetBlockIdx());
     GemmCoord problemShape{m, n, k};
 
     using ArchTag = Arch::Ascend950;
@@ -53,10 +79,6 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     static constexpr uint32_t L0A_STAGES = 2;
     static constexpr uint32_t L0B_STAGES = 2;
     static constexpr uint32_t L0C_STAGES = 1;
-    // constexpr uint32_t l1ScaleFactorK = 16;
-    // constexpr uint32_t l0cStages = 1; // 与 enableUnitFlag=true 配套，只能为 1
-    // P4 实验开关，默认 ON；用 -DMX_GMM_L1_RESIDENT=0 关闭以对比 scalar 开销（见文件顶部说明）
-    // constexpr bool enableL1Resident = (MX_GMM_L1_RESIDENT != 0);
 
     using ElementA = float8_e4m3_t;
     using ElementB = float8_e4m3_t;
@@ -79,9 +101,10 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     static constexpr uint32_t MX_k_ALIGN = 2;
     static constexpr uint32_t SIZE_MAGNIFICATION = 2;
 
-    // shape & type
-    using L1TileShape = Shape<Int<32>, Int<256>, Int<512>>;
-    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
+    // shape & type - 使用模板参数
+    using L1TileShape = typename L1Config::L1TileShape;
+    using L0TileShape = typename L1Config::L0TileShape;
+    
     using PrologueSrcType = Gemm::GemmType<ElementPrologueB, LayoutPrologueB>;
     using PrologueDstType = Gemm::GemmType<ElementB, LayoutB>;
 
@@ -97,13 +120,13 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     auto layoutMxScaleB = tla::MakeMxScaleLayout<ElementMxScale, LayoutMxScaleB, true>(mxScaleK, n);
     auto layoutC = tla::MakeLayout<ElementC, LayoutC>(m, n);
     
-     // tile
+    // tile
     using TileCopy = Gemm::Tile::PackedMxA8W4TileCopyTla<
         ArchTag, ElementA, LayoutA, ElementPrologueB, LayoutPrologueB, ElementB, LayoutB, ElementMxScale,
         decltype(layoutMxScaleA), ElementMxScale, decltype(layoutMxScaleB), ElementC, LayoutC, ElementBias, false,
         Gemm::Tile::ScaleGranularity::PER_TENSOR>;
 
-    // BlockMmad
+    // BlockMmad - 使用模板参数
     using BlockMmad = Gemm::Block::BlockMmadA8W4Mx<
         DispatchPolicyMmad, L1TileShape, L0TileShape, ElementA, ElementB, ElementC, ElementBias, TileCopy>;
 
@@ -120,8 +143,7 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     using MatmulKernel =
         Gemm::Kernel::A8W4GroupedMxMatmul<BlockMmad, BlockPrologue, BlockEpilogue, BlockScheduler, ElementGroupList>;
     
-
-    MatmulKernel::Params params{
+    typename MatmulKernel::Params params{
         problemShape, problemCount, 
         (uint32_t)tId, (uint32_t)tCnt,
         deviceGroupList, deviceA,        
@@ -130,12 +152,34 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
         layoutC};
 
     MatmulKernel gemm_op;
-    //AscendC::printf("gemm_op in , Core = %d\n", AscendC::GetBlockIdx());
- 
     gemm_op(params);
-} 
+}
+
+// ============================================================================
+// 根据 shape 选择配置的入口函数
+// ============================================================================
+extern "C" __attribute__((noinline)) __aicore__ 
+void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, 
+                                uint16_t tId, uint16_t tCnt) {
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    uint32_t n = (uint32_t)(args_ptr[1]);
+    uint32_t k = (uint32_t)(args_ptr[2]);
+    
+    // 根据 shape 选择不同的 TileShape 配置
+    if (n <= 512 && k >= 2048) {
+        // N 小, K 大
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigLargeK>(ios, args, tId, tCnt);
+    } else if (n >= 2048 && k <= 512) {
+        // N 大, K 小
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigLargeN>(ios, args, tId, tCnt);
+    } else {
+        // 默认配置
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigBalanced>(ios, args, tId, tCnt);
+    }
+}
 
 extern "C" __global__ __aicore__ 
 void tiled_grouped_matmul_w4a8() { 
-    tiled_grouped_matmul_w4a8_impl(nullptr, nullptr, 0, 0); 
+    __gm__ uint8_t* null_ptr = nullptr;
+    tiled_grouped_matmul_w4a8_impl(null_ptr, nullptr, 0, 0);
 }
