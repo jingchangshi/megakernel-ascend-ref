@@ -9,7 +9,6 @@ import ctypes
 import os
 
 import torch
-import torch.distributed as dist
 
 from blockrt.constants import PROJECT_ROOT
 from blockrt.opnode import OpNode, _resolve_tensor_id
