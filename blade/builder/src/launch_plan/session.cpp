@@ -193,7 +193,7 @@ void Session::build() {
 
     if (useSkipInactive_) {
         // SkipInactiveCtx path: build LaunchPlan<SkipInactiveCtx>, set
-        // numExperts/skipSteps, then prepare() auto-extracts groupListAddrs.
+        // numExperts/skipSteps, then prepare compact active-expert dispatch.
         auto skipPlan = std::make_shared<LaunchPlan<callbacks::SkipInactiveCtx>>(
             compiler.buildLaunchPlan<callbacks::SkipInactiveCtx>(graph, opts));
         skipPlan->ctx.numExperts = desc_.numExperts;
@@ -209,7 +209,7 @@ void Session::build() {
         skipBuf->allocate();
         skipBuf->bindOpHandles();
         skipPlan->DumpOpHandles();
-        skipPlan->syncSerializedCbCtx();  // calls prepare() → populates groupListAddrs
+        skipPlan->syncSerializedCbCtx();  // calls prepare() for active-expert mappings
         skipBufferMgr_ = skipBuf;
 
         dumpTileGraphDot(graph, skipPlan->tileGraph, dotFile);

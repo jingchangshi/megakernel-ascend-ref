@@ -246,7 +246,7 @@ inline void runTileReadyPolicy(Runtime &runtime) {
     if constexpr (hasTileReady<Policy, Ctx>::value) {
         Policy::tileReady(g_ctx<Ctx>, runtime.readyTiles, runtime.launchTiles, runtime.completeTiles);
     } else {
-        runtime.launchTiles.insert(runtime.launchTiles.end(), runtime.readyTiles.begin(), runtime.readyTiles.end());
+        runtime.launchTiles.swap(runtime.readyTiles);
     }
 }
 
