@@ -23,7 +23,7 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     tilingData.K = ctx.inputs[1].shape[1] * ctx.inputs[1].shape[2];
     
     int64_t TM = static_cast<int64_t>(tilingData.M);
-    int64_t TN = 256; // 设定默认的 N 方向 Tiling 分块大小
+    int64_t TN = 64; // 设定默认的 N 方向 Tiling 分块大小
     
     std::vector<int64_t> sizes = {TM, TN};
     return {{"C", sizes}};

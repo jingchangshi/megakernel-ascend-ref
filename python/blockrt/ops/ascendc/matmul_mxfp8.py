@@ -20,8 +20,8 @@ from blockrt.ops.ascendc import blockrt_ops
 # ── Pre-compiled AscendC kernel .o (CMake → ccec) ────────────────────────────
 from blockrt.constants import kernel_object_path
 
-_KERNEL_O = kernel_object_path("matmul_mxfp8")
-_KERNEL_NAME = "mega_matmul_mxfp8"
+_KERNEL_O = kernel_object_path("matmulA5_fp8")
+_KERNEL_NAME = "mega_matmulA5_fp8"
 
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
