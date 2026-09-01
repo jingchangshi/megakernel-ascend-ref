@@ -32,6 +32,7 @@ public:
         const size_t persistentBytes = poolSize(plan_.memoryPlan, MemoryPool::Persistent);
         const size_t recyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::Recyclable);
         const size_t shmemBytes = poolSize(plan_.memoryPlan, MemoryPool::ShmemRecyclable);
+        constexpr size_t kAllReduceSyncReserve = 2 * 8 * 16 * sizeof(int32_t);
         void *Pptr = nullptr, *Rptr = nullptr;
         if (persistentBytes) {
             MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Pptr, persistentBytes, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -39,7 +40,7 @@ public:
         if (recyclableBytes) {
             MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Rptr, recyclableBytes, ACL_MEM_MALLOC_HUGE_FIRST));
         }
-        if (shmemBytes) {
+        if (shmemBytes > kAllReduceSyncReserve) {
             MK_ASSERT(memoryState_.shmemBasePtr != nullptr );
             MK_ASSERT(shmemBytes < memoryState_.shmemSize);
         }

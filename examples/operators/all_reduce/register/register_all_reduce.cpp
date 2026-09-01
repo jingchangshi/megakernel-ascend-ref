@@ -116,12 +116,14 @@ std::vector<mk::TileSize> AllReduceTilingFunc(
     if (tokenCount >= rankSize)
     {   
         // 行数大于 rankSize，按行切分
-        std::vector<int64_t> tokenSplits(rankSize, tokenCount / rankSize);
-        for (uint32_t chunkId = 0; chunkId < static_cast<uint32_t>(tokenCount % rankSize); ++chunkId) {
-            tokenSplits[chunkId] += 1;
-        }
+        // std::vector<int64_t> tokenSplits(rankSize, tokenCount / rankSize);
+        // for (uint32_t chunkId = 0; chunkId < static_cast<uint32_t>(tokenCount % rankSize); ++chunkId) {
+        //     tokenSplits[chunkId] += 1;
+        // }
 
-        return {mk::TileSize{"y", std::vector<std::vector<int64_t>>{tokenSplits, {rowSize}}}};
+        // return {mk::TileSize{"y", std::vector<std::vector<int64_t>>{tokenSplits, {rowSize}}}};
+        std::vector<int64_t> tokenSplits{tokenCount / rankSize, rowSize};
+        return {mk::TileSize{"y", tokenSplits}};
     }else {
         // 行数小于 rankSize, 按长度切分，并且改为均匀切分
         std::vector<int64_t> tokenSplits{1, tokenCount * rowSize / static_cast<int64_t>(rankSize)};
