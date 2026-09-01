@@ -23,12 +23,6 @@
 namespace mk::callbacks {
 
 void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
-    // Extract per-op groupList device addresses from the plan's opHandles.
-    // For each tiled_grouped_matmul_up_gate op, io[2] is the groupList input
-    // (the cumulative group list emitted by sort/count).  We store these
-    // addresses into the plan's opaque storage buffer and point groupListAddrs
-    // at it, so the callback can look up each op's groupList by opId without
-    // any manual model-side ctx setup.
     const auto &opHandles = pctx.opHandles;
     auto &storage = pctx.storage;
 
@@ -43,32 +37,18 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         cursor += bytes;
         return offset;
     };
-    const size_t groupListOffset = reserve(count * sizeof(uint64_t), alignof(uint64_t));
     const size_t activeExpertOffset = reserve(count * sizeof(uint64_t), alignof(uint64_t));
     const size_t gmmByProducerOffset = reserve(count * sizeof(uint32_t), alignof(uint32_t));
-    const size_t producerParticipatesOffset = reserve(count * sizeof(uint8_t), alignof(uint8_t));
     storage.assign(cursor, 0);
 
-    auto *addrs = reinterpret_cast<uint64_t *>(storage.data() + groupListOffset);
     auto *activeAddrs = reinterpret_cast<uint64_t *>(storage.data() + activeExpertOffset);
     auto *gmmForProducer = reinterpret_cast<uint32_t *>(storage.data() + gmmByProducerOffset);
-    auto *producerParticipatesData = reinterpret_cast<uint8_t *>(
-        storage.data() + producerParticipatesOffset);
     std::fill(gmmForProducer, gmmForProducer + count, std::numeric_limits<uint32_t>::max());
     uint32_t moeOpCount = 0;
     for (size_t opId = 0; opId < opHandles.size(); ++opId) {
-        const char *opType = opTypeAt(static_cast<uint32_t>(opId));
-        bool isUpGate = opTypeIs(static_cast<uint32_t>(opId), "tiled_grouped_matmul_up_gate");
         bool isUpGateW4A8 = opTypeIs(static_cast<uint32_t>(opId), "tiled_grouped_matmul_gateup_w4a8");
-        if (isUpGate || isUpGateW4A8) {
-            addrs[opId] = reinterpret_cast<uint64_t>(opHandles[opId].io[2]);
-            if (isUpGateW4A8) {
-                activeAddrs[opId] = reinterpret_cast<uint64_t>(opHandles[opId].io[5]);
-            }
-            mk_debug("[skip_inactive.prepare] opId=%zu type=%s kernel=%s io[2]=0x%016llx → addrs[%zu]=0x%016llx",
-                   opId, opType, opHandles[opId].kernelName,
-                   static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(opHandles[opId].io[2])),
-                   opId, static_cast<unsigned long long>(addrs[opId]));
+        if (isUpGateW4A8) {
+            activeAddrs[opId] = reinterpret_cast<uint64_t>(opHandles[opId].io[5]);
             ++moeOpCount;
         }
     }
@@ -115,17 +95,14 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         }
 
         gmmForProducer[initRoutingOp] = static_cast<uint32_t>(gmmOp);
-        producerParticipatesData[initRoutingOp] = 1;
 
         mk_debug("[skip_inactive.prepare] active dispatch gmm=%zu init=%u groupListProducer=%u",
                gmmOp, initRoutingOp, groupListProducerOp);
     }
-    groupListAddrs = addrs;
     activeExpertAddrs = activeAddrs;
     gmmByProducer = gmmForProducer;
-    producerParticipates = producerParticipatesData;
-    mk_debug("[skip_inactive.prepare] END moeOpCount=%u groupListAddrs=%p storage.size=%zu",
-           moeOpCount, static_cast<const void *>(groupListAddrs), storage.size());
+    mk_debug("[skip_inactive.prepare] END moeOpCount=%u storage.size=%zu",
+           moeOpCount, storage.size());
 }
 
 } // namespace mk::callbacks
