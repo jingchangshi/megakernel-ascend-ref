@@ -54,8 +54,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
     using ArchTag = Arch::Ascend950;
     constexpr bool enableUnitFlag = true;
     using DispatchPolicy = Gemm::MmadMx<ArchTag, enableUnitFlag, 16>;
-    using L1TileShape = Shape<Int<32>, Int<256>, Int<256>>;
-    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
+    using L1TileShape = Shape<Int<16>, Int<64>, Int<1024>>;
+    using L0TileShape = Shape<Int<16>, Int<64>, Int<512>>;
 
     auto layoutA = tla::MakeLayout<ElementA, LayoutA>(m, k);
     auto layoutB = tla::MakeLayout<ElementB, LayoutB>(k, n); 

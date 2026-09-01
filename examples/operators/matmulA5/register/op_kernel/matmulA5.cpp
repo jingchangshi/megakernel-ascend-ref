@@ -21,7 +21,7 @@ template<typename LayoutTagB>
 struct L1ConfigLargeN {
     static constexpr uint32_t TN = 256;
     static constexpr uint32_t TK = 128;
-    static constexpr uint32_t L0K = 32;
+    static constexpr uint32_t L0K = 64;
     using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
     using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
 };
@@ -36,12 +36,32 @@ struct L1ConfigLargeK {
     using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
 };
 
-// 平衡 (TN=128, TK=256)
+// M <= 32, N <= 4096 (TN=128, TK=256)
+template<typename LayoutTagB>
+struct L1ConfigMediumN {
+    static constexpr uint32_t TN = 128;
+    static constexpr uint32_t TK = 256;
+    static constexpr uint32_t L0K = 128;
+    using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
+};
+
+// M <= 32, N > 4096 (TN=256, TK=128)
+template<typename LayoutTagB>
+struct L1ConfigLargeNSmallM {
+    static constexpr uint32_t TN = 256;
+    static constexpr uint32_t TK = 128;
+    static constexpr uint32_t L0K = 64;
+    using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
+};
+
+// 平衡/默认 (TM=128, TN=256, TK=128)
 template<typename LayoutTagB>
 struct L1ConfigBalanced {
-    static constexpr uint32_t TN = 128;
+    static constexpr uint32_t TN = 256;
     static constexpr uint32_t TK = 128;
-    static constexpr uint32_t L0K = 128;
+    static constexpr uint32_t L0K = 64;
     using L1TileShape = Shape<Int<128>, Int<TN>, Int<TK>>;
     using L0TileShape = Shape<Int<128>, Int<TN>, Int<L0K>>;
 };
@@ -134,14 +154,14 @@ extern "C" __global__ __aicore__ void tiled_matmulA5(){
     tiled_matmulA5_impl(null_ptr, nullptr, 0, 0);
 }
 
-//  LargeN (N大, K小)
+// LargeN (N大, K小)
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_largeN(
     __gm__ uint8_t* ios, 
     __gm__ uint8_t* args, 
     uint16_t tId, 
     uint16_t tCnt
 ){
-    tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeN<layout::ColumnMajor>,bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+    tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeN<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
 }
 
 // LargeK (N小, K大)
@@ -154,6 +174,27 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_
     tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeK<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
 }
 
+// MediumN (M <= 32, N <= 4096)
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_mediumN(
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
+){
+    tiled_matmul_impl<layout::ColumnMajor, L1ConfigMediumN<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+}
+
+// LargeN with Small M (M <= 32, N > 4096)
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_largeN_smallM(
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
+){
+    tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeNSmallM<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+}
+
+// Balanced (默认)
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_balanced(
     __gm__ uint8_t* ios, 
     __gm__ uint8_t* args, 
@@ -163,6 +204,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_
     tiled_matmul_impl<layout::ColumnMajor, L1ConfigBalanced<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
 }
 
+//入口函数
+
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_impl(
     __gm__ uint8_t* ios, 
     __gm__ uint8_t* args, 
@@ -170,17 +213,24 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_
     uint16_t tCnt
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
-    uint32_t k = (uint32_t)(args_ptr[2]);  
-    // uint32_t tm = (uint32_t)(args_ptr[3]);
-    if (n <= 256 && k >= 2048) {
-        // N小 K大：使用 LargeK 
-        tiled_matmul_columnmajorA5_largeK(ios, args, tId, tCnt);
-    } else if (n > 256 && k < 2048) {
-        // N大 K小：使用 LargeN 
-        tiled_matmul_columnmajorA5_largeN(ios, args, tId, tCnt);
+    uint32_t k = (uint32_t)(args_ptr[2]);
+    
+    if (m <= 32) {
+        // M <= 32 的情况
+        if (n <= 512 && k >= 2048) {
+            // N小 K大：使用 LargeK (16x32x1024)
+            tiled_matmul_columnmajorA5_largeK(ios, args, tId, tCnt);
+        } else if (n <= 4096) {
+            // N <= 4096：使用 MediumN (16x128x256)
+            tiled_matmul_columnmajorA5_mediumN(ios, args, tId, tCnt);
+        } else {
+            // N > 4096：使用 LargeN SmallM (16x256x128)
+            tiled_matmul_columnmajorA5_largeN_smallM(ios, args, tId, tCnt);
+        }
     } else {
-        // 平衡：使用 Balanced 
+        // M > 32：使用默认配置 (128x256x128)
         tiled_matmul_columnmajorA5_balanced(ios, args, tId, tCnt);
     }
 }
@@ -193,10 +243,26 @@ extern "C" __global__ __aicore__ void tiled_matmul_columnmajorA5(){
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
-    // B is physically [N, K] row-major.  Interpret that storage as logical
-    // [K, N] column-major so this computes A @ B^T.  GLM-5.2 routing uses
-    // N=256, K=6144, which is the LargeK configuration.
-    tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeK<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    uint32_t m = (uint32_t)(args_ptr[0]);
+    uint32_t n = (uint32_t)(args_ptr[1]);
+    uint32_t k = (uint32_t)(args_ptr[2]);
+    
+    if (m <= 32) {
+        if (n <= 512 && k >= 2048) {
+            // N小 K大：使用 LargeK (16x32x1024)
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeK<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        } else if (n <= 4096) {
+            // N <= 4096：使用 MediumN (16x128x256)
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigMediumN<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        } else {
+            // N > 4096：使用 LargeN SmallM (16x256x128)
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigLargeNSmallM<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        }
+    } else {
+        // M > 32：使用默认配置  (128x256x128)
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigBalanced<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+    }
 }
  
 extern "C" __global__ __aicore__ void tiled_matmulA5_f32_bf16(){
