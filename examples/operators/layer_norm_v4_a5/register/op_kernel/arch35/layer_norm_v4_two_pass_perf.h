@@ -1,18 +1,3 @@
-/**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
- * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
- * CANN Open Software License Agreement Version 2.0 (the "License").
- * Please refer to the License for details. You may not use this file except in compliance with the License.
- * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
- * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
- * See LICENSE in the root of the software repository for the full text of the License.
- */
-
-/*!
- * \file layer_norm_v4_two_pass_perf.h
- * \brief
- */
-
 #ifndef LAYER_NORM_V4_TWO_PASS_PERF_H
 #define LAYER_NORM_V4_TWO_PASS_PERF_H
 
@@ -48,6 +33,7 @@ public:
         blockNum_ = blockNum;
         hasGamma_ = (tilingData->nullptrGamma == 0);
         hasBeta_ = (tilingData->nullptrBeta == 0);
+        hasBf16Weights_ = !std::is_same<U, float>::value;
     }
 
     __aicore__ inline void Init(GM_ADDR x, GM_ADDR gamma, GM_ADDR beta, GM_ADDR y, GM_ADDR mean, GM_ADDR rstd)
@@ -70,6 +56,11 @@ public:
         elemNum_ = tl_->aUbFactor * tl_->rAlign;
         pipe_->InitBuffer(xQueue_, DOUBLE_BUFFER, elemNum_ * sizeof(T));
         pipe_->InitBuffer(yQueue_, DOUBLE_BUFFER, elemNum_ * sizeof(T));
+        
+        if (hasBf16Weights_) {
+            pipe_->InitBuffer(weightF32Queue_, 1, tl_->rAlign * NUM_TWO * sizeof(float));
+        }
+        
         pipe_->InitBuffer(tmpBuf, elemNum_ * sizeof(float) + NUM_TWO * GetVecLen() * NUM_TWO);
     }
 
@@ -77,6 +68,11 @@ public:
     {
         CopyInGammaBeta();
         gammaBetaInUb_ = gammaBetaQueue_.template DeQue<U>();
+        
+        if (hasBf16Weights_) {
+            PreConvertWeights();
+        }
+        
         int64_t ubLoopNum = blockIdx_ == blockNum_ - 1 ? tl_->tailBlockUbLoops : tl_->formerBlockUbLoops;
         int64_t tailA = blockIdx_ == blockNum_ - 1 ?
                             tl_->a - tl_->aBlockFactor * (blockNum_ - 1) -
@@ -92,9 +88,52 @@ public:
         }
 
         gammaBetaQueue_.FreeTensor(gammaBetaInUb_);
+        if (hasBf16Weights_) {
+            weightF32Queue_.FreeTensor(weightF32InUb_);
+        }
     }
 
 private:
+    // 预转换 BF16/FP16 权重为 F32
+    __aicore__ inline void PreConvertWeights()
+    {
+        if constexpr (!std::is_same<U, float>::value) {
+            LocalTensor<float> weightF32Ub = weightF32Queue_.AllocTensor<float>();
+            __ubuf__ U* weightOrigAddr = (__ubuf__ U*)gammaBetaInUb_.GetPhyAddr();
+            __ubuf__ float* weightF32Addr = (__ubuf__ float*)weightF32Ub.GetPhyAddr();
+            
+            uint16_t loopCount = (tl_->rAlign + VL_B32 - 1) / VL_B32;
+            
+            __VEC_SCOPE__
+            {
+                RegTensor<float> weightF32;
+                RegTensor<U> weightOrig;
+                MaskReg pregLoop;
+                
+                for (uint16_t i = 0; i < loopCount; i++) {
+                    uint32_t sreg = tl_->rAlign;
+                    pregLoop = UpdateMask<float>(sreg);
+                    
+                    if (hasGamma_) {
+                        DataCopy<U, LoadDist::DIST_UNPACK_B16>(weightOrig, weightOrigAddr + i * VL_B32);
+                        Cast<float, U, castTraitB162B32>(weightF32, weightOrig, pregLoop);
+                        DataCopy(weightF32Addr + i * VL_B32, weightF32, pregLoop);
+                    }
+                    
+                    if (hasBeta_) {
+                        DataCopy<U, LoadDist::DIST_UNPACK_B16>(weightOrig, 
+                            weightOrigAddr + tl_->rAlign + i * VL_B32);
+                        Cast<float, U, castTraitB162B32>(weightF32, weightOrig, pregLoop);
+                        DataCopy(weightF32Addr + tl_->rAlign + i * VL_B32, weightF32, pregLoop);
+                    }
+                }
+            }
+            
+            weightF32Queue_.EnQue(weightF32Ub);
+            weightF32InUb_ = weightF32Queue_.DeQue<float>();
+        }
+    }
+
     __aicore__ inline void CopyInGammaBeta()
     {
         DataCopyPadExtParams<U> dataCopyPadExtParams;
@@ -167,22 +206,44 @@ private:
         CopyOutRstd(aOffset, currentANum);
 
         LocalTensor<T> yOutUb = yQueue_.AllocTensor<T>();
-        __ubuf__ U* gammaInUbAddr = (__ubuf__ U*)gammaBetaInUb_.GetPhyAddr();
-        __ubuf__ U* betaInUbAddr = (__ubuf__ U*)gammaBetaInUb_.GetPhyAddr() + tl_->rAlign;
         __ubuf__ T* yOutUbAddr = (__ubuf__ T*)yOutUb.GetPhyAddr();
-        if (hasGamma_ && hasBeta_) {
-            CalculateNormalizeVF<true, true>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, rstdOutUbAddr,
-                                             currentANum);
-        } else if (!hasGamma_ && hasBeta_) {
-            CalculateNormalizeVF<false, true>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, rstdOutUbAddr,
-                                              currentANum);
-        } else if (hasGamma_ && !hasBeta_) {
-            CalculateNormalizeVF<true, false>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, rstdOutUbAddr,
-                                              currentANum);
+        
+        if constexpr (std::is_same<U, float>::value) {
+            __ubuf__ U* gammaInUbAddr = (__ubuf__ U*)gammaBetaInUb_.GetPhyAddr();
+            __ubuf__ U* betaInUbAddr = (__ubuf__ U*)gammaBetaInUb_.GetPhyAddr() + tl_->rAlign;
+            
+            if (hasGamma_ && hasBeta_) {
+                CalculateNormalizeVF<true, true>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, 
+                                                 rstdOutUbAddr, currentANum);
+            } else if (!hasGamma_ && hasBeta_) {
+                CalculateNormalizeVF<false, true>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, 
+                                                  rstdOutUbAddr, currentANum);
+            } else if (hasGamma_ && !hasBeta_) {
+                CalculateNormalizeVF<true, false>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, 
+                                                  rstdOutUbAddr, currentANum);
+            } else {
+                CalculateNormalizeVF<false, false>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, 
+                                                   rstdOutUbAddr, currentANum);
+            }
         } else {
-            CalculateNormalizeVF<false, false>(xSubMeanUbAddr, betaInUbAddr, gammaInUbAddr, yOutUbAddr, rstdOutUbAddr,
-                                               currentANum);
+            __ubuf__ float* gammaF32Addr = (__ubuf__ float*)weightF32InUb_.GetPhyAddr();
+            __ubuf__ float* betaF32Addr = (__ubuf__ float*)weightF32InUb_.GetPhyAddr() + tl_->rAlign;
+            
+            if (hasGamma_ && hasBeta_) {
+                CalculateNormalizeVFF32<true, true>(xSubMeanUbAddr, betaF32Addr, gammaF32Addr, yOutUbAddr, 
+                                                    rstdOutUbAddr, currentANum);
+            } else if (!hasGamma_ && hasBeta_) {
+                CalculateNormalizeVFF32<false, true>(xSubMeanUbAddr, betaF32Addr, gammaF32Addr, yOutUbAddr, 
+                                                     rstdOutUbAddr, currentANum);
+            } else if (hasGamma_ && !hasBeta_) {
+                CalculateNormalizeVFF32<true, false>(xSubMeanUbAddr, betaF32Addr, gammaF32Addr, yOutUbAddr, 
+                                                     rstdOutUbAddr, currentANum);
+            } else {
+                CalculateNormalizeVFF32<false, false>(xSubMeanUbAddr, betaF32Addr, gammaF32Addr, yOutUbAddr, 
+                                                      rstdOutUbAddr, currentANum);
+            }
         }
+        
         xQueue_.FreeTensor(xInUb);
         rstdQueue_.FreeTensor(rstdOutUb);
         yQueue_.EnQue(yOutUb);
@@ -289,7 +350,7 @@ private:
         }
     }
 
-        template <int32_t LAST_LOOP_NUMS>
+    template <int32_t LAST_LOOP_NUMS>
     __aicore__ inline void CalculateMeanVarRCommon(__ubuf__ T* xInUb, __ubuf__ float* meanInUb,
                                                    __ubuf__ float* rstdInUb, __ubuf__ float* xSubMeanUb,
                                                    __ubuf__ float* tmpUb, uint16_t currentANum)
@@ -317,18 +378,15 @@ private:
             MaskReg pregLoop;
             
             for (uint16_t a = 0; a < currentANum; a++) {
-                // ===== 第一遍：计算 mean =====
-                // 使用向量累加器
+                // 第一遍：计算 mean
                 Duplicate(meanAccum, 0.0f, pregFull);
                 
-                // 处理完整的 64 元素块
                 for (uint16_t r = 0; r < fullLoopCount; r++) {
                     LoadRegForDtype(xInUb, x1, pregFull, (r * VL_B32 + a * aStride));
                     Muls(x1, x1, n, pregFull);
                     Add(meanAccum, meanAccum, x1, pregFull);
                 }
                 
-                // 处理尾部
                 if (tailCount > 0) {
                     uint32_t sregTail = tailCount;
                     pregLoop = UpdateMask<float>(sregTail);
@@ -337,20 +395,13 @@ private:
                     Add(meanAccum, meanAccum, x1, pregLoop);
                 }
                 
-                // 归约向量累加器得到标量 mean
                 Reduce<ReduceType::SUM>(meanSum, meanAccum, pregFull);
-                
-                // 存储 mean 到 UB
                 StoreAlign<float, StoreDist::DIST_FIRST_ELEMENT_B32>(meanInUb + a, meanSum, pregOne);
-                
-                // 直接从寄存器 Duplicate，不经过 UB 中转
                 Duplicate(meanDup, meanSum, pregFull);
                 
-                // ===== 第二遍：计算 variance =====
-                // 使用向量累加器
+                // 第二遍：计算 variance
                 Duplicate(varAccum, 0.0f, pregFull);
                 
-                // 处理完整的 64 元素块
                 for (uint16_t r = 0; r < fullLoopCount; r++) {
                     LoadRegForDtype(xInUb, x1, pregFull, (r * VL_B32 + a * aStride));
                     Sub(xMeanSub, x1, meanDup, pregFull);
@@ -360,7 +411,6 @@ private:
                     Add(varAccum, varAccum, square, pregFull);
                 }
                 
-                // 处理尾部
                 if (tailCount > 0) {
                     uint32_t sregTail = tailCount;
                     pregLoop = UpdateMask<float>(sregTail);
@@ -372,15 +422,13 @@ private:
                     Add(varAccum, varAccum, square, pregLoop);
                 }
                 
-                // 归约向量累加器得到标量 variance
                 Reduce<ReduceType::SUM>(varSum, varAccum, pregFull);
-                
-                // 存储 variance 到 UB
                 StoreAlign<float, StoreDist::DIST_FIRST_ELEMENT_B32>(rstdInUb + a, varSum, pregOne);
             }
         }
     }
 
+    // 原始 F32 权重版本
     template <bool hasGammaFlag, bool hasBetaFlag>
     __aicore__ inline void CalculateNormalizeVF(__ubuf__ float* xSubMeanUb, __ubuf__ U* betaInUb, __ubuf__ U* gammaInUb,
                                                 __ubuf__ T* yOutUb, __ubuf__ float* rstdOutUb, uint16_t currentANum)
@@ -397,7 +445,6 @@ private:
         {
             RegTensor<float> beta;
             RegTensor<float> gamma;
-
             RegTensor<float> x1;
             RegTensor<float> y1;
             RegTensor<float> rsqrt1;
@@ -407,7 +454,6 @@ private:
             RegTensor<float> xRemainder;
             RegTensor<float> yRemainder;
             RegTensor<float> rsqrtRemainder;
-
             MaskReg pregLoop;
 
             for (uint16_t a = 0; a < static_cast<uint16_t>(currentANum / static_cast<uint16_t>(NUM_TWO)); a++) {
@@ -472,6 +518,97 @@ private:
         }
     }
 
+    // 新增：使用预转换 F32 权重的版本
+    template <bool hasGammaFlag, bool hasBetaFlag>
+    __aicore__ inline void CalculateNormalizeVFF32(__ubuf__ float* xSubMeanUb, __ubuf__ float* betaInUb, 
+                                                    __ubuf__ float* gammaInUb, __ubuf__ T* yOutUb, 
+                                                    __ubuf__ float* rstdOutUb, uint16_t currentANum)
+    {
+        uint32_t reduceNum = tl_->r;
+        uint32_t aStride = tl_->rAlign;
+        uint16_t loopCount = (reduceNum + VL_B32 - 1) / VL_B32;
+        uint32_t remainderA = currentANum / NUM_TWO * NUM_TWO;
+        uint16_t remainderLoop = currentANum - remainderA;
+        __ubuf__ float* rstdOutUbPair = rstdOutUb + 1;
+        __ubuf__ float* rstdOutUbRemainder = rstdOutUb + remainderA;
+
+        __VEC_SCOPE__
+        {
+            RegTensor<float> beta;
+            RegTensor<float> gamma;
+            RegTensor<float> x1;
+            RegTensor<float> y1;
+            RegTensor<float> rsqrt1;
+            RegTensor<float> x2;
+            RegTensor<float> y2;
+            RegTensor<float> rsqrt2;
+            RegTensor<float> xRemainder;
+            RegTensor<float> yRemainder;
+            RegTensor<float> rsqrtRemainder;
+            MaskReg pregLoop;
+
+            for (uint16_t a = 0; a < static_cast<uint16_t>(currentANum / static_cast<uint16_t>(NUM_TWO)); a++) {
+                LoadAlign<float, LoadDist::DIST_BRC_B32>(rsqrt1, rstdOutUb + a * NUM_TWO);
+                LoadAlign<float, LoadDist::DIST_BRC_B32>(rsqrt2, rstdOutUbPair + a * NUM_TWO);
+                uint32_t sreg0 = reduceNum;
+                for (uint16_t r = 0; r < loopCount; r++) {
+                    pregLoop = UpdateMask<float>(sreg0);
+                    LoadRegForDtype(xSubMeanUb, x1, pregLoop, (r * VL_B32 + a * NUM_TWO * aStride));
+                    LoadRegForDtype(xSubMeanUb + aStride, x2, pregLoop, (r * VL_B32 + a * NUM_TWO * aStride));
+                    Mul(y1, x1, rsqrt1, pregLoop);
+                    Mul(y2, x2, rsqrt2, pregLoop);
+                    if constexpr (hasGammaFlag) {
+                        DataCopy(gamma, gammaInUb + r * VL_B32);  // 直接加载 F32
+                    }
+                    if constexpr (hasBetaFlag) {
+                        DataCopy(beta, betaInUb + r * VL_B32);  // 直接加载 F32
+                    }
+                    if constexpr (hasGammaFlag && hasBetaFlag) {
+                        MulDstAdd(y1, gamma, beta, pregLoop);
+                        MulDstAdd(y2, gamma, beta, pregLoop);
+                    } else {
+                        if constexpr (hasGammaFlag) {
+                            Mul(y1, y1, gamma, pregLoop);
+                            Mul(y2, y2, gamma, pregLoop);
+                        }
+                        if constexpr (hasBetaFlag) {
+                            Add(y1, y1, beta, pregLoop);
+                            Add(y2, y2, beta, pregLoop);
+                        }
+                    }
+                    StoreRegForDtype(yOutUb, y1, pregLoop, (r * VL_B32 + a * NUM_TWO * aStride));
+                    StoreRegForDtype(yOutUb + aStride, y2, pregLoop, (r * VL_B32 + a * NUM_TWO * aStride));
+                }
+            }
+            for (uint16_t a = 0; a < remainderLoop; a++) {
+                LoadAlign<float, LoadDist::DIST_BRC_B32>(rsqrtRemainder, rstdOutUbRemainder);
+                uint32_t sreg1 = reduceNum;
+                for (uint16_t r = 0; r < loopCount; r++) {
+                    pregLoop = UpdateMask<float>(sreg1);
+                    LoadRegForDtype(xSubMeanUb + aStride * remainderA, xRemainder, pregLoop, (r * VL_B32));
+                    Mul(yRemainder, xRemainder, rsqrtRemainder, pregLoop);
+                    if constexpr (hasGammaFlag) {
+                        DataCopy(gamma, gammaInUb + r * VL_B32);
+                    }
+                    if constexpr (hasBetaFlag) {
+                        DataCopy(beta, betaInUb + r * VL_B32);
+                    }
+                    if constexpr (hasGammaFlag && hasBetaFlag) {
+                        MulDstAdd(yRemainder, gamma, beta, pregLoop);
+                    } else {
+                        if constexpr (hasGammaFlag) {
+                            Mul(yRemainder, yRemainder, gamma, pregLoop);
+                        }
+                        if constexpr (hasBetaFlag) {
+                            Add(yRemainder, yRemainder, beta, pregLoop);
+                        }
+                    }
+                    StoreRegForDtype(yOutUb + aStride * remainderA, yRemainder, pregLoop, (r * VL_B32));
+                }
+            }
+        }
+    }
+
     __aicore__ inline void CopyOutMean(int64_t offset, int64_t currentANum)
     {
         LocalTensor<float> meanOutUb = meanQueue_.template DeQue<float>();
@@ -510,7 +647,6 @@ private:
     GlobalTensor<T> xGm_;
     GlobalTensor<U> betaGm_;
     GlobalTensor<U> gammaGm_;
-
     GlobalTensor<T> yGm_;
     GlobalTensor<M> meanGm_;
     GlobalTensor<M> rstdGm_;
@@ -518,6 +654,7 @@ private:
     /* variable */
     bool hasGamma_ = true;
     bool hasBeta_ = true;
+    bool hasBf16Weights_ = false;
     int64_t elemNum_ = -1;
     uint16_t blockIdx_ = 0;
     uint16_t blockNum_ = 1;
@@ -528,14 +665,14 @@ private:
 
     TQue<QuePosition::VECIN, 1> xQueue_;
     TQue<QuePosition::VECIN, 1> gammaBetaQueue_;
-
+    TQue<QuePosition::VECIN, 1> weightF32Queue_;
     TQue<QuePosition::VECOUT, 1> yQueue_;
     TQue<QuePosition::VECOUT, 1> meanQueue_;
     TQue<QuePosition::VECOUT, 1> rstdQueue_;
-
     TBuf<TPosition::VECCALC> tmpBuf;
 
     LocalTensor<U> gammaBetaInUb_;
+    LocalTensor<float> weightF32InUb_;
 };
 } // namespace LayerNormV4
 
