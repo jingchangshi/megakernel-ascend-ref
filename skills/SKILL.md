@@ -82,6 +82,57 @@ Do not treat the launcher exit alone as sufficient. Check every rank log under `
 
 For a risky runtime or packaging change, first use a cheap smoke run such as one layer, one iteration, and one idle device. Capture that device and require both AICPU and AICore files before launching a full TP8 run.
 
+## Control SGLang MegaKernel profiling with HTTP
+
+When SGLang contains the MegaKernel profiling API integration, use its existing
+`/start_profile` and `/stop_profile` endpoints with the `MK` activity. Discover
+the actual server port from the launch script or `server_args`; do not assume
+SGLang's usual port. For example, `run_mtp.sh --port 8030` requires port 8030.
+
+Before starting SGLang, disable collection so the HTTP request defines a clean
+capture window. Do this after sourcing environment scripts that may default it
+back to `ON`:
+
+```bash
+export ENABLE_PROFILE=OFF
+export ENABLE_PROFILE_AICORE=OFF
+unset SGLANG_PROFILE_V2
+```
+
+Also verify that the launcher's `PYTHONPATH` points at the SGLang checkout being
+tested. A hard-coded path to another checkout silently bypasses local API
+changes.
+
+Start profiling:
+
+```bash
+curl -X POST http://127.0.0.1:8030/start_profile \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "activities": ["MK"],
+    "mk_filter_level": 3,
+    "mk_aicore": true
+  }'
+```
+
+Send one or more inference requests, then stop future collection:
+
+```bash
+curl -X POST http://127.0.0.1:8030/stop_profile
+```
+
+`mk_filter_level` accepts `0..5`. If omitted, the worker preserves its current
+`PROFILE_FILTER_LEVEL`; if that environment variable is also absent,
+MegaKernel clamps the effective default to `0`. `mk_aicore` controls
+`ENABLE_PROFILE_AICORE`. It may be omitted to preserve the worker's existing
+setting. `MK` may be combined with ordinary profiler activities such as `CPU`
+and `GPU`.
+
+Verify that every TP rank logs both the start configuration and stop event. A
+200 response from the HTTP frontend alone does not prove that every worker
+received the setting. Capture with `msnpureport` only after `/stop_profile`
+returns and the profiled inference has completed.
+
 ## Capture and convert profiling data
 
 After the workload exits, run:
@@ -131,6 +182,13 @@ Use evidence from fresh and prior captures:
 - A successful `msnpureport` exit does not prove that profile files exist; inspect its captured tree.
 
 When changing path or loading behavior, rebuild, reinstall, use a new run ID, run a one-device smoke test, and only then repeat the expensive TP workload.
+
+For SGLang captures, pass the log from the same server process to `--op-log`.
+Do not reuse a prior day's or prior launch's log: if the mapping contains N
+names, AICore IDs at or above N remain numeric. Confirm the selected log has
+the current `[DumpOpHandles]` block and covers the maximum raw op ID. The
+current HTTP control toggles profiling but does not itself package an
+`op_name_map_*.txt`, so correct log selection remains required.
 
 ## Analyze and hand off
 
