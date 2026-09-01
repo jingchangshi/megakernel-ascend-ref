@@ -74,6 +74,6 @@ MK_DEFINE_OP(add_rms_norm,
     mk::operators::defineAddRmsNormSchema,
     mk::operators::AddRmsNormTilingFunc,
     {
-        "add_rms_norm", "add_rms_norm", "./operators/add_rms_norm/kernel/add_rms_norm.cpp", MK_KernelType::VEC, false,
+        "add_rms_norm", "add_rms_norm", "./operators/add_rms_norm/kernel/add_rms_norm.cpp", MK_KernelType::VEC, true,
     }
 );
