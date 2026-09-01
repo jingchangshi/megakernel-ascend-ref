@@ -47,10 +47,15 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_layer_norm_v4_a5_impl
     uint32_t key = tiling->tilingKey;
     switch (key) {
         case 500: LaunchLayerNormV4A5<float, float>(x, gamma, beta, y, mean, rstd, tiling, tId); break;
+        case 502: LaunchLayerNormV4A5<float, bfloat16_t>(x, gamma, beta, y, mean, rstd, tiling, tId); break;
+        
         case 510: LaunchLayerNormV4A5<half, float>(x, gamma, beta, y, mean, rstd, tiling, tId); break;
         case 511: LaunchLayerNormV4A5<half, half>(x, gamma, beta, y, mean, rstd, tiling, tId); break;
+        case 512: LaunchLayerNormV4A5<half, bfloat16_t>(x, gamma, beta, y, mean, rstd, tiling, tId); break;
+        
         case 520: LaunchLayerNormV4A5<bfloat16_t, float>(x, gamma, beta, y, mean, rstd, tiling, tId); break;
         case 522: LaunchLayerNormV4A5<bfloat16_t, bfloat16_t>(x, gamma, beta, y, mean, rstd, tiling, tId); break;
+        
         default: break;
     }
 }

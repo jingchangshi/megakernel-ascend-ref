@@ -10,9 +10,6 @@ enum LayerNormV4A5DType : uint32_t {
 };
 
 #pragma pack(push, 1)
-// The first 50 bytes are ABI-compatible with the ops-nn arch35
-// LayerNormV4TilingDataRegBaseTwoPassPerf structure. MegaKernel carries the
-// CANN tiling key in the aligned trailing field.
 struct LayerNormV4A5TilingData {
     int64_t a = 0;
     int64_t aBlockFactor = 0;
@@ -45,9 +42,19 @@ inline T LayerNormV4A5CeilDiv(T x, T y)
 
 inline uint32_t LayerNormV4A5Key(uint32_t xDtype, uint32_t paramDtype)
 {
+    // 支持的组合：
+    // x=F32, param=F32 -> 500
+    // x=F32, param=BF16 -> 502
+    // x=FP16, param=F32 -> 510
+    // x=FP16, param=FP16 -> 511
+    // x=FP16, param=BF16 -> 512
+    // x=BF16, param=F32 -> 520
+    // x=BF16, param=BF16 -> 522
     if (xDtype == LNV4_A5_FLOAT && paramDtype == LNV4_A5_FLOAT) return 500;
+    if (xDtype == LNV4_A5_FLOAT && paramDtype == LNV4_A5_BF16) return 502;
     if (xDtype == LNV4_A5_FP16 && paramDtype == LNV4_A5_FLOAT) return 510;
     if (xDtype == LNV4_A5_FP16 && paramDtype == LNV4_A5_FP16) return 511;
+    if (xDtype == LNV4_A5_FP16 && paramDtype == LNV4_A5_BF16) return 512;
     if (xDtype == LNV4_A5_BF16 && paramDtype == LNV4_A5_FLOAT) return 520;
     if (xDtype == LNV4_A5_BF16 && paramDtype == LNV4_A5_BF16) return 522;
     return 0;
@@ -66,10 +73,13 @@ inline bool MakeLayerNormV4A5Tiling(
     constexpr int64_t kColThreshold = 8192;
 
     if (numRow == 0 || numCol == 0) return false;
+    
+    // 确定参数数据类型
     uint32_t paramDtype = gammaNull ? (betaNull ? xDtype : betaDtype) : gammaDtype;
     if ((!gammaNull && gammaDtype != paramDtype) || (!betaNull && betaDtype != paramDtype)) {
         return false;
     }
+    
     uint32_t key = LayerNormV4A5Key(xDtype, paramDtype);
     if (key == 0) return false;
 
@@ -77,6 +87,7 @@ inline bool MakeLayerNormV4A5Tiling(
     int64_t paramElemSize = paramDtype == LNV4_A5_FLOAT ? 4 : 2;
     int64_t elemAlign = kBlockSize / xElemSize;
     int64_t rAlign = LayerNormV4A5CeilDiv<int64_t>(numCol, elemAlign) * elemAlign;
+    
     if (rAlign > 4 * kVlFp32 * kVlFp32 ||
         (numRow >= kRowThreshold && rAlign >= kColThreshold)) {
         return false;
@@ -84,15 +95,18 @@ inline bool MakeLayerNormV4A5Tiling(
 
     int64_t ubCanUseSize = kUbSize - kVlFp32 * static_cast<int64_t>(sizeof(float)) * 4;
     int64_t rowWeight = 2 * paramElemSize + 4 * xElemSize + sizeof(float);
+    
     auto canFit = [&](int64_t curA) {
         int64_t curAAlign = LayerNormV4A5CeilDiv<int64_t>(curA, 8) * 8;
         return curA * rAlign * rowWeight <= ubCanUseSize - 4 * curAAlign;
     };
+    
     if (!canFit(1)) return false;
 
     int64_t aBlockFactor = LayerNormV4A5CeilDiv<int64_t>(numRow, kCoreNum);
     int64_t blockNum = LayerNormV4A5CeilDiv<int64_t>(numRow, aBlockFactor);
     int64_t aUbFactor = std::min<int64_t>(ubCanUseSize / (rAlign * rowWeight), aBlockFactor);
+    
     while (aUbFactor > 0 && !canFit(aUbFactor)) --aUbFactor;
     if (aUbFactor == 0) return false;
 

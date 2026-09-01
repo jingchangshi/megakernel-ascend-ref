@@ -18,6 +18,7 @@ mk::SchemaBuilder defineLayerNormV4A5Schema()
         .poolHint(MemoryPool::Recyclable);
     op.output("rstd").like(op.input("x")).shape({dim("x", 0), cst(1)}).dtype(DType::F32)
         .poolHint(MemoryPool::Recyclable);
+    
     op.outputTile("y").tileDims("m", "n")
         .reads("x", {axismap::dim("m"), axismap::all()})
         .reads("gamma", {axismap::all()}).reads("beta", {axismap::all()});
@@ -53,6 +54,7 @@ std::vector<mk::TileSize> LayerNormV4A5TilingFunc(
     const auto& normalizedShape = ctx.inputs[1];
     const auto& gamma = ctx.inputs[2];
     const auto& beta = ctx.inputs[3];
+    
     uint64_t normalizedRank = ShapeNumel(normalizedShape.shape);
     if (normalizedRank == 0 || normalizedRank == UINT64_MAX || normalizedRank > x.shape.size()) return {};
 
@@ -74,9 +76,15 @@ std::vector<mk::TileSize> LayerNormV4A5TilingFunc(
     if (epsIt != ctx.attrs.items.end()) {
         if (auto value = std::get_if<double>(&epsIt->second)) epsilon = static_cast<float>(*value);
     }
+    
     uint32_t xDtype = MapA5DType(x.dtype);
     uint32_t gammaDtype = MapA5DType(gamma.dtype);
     uint32_t betaDtype = MapA5DType(beta.dtype);
+    
+    if (xDtype == UINT32_MAX || gammaDtype == UINT32_MAX || betaDtype == UINT32_MAX) {
+        return {};
+    }
+    
     if (!MakeLayerNormV4A5Tiling(static_cast<uint32_t>(rows), static_cast<uint32_t>(cols), epsilon,
                                  xDtype, gammaDtype, betaDtype, gammaNull, betaNull, tilingData)) {
         return {};

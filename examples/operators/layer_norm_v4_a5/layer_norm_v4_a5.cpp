@@ -7,12 +7,78 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <cstring>
+#include <string>
 
 #include "bfloat16.h"
 using bfloat16 = op::bfloat16;
 
-int main() {
+// 解析数据类型
+mk::DType ParseDType(const char* str) {
+    if (strcmp(str, "f32") == 0 || strcmp(str, "float") == 0) {
+        return mk::DType::F32;
+    } else if (strcmp(str, "fp16") == 0 || strcmp(str, "half") == 0) {
+        return mk::DType::FP16;
+    } else if (strcmp(str, "bf16") == 0) {
+        return mk::DType::BF16;
+    } else {
+        std::cerr << "Invalid dtype: " << str << ", using bf16" << std::endl;
+        return mk::DType::BF16;
+    }
+}
+
+const char* DTypeToString(mk::DType dtype) {
+    switch (dtype) {
+        case mk::DType::F32: return "F32";
+        case mk::DType::FP16: return "FP16";
+        case mk::DType::BF16: return "BF16";
+        default: return "Unknown";
+    }
+}
+
+int main(int argc, char* argv[]) {
     using namespace mk;
+
+    // 默认配置
+    DType xDtype = DType::BF16;
+    DType gammaDtype = DType::F32;
+    DType betaDtype = DType::F32;
+    int64_t M = 256;
+    int64_t N = 6144;
+    float epsilon = 1e-6f;
+
+    // 解析命令行参数
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-x") == 0 && i + 1 < argc) {
+            xDtype = ParseDType(argv[++i]);
+        } else if (strcmp(argv[i], "-g") == 0 && i + 1 < argc) {
+            gammaDtype = ParseDType(argv[++i]);
+        } else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc) {
+            betaDtype = ParseDType(argv[++i]);
+        } else if (strcmp(argv[i], "-M") == 0 && i + 1 < argc) {
+            M = std::stoll(argv[++i]);
+        } else if (strcmp(argv[i], "-N") == 0 && i + 1 < argc) {
+            N = std::stoll(argv[++i]);
+        } else if (strcmp(argv[i], "-e") == 0 && i + 1 < argc) {
+            epsilon = std::stof(argv[++i]);
+        } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            std::cout << "Usage: " << argv[0] << " [options]" << std::endl;
+            std::cout << "  -x <f32|fp16|bf16>  Input x dtype (default: bf16)" << std::endl;
+            std::cout << "  -g <f32|fp16|bf16>  Gamma weight dtype (default: f32)" << std::endl;
+            std::cout << "  -b <f32|fp16|bf16>  Beta weight dtype (default: f32)" << std::endl;
+            std::cout << "  -M <rows>            Number of rows (default: 256)" << std::endl;
+            std::cout << "  -N <cols>            Number of cols (default: 6144)" << std::endl;
+            std::cout << "  -e <epsilon>         Epsilon (default: 1e-6)" << std::endl;
+            std::cout << "  -h, --help           Show this help" << std::endl;
+            return 0;
+        }
+    }
+
+    std::cout << "=== LayerNormV4 A5 Test ===" << std::endl;
+    std::cout << "x: " << DTypeToString(xDtype) 
+              << ", gamma: " << DTypeToString(gammaDtype)
+              << ", beta: " << DTypeToString(betaDtype) << std::endl;
+    std::cout << "Shape: M=" << M << ", N=" << N << std::endl;
 
     const char* devIdEnv = std::getenv("DEVICE_ID");
     int32_t deviceId = devIdEnv ? std::stoi(devIdEnv) : 0;
@@ -23,15 +89,10 @@ int main() {
 
     GraphBuilder gb;
 
-    // ===== 混合精度：x=BF16, gamma=F32, beta=F32 =====
-    int64_t M = 256;
-    int64_t N = 6144;
-    float epsilon = 1e-6f;
-
-    GraphTensor x = gb.tensor("X", {M, N}, DType::BF16).pool(MemoryPool::Recyclable);
+    GraphTensor x = gb.tensor("X", {M, N}, xDtype).pool(MemoryPool::Recyclable);
     GraphTensor normalizedShape = gb.tensor("normalized_shape", {1}, DType::I32).pool(MemoryPool::Recyclable);
-    GraphTensor gamma = gb.tensor("gamma", {N}, DType::F32).pool(MemoryPool::Recyclable);   // F32
-    GraphTensor beta = gb.tensor("beta", {N}, DType::F32).pool(MemoryPool::Recyclable);      // F32
+    GraphTensor gamma = gb.tensor("gamma", {N}, gammaDtype).pool(MemoryPool::Recyclable);
+    GraphTensor beta = gb.tensor("beta", {N}, betaDtype).pool(MemoryPool::Recyclable);
 
     OpAttributes attrs;
     attrs.items["epsilon"] = static_cast<double>(epsilon);
@@ -47,42 +108,122 @@ int main() {
     compileOpts.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME") ?: "";
     auto plan = compiler.buildLaunchPlan(graph, compileOpts);
 
-    // ===== 准备数据：x=BF16, gamma/beta=F32 =====
-    std::vector<bfloat16> hostX(M * N);
+    // 准备数据 - 根据类型分配
     std::vector<int32_t> hostNormalizedShape = {static_cast<int32_t>(N)};
-    std::vector<float> hostGamma(N);     // F32
-    std::vector<float> hostBeta(N);      // F32
-    std::vector<bfloat16> hostY(M * N);  // 输出 y 是 BF16
-    std::vector<float> hostMean(M);      // mean 始终 F32
-    std::vector<float> hostRstd(M);      // rstd 始终 F32
+    std::vector<float> hostMean(M);
+    std::vector<float> hostRstd(M);
 
-    // 初始化 x (BF16)
-    for (size_t i = 0; i < hostX.size(); i++) {
-        hostX[i] = bfloat16((float)((i % 20)) / 2.0f + 0.5f);
+    // 输入 x
+    std::vector<float> hostX_f32;
+    std::vector<half> hostX_fp16;
+    std::vector<bfloat16> hostX_bf16;
+
+    // gamma
+    std::vector<float> hostGamma_f32;
+    std::vector<half> hostGamma_fp16;
+    std::vector<bfloat16> hostGamma_bf16;
+
+    // beta
+    std::vector<float> hostBeta_f32;
+    std::vector<half> hostBeta_fp16;
+    std::vector<bfloat16> hostBeta_bf16;
+
+    // 输出 y
+    std::vector<float> hostY_f32;
+    std::vector<half> hostY_fp16;
+    std::vector<bfloat16> hostY_bf16;
+
+    // 分配内存
+    if (xDtype == DType::F32) {
+        hostX_f32.resize(M * N);
+        hostY_f32.resize(M * N);
+    } else if (xDtype == DType::FP16) {
+        hostX_fp16.resize(M * N);
+        hostY_fp16.resize(M * N);
+    } else {
+        hostX_bf16.resize(M * N);
+        hostY_bf16.resize(M * N);
     }
-    // 初始化 gamma (F32)
-    for (size_t i = 0; i < hostGamma.size(); i++) {
-        hostGamma[i] = 1.0f;
+
+    if (gammaDtype == DType::F32) {
+        hostGamma_f32.resize(N);
+    } else if (gammaDtype == DType::FP16) {
+        hostGamma_fp16.resize(N);
+    } else {
+        hostGamma_bf16.resize(N);
     }
-    // 初始化 beta (F32)
-    for (size_t i = 0; i < hostBeta.size(); i++) {
-        hostBeta[i] = 0.0f;
+
+    if (betaDtype == DType::F32) {
+        hostBeta_f32.resize(N);
+    } else if (betaDtype == DType::FP16) {
+        hostBeta_fp16.resize(N);
+    } else {
+        hostBeta_bf16.resize(N);
+    }
+
+    // 初始化数据
+    for (size_t i = 0; i < M * N; i++) {
+        float val = (float)((i % 20)) / 2.0f + 0.5f;
+        if (xDtype == DType::F32) {
+            hostX_f32[i] = val;
+        } else if (xDtype == DType::FP16) {
+            hostX_fp16[i] = half(val);
+        } else {
+            hostX_bf16[i] = bfloat16(val);
+        }
+    }
+
+    for (size_t i = 0; i < N; i++) {
+        if (gammaDtype == DType::F32) {
+            hostGamma_f32[i] = 1.0f;
+        } else if (gammaDtype == DType::FP16) {
+            hostGamma_fp16[i] = half(1.0f);
+        } else {
+            hostGamma_bf16[i] = bfloat16(1.0f);
+        }
+
+        if (betaDtype == DType::F32) {
+            hostBeta_f32[i] = 0.0f;
+        } else if (betaDtype == DType::FP16) {
+            hostBeta_fp16[i] = half(0.0f);
+        } else {
+            hostBeta_bf16[i] = bfloat16(0.0f);
+        }
     }
 
     BufferManager<> bufferManager(plan);
     bufferManager.allocate();
-    bufferManager.copyToTensor("X", hostX.data());
+
+    // 拷贝输入
+    if (xDtype == DType::F32) {
+        bufferManager.copyToTensor("X", hostX_f32.data());
+    } else if (xDtype == DType::FP16) {
+        bufferManager.copyToTensor("X", hostX_fp16.data());
+    } else {
+        bufferManager.copyToTensor("X", hostX_bf16.data());
+    }
+
     bufferManager.copyToTensor("normalized_shape", hostNormalizedShape.data());
-    bufferManager.copyToTensor("gamma", hostGamma.data());
-    bufferManager.copyToTensor("beta", hostBeta.data());
+
+    if (gammaDtype == DType::F32) {
+        bufferManager.copyToTensor("gamma", hostGamma_f32.data());
+    } else if (gammaDtype == DType::FP16) {
+        bufferManager.copyToTensor("gamma", hostGamma_fp16.data());
+    } else {
+        bufferManager.copyToTensor("gamma", hostGamma_bf16.data());
+    }
+
+    if (betaDtype == DType::F32) {
+        bufferManager.copyToTensor("beta", hostBeta_f32.data());
+    } else if (betaDtype == DType::FP16) {
+        bufferManager.copyToTensor("beta", hostBeta_fp16.data());
+    } else {
+        bufferManager.copyToTensor("beta", hostBeta_bf16.data());
+    }
+
     bufferManager.bindOpHandles();
 
     int64_t numBlocks = std::min<int64_t>(M, 24);
-
-    std::cout << "=== LayerNormV4 A5 Mixed Precision Test ===" << std::endl;
-    std::cout << "x: BF16, gamma: F32, beta: F32" << std::endl;
-    std::cout << "Shape: M=" << M << ", N=" << N << std::endl;
-    std::cout << "normalized_shape: [" << hostNormalizedShape[0] << "]" << std::endl;
 
     aclrtLaunchMega(plan.opHandles.data(), plan.opHandles.size(),
                     static_cast<uint32_t>(numBlocks), 1, stm,
@@ -91,56 +232,102 @@ int main() {
 
     aclrtSynchronizeStream(stm);
 
-    bufferManager.copyFromTensor(hostY.data(), y_id);
+    // 拷贝输出
+    if (xDtype == DType::F32) {
+        bufferManager.copyFromTensor(hostY_f32.data(), y_id);
+    } else if (xDtype == DType::FP16) {
+        bufferManager.copyFromTensor(hostY_fp16.data(), y_id);
+    } else {
+        bufferManager.copyFromTensor(hostY_bf16.data(), y_id);
+    }
+
     bufferManager.copyFromTensor(hostMean.data(), mean_id);
     bufferManager.copyFromTensor(hostRstd.data(), rstd_id);
 
-    // ===== Golden：全 F32 计算，y 模拟 BF16 截断 =====
+    // 计算期望值
     std::vector<float> hostY_expected(M * N);
     std::vector<float> hostMean_expected(M);
     std::vector<float> hostRstd_expected(M);
+
     for (int64_t row = 0; row < M; row++) {
-        // 计算 mean
         float sum = 0.0f;
         for (int64_t col = 0; col < N; col++) {
-            float val = static_cast<float>(hostX[row * N + col]);
+            float val;
+            if (xDtype == DType::F32) {
+                val = hostX_f32[row * N + col];
+            } else if (xDtype == DType::FP16) {
+                val = static_cast<float>(hostX_fp16[row * N + col]);
+            } else {
+                val = static_cast<float>(hostX_bf16[row * N + col]);
+            }
             sum += val;
         }
         float mean = sum / N;
         hostMean_expected[row] = mean;
 
-        // 计算 rstd
         float sum_sq = 0.0f;
         for (int64_t col = 0; col < N; col++) {
-            float val = static_cast<float>(hostX[row * N + col]);
+            float val;
+            if (xDtype == DType::F32) {
+                val = hostX_f32[row * N + col];
+            } else if (xDtype == DType::FP16) {
+                val = static_cast<float>(hostX_fp16[row * N + col]);
+            } else {
+                val = static_cast<float>(hostX_bf16[row * N + col]);
+            }
             float diff = val - mean;
             sum_sq += diff * diff;
         }
         float var = sum_sq / N;
-        if (var < 0.0f) {
-            var = 0.0f;
-        }
         float rstd = 1.0f / std::sqrt(var + epsilon);
         hostRstd_expected[row] = rstd;
 
-        // 计算 y = (x - mean) * rstd * gamma + beta
-        // gamma/beta 是 F32，结果转 BF16 模拟精度损失
         for (int64_t col = 0; col < N; col++) {
-            float val = static_cast<float>(hostX[row * N + col]);
-            float gamma_val = hostGamma[col];   // F32
-            float beta_val = hostBeta[col];      // F32
+            float val;
+            if (xDtype == DType::F32) {
+                val = hostX_f32[row * N + col];
+            } else if (xDtype == DType::FP16) {
+                val = static_cast<float>(hostX_fp16[row * N + col]);
+            } else {
+                val = static_cast<float>(hostX_bf16[row * N + col]);
+            }
+
+            float gamma_val, beta_val;
+            if (gammaDtype == DType::F32) {
+                gamma_val = hostGamma_f32[col];
+            } else if (gammaDtype == DType::FP16) {
+                gamma_val = static_cast<float>(hostGamma_fp16[col]);
+            } else {
+                gamma_val = static_cast<float>(hostGamma_bf16[col]);
+            }
+
+            if (betaDtype == DType::F32) {
+                beta_val = hostBeta_f32[col];
+            } else if (betaDtype == DType::FP16) {
+                beta_val = static_cast<float>(hostBeta_fp16[col]);
+            } else {
+                beta_val = static_cast<float>(hostBeta_bf16[col]);
+            }
+
             float y_val = (val - mean) * rstd * gamma_val + beta_val;
-            // 模拟 BF16 精度损失
-            hostY_expected[row * N + col] = static_cast<float>(bfloat16(y_val));
+
+            // 根据输出类型截断
+            if (xDtype == DType::F32) {
+                hostY_expected[row * N + col] = y_val;
+            } else if (xDtype == DType::FP16) {
+                hostY_expected[row * N + col] = static_cast<float>(half(y_val));
+            } else {
+                hostY_expected[row * N + col] = static_cast<float>(bfloat16(y_val));
+            }
         }
     }
 
+    // 验证
     auto check = [&](const char* name, const std::vector<float>& actual,
                      const std::vector<float>& expected, size_t count) {
         int err_cnt = 0;
         int nan_inf_cnt = 0;
         float max_rel_err = 0.0f;
-        // ===== y 的容差放宽，因为 BF16 精度较低 =====
         float rtol = (name[0] == 'y') ? 1e-1f : 1e-2f;
         float atol = (name[0] == 'y') ? 1e-2f : 1e-3f;
 
@@ -149,18 +336,16 @@ int main() {
             float e = expected[i];
 
             if (std::isnan(a) || std::isinf(a)) {
-                if (nan_inf_cnt < 5) {
-                    std::cout << "[" << name << "] At " << i << " Invalid value: " << a << std::endl;
-                }
                 nan_inf_cnt++;
                 continue;
             }
 
             float abs_err = std::abs(a - e);
-            float rel_err = (e != 0) ? abs_err / std::abs(e) : abs_err;
+            float rel_err = (std::abs(e) > 1e-6f) ? abs_err / std::abs(e) : abs_err;
             max_rel_err = std::max(max_rel_err, rel_err);
 
-            if (abs_err > atol && rel_err > rtol) {
+            // 修复：使用 OR 而不是 AND
+            if (abs_err > atol || rel_err > rtol) {
                 if (err_cnt < 5) {
                     std::cout << "[" << name << "] At " << i << " expected=" << e
                               << ", actual=" << a
@@ -175,21 +360,28 @@ int main() {
         if (!nan_inf_cnt && !err_cnt) {
             std::cout << "[" << name << "] Accuracy verification passed!" << std::endl;
             return 0;
-        } else if (nan_inf_cnt) {
-            std::cout << "[" << name << "] Failed: " << nan_inf_cnt << " NaN/Inf values" << std::endl;
-            return nan_inf_cnt;
         } else {
-            std::cout << "[" << name << "] Accuracy failed: " << err_cnt << " values out of tolerance" << std::endl;
-            return err_cnt;
+            std::cout << "[" << name << "] Accuracy failed: " 
+                      << nan_inf_cnt << " NaN/Inf, " << err_cnt << " out of tolerance" << std::endl;
+            return nan_inf_cnt + err_cnt;
         }
     };
 
+    // 转换输出为 float
     std::vector<float> hostY_float(M * N);
-    for (size_t i = 0; i < hostY.size(); i++) {
-        hostY_float[i] = static_cast<float>(hostY[i]);
+    if (xDtype == DType::F32) {
+        hostY_float = hostY_f32;
+    } else if (xDtype == DType::FP16) {
+        for (size_t i = 0; i < hostY_float.size(); i++) {
+            hostY_float[i] = static_cast<float>(hostY_fp16[i]);
+        }
+    } else {
+        for (size_t i = 0; i < hostY_float.size(); i++) {
+            hostY_float[i] = static_cast<float>(hostY_bf16[i]);
+        }
     }
 
-    std::cout << "=== LayerNormV4 A5 Mixed Precision Test Results ===" << std::endl;
+    std::cout << "=== Test Results ===" << std::endl;
 
     int total_err = 0;
     total_err += check("y", hostY_float, hostY_expected, hostY_float.size());
