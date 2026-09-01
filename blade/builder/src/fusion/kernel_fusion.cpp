@@ -15,6 +15,9 @@
 #ifndef MK_PROJECT_SOURCE_DIR
 #define MK_PROJECT_SOURCE_DIR "."
 #endif
+#ifndef MK_BUILD_DIR
+#define MK_BUILD_DIR "./build"
+#endif
 
 namespace mk {
 
@@ -26,6 +29,7 @@ struct PhaseInfo {
     int opId;
     std::string opType;
     std::string sourcePath;
+    std::string objectPath;
     std::string implName;        // kernelName + "_impl"
     MK_KernelType tileOpType;    // Cube / Vector / Mix
     uint32_t globalTileStart;    // in the original plan's tile id space
@@ -119,6 +123,20 @@ std::string resolveKernelSourcePath(const OpRegistryEntry &entry)
     }
 
     return original;
+}
+
+std::string resolveKernelObjectPath(const OpRegistryEntry &entry)
+{
+    fs::path objectName(entry.tileOpObjectName);
+    if (objectName.empty()) {
+        return {};
+    }
+    if (objectName.is_absolute() || objectName.has_parent_path()) {
+        return genericPath(objectName);
+    }
+    return genericPath(fs::path(MK_BUILD_DIR) / "examples/operators" /
+                       objectName / "register" /
+                       (entry.tileOpObjectName + ".tmp.o"));
 }
 
 template <class T>
@@ -307,7 +325,7 @@ KernelFusionResult generateFusedKernel(
                 op.inputs.size() + op.outputs.size() + op.workspaces.size());
 
         phases.push_back(PhaseInfo{
-            opId, op.type, entry->tileOpSourcePath,
+            opId, op.type, entry->tileOpSourcePath, resolveKernelObjectPath(*entry),
             entry->tileOpFunction + "_impl",
             entry->tileOpType,
             globalStart, tileCount,
@@ -482,13 +500,25 @@ KernelFusionResult generateFusedKernel(
        << " | [" << rowPtrSlot << "] rowPtr"
        << " | [" << colIdxSlot << "] colIdx (all HBM)\n\n";
 
-    // Includes (deduplicated — same op type fused multiple times must not
-    // #include the same .cpp twice, as that would cause duplicate definitions).
+    // Compile only the wrapper. Operator implementations are declared here and
+    // linked from their relocatable build objects, keeping their headers and
+    // file-scope symbols in separate translation units.
     KernelFusionResult result;
-    std::unordered_set<std::string> includedPaths;
+    os << "#include \"kernel_operator.h\"\n\n";
+    std::unordered_set<std::string> declaredImpls;
+    std::unordered_set<std::string> linkedObjects;
     for (const auto &p : phases) {
-        if (includedPaths.insert(p.sourcePath).second) {
-            os << "#include \"" << p.sourcePath << "\"\n";
+        if (p.objectPath.empty()) {
+            throw std::runtime_error(
+                "generateFusedKernel: '" + p.opType + "' has no objectName");
+        }
+        if (declaredImpls.insert(p.implName).second) {
+            os << "extern \"C\" __attribute__((noinline)) __aicore__ void "
+               << p.implName
+               << "(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t);\n";
+        }
+        if (linkedObjects.insert(p.objectPath).second) {
+            result.objectPaths.push_back(p.objectPath);
         }
         result.sourcePaths.push_back(p.sourcePath);
     }
@@ -507,7 +537,6 @@ KernelFusionResult generateFusedKernel(
     std::string fusedName = "fused";
     for (const auto &p : phases) fusedName += "_" + p.opType;
 
-    // No external declarations — device functions cannot have file-scope data.
     // All sync logic is inlined as hardcoded atomic operations.
     os << "// tileId = coreId (0..numCores-1), tileCnt = fusedTileCount.\n"
        << "// All HBM buffers pre-initialized by BufferManager.\n"

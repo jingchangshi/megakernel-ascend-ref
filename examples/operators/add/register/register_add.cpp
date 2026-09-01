@@ -102,6 +102,6 @@ MK_DEFINE_OP(add,
     mk::operators::defineAddSchema,
     mk::operators::AddTilingFunc,
     {
-        "add", "add", "./operators/add/kernel/add.cpp", mk::TileOpTypeVector,
+        "add", "add", "./operators/add/kernel/add.cpp", mk::TileOpTypeVector, true,
     }
 );

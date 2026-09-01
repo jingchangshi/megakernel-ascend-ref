@@ -32,6 +32,7 @@ struct FusedIoLayout {
 struct KernelFusionResult {
     std::string source;
     std::vector<std::string> sourcePaths;
+    std::vector<std::string> objectPaths;
     FusedIoLayout ioLayout;
 };
 

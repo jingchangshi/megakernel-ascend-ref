@@ -221,6 +221,10 @@ std::string buildFusionSignature(
         // text is unchanged.
         oss << path << "@" << hexHash(readTextFile(sourcePath)) << ";";
     }
+    oss << "|objectPaths:";
+    for (const auto &path : fusionResult.objectPaths) {
+        oss << path << "@" << hexHash(readTextFile(path)) << ";";
+    }
     oss << "|source:" << fusionResult.source;
     return oss.str();
 }
@@ -312,12 +316,20 @@ StaticFusionArtifact compileOrLoadFusedKernel(
         "ccec " + flags + " " + includes + " " +
         "--cce-aicore-arch=" + arch + " " +
         "-o " + tmpOFile + " " + srcFile + " 2>&1";
+    std::string linkedObjects;
+    for (const auto &objectPath : fusionResult.objectPaths) {
+        if (!fileExists(objectPath)) {
+            throw std::runtime_error(
+                "missing relocatable operator object for static fusion: " + objectPath);
+        }
+        linkedObjects += " " + objectPath;
+    }
     const std::string cmd2 =
-        "ld.lld -m aicorelinux -Ttext=0 -static "
-        "-o " + oFile + " " + tmpOFile + " 2>&1";
+        "ld.lld --allow-multiple-definition -m aicorelinux -Ttext=0 -static "
+        "-o " + oFile + " " + tmpOFile + linkedObjects + " 2>&1";
 
     const std::string compileKey = hexHash(
-        std::string("static-fusion-v1\n") +
+        std::string("static-fusion-v2-extern-objects\n") +
         fusionResult.source + "\n" + flags + "\n" + includes + "\n" +
         arch + "\n" + cmd1 + "\n" + cmd2);
 

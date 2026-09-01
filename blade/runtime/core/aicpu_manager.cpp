@@ -609,6 +609,67 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
     // 导致每次在 AIC/AIV 间切换时另一侧 round-robin 起点被错误回退到 startId。
     uint32_t& lastBID = (type == OP_TYPE_VEC) ? ti.lastAivBID : ti.lastAicBID;
 
+    // A MIX tile must run on one AIC together with all AIV sub-cores that are
+    // physically paired with it.  Selecting from cubeIdleBitmap alone can
+    // therefore choose an idle AIC whose paired AIVs are busy with standalone
+    // vector work.  The AIC half then starts early and waits for its AIV half.
+    // Score the complete physical core group instead: prefer a wholly idle
+    // group, otherwise minimize its worst queue depth and then its total load.
+    if (type == OP_TYPE_MIX) {
+        const int32_t startId = static_cast<int32_t>(ti.startBID);
+        const int32_t endId = static_cast<int32_t>(ti.endBID);
+        const int32_t range = endId - startId;
+        if (range <= 0) {
+            return startId;
+        }
+
+        int32_t robinOffset = 0;
+        if (lastBID >= static_cast<uint32_t>(startId) &&
+            lastBID < static_cast<uint32_t>(endId)) {
+            robinOffset = static_cast<int32_t>(lastBID) - startId + 1;
+            if (robinOffset >= range) {
+                robinOffset -= range;
+            }
+        }
+
+        const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
+        const int32_t blockDim = g_lctx.blockDim;
+        const int32_t vdc = g_lctx.vdc;
+        int32_t bestId = startId + robinOffset;
+        uint32_t bestMaxLoad = UINT32_MAX;
+        uint32_t bestTotalLoad = UINT32_MAX;
+
+        for (int32_t i = 0; i < range; ++i) {
+            int32_t off = robinOffset + i;
+            if (off >= range) {
+                off -= range;
+            }
+            const int32_t cid = startId + off;
+            uint32_t maxLoad = fastCnt[cid];
+            uint32_t totalLoad = fastCnt[cid];
+            const int32_t vecBase = blockDim + cid * vdc;
+            for (int32_t j = 0; j < vdc; ++j) {
+                const uint32_t load = fastCnt[vecBase + j];
+                maxLoad = std::max(maxLoad, load);
+                totalLoad += load;
+            }
+
+            if (maxLoad == 0) {
+                lastBID = static_cast<uint32_t>(cid);
+                return cid;
+            }
+            if (maxLoad < bestMaxLoad ||
+                (maxLoad == bestMaxLoad && totalLoad < bestTotalLoad)) {
+                bestId = cid;
+                bestMaxLoad = maxLoad;
+                bestTotalLoad = totalLoad;
+            }
+        }
+
+        lastBID = static_cast<uint32_t>(bestId);
+        return bestId;
+    }
+
     // 快路径：存在空闲核，直接 ctz 定位（O(1)）
     if (type == OP_TYPE_VEC) {
         const uint64_t bm = ti.vecIdleBitmap;
@@ -940,22 +1001,39 @@ static void lazyEnqueAicTiles(uint16_t tid)
     // doCnt <= unUsedAic <= cubeRange <= 36，缓冲区 128 足够覆盖（越界由下方回退分支兜底）。
 	//PROFILE_BEGIN_L(getCIDBatchToLaunch, LOG_LEVEL_0)
     uint32_t cids[128];
-    int32_t cidCnt = getCIDBatchToLaunch(tid, OP_TYPE_CUBE, doCnt, cids);
+    bool hasMix = false;
+    for (int i = 0; i < doCnt; ++i) {
+        if (lazy.indexAic[i]->opType == OP_TYPE_MIX) {
+            hasMix = true;
+            break;
+        }
+    }
+    int32_t cidCnt = doCnt;
+    if (hasMix) {
+        // MIX selection depends on the load of the AIC and all of its paired
+        // AIVs. Select and reserve each group immediately through doLaunch;
+        // a cube-only batch can keep using the cheaper water-filling helper.
+        for (int i = 0; i < doCnt; ++i) {
+            cids[i] = getCIDToLaunch(tid, lazy.indexAic[i]->opType);
+            doLaunch(cids[i], *lazy.indexAic[i]);
+            if (lazy.indexAic[i]->opType == OP_TYPE_MIX) {
+                const uint32_t vecBase = blockDim + cids[i] * vdc;
+                for (uint32_t j = 0; j < vdc; ++j) {
+                    doLaunch(vecBase + j, *lazy.indexAic[i]);
+                }
+            }
+        }
+    } else {
+        cidCnt = getCIDBatchToLaunch(tid, OP_TYPE_CUBE, doCnt, cids);
+    }
 	//PROFILE_END_L(getCIDBatchToLaunch, LOG_LEVEL_0, curTid);
 
 	//PROFILE_BEGIN_L(mixLaunchLoop, LOG_LEVEL_0)
-    for (int i = 0; i < cidCnt; ++i) {
-        doLaunch(cids[i], *lazy.indexAic[i]);
+    if (!hasMix) {
+        for (int i = 0; i < cidCnt; ++i) {
+            doLaunch(cids[i], *lazy.indexAic[i]);
+        }
     }
-	for (int j = 0; j < vdc; ++j) {
-		const uint32_t vecBase = blockDim + j;
-	    for (int i = 0; i < cidCnt; ++i) {
-		    const auto* taskEle = lazy.indexAic[i];
-			if (taskEle->opType == OP_TYPE_MIX) {
-		        doLaunch(vecBase + cids[i] * vdc, *taskEle);
-            }
-	    }
-	}
 	//PROFILE_END_L(mixLaunchLoop, LOG_LEVEL_0, curTid);
 
     lazy.indexAic.clear();
@@ -1354,7 +1432,7 @@ extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, voi
         uint32_t cId = getCIDToLaunch(curTid, OP_TYPE_VEC);
         doLaunch(cId, task);
     } else {
-        uint32_t cId = getCIDToLaunch(curTid, OP_TYPE_CUBE);
+        uint32_t cId = getCIDToLaunch(curTid, opType);
         g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
         doLaunch(cId, task);
         if (opType == OP_TYPE_MIX) {
