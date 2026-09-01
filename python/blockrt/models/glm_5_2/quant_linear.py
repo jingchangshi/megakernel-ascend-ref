@@ -26,28 +26,30 @@ class MXFP8Linear(nn.Module):
         out_features: Output dimension.
         block_size: MX block size for quantization (default 32).
     """
-
-    def __init__(self, in_features: int, out_features: int, block_size: int = 32):
+    def __init__(self, in_features: int, out_features: int, block_size: int = 32, is_gate_up = False):
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
-        self.block_size = block_size
+        self.is_gate_up = is_gate_up
 
-        # in_features/out_features are logical dimensions. Physical FP4x2
-        # storage halves the logical K-block dimension because one uint8 holds
-        # two FP4 values.
+        actual_out = out_features * 2 if is_gate_up else out_features
         self.weight = nn.Parameter(
-            torch.empty(out_features, int(in_features / 2), dtype=torch.float8_e4m3fn),
+            torch.empty(
+                actual_out,
+                in_features,
+                dtype=torch.float8_e4m3fn
+            ),
             requires_grad=False,
         )
-        # Per-block E8M0 scales: [N, K/64, 2].
+        # Per-block scale (e8m0) — blocks run along the K (in_features) dimension,
+        # NOT out_features.  n_blocks = K_bytes / block_size.
         n_blocks = (in_features + block_size - 1) // block_size
         self.weight_scale = nn.Parameter(
-            torch.empty(out_features, int(n_blocks / 2), dtype=torch.float8_e4m3fn),
+            torch.empty(actual_out, n_blocks, dtype=torch.uint8),
             requires_grad=False,
         )
 
-    def forward(self, x: Tensor) -> Tensor:
+    def forward(self, x: Tensor, x_scale: Tensor) -> Tensor:
         """Forward: FP8 * FP8 matmul → BF16 output.
 
         Args:
@@ -58,29 +60,11 @@ class MXFP8Linear(nn.Module):
             BF16 tensor of shape ``[*, out_features]``.
         """
         orig_shape = x.shape
-        #print(f"MXFP8Linear{x.shape=}", flush=True)
-        x_2d = x#.reshape(-1, self.in_features)
-        #print(f"MXFP8Linear{x_2d.shape=}", flush=True)
-
-        # matmul_mxfp8: A 2D FP8, B 4D(nz) FP8 → FP32
-        # B needs to be reshaped to N * nz format for the kernel
-        # dequantScaleA=1.0 means A is already-scaled (scale baked into the value)
-        # weight_scale is the per-block dequant scale for weights
-
-        # For now, use a simpler path: cast → FP32 matmul fallback
-        # until matmul_mxfp8 supports 2D * 2D directly
-        # if x_2d.dtype == torch.float8_e4m3fn:
-        #     x_bf16 = x_2d.to(torch.bfloat16)
-        # else:
-        #     x_bf16 = x_2d
-
-        #w_bf16 = self.weight.to(torch.bfloat16)
-        #print(f"MXFP8Linear{x_2d.shape=}", flush=True)
-        #print(f"MXFP8Linear{self.weight.shape=}", flush=True)
-        #out = torch.matmul(x_bf16, w_bf16.t())
-        torch.ops.mk_ascendc.matmul_mxfp8(x_2d, self.weight)
+        out = torch.ops.mk_ascendc.matmul_mxfp8_colmajor(
+            x, self.weight, x_scale, self.weight_scale
+        )
         #print(f"MXFP8Linear{out.shape=}", flush=True)
-        return out.reshape(*orig_shape[:-1], self.out_features)
+        return out.reshape(*orig_shape[:-1], -1)
 
 
 class W4A8Linear(nn.Module):

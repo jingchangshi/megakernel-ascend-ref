@@ -218,17 +218,8 @@ class DSAIndexer(nn.Module):
             hidden_state: torch.Tensor,
             q_lora_output: torch.Tensor,
             q_scale: torch.Tensor,
-            prev_topk_indices: torch.Tensor | None = None,
-            is_skip_topK: bool = True,
     ) -> torch.Tensor:
         """Returns ``topk_indices`` ``[BS, 1, index_topk]`` dtype int32。"""
-        if is_skip_topK:
-            if prev_topk_indices is None:
-                raise RuntimeError(
-                    "DSAIndexer (shared): prev_topk_indices is None."
-                )
-            return prev_topk_indices
-
         index_cos_sin_cache = forward_batch_info.index_cos_sin_cache
         index_rope_positions = forward_batch_info.index_rope_positions
         slot_mapping = forward_batch_info.slot_mapping
@@ -371,9 +362,12 @@ class Glm52Attention(nn.Module):
         )
 
         # ── DSA indexer ──
-        self.indexer = DSAIndexer(
-            model_args, layer_id, prefix=f"{prefix}.indexer",
-        )
+        if self.dsa_layer_skips_topk(self.layer_id, model_args.num_hidden_layers):
+            self.indexer = None
+        else:
+            self.indexer = DSAIndexer(
+                model_args, layer_id, prefix=f"{prefix}.indexer",
+            )
 
         if self.world_size > 1:
             self.all_reduce = AllReduce()
@@ -416,7 +410,9 @@ class Glm52Attention(nn.Module):
             requires_grad=False,
         )
 
-    def dsa_layer_skips_topk(self, layer_id: int) -> bool:
+    def dsa_layer_skips_topk(self, layer_id: int, num_hidden_layers : int) -> bool:
+        if layer_id >= num_hidden_layers:
+            return (layer_id - num_hidden_layers) != 0
         return (
                 max(layer_id - self.index_skip_topk_offset + 1, 0)
                 % self.index_topk_freq
@@ -507,19 +503,15 @@ class Glm52Attention(nn.Module):
             q_input_scale,
         ) = self.prepare_attn(forward_batch_info, hidden_state)
 
-        is_skip_topK = (
-            self.dsa_layer_skips_topk(self.layer_id)
-            if force_reuse_topk is None
-            else force_reuse_topk
-        )
-        topk_indices = self.indexer(
-            forward_batch_info,
-            hidden_state,
-            q_a_normed_out,
-            q_a_normed_scale,
-            prev_topk_indices=prev_topk_indices,
-            is_skip_topK=is_skip_topK,
-        )
+        if force_reuse_topk or not self.indexer:
+            topk_indices = prev_topk_indices
+        else:
+            topk_indices = self.indexer(
+                forward_batch_info,
+                hidden_state,
+                q_a_normed_out,
+                q_a_normed_scale,
+            )
         q_out_flat = q_out.reshape(-1, q_out.shape[-2], q_out.shape[-1])
         alignment_tensors = {
             "attention_q_input_quantized": q_input_quantized,
@@ -543,7 +535,8 @@ class Glm52Attention(nn.Module):
                 -1, topk_indices.shape[-1]
             ),
         }
-        alignment_tensors.update(self.indexer._alignment_tensors)
+        if self.indexer:
+            alignment_tensors.update(self.indexer._alignment_tensors)
 
         attn_output = ops.kv_quant_sparse_flash_attention(
             q_out,
