@@ -43,7 +43,7 @@ MK_DEFINE_OP(all_reduce,
     mk::operators::defineAllReduceSchema,
     mk::operators::AllReduceTilingFunc,
     {
-        "allreduce_kernel", "all_reduce", "./operators/all_reduce/op_kernel/all_reduce.cpp", mk::TileOpTypeVector,
+        "allreduce_kernel", "all_reduce", "./operators/all_reduce/op_kernel/all_reduce.cpp", mk::TileOpTypeVector, true,
     }
 );
 
@@ -138,7 +138,7 @@ MK_DEFINE_OP(all_reduce,
     mk::operators::defineAllReduceSchema,
     mk::operators::AllReduceTilingFunc,
     {
-        "allreduce_kernel", "all_reduce", "./operators/all_reduce/op_kernel/all_reduce.cpp", mk::TileOpTypeVector, false,
+        "allreduce_kernel", "all_reduce", "./operators/all_reduce/op_kernel/all_reduce.cpp", mk::TileOpTypeVector, true,
     }
 );
 #endif

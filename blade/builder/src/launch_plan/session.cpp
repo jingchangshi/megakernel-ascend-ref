@@ -122,14 +122,19 @@ void Session::buildOpGraph() {
             fusionInfo[opIdx] = getOpStaticFusionInfo(desc_.ops[opIdx].op_type);
         }
 
-        // Build disjoint local groups in topological order. Taking a connected
-        // component here would transitively absorb long residual chains even
-        // though each individual producer/consumer edge is valid.
-        std::vector<uint8_t> fused(opCount, 0);
+        // Build local linear groups in topological order.  A group may be
+        // extended through its current tail (for example all_reduce ->
+        // add_rms_norm -> dynamic_mx_quant), but it must not absorb a branch
+        // through an earlier member of the group.  This preserves the old
+        // protection against transitively fusing residual chains while
+        // allowing the static kernel's lane-local multi-phase fast path to be
+        // used for genuine one-to-one pipelines.
+        std::vector<int64_t> groupOf(opCount, -1);
+        std::vector<std::vector<int>> fusionGroups;
         std::unordered_map<int, size_t> producerByTensor;
         for (size_t consumerIdx = 0; consumerIdx < opCount; ++consumerIdx) {
             const auto &consumerInfo = fusionInfo[consumerIdx];
-            if (consumerInfo.enabled && !fused[consumerIdx]) {
+            if (consumerInfo.enabled && groupOf[consumerIdx] < 0) {
                 size_t selectedProducer = opCount;
                 for (int tensorIdx : graphInputTensorIds[consumerIdx]) {
                     auto producerIt = producerByTensor.find(tensorIdx);
@@ -138,8 +143,14 @@ void Session::buildOpGraph() {
                     }
                     const size_t producerIdx = producerIt->second;
                     const auto &producerInfo = fusionInfo[producerIdx];
-                    if (fused[producerIdx] || !producerInfo.enabled ||
+                    if (!producerInfo.enabled ||
                         producerInfo.tileOpType != consumerInfo.tileOpType) {
+                        continue;
+                    }
+                    const int64_t producerGroup = groupOf[producerIdx];
+                    if (producerGroup >= 0 &&
+                        fusionGroups[static_cast<size_t>(producerGroup)].back() !=
+                            graphOpIds[producerIdx]) {
                         continue;
                     }
                     if (selectedProducer == opCount || producerIdx > selectedProducer) {
@@ -147,11 +158,19 @@ void Session::buildOpGraph() {
                     }
                 }
                 if (selectedProducer != opCount) {
-                    gb_->fuseOps(
-                        {graphOpIds[selectedProducer], graphOpIds[consumerIdx]},
-                        FusionOptions{desc_.aicoreBlockDim});
-                    fused[selectedProducer] = 1;
-                    fused[consumerIdx] = 1;
+                    const int64_t producerGroup = groupOf[selectedProducer];
+                    if (producerGroup < 0) {
+                        const int64_t newGroup =
+                            static_cast<int64_t>(fusionGroups.size());
+                        fusionGroups.push_back(
+                            {graphOpIds[selectedProducer], graphOpIds[consumerIdx]});
+                        groupOf[selectedProducer] = newGroup;
+                        groupOf[consumerIdx] = newGroup;
+                    } else {
+                        fusionGroups[static_cast<size_t>(producerGroup)].push_back(
+                            graphOpIds[consumerIdx]);
+                        groupOf[consumerIdx] = producerGroup;
+                    }
                 }
             }
             // Graph tensor IDs are SSA-like even when the runtime descriptor
@@ -159,6 +178,9 @@ void Session::buildOpGraph() {
             for (int tensorIdx : graphOutputTensorIds[consumerIdx]) {
                 producerByTensor[tensorIdx] = consumerIdx;
             }
+        }
+        for (const auto &group : fusionGroups) {
+            gb_->fuseOps(group, FusionOptions{desc_.aicoreBlockDim});
         }
     }
 }

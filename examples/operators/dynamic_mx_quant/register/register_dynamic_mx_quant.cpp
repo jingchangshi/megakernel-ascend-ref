@@ -175,14 +175,16 @@ mk::SchemaBuilder defineDynamicMxQuantSchema() {
         .layout(LayoutTag::RowMajor)
         .shape({dim("x", 0), scaleDim, cst(2)})
         .poolHint(MemoryPool::Recyclable);
-    op.coarse();
-    // todo, due to reshape
-    // op.outputTile("y")
-    //     .tileDims("m", "n")
-    //     .reads("x", {axismap::dim("m"), axismap::all()});
-    // op.outputTile("scale")
-    //     .tileDims("m", "s", "two")
-    //     .reads("x", {axismap::dim("m"), axismap::all()});
+    // Quantization is row independent.  Keep the row partition produced by
+    // DynamicMxQuantTiling visible to the graph planner so a completed
+    // add_rms_norm row tile can immediately release its quant tile.  coarse()
+    // used to collapse this edge into an operator-wide barrier.
+    op.outputTile("y")
+        .tileDims("m", "n")
+        .reads("x", {axismap::dim("m"), axismap::all()});
+    op.outputTile("scale")
+        .tileDims("m", "s", "two")
+        .reads("x", {axismap::dim("m"), axismap::all()});
     return op;
 }
 
@@ -218,6 +220,7 @@ MK_DEFINE_OP(dynamic_mx_quant,
         "dynamic_mx_quant",
         "./operators/dynamic_mx_quant/op_kernel/dynamic_mx_quant.cpp",
         mk::TileOpTypeVector,
+        true,
     });
 
 MK_DEFINE_OP(dynamic_mx_quant_3d,
