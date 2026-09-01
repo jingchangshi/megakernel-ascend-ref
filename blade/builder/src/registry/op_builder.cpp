@@ -408,7 +408,8 @@ static std::vector<TensorDesc> inferOutputsFromBuilder(
 static std::vector<TensorDesc> inferWorkspacesFromBuilder(
     const SchemaBuilderState &state,
     const std::vector<TensorDesc> &inputs,
-    const std::vector<TensorDesc> &outputs) {
+    const std::vector<TensorDesc> &outputs,
+    const OpAttributes &attrs) {
     std::vector<std::optional<TensorDesc>> resolvedOutputs(outputs.size());
     for (size_t i = 0; i < outputs.size(); ++i) {
         resolvedOutputs[i] = outputs[i];
@@ -439,7 +440,7 @@ static std::vector<TensorDesc> inferWorkspacesFromBuilder(
                 resolveHandle(*spec.templateHandle, state, inputs, resolvedOutputs);
             desc.shape = resolvedShape.desc.shape;
         } else {
-            desc.shape = evalShapeExprs(spec.explicitShape, state, inputs, resolvedOutputs);
+            desc.shape = evalShapeExprs(spec.explicitShape, state, inputs, resolvedOutputs, &attrs);
         }
         if (spec.explicitDtype.has_value()) {
             desc.dtype = *spec.explicitDtype;
@@ -826,8 +827,8 @@ void registerOpSerialized(SerializedOpDefinition def) {
     };
     schema.inferWorkspaces = [state](const std::vector<TensorDesc> &inputs,
                                       const std::vector<TensorDesc> &outputs,
-                                      const OpAttributes &) {
-        return inferWorkspacesFromBuilder(*state, inputs, outputs);
+                                      const OpAttributes &attrs) {
+        return inferWorkspacesFromBuilder(*state, inputs, outputs, attrs);
     };
 
     if (!state->outputTileStates.empty()) {

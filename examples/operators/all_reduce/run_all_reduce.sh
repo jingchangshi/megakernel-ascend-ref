@@ -1,27 +1,39 @@
 #!/bin/bash
 # Usage:
-#   ./run_all_reduce.sh <rankSize> <device_range>
+#   ./run_all_reduce.sh <rankSize> <device_spec> [measure_iters] [warmup_iters]
+#
+# device_spec:
+#   A-B       contiguous devices; rank 0 maps to A, rank 1 maps to A+1, ...
+#   A,B,...   explicit rank-to-device mapping in rank order
 #
 # Examples:
 #   ./run_all_reduce.sh 2 0-1
 #   ./run_all_reduce.sh 4 0-3
 #   ./run_all_reduce.sh 4 4-7
+#   ./run_all_reduce.sh 4 1,2,3,0
 #   ./run_all_reduce.sh 8 0-7
 
 set -euo pipefail
 
-if [ $# -ne 2 ]; then
-    echo "Usage: $0 <rankSize> <device_range>"
+if [ $# -lt 2 ] || [ $# -gt 4 ]; then
+    echo "Usage: $0 <rankSize> <device_spec> [measure_iters] [warmup_iters]"
+    echo ""
+    echo "device_spec:"
+    echo "  A-B       contiguous devices"
+    echo "  A,B,...   explicit devices in rank order"
     echo ""
     echo "Examples:"
     echo "  $0 2 0-1"
     echo "  $0 4 0-3"
+    echo "  $0 4 1,2,3,0"
     echo "  $0 8 0-7"
     exit 1
 fi
 
 RANK_SIZE=$1
-DEVICE_RANGE=$2
+DEVICE_SPEC=$2
+MEASURE_ITERS=${3:-20}
+WARMUP_ITERS=${4:-5}
 
 # ── Validate rank size ──
 if ! [[ "$RANK_SIZE" =~ ^[0-9]+$ ]] || [ "$RANK_SIZE" -le 0 ]; then
@@ -29,39 +41,60 @@ if ! [[ "$RANK_SIZE" =~ ^[0-9]+$ ]] || [ "$RANK_SIZE" -le 0 ]; then
     exit 1
 fi
 
-# ── Parse device range: A-B ──
-if [[ "$DEVICE_RANGE" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+if ! [[ "$MEASURE_ITERS" =~ ^[0-9]+$ ]] || [ "$MEASURE_ITERS" -le 0 ]; then
+    echo "ERROR: measure_iters must be a positive integer"
+    exit 1
+fi
+
+if ! [[ "$WARMUP_ITERS" =~ ^[0-9]+$ ]]; then
+    echo "ERROR: warmup_iters must be a non-negative integer"
+    exit 1
+fi
+
+# ── Parse device specification ──
+DEVICES=()
+if [[ "$DEVICE_SPEC" =~ ^([0-9]+)-([0-9]+)$ ]]; then
     DEVICE_BEGIN=${BASH_REMATCH[1]}
     DEVICE_END=${BASH_REMATCH[2]}
+
+    if [ "$DEVICE_BEGIN" -gt "$DEVICE_END" ]; then
+        echo "ERROR: invalid device range: $DEVICE_SPEC"
+        echo "DEVICE_BEGIN must be <= DEVICE_END"
+        exit 1
+    fi
+
+    # Example: 4-7 -> rank0..3 map to device4..7.
+    for ((dev=DEVICE_BEGIN; dev<=DEVICE_END; dev++)); do
+        DEVICES+=("$dev")
+    done
+elif [[ "$DEVICE_SPEC" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+    # Example: 1,2,3,0 -> rank0->1, rank1->2, rank2->3, rank3->0.
+    IFS=',' read -r -a DEVICES <<< "$DEVICE_SPEC"
 else
-    echo "ERROR: invalid device range: $DEVICE_RANGE"
-    echo "Expected format: A-B, for example 0-3"
+    echo "ERROR: invalid device specification: $DEVICE_SPEC"
+    echo "Expected A-B or an explicit list such as 1,2,3,0"
     exit 1
 fi
-
-if [ "$DEVICE_BEGIN" -gt "$DEVICE_END" ]; then
-    echo "ERROR: invalid device range: $DEVICE_RANGE"
-    echo "DEVICE_BEGIN must be <= DEVICE_END"
-    exit 1
-fi
-
-# Generate device list.
-# Example:
-#   0-3 -> (0 1 2 3)
-#   4-7 -> (4 5 6 7)
-DEVICES=()
-for ((dev=DEVICE_BEGIN; dev<=DEVICE_END; dev++)); do
-    DEVICES+=("$dev")
-done
 
 DEVICE_COUNT=${#DEVICES[@]}
 
-# rankSize should match device count to avoid accidentally launching
-# only part of the specified device range.
+# rankSize must match the number of entries because list order defines the
+# logical-rank mapping.
 if [ "$DEVICE_COUNT" -ne "$RANK_SIZE" ]; then
-    echo "ERROR: rankSize=$RANK_SIZE, but device range $DEVICE_RANGE contains $DEVICE_COUNT devices"
+    echo "ERROR: rankSize=$RANK_SIZE, but device spec $DEVICE_SPEC contains $DEVICE_COUNT devices"
     exit 1
 fi
+
+# Running two SHMEM ranks on one device is not a useful mapping experiment and
+# can produce misleading failures, so reject duplicate device IDs.
+for ((i=0; i<DEVICE_COUNT; i++)); do
+    for ((j=0; j<i; j++)); do
+        if [ "${DEVICES[$i]}" -eq "${DEVICES[$j]}" ]; then
+            echo "ERROR: device ${DEVICES[$i]} appears more than once in device spec $DEVICE_SPEC"
+            exit 1
+        fi
+    done
+done
 
 # ── Environment ──
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -78,20 +111,30 @@ if [ ! -x "$EXE" ]; then
     exit 1
 fi
 
+LOG_DIR=${ALLREDUCE_LOG_DIR:-"$(mktemp -d "${TMPDIR:-/tmp}/all_reduce.XXXXXX")"}
+mkdir -p "$LOG_DIR"
+
 # ── Launch ──
 echo "=== Launching all_reduce ==="
+echo "    mode     : single Mega launch per round, host-side repeats"
 echo "    rankSize : $RANK_SIZE"
-echo "    devices  : ${DEVICES[*]}"
+echo "    devices  : ${DEVICES[*]} (rank order)"
+echo "    warmup   : $WARMUP_ITERS"
+echo "    iters    : $MEASURE_ITERS"
+echo "    logs     : $LOG_DIR"
 echo ""
 
 PIDS=()
+LOG_FILES=()
 
 for ((rank=0; rank<RANK_SIZE; rank++)); do
     dev=${DEVICES[$rank]}
 
-    "$EXE" "$dev" "$rank" "$RANK_SIZE" &
+    log_file="${LOG_DIR}/rank${rank}.log"
+    "$EXE" "$dev" "$rank" "$RANK_SIZE" "$MEASURE_ITERS" "$WARMUP_ITERS" >"$log_file" 2>&1 &
     pid=$!
     PIDS+=("$pid")
+    LOG_FILES+=("$log_file")
 
     echo "  rank=$rank  pid=$pid  device=$dev"
 done
@@ -111,6 +154,10 @@ for ((rank=0; rank<RANK_SIZE; rank++)); do
         echo "  rank=$rank FAILED: exit=$ret"
         FINAL_RET=$ret
     fi
+
+    echo ""
+    echo "----- rank=$rank log -----"
+    sed -n '1,$p' "${LOG_FILES[$rank]}"
 done
 
 echo ""

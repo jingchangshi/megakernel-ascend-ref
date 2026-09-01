@@ -1,9 +1,12 @@
 #include "memory_planner.h"
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <queue>
 #include <set>
+#include <stdexcept>
+#include <string_view>
 #include <unordered_set>
 
 namespace mk {
@@ -21,6 +24,19 @@ namespace mk {
 
 static inline size_t alignUp(size_t size, size_t align) {
     return (size + align - 1) & ~(align - 1);
+}
+
+// Cached Sessions share one symmetric-heap base but plan recyclable offsets
+// independently. Keep one stable slot for the one-shot allreduce generation
+// state so a larger target/MTP graph cannot cover it with a stage workspace.
+// GLM allreduces are ordered by graph dependencies and therefore safely reuse
+// this single slot.
+constexpr size_t kAllReduceSyncReserve = 2 * 8 * 16 * sizeof(int32_t);
+
+static bool isAllReduceSyncTensor(const Tensor &tensor) {
+    constexpr std::string_view suffix = ".sync_shmem";
+    return tensor.name.size() >= suffix.size() &&
+        tensor.name.compare(tensor.name.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
 enum class CoarseNodeType : uint8_t {
@@ -530,7 +546,7 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     plan.addrByTensor.resize(g.tensors.size());
     size_t curPersistent = 0;
     size_t curRecyclable = 0;
-    size_t curShmem = 0;
+    size_t curShmem = alignUp(kAllReduceSyncReserve, defaultMemAlign);
 #if MEMORY_REUSE_ENABLE == 0
     tensorMemoryInfos.clear();
 #endif
@@ -572,6 +588,14 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
                 curRecyclable += bytes;
             }
         } else if (addr.pool == MemoryPool::ShmemRecyclable) {
+            if (isAllReduceSyncTensor(t)) {
+                if (addr.bytes > kAllReduceSyncReserve) {
+                    throw std::runtime_error("allreduce sync workspace exceeds reserved shmem slot");
+                }
+                addr.offset = 0;
+                plan.addrByTensor[static_cast<size_t>(t.id)] = addr;
+                continue;
+            }
             if (tensorMemoryInfos.count(t.id)) {
                 if (tensorMemoryInfos[t.id]->hasOffset) {
                     addr.offset = tensorMemoryInfos[t.id]->offset;
