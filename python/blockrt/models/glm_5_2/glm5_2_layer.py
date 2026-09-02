@@ -18,7 +18,7 @@ from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.models.glm_5_2.modules.glm5_2_attention import Glm52Attention
 from blockrt.models.glm_5_2.layernorm import RMSNorm
 from blockrt.models.glm_5_2.linear import Linear, GateLinear
-from blockrt.models.glm_5_2.quant_linear import W4A8Linear, W4A8GroupedLinear
+from blockrt.models.glm_5_2.quant_linear import W4A8Linear, W4A8GroupedLinear, MXFP8Linear
 from blockrt.models.glm_5_2.moe import *
 from blockrt.models.glm_5_2.communicator import AllReduce
 from blockrt.models.glm_5_2.activation import SwigluGroupQuant
@@ -80,26 +80,10 @@ class Glm52DenseMLP(nn.Module):
             # batchmatmul restores the logical shape for host tiling.
             # Scales: [N, K/64, MX_SCALE_COPY_GROUP_NUM(=2)].
             gate_n = intermediate_size // tp_size  # Column parallel: split N
-            # self.gate_proj = Linear(
-            #     hidden_size, ffn_size, quantized=True,
-            #     weight_shape=(gate_n // 16, (hidden_size // 2) // 32, 16, 32),
-            #     weight_dtype=torch.uint8,
-            #     scale_shape=(gate_n, (hidden_size + 63) // 64, 2),
-            # )
-            self.gate_up_proj = Linear(
-                hidden_size, gate_n, quantized=True,
-                weight_shape=(hidden_size // 32, gate_n * 2 // 16,  16, 32),
-                weight_dtype=torch.uint8,
-                scale_shape=(gate_n * 2, hidden_size // 32 // 2, 2),
-            )
+            self.gate_up_proj = MXFP8Linear(hidden_size, gate_n, 32, True)
             down_k = gate_n
             # 输出大小因为allreduce，不要除以tp_size
-            self.down_proj = Linear(
-                ffn_size, hidden_size, quantized=True,
-                weight_shape=(down_k // 32, hidden_size // 16, 16, 32),
-                weight_dtype=torch.uint8,
-                scale_shape=(hidden_size, down_k // 32 // 2, 2),
-            )
+            self.down_proj = MXFP8Linear(down_k, hidden_size)
 
         if tp_size > 1:
             self.all_reduce = AllReduce()
@@ -223,10 +207,10 @@ class Glm52MoESharedExpert(nn.Module):
         down_out_features = model_args.hidden_size
         # W4A8Linear receives logical K/N. It allocates K_blocks/2 physical
         # uint8 storage and batchmatmul restores the logical NZ shape.
-        self.gate_up_proj = W4A8Linear(up_in_features, int(up_out_features), 32, 16, True)
+        self.gate_up_proj = MXFP8Linear(up_in_features, int(up_out_features), 32, True)
         self.activ = SwigluGroupQuant(-1, n_shared_experts)
         # down_proj uses the same logical-K convention.
-        self.down_proj = W4A8Linear(down_in_features, down_out_features, 32, 16)
+        self.down_proj = MXFP8Linear(down_in_features, down_out_features, 32)
         self._alignment_tensors: dict[str, Tensor] = {}
 
     def forward(

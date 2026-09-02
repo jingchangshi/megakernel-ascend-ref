@@ -21,7 +21,7 @@ import numpy as np
 import time
 import json
 
-MODEL_PATH = "/mnt/share/weights/GLM-5-mxw4a8-mtp/"
+MODEL_PATH = "/mnt/share/weights/GLM-5.2-W4A8C8-A5-0731/"
 NUM_TOKENS = 8
 ROPE_HEAD_DIM = 64
 BLOCK_NUM = 128
