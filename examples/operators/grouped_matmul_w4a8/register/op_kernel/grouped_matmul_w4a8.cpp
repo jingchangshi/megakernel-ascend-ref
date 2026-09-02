@@ -28,8 +28,8 @@ using namespace tla;
 
 // LargeN (N大, K小)
 struct W4A8GroupedConfigLargeN {
-    using L1TileShape = Shape<Int<64>, Int<256>, Int<256>>;
-    using L0TileShape = Shape<Int<64>, Int<256>, Int<128>>;
+    using L1TileShape = Shape<Int<64>, Int<512>, Int<128>>;
+    using L0TileShape = Shape<Int<64>, Int<512>, Int<64>>;
 };
 
 // LargeK (N小, K大)

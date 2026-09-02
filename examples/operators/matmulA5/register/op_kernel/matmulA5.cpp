@@ -20,7 +20,7 @@ using namespace tla;
 template<typename LayoutTagB>
 struct L1ConfigLargeN {
     static constexpr uint32_t TN = 256;
-    static constexpr uint32_t TK = 128;
+    static constexpr uint32_t TK = 256;
     static constexpr uint32_t L0K = 64;
     using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
     using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
@@ -40,7 +40,7 @@ struct L1ConfigLargeK {
 template<typename LayoutTagB>
 struct L1ConfigMediumN {
     static constexpr uint32_t TN = 128;
-    static constexpr uint32_t TK = 256;
+    static constexpr uint32_t TK = 512;
     static constexpr uint32_t L0K = 128;
     using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
     using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
@@ -50,17 +50,17 @@ struct L1ConfigMediumN {
 template<typename LayoutTagB>
 struct L1ConfigLargeNSmallM {
     static constexpr uint32_t TN = 256;
-    static constexpr uint32_t TK = 128;
+    static constexpr uint32_t TK = 256;
     static constexpr uint32_t L0K = 64;
-    using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
-    using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
+    using L1TileShape = Shape<Int<32>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<32>, Int<TN>, Int<L0K>>;
 };
 
 // 平衡/默认 (TM=128, TN=256, TK=128)
 template<typename LayoutTagB>
 struct L1ConfigBalanced {
     static constexpr uint32_t TN = 256;
-    static constexpr uint32_t TK = 128;
+    static constexpr uint32_t TK = 256;
     static constexpr uint32_t L0K = 64;
     using L1TileShape = Shape<Int<128>, Int<TN>, Int<TK>>;
     using L0TileShape = Shape<Int<128>, Int<TN>, Int<L0K>>;
