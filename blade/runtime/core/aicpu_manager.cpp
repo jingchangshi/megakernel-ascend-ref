@@ -1589,9 +1589,16 @@ extern "C" int testFunc(void* _args)
             g_aicRegBase = reinterpret_cast<void *>(args->regBaseAddr);
 #endif
 #ifdef ENABLE_PLATFORM_A5
-            for (int i = 0; i< DAV_3510::MAX_CORE * 3; ++i) {
-                g_regs[i] = args->regsAddr[i];
-                mk_info("g_cubeRegs[%d] = %llx\n", i, g_regs[i]);
+            for (int i = 0; i< DAV_3510::MAX_CORE; ++i) {
+                uint32_t dieBase = (i / 18) * 54;
+                uint32_t local = i % 18;
+                uint64_t base = args->regsAddr[dieBase + local];
+                g_regs[dieBase + local] = base;
+                g_regs[dieBase + 18 + local * 2] = base + REG_AIC_CORE_CUBE_VECTOR_OFFSET;
+                g_regs[dieBase + 18 + local * 2 + 1] = base + 2 * REG_AIC_CORE_CUBE_VECTOR_OFFSET;
+                mk_info("g_cubeRegs[%d] = %llx\n", dieBase + local, g_regs[dieBase + local]);
+                mk_info("g_cubeRegs[%d] = %llx\n", dieBase + 18 + local * 2, g_regs[dieBase + 18 + local * 2]);
+                mk_info("g_cubeRegs[%d] = %llx\n", dieBase + 18 + local * 2 + 1, g_regs[dieBase + 18 + local * 2 + 1]);
             }
 #endif
             handShakeAic(ctx, totalDim, totalThread);
