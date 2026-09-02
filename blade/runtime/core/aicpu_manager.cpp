@@ -1976,29 +1976,40 @@ extern "C" int testFunc(void* _args)
     const uint32_t totalHSCnt = totalDim + totalDim * vdc;
     //const int totalCnt = ctx->aivCnt + ctx->aicCnt;
     auto al = ctx->local;
+    // 每个线程只等待自己刚下发 QUIT 的核（[startBID,endBID) 的 AIC 及对应 AIV）。
+    // 原实现中所有线程都串行逐核轮询全部 totalHSCnt 个核，且每核等待循环内带
+    // nanosleep(1us)：实际睡眠受内核定时器粒度影响通常 ~55us+，任一核首次轮询未
+    // 就绪即付出一个睡眠量子的检测延迟，串行结构使其随核数累积，是 quitLoop 偏慢
+    // 的主因。改为单趟轮询本线程全部核 + 纯自旋 + 全局 100ms 截止：总等待 = 最慢核
+    // 的退出时间，与核数无关。随后的 pthread_barrier_wait 保证所有线程的核都退出后
+    // tid0 才写 STAGE_QUIT_ACK，语义不变。
     uint32_t quitCnt = 0;
-    for (uint32_t i = 0; i < totalHSCnt; i++) {
-        auto& x = al[i];
-        int retry = 0;
-        while ((__atomic_load_n(&x.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) != STAGE_QUIT) {
+    const uint32_t myCnt = (ci.endBID - ci.startBID) * (1 + vdc);
+    const auto quitDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+    while (quitCnt < myCnt) {
+        quitCnt = 0;
+        for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
+            const auto& x = *g_lctx.coreInfo[bid].al;
+            if ((__atomic_load_n(&x.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) == STAGE_QUIT) {
+                quitCnt++;
+            }
+            const uint32_t vecBase = totalDim + bid * vdc;
+            for (uint32_t sbid = 0; sbid < vdc; ++sbid) {
+                const auto& v = *g_lctx.coreInfo[vecBase + sbid].al;
+                if ((__atomic_load_n(&v.dfxSts, __ATOMIC_ACQUIRE) & DFX_STS_MASK) == STAGE_QUIT) {
+                    quitCnt++;
+                }
+            }
+        }
+        if (quitCnt < myCnt) {
             cpu_relax();
-            mk_debug("STAGE_QUIT:%u wait\n", i);
-            struct timespec sleeptime = {.tv_nsec = (long)NS_PER_SEC / 1000000}; /* 1us */
-            nanosleep(&sleeptime, nullptr);
-            if (retry++ > 100000) { // wait 100ms max
-                mk_debug("STAGE_QUIT:%u wait timeout\n", i);
+            if (std::chrono::steady_clock::now() > quitDeadline) { // wait 100ms max
+                mk_debug("STAGE_QUIT wait timeout (%u of %u ok)\n", quitCnt, myCnt);
                 return false;
             }
         }
-        mk_debug("STAGE_QUIT:%u ok\n", i);
-        quitCnt++;
     }
-    if (quitCnt == totalHSCnt) {
-        mk_debug("STAGE_QUIT status check ok\n");
-    } else {
-        mk_debug("STAGE_QUIT status check fail (%u of %u ok)\n", quitCnt, totalHSCnt);
-        return false;
-    }
+    mk_debug("STAGE_QUIT status check ok (%u cores)\n", quitCnt);
     mb();
     PROFILE_END_L(quitLoop, LOG_LEVEL_1, curTid)
     pthread_barrier_wait(&g_barrier);
