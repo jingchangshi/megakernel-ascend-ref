@@ -189,9 +189,9 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
         }
 #endif
         uint64_t dispatchHeader = ringEle->dispatchHeader;
-        ele.opId = static_cast<uint16_t>(dispatchHeader);
-        ele.tileId = static_cast<uint16_t>(dispatchHeader >> 16U);
-        ele.tileCnt = static_cast<uint16_t>(dispatchHeader >> 32U);
+        ele.opId = static_cast<uint16_t>(dispatchHeader >> 48);
+        ele.tileId = static_cast<uint16_t>(dispatchHeader >> 32U);
+        ele.tileCnt = static_cast<uint16_t>(dispatchHeader >> 16U);
         ele.data = ringEle->data;
         uint64_t launchMeta = ringEle->launchMeta;
         if (ele.opId == QUIT_OPCODE) {

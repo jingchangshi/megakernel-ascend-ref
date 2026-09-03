@@ -28,7 +28,7 @@ enum AicDfxSts{
 };
 
 #define QUIT_OPCODE ((uint16_t)(-1))
-#define TASK_RING_SIZE 128
+#define TASK_RING_SIZE 16
 #define MAX_BYTE_SIZE (67584)  // 每个ringbuffer最大空间占用
 #define NUM_RINGS 5      // 最多申请多少个ringbuffer
 
@@ -88,12 +88,31 @@ struct __attribute__((aligned(64))) CounterSyncInfo { // 总大小=2+2(pad)+4*4+
 // from the task ring (aicore.cpp RunTaskLoop). Every TaskEle that reaches doLaunch
 // (and is copied into the ring via `*tgt = ele`) MUST carry a dispatchHeader built
 // by this helper; AICore no longer reads the individual opId/tileId/tileCnt fields.
-static inline uint64_t packDispatchHeader(uint16_t opId, uint16_t tileId, uint16_t tileCnt)
+static inline uint64_t packDispatchHeader(uint16_t opId, uint16_t tileId, uint16_t tileCnt, uint8_t opType)
 {
-    return static_cast<uint64_t>(opId)
-         | (static_cast<uint64_t>(tileId) << 16U)
-         | (static_cast<uint64_t>(tileCnt) << 32U);
+    // return static_cast<uint64_t>(opId)
+    //      | (static_cast<uint64_t>(tileId) << 16U)
+    //      | (static_cast<uint64_t>(tileCnt) << 32U)
+    //      | (static_cast<uint64_t>(opType) << 48U);
+    return ((uint64_t)opId << 48) |
+           ((uint64_t)tileId << 32) |
+           ((uint64_t)tileCnt << 16) |
+           ((uint64_t)opType);
 }
+
+struct TaskEleSlot {
+    uint8_t opType; // aic/aiv/mix
+    uint8_t reverse[1]; // 占位
+    uint16_t tileCnt;
+    uint16_t tileId;
+    uint16_t opId;
+};
+
+union TaskUnionSlot  {
+    uint64_t dispatchHeader;
+    struct TaskEleSlot eleSlot;
+};
+
 
 struct __attribute__((aligned(64))) TaskEle {
     uint16_t opId;
@@ -116,7 +135,7 @@ struct __attribute__((aligned(64))) TaskEle {
     TaskEle() = default;
     TaskEle(uint16_t opIdIN, uint16_t tileIdIn, uint16_t tileCntIn)
         : opId(opIdIN), tileId(tileIdIn), tileCnt(tileCntIn),
-          dispatchHeader(packDispatchHeader(opIdIN, tileIdIn, tileCntIn)){};
+          dispatchHeader(packDispatchHeader(opIdIN, tileIdIn, tileCntIn, 0)){};
 
 };
 
