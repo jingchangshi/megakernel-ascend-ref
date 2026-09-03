@@ -29,7 +29,7 @@ enum AicDfxSts{
 
 #define QUIT_OPCODE ((uint16_t)(-1))
 #define TASK_RING_SIZE 128
-#define MAX_BYTE_SIZE (168960)  // 每个ringbuffer最大空间占用
+#define MAX_BYTE_SIZE (67584)  // 每个ringbuffer最大空间占用
 #define NUM_RINGS 5      // 最多申请多少个ringbuffer
 
 #define AICORE_MAX_EVENT_NUMS 10000         // 每核最多纪录10000个profile数据

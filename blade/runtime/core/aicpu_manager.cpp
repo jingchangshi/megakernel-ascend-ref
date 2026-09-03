@@ -213,6 +213,18 @@ struct AicpuLocal {
         uint16_t globalBlockID;
         void* regBase;
         AicLocal* al;
+        // Host-side mirror of al->ring[]. al->ring lives in device HBM (env.aicLocal
+        // is aclrtmalloc'd): doLaunch writes a slot then `dc civac` the cacheline, so
+        // the next host read in checkComplete is always a device miss (hundreds of ns
+        // per completed tile — the dominant cost of the getTileTask scan). hostRing
+        // holds the same TaskEle copy in plain host memory; checkComplete reads it
+        // instead of al->ring to keep the completion scan in host cache. Indexed
+        // identically to al->ring (value & (TASK_RING_SIZE-1)), written in doLaunch
+        // right next to *tgt = ele, and never flushed (AICore does not read it).
+        // Single-threaded per core: the same thread launches and polls its own
+        // [startBID,endBID) cores (see getCIDToLaunch / the work loop), so no
+        // synchronization is needed — same access model as the device ring.
+        TaskEle* hostRing;
         uint64_t finishedIdx; // lastDMB;  //DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
         // ringConsumedIdx 跟踪 AICore 实际从 ring 读取的 tile 数（对应 aicore.cpp 的 ringIdx）。
         // 预通知模式下每个 tile 有 2 次 setCond，finishedIdx 跟踪 setCond 次数会达到 tile 数的 2 倍，
@@ -240,6 +252,10 @@ struct AicpuLocal {
     int32_t vdc;
     struct OpCtx* opCtx;
     std::vector<CoreInfo> coreInfo;  // 0-blockDim:cube ;blockDim-blockDim*3:vec
+    // Flat backing store for every CoreInfo::hostRing (totalHSCnt * TASK_RING_SIZE
+    // TaskEle slots). Allocated in handShakeAic alongside coreInfo; each core's
+    // hostRing points at its own TASK_RING_SIZE slice. Host-only, never flushed.
+    std::vector<TaskEle> hostRingSlots;
     std::vector<uint16_t> fastCoreInfo_RunningTaskCnt; // increase cache hit rate
     std::vector<uint32_t> preloadFlags;
     std::vector<ThreadInfo> tInfo;
@@ -495,6 +511,10 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     g_lctx.coreInfo.resize(totalHSCnt);
     g_lctx.fastCoreInfo_RunningTaskCnt.resize(totalHSCnt);
     g_lctx.preloadFlags.resize(totalHSCnt);
+    // One host-shadow ring per core mirroring ci.al->ring[TASK_RING_SIZE], so
+    // checkComplete can scan completed tiles from host cache instead of device
+    // HBM. Value-initialized (zeroed) TaskEle slots; overwritten per doLaunch.
+    g_lctx.hostRingSlots.resize(static_cast<size_t>(totalHSCnt) * TASK_RING_SIZE);
 
 #if MEGAKERNEL_KO_ENABLE
     if (g_ko_fd == -1) {
@@ -547,6 +567,8 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 }
                 ci.regBase = getRegBase(!!(dfxVal & DFX_AIC_FLAG), ci.coreID);
                 ci.al = &al[i];
+                ci.hostRing = g_lctx.hostRingSlots.data()
+                            + static_cast<size_t>(x.globalBlockID) * TASK_RING_SIZE;
 #ifdef ENABLE_PLATFORM_A3
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN, true,
                          REG_SPR_FAST_PATH_CLOSE);
@@ -887,6 +909,11 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     const int idx = ci.lastDMB & (TASK_RING_SIZE - 1);
     TaskEle* const tgt = &ci.al->ring[idx];
     *tgt = ele;
+    // Mirror the same TaskEle into the host-shadow ring at the identical slot.
+    // checkComplete reads completed tiles from hostRing (host cache) instead of
+    // al->ring (device HBM): dc civac below invalidates the device cacheline, so
+    // re-reading al->ring on completion would be a fresh device miss per tile.
+    ci.hostRing[idx] = ele;
     uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(tgt), 64);
     asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
     PROFILE_END_L(writeTask, LOG_LEVEL_2, curTid)
@@ -1125,8 +1152,16 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
             continue;
         }
         size_t idx = static_cast<size_t>(ci.ringConsumedIdx & (TASK_RING_SIZE - 1));
-        const auto& task = ci.al->ring[idx];
-        bool isPreDispatch = (task.dependInfo != nullptr) && (task.dependInfo->nextTileSkipPreDispatch == 0);
+        const auto& task = ci.hostRing[idx];
+        // nextTileSkipPreDispatch is already packed into launchMeta's high 32 bits
+        // (bit TASK_SYNC_NEXT_SKIP_SHIFT) by packLaunchMeta, so decode it from the
+        // ring cacheline instead of dereferencing dependInfo (a device HBM pointer
+        // — a dependent device miss per tile). Mirrors the AICore decode in
+        // aicore.cpp RunTaskLoop. The dependInfo != nullptr guard is preserved so
+        // tiles with no sync info are never treated as pre-dispatch.
+        const uint32_t syncMeta = static_cast<uint32_t>(task.launchMeta >> 32);
+        bool isPreDispatch = (task.dependInfo != nullptr)
+                          && (((syncMeta >> TASK_SYNC_NEXT_SKIP_SHIFT) & 1U) == 0);
         if (isPreDispatch) {
             // 预通知 setCond: 触发回调提前调度下游，但不代表 tile 真完成
             ci.preNotifyPending = 1;
@@ -1229,7 +1264,7 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
     PROFILE_BEGIN_L(getTileTask, LOG_LEVEL_2)
     for (uint64_t i = ci.finishedIdx; i < cond; ++i) {
         size_t idx = static_cast<size_t>(i & (TASK_RING_SIZE - 1));
-        const auto& task = ci.al->ring[idx];
+        const auto& task = ci.hostRing[idx];
         mk_info("checkComplete: curTid=%d cid=%d opId: %d, tileId: %d\n", curTid, cid, task.opId, task.tileId);
         if (task.opType != OP_TYPE_MIX) {
             processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
