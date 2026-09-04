@@ -17,14 +17,14 @@ using namespace tla;
 
 // LargeN (N大, K小)
 struct W4A8ConfigLargeN {
-    using L1TileShape = Shape<Int<32>, Int<256>, Int<256>>;
-    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
+    using L1TileShape = Shape<Int<16>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<16>, Int<256>, Int<128>>;
 };
 
 // LargeK (N小, K大)
 struct W4A8ConfigLargeK {
-    using L1TileShape = Shape<Int<32>, Int<64>, Int<1024>>;
-    using L0TileShape = Shape<Int<32>, Int<64>, Int<512>>;
+    using L1TileShape = Shape<Int<16>, Int<32>, Int<2048>>;
+    using L0TileShape = Shape<Int<16>, Int<32>, Int<512>>;
 };
 
 // Balanced

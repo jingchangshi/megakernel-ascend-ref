@@ -99,27 +99,28 @@ static std::vector<mk::TileSize> MatmulF32Bf16TilingFunc(
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[0];
     tilingData.K = ctx.inputs[1].shape[1];
+    uint64_t totalTiles = 0;
     
-    // 根据 shape 选择不同的 TileShape 配置
-    if (tilingData.M <= 32) {
-        // M <= 32 的情况
+    if (tilingData.M <= 16) {
         if (tilingData.N <= 512 && tilingData.K >= 2048) {
-            // N小 K大：使用 LargeK (16x32x1024)
-            DefaultTilingStrategy(tilingData.M, tilingData.N, tilingData.K, 16, 32, 1024, tilingData.TM, tilingData.TN);
-        } else if (tilingData.N <= 4096) {
-            // N <= 4096：使用 MediumN (16x128x256)
-            DefaultTilingStrategy(tilingData.M, tilingData.N, tilingData.K, 16, 128, 256, tilingData.TM, tilingData.TN);
-        } else {
-            // N > 4096：使用 LargeN SmallM (16x256x128)
-            DefaultTilingStrategy(tilingData.M, tilingData.N, tilingData.K, 16, 256, 128, tilingData.TM, tilingData.TN);
-        }
+            totalTiles = ((tilingData.N + 16 - 1) / 16);
+        }  else if (tilingData.N <= 512 && tilingData.K <= 512) {
+            totalTiles = ((tilingData.N + 16 - 1) / 16);
+        } else if (tilingData.N == 6144 && tilingData.K == 6144) {
+            totalTiles = ((tilingData.N + 192 - 1) / 192);
+        } else if (tilingData.N == 19360 && tilingData.K == 6144) {
+            totalTiles = ((tilingData.N + 304 - 1) / 304);
+        }else {
+            totalTiles = ((tilingData.N + 128 - 1) / 128);
+        } 
     } else {
-        // M > 32：使用默认配置 (128x128x128)
-        DefaultTilingStrategy(tilingData.M, tilingData.N, tilingData.K, 128, 256, 128, tilingData.TM, tilingData.TN);
+        totalTiles = (tilingData.M + 64 - 1) / 64 * 
+                     ((tilingData.N + 128 - 1) / 128);
     }
     
-    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
-    return {{"C", sizes}};
+    return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
+                                   static_cast<int64_t>(tilingData.N)},
+                             static_cast<int64_t>(totalTiles))};
 }
 
 static std::vector<mk::TileSize> MatmulQKVTilingFunc(
@@ -153,24 +154,21 @@ static std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     
     uint64_t totalTiles = 0;
     
-    if (tilingData.M <= 32) {
+    if (tilingData.M <= 16) {
         if (tilingData.N <= 512 && tilingData.K >= 2048) {
-            // L1: 16x32x1024, L0: 16x32x512
-            totalTiles = (tilingData.M + 16 - 1) / 16 * 
-                         ((tilingData.N + 32 - 1) / 32);
-        } else if (tilingData.N <= 4096) {
-            // L1: 16x128x256, L0: 16x128x128
-            totalTiles = (tilingData.M + 16 - 1) / 16 * 
-                         ((tilingData.N + 128 - 1) / 128);
-        } else {
-            // L1: 16x256x128, L0: 16x256x128
-            totalTiles = (tilingData.M + 16 - 1) / 16 * 
-                         ((tilingData.N + 256 - 1) / 256);
-        }
+            totalTiles = ((tilingData.N + 16 - 1) / 16);
+        }  else if (tilingData.N <= 512 && tilingData.K <= 512) {
+            totalTiles = ((tilingData.N + 16 - 1) / 16);
+        } else if (tilingData.N == 6144 && tilingData.K == 6144) {
+            totalTiles = ((tilingData.N + 192 - 1) / 192);
+        } else if (tilingData.N == 19360 && tilingData.K == 6144) {
+            totalTiles = ((tilingData.N + 304 - 1) / 304);
+        }else {
+            totalTiles = ((tilingData.N + 128 - 1) / 128);
+        } 
     } else {
-        // L1: 128x256x128, L0: 128x256x128
-        totalTiles = (tilingData.M + 128 - 1) / 128 * 
-                     ((tilingData.N + 256 - 1) / 256);
+        totalTiles = (tilingData.M + 64 - 1) / 64 * 
+                     ((tilingData.N + 128 - 1) / 128);
     }
     
     return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),

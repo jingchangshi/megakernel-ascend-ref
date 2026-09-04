@@ -15,7 +15,31 @@
 using namespace Catlass;
 using namespace tla;
 
-extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_matmul_impl(
+struct L1ConfigLargeN4096 {
+    static constexpr uint32_t TN = 128;
+    static constexpr uint32_t TK = 1024;
+    static constexpr uint32_t L0K = 256;
+    using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
+};
+
+struct L1ConfigLargeN6144 {
+    static constexpr uint32_t TN = 256;
+    static constexpr uint32_t TK = 512;
+    static constexpr uint32_t L0K = 128;
+    using L1TileShape = Shape<Int<16>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
+};
+
+struct L1ConfigBalanced {
+    static constexpr uint32_t TN = 128;
+    static constexpr uint32_t TK = 256;
+    static constexpr uint32_t L0K = 128;
+    using L1TileShape = Shape<Int<64>, Int<TN>, Int<TK>>;
+    using L0TileShape = Shape<Int<64>, Int<TN>, Int<L0K>>;
+};
+template<typename L1Config>
+__aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
     // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
@@ -53,8 +77,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_m
     using ArchTag = Arch::Ascend950;
     constexpr bool enableUnitFlag = true;
     using DispatchPolicy = Gemm::MmadMx<ArchTag, enableUnitFlag, 16>;
-    using L1TileShape = Shape<Int<64>, Int<256>, Int<512>>;
-    using L0TileShape = Shape<Int<64>, Int<256>, Int<128>>;
+    using L1TileShape = typename L1Config::L1TileShape;
+    using L0TileShape = typename L1Config::L0TileShape;
 
     auto layoutA = tla::MakeLayout<ElementA, LayoutTagA>(m, k);
     auto layoutB = tla::MakeLayout<ElementB, LayoutTagB>(k, n);
@@ -74,7 +98,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_m
         using MatmulKernel = Gemm::Kernel::MxMatmulTla<BlockMmad, BlockEpilogue, BlockScheduler>;
         using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
-        MatmulKernel::Params params{
+        typename MatmulKernel::Params params{
                 problemShape,
                 (uint32_t)tId, (uint32_t)tCnt,
                 deviceA, layoutA,
@@ -90,7 +114,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_m
         using MatmulKernel = Gemm::Kernel::MxMatmulTla<BlockMmad, BlockEpilogue, BlockScheduler>;
         using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
-        MatmulKernel::Params params{
+        typename MatmulKernel::Params params{
                 problemShape,
                 (uint32_t)tId, (uint32_t)tCnt,
                 deviceA, layoutA,
@@ -103,8 +127,34 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_m
         matmulOp(params);
     }
 }
+extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_matmul_impl(
+    __gm__ uint8_t* ios, 
+    __gm__ uint8_t* args, 
+    uint16_t tId, 
+    uint16_t tCnt
+){
+    __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    uint32_t m = (uint32_t)(args_ptr[0]);
+    uint32_t n = (uint32_t)(args_ptr[1]);
+    uint32_t k = (uint32_t)(args_ptr[2]);
+    
+    if (m <= 16) {
+        // M <= 16 的情况
+        if (n == 4096 && k == 2048) {
+            tiled_matmulA5_fp8_2d_impl<L1ConfigLargeN4096>(ios, args, tId, tCnt);
+        } else if (n == 6144 && k == 2048) {
+            tiled_matmulA5_fp8_2d_impl<L1ConfigLargeN6144>(ios, args, tId, tCnt);
+        } else {
+            tiled_matmulA5_fp8_2d_impl<L1ConfigBalanced>(ios, args, tId, tCnt);
+        }
+    } else {
+        tiled_matmulA5_fp8_2d_impl<L1ConfigBalanced>(ios, args, tId, tCnt);
+    }
+}
+
 
 extern "C" __global__ __aicore__ void tiled_matmulA5_fp8_transB_matmul(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmulA5_fp8_transB_matmul_impl(null_ptr, nullptr, 0, 0);
+   tiled_matmulA5_fp8_transB_matmul_impl(null_ptr, nullptr, 0, 0);
 }
+
