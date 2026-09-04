@@ -29,6 +29,8 @@ struct SessionDesc {
     std::vector<TensorDesc> tensors;
     std::vector<std::string> tensorNames;
     std::vector<uint64_t> tensorAddrs;
+    // Public outputs may also have consumers inside the graph.
+    std::vector<int> retainedOutputIndices;
     std::vector<SessionOpDesc> ops;
     std::string megaKernelHome;
     std::string callbackLibPath;
@@ -53,6 +55,7 @@ public:
     void build();
     void run(uint64_t streamAddr);
     void* getDevicePtr(const std::string& tensorName);
+    void* getDevicePtrByDescIndex(int descIndex);
     void setShmemMemory(void* shmemBase, size_t shmemSize);
 
 private:

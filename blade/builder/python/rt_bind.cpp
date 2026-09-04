@@ -315,6 +315,7 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         .def_readwrite("tensors", &mk::SessionDesc::tensors)
         .def_readwrite("tensorNames", &mk::SessionDesc::tensorNames)
         .def_readwrite("tensorAddrs", &mk::SessionDesc::tensorAddrs)
+        .def_readwrite("retainedOutputIndices", &mk::SessionDesc::retainedOutputIndices)
         .def_readwrite("ops", &mk::SessionDesc::ops)
         .def_readwrite("megaKernelHome", &mk::SessionDesc::megaKernelHome)
         .def_readwrite("callbackLibPath", &mk::SessionDesc::callbackLibPath)
@@ -335,6 +336,9 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         })
         .def("set_shmem_memory", [](mk::Session& s, uint64_t shmemBase, size_t shmemSize) {
             s.setShmemMemory(reinterpret_cast<void*>(shmemBase), shmemSize);
+        })
+        .def("get_device_ptr_by_desc_index", [](mk::Session& s, int descIndex) -> uint64_t {
+            return reinterpret_cast<uint64_t>(s.getDevicePtrByDescIndex(descIndex));
         });
 
     m.def("create_session", [](const mk::SessionDesc& desc) -> std::unique_ptr<mk::Session> {

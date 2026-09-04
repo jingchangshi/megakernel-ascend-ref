@@ -32,6 +32,18 @@ __aicore__ inline void RmsNormNormal(const LocalTensor<float> &outputLocal, cons
     SetFlag<HardEvent::MTE2_V>(EVENT_ID0);
     WaitFlag<HardEvent::MTE2_V>(EVENT_ID0);
 
+    // Native npu_quant_matmul materializes BF16 at the q_a projection
+    // boundary.  Mega keeps the graph tensor as FP32, so reproduce Native's
+    // boundary rounding inside the fused RMSNorm consumer without adding an
+    // unsupported graph-level cast node.
+    LocalTensor<bfloat16_t> xBf16Boundary =
+        shareTmpUb[rmsNormParams.col * sizeof(float)]
+            .ReinterpretCast<bfloat16_t>();
+    Cast(xBf16Boundary, xFp32Local, RoundMode::CAST_RINT, cnt);
+    PipeBarrier<PIPE_V>();
+    Cast(xFp32Local, xBf16Boundary, RoundMode::CAST_NONE, cnt);
+    PipeBarrier<PIPE_V>();
+
     SetFlag<HardEvent::MTE3_V>(EVENT_ID1);
     WaitFlag<HardEvent::MTE3_V>(EVENT_ID1);
 

@@ -133,7 +133,11 @@ __aicore__ inline void LoadL1AB(const GlobalTensor<T> &tensorAGm, const GlobalTe
 {
     if (kL1 == 0) {
         if constexpr (!hasL1ALoaded) {
-            LoadL1A(tensorAGm[kL1 * para.kL1StepSize], para.m, para.kL1StepSize, para.tokenInStrideContinue, bufParam);
+            // A is sourced from the cast workSpace, laid out as [bs tokens, k]
+            // with per-token row stride wsTokenStride (m*matmulK, heads of this
+            // tile packed contiguously, no rope).  Row count is bs (tokens),
+            // NOT para.m (which is the head count of this tile).
+            LoadL1A(tensorAGm[kL1 * para.kL1StepSize], para.bs, para.kL1StepSize, para.wsTokenStride, bufParam);
         }
         if constexpr (bLoadFormat == DataFormat::NZ) {
             LoadL1B(tensorBGm[para.k * nL1Offset + kL1 * kOffesetUnit], nL1Size, para.n, para.kL1StepSize, para.k,
@@ -146,7 +150,7 @@ __aicore__ inline void LoadL1AB(const GlobalTensor<T> &tensorAGm, const GlobalTe
 
     if (kL1 + 1 < kL1Loops) {
         if constexpr (!hasL1ALoaded) {
-            LoadL1A<T, true>(tensorAGm[(kL1 + 1) * para.kL1StepSize], para.m, para.kL1StepSize, para.tokenInStrideContinue, bufParam);
+            LoadL1A<T, true>(tensorAGm[(kL1 + 1) * para.kL1StepSize], para.bs, para.kL1StepSize, para.wsTokenStride, bufParam);
         }
         if constexpr (bLoadFormat == DataFormat::NZ) {
             LoadL1B<T, DataFormat::NZ, true>(tensorBGm[para.k * nL1Offset + (kL1 + 1) * kOffesetUnit], nL1Size, para.n,
@@ -398,7 +402,9 @@ __aicore__ inline void MatmulFullLoad(const GlobalTensor<O> &tensorCGm, const Gl
     mmLocalTensors<T, O_L0C> localTensors;
     localTensors.Init(bufParam);
 
-    LoadL1A(tensorAGm, para.bs, para.k, para.tokenInStrideContinue, bufParam);
+    // A comes from the cast workSpace ([bs tokens, k], per-token stride
+    // wsTokenStride = m*matmulK), not from the original float X layout.
+    LoadL1A(tensorAGm, para.bs, para.k, para.wsTokenStride, bufParam);
     WaitFlag<HardEvent::MTE2_MTE1>(A_EVENT0 + (bufParam.aL1BufIter & 1u));
     LocalTensor<T> aL1 = localTensors.aL1Tensor[(bufParam.aL1BufIter & 1u) * aL1Offset];
 
