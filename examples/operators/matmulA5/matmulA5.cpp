@@ -136,12 +136,13 @@ int main(int argc, char* argv[]) {
     bufferManager.updateTensorAddress("B", deviceB);
     bufferManager.bindOpHandles();
 
-    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(
+    for(int i = 0; i < 10; i++){
+        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(
         plan.opHandles.data(), plan.opHandles.size(), 24, 4, stm,
         compileOpts.mega_kernel_home + "/libprint_callback.so",
         plan.serializedCbCtx.data(), plan.serializedCbCtx.size(), 0, true));
-
-    MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
+        MK_ASSERT(ACL_ERROR_NONE == aclrtSynchronizeStream(stm));
+    }
 
     std::vector<bfloat16> hostC((size_t)M * N);
     ACL_CHECK(aclrtMemcpy(hostC.data(), sizeC, deviceC, sizeC, ACL_MEMCPY_DEVICE_TO_HOST));

@@ -34,8 +34,8 @@ struct W4A8GroupedConfigLargeN {
 
 // LargeK (N小, K大)
 struct W4A8GroupedConfigLargeK {
-    using L1TileShape = Shape<Int<64>, Int<64>, Int<1024>>;
-    using L0TileShape = Shape<Int<64>, Int<64>, Int<512>>;
+    using L1TileShape = Shape<Int<16>, Int<16>, Int<3072>>;
+    using L0TileShape = Shape<Int<16>, Int<16>, Int<512>>;
 };
 
 // Balanced

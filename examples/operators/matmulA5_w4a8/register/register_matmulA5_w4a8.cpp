@@ -65,9 +65,9 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
 
     uint64_t totalTiles = (tilingData.M + 128 - 1) / 128 * ((tilingData.N + 256 - 1) / 256);
     if (tilingData.N <= 512 && tilingData.K >= 2048) {
-        totalTiles = (tilingData.M + 32 - 1) / 32 * ((tilingData.N + 64 - 1) / 64);
+        totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 32 - 1) / 32);
     } else if (tilingData.N > 512 && tilingData.K < 2048) {
-        totalTiles = (tilingData.M + 32 - 1) / 32 * ((tilingData.N + 256 - 1) / 256);
+        totalTiles = (tilingData.M + 16 - 1) / 16 * ((tilingData.N + 256 - 1) / 256);
     }
     return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
                                    static_cast<int64_t>(tilingData.N)},

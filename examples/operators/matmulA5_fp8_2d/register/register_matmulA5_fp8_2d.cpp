@@ -26,13 +26,20 @@ static std::vector<mk::TileSize> MatmulFP8TransBTilingFunc(
     tilingData.N = ctx.inputs[1].shape[0];
     tilingData.K = ctx.inputs[1].shape[1];
 
-    // Cap tile sizes to dimension sizes (single-tile case for the default
-    // 256×256 example), matching the L1TileShape 256×256 used by the kernel.
-    tilingData.TM = std::min<uint64_t>(64, tilingData.M);
-    tilingData.TN = std::min<uint64_t>(256, tilingData.N);
+    uint64_t totalTiles = 0;
 
-    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
-    return {{"C", sizes}};
+    totalTiles = (tilingData.M + 64 - 1) / 64 * ((tilingData.N + 128 - 1) / 128);
+
+    if (tilingData.M <= 16) {
+        if (tilingData.N == 4096 && tilingData.K == 2048) {
+            totalTiles = ((tilingData.N + 128 - 1) / 128);
+        }  else if (tilingData.N ==6144 && tilingData.K == 2048) {
+            totalTiles = ((tilingData.N + 256 - 1) / 256);
+        }  
+    }
+    return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
+                                   static_cast<int64_t>(tilingData.N)},
+                             static_cast<int64_t>(totalTiles))};
 }
 
 } // namespace mk::operators
