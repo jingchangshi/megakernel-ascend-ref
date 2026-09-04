@@ -399,6 +399,10 @@ class Glm52MegaKernel:
         else:
             pass
             #print("[forward]use exist graph", flush=True)
+        # dump_layer_outputs() must inspect the graph that executed for this
+        # invocation.  __capture() alone cannot maintain this invariant when
+        # ModelCache returns an older graph for a different shape/cache key.
+        self._last_graph = graph
         outputs = self._graph_outputs.get(graph_output_key)
         if outputs is None:
             raise RuntimeError(
@@ -452,6 +456,15 @@ class Glm52MegaKernel:
         import re
         if self._last_graph is None:
             raise RuntimeError("forward() must be called before dump_layer_outputs().")
+        capture_stats = getattr(self._last_graph, "_capture_memory_stats", {})
+        if not capture_stats.get("tensor_dump_enabled", False):
+            raise RuntimeError(
+                "Cannot dump MegaKernel graph intermediates because this graph "
+                "was built by an ascendmk_rt library without tensor-dump "
+                "support. Clean-rebuild with `./build.sh -c -t Dump`, verify "
+                "`python3 -c \"import ascendmk_rt; print(ascendmk_rt.__file__, "
+                "ascendmk_rt.TENSOR_DUMP_ENABLED)\"`, and restart serving."
+            )
         torch.npu.synchronize()
         os.makedirs(dump_dir, exist_ok=True)
 

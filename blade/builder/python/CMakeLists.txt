@@ -54,6 +54,12 @@ pybind11_add_module(ascendmk_rt
 # 设置 C++17 标准
 target_compile_features(ascendmk_rt PRIVATE cxx_std_17)
 
+# Keep the Python binding feature report consistent with libmega, buildGraph,
+# and the memory planner.  rt_bind.cpp uses ENABLE_TENSOR_DUMP to export
+# TENSOR_DUMP_ENABLED; without these flags a Dump build incorrectly reports
+# False even though the rest of the runtime was compiled for tensor dumping.
+target_compile_options(ascendmk_rt PRIVATE ${LIBMEGA_EXTRA_FLAGS})
+
 # 添加包含路径 (binding.cpp 需要访问 ACL 头文件和 megakernel 头文件)
 
 target_include_directories(ascendmk_rt PRIVATE

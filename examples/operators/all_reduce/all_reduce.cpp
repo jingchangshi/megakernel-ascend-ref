@@ -252,22 +252,17 @@ static float InputValue(uint32_t rank, uint32_t token)
     return static_cast<float>(rank + token + 1);
 }
 
-// The kernel starts sumBuffer with its local BF16 stage and executes one BF16
-// Add per peer.  Mirror that association and per-Add narrowing here: a FP32
-// mathematical sum is not a valid golden once the values exceed BF16's unit
-// spacing.
+// kernel 使用 rank 0 初始化 sumBuffer，再按源 rank 升序逐次执行 BF16 Add。
+// 此处同步模拟每次 Add 后的 BF16 舍入；当数值超过 BF16 的精确表示范围后，
+// 不能再使用一次性 FP32 求和作为 golden。
 static float ExpectedBf16Reduction(
     uint32_t token,
-    uint32_t rank,
     uint32_t rankSize)
 {
-    bfloat16 sum(InputValue(rank, token));
-    for (uint32_t peer = 0; peer < rankSize; ++peer) {
-        if (peer == rank) {
-            continue;
-        }
-        bfloat16 peerValue(InputValue(peer, token));
-        sum = bfloat16(static_cast<float>(sum) + static_cast<float>(peerValue));
+    bfloat16 sum(InputValue(0, token));
+    for (uint32_t sourceRank = 1; sourceRank < rankSize; ++sourceRank) {
+        bfloat16 sourceValue(InputValue(sourceRank, token));
+        sum = bfloat16(static_cast<float>(sum) + static_cast<float>(sourceValue));
     }
     return static_cast<float>(sum);
 }
@@ -280,12 +275,29 @@ static int Verify(
     uint32_t rankSize)
 {
     int errors = 0;
+    float maxAbsError = 0.0f;
+    constexpr uint32_t kPrintTokenCount = 8;
+
+    std::cout << "[all_reduce][rank=" << rank
+              << "] verification samples:" << std::endl;
     for (uint32_t token = 0; token < tokenCount; ++token) {
-        const float expected = ExpectedBf16Reduction(token, rank, rankSize);
+        const float expected = ExpectedBf16Reduction(token, rankSize);
+        size_t firstIndex = static_cast<size_t>(token) * rowSize;
+        if (token < kPrintTokenCount && rowSize != 0) {
+            size_t lastIndex = firstIndex + rowSize - 1;
+            std::cout << "  token=" << token
+                      << " first=" << static_cast<float>(output[firstIndex])
+                      << " last=" << static_cast<float>(output[lastIndex])
+                      << " expected_bf16=" << expected
+                      << std::endl;
+        }
+
         for (uint32_t col = 0; col < rowSize; ++col) {
-            size_t index = static_cast<size_t>(token) * rowSize + col;
+            size_t index = firstIndex + col;
             float actual = static_cast<float>(output[index]);
-            if (std::abs(actual - expected) > 1e-2f) {
+            float absError = std::abs(actual - expected);
+            maxAbsError = std::max(maxAbsError, absError);
+            if (absError > 1e-2f) {
                 if (errors < 5) {
                     std::cerr << "[all_reduce][rank=" << rank
                               << "] mismatch index=" << index
@@ -304,6 +316,11 @@ static int Verify(
                   << "] verification failed: errors=" << errors
                   << "/" << output.size() << std::endl;
     }
+    std::cout << "[all_reduce][rank=" << rank
+              << "] verification summary: mismatches=" << errors
+              << "/" << output.size()
+              << " max_abs_error=" << maxAbsError
+              << std::endl;
     return errors;
 }
 
@@ -312,19 +329,21 @@ int main(int argc, char *argv[])
     uint32_t deviceId = (argc > 1) ? static_cast<uint32_t>(std::stoi(argv[1])) : 0;
     uint32_t rank = (argc > 2) ? static_cast<uint32_t>(std::stoi(argv[2])) : 0;
     uint32_t rankSize = (argc > 3) ? static_cast<uint32_t>(std::stoi(argv[3])) : 2;
+    uint32_t dim0 = (argc > 4) ? static_cast<uint32_t>(std::stoul(argv[4])) : 8;
+    uint32_t dim1 = (argc > 5) ? static_cast<uint32_t>(std::stoul(argv[5])) : 6144;
     uint32_t measureIters =
-        (argc > 4) ? static_cast<uint32_t>(std::stoul(argv[4])) : DEFAULT_MEASURE_ITERS;
+        (argc > 6) ? static_cast<uint32_t>(std::stoul(argv[6])) : DEFAULT_MEASURE_ITERS;
     uint32_t warmupIters =
-        (argc > 5) ? static_cast<uint32_t>(std::stoul(argv[5])) : DEFAULT_WARMUP_ITERS;
-    if (rankSize == 0 || rankSize > MAX_RANK_SIZE || measureIters == 0 ||
+        (argc > 7) ? static_cast<uint32_t>(std::stoul(argv[7])) : DEFAULT_WARMUP_ITERS;
+    uint64_t totalElementCount = static_cast<uint64_t>(dim0) * dim1;
+    if (rankSize == 0 || rankSize > MAX_RANK_SIZE || dim0 == 0 || dim1 == 0 ||
+        totalElementCount > std::numeric_limits<uint32_t>::max() || measureIters == 0 ||
         warmupIters > std::numeric_limits<uint32_t>::max() - measureIters) {
-        std::cerr << "invalid rankSize/measureIters/warmupIters" << std::endl;
+        std::cerr << "invalid rankSize/dim0/dim1/measureIters/warmupIters" << std::endl;
         return 1;
     }
     const uint32_t totalIters = warmupIters + measureIters;
-    uint32_t tokenCount = 8;
-    uint32_t rowSize = 6144;
-    size_t elemCount = static_cast<size_t>(tokenCount) * rowSize;
+    size_t elemCount = static_cast<size_t>(totalElementCount);
 
     aclInit(nullptr);
     aclrtSetDevice(deviceId);
@@ -337,7 +356,7 @@ int main(int argc, char *argv[])
     aclrtCreateStream(&stream);
 
     mk::GraphBuilder graphBuilder;
-    auto x = graphBuilder.tensor("x", {tokenCount, rowSize}, mk::DType::BF16)
+    auto x = graphBuilder.tensor("x", {dim0, dim1}, mk::DType::BF16)
                  .pool(mk::MemoryPool::Persistent);
 
     mk::OpAttributes attrs;
@@ -360,10 +379,10 @@ int main(int argc, char *argv[])
     std::vector<bfloat16> hostX(elemCount);
     std::vector<bfloat16> output(elemCount);
 
-    for (uint32_t token = 0; token < tokenCount; ++token) {
+    for (uint32_t token = 0; token < dim0; ++token) {
         const float value = InputValue(rank, token);
-        for (uint32_t col = 0; col < rowSize; ++col) {
-            hostX[static_cast<size_t>(token) * rowSize + col] = bfloat16(value);
+        for (uint32_t col = 0; col < dim1; ++col) {
+            hostX[static_cast<size_t>(token) * dim1 + col] = bfloat16(value);
         }
     }
     bufferManager.copyToTensor("x", hostX.data());
@@ -434,7 +453,7 @@ int main(int argc, char *argv[])
     }
 
     bufferManager.copyFromTensor(output.data(), result.id());
-    const int errors = Verify(output, tokenCount, rowSize, rank, rankSize);
+    const int errors = Verify(output, dim0, dim1, rank, rankSize);
     if (errors != 0) {
         std::cerr << "rank " << rank << ": FAILED, errors=" << errors << std::endl;
         return 1;
@@ -451,6 +470,7 @@ int main(int argc, char *argv[])
               << "ALLREDUCE_HOST rank=" << rank
               << " warmup=" << warmupIters
               << " iters=" << measureIters
+              << " shape=[" << dim0 << "," << dim1 << "]"
               << " bytes=" << elemCount * sizeof(bfloat16)
               << " avg_us=" << avgUs
               << " min_us=" << *minIt

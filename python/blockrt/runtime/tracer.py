@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections import deque
+import os
 from typing import Any
 
 import torch
@@ -25,11 +26,31 @@ class DAGCapture:
     """
 
     def __init__(self) -> None:
-        from ascendmk_rt import TENSOR_DUMP_ENABLED
+        import ascendmk_rt
+
+        extension_path = getattr(ascendmk_rt, "__file__", "<unknown>")
+        if not hasattr(ascendmk_rt, "TENSOR_DUMP_ENABLED"):
+            raise RuntimeError(
+                "The loaded ascendmk_rt extension does not expose "
+                "TENSOR_DUMP_ENABLED and is incompatible with these BlockRT "
+                f"sources: {extension_path}. Clean-rebuild MegaKernel with "
+                "`./build.sh -c -t Dump` and restart the serving process."
+            )
+
+        tensor_dump_enabled = bool(ascendmk_rt.TENSOR_DUMP_ENABLED)
+        dump_requested = os.environ.get("MK_DUMP_ENABLE", "").strip().lower()
+        if dump_requested in {"1", "true", "yes", "on"} and not tensor_dump_enabled:
+            raise RuntimeError(
+                "MK_DUMP_ENABLE is enabled, but the loaded ascendmk_rt was "
+                "built without tensor-dump support: "
+                f"{extension_path}. Run `./build.sh -c -t Dump`, make sure "
+                "the rebuilt output directory is first in PYTHONPATH and "
+                "LD_LIBRARY_PATH, then restart every serving process."
+            )
 
         self._nodes: list[OpNode] = []
         self._token: object | None = None
-        self._release_intermediate_storage = not TENSOR_DUMP_ENABLED
+        self._release_intermediate_storage = not tensor_dump_enabled
         self._released_tensor_count = 0
         self._released_storage_bytes = 0
         self._released_tensor_ids: set[int] = set()
@@ -98,6 +119,14 @@ class DAGCapture:
             # so in-place/cache outputs are never treated as disposable.
             if tensor.untyped_storage()._cdata not in input_storage_ids:
                 self._releasable_outputs[tensor_id] = _resolve_tensor(tensor)
+            elif tensor.untyped_storage().nbytes() != 0:
+                # Cache/scatter outputs have distinct graph identities but
+                # must write back to the input's existing storage. Merely not
+                # releasing them is insufficient: a consumed output otherwise
+                # becomes Recyclable in Session, leaving history rows in a new
+                # allocation uninitialized. Send the live alias through the
+                # explicit External-output binding contract as well.
+                self.retain_output(tensor)
 
         self._nodes.append(node)
         # Stamp the decoder-layer id from the active context so captured

@@ -90,6 +90,7 @@ class MegakernelRuntime(BaseRuntime):
         self._session = None
         self._capture_memory_stats: dict[str, int | bool] = {}
         self._released_tensor_ids: set[int] = set()
+        self._retained_outputs: dict[int, torch.Tensor] = {}
         # SkipInactive callback params.  When num_experts != 0, the Session
         # builds a LaunchPlan<SkipInactiveCtx> and the callback skips tiles
         # of inactive experts.  0 = use default CbCtxBase (no skipping).
@@ -227,6 +228,20 @@ class MegakernelRuntime(BaseRuntime):
         desc.tensors = tensors
         desc.tensorNames = tensor_names
         desc.tensorAddrs = tensor_addrs
+        retained_indices = []
+        for tensor_id in self._retained_outputs:
+            if tensor_id not in self._tensor_map:
+                raise RuntimeError("Retained output is not present in the captured graph")
+            index = self._tensor_map[tensor_id]
+            if tensor_id in self._released_tensor_ids or not tensor_addrs[index]:
+                raise RuntimeError("Retained output has no live captured storage")
+            retained_indices.append(index)
+        if not hasattr(desc, "retainedOutputIndices"):
+            raise RuntimeError(
+                "ascendmk_rt lacks retainedOutputIndices; clean-rebuild MegaKernel "
+                "and restart serving to match the updated BlockRT sources."
+            )
+        desc.retainedOutputIndices = sorted(retained_indices)
         desc.ops = ops
         desc.megaKernelHome = self._mega_home
         desc.callbackLibPath = self._lib_so_path
@@ -247,6 +262,8 @@ class MegakernelRuntime(BaseRuntime):
         self._released_tensor_ids = set(
             getattr(dag, "_released_tensor_ids", ()),
         )
+        # Keep both ownership and the eager tensor objects alive with the session.
+        self._retained_outputs = dict(getattr(dag, "_retained_outputs", {}))
         self._compile_and_register_kernels()
         from ascendmk_rt import create_session
         import builtins
@@ -259,6 +276,26 @@ class MegakernelRuntime(BaseRuntime):
                 shmem.data_ptr(), shmem.numel() * shmem.element_size(),
             )
         self._session.build()
+        self._validate_retained_output_addresses()
+
+    def _validate_retained_output_addresses(self) -> None:
+        if not hasattr(self._session, "get_device_ptr_by_desc_index"):
+            raise RuntimeError(
+                "ascendmk_rt lacks get_device_ptr_by_desc_index; clean-rebuild "
+                "MegaKernel and restart serving."
+            )
+        for tensor_id, tensor in self._retained_outputs.items():
+            index = self._tensor_map[tensor_id]
+            name = self._tensor_name_map[index]
+            # C++ generates output names independently of Python capture names.
+            # Session translates this descriptor index to the graph tensor ID.
+            actual = self._session.get_device_ptr_by_desc_index(index)
+            expected = tensor.data_ptr()
+            if actual != expected:
+                raise RuntimeError(
+                    f"Retained output address mismatch: {name}, "
+                    f"planned={actual:#x}, python={expected:#x}"
+                )
 
     def run(self) -> None:
         if self._session is None:

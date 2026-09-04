@@ -77,6 +77,13 @@ struct MMParams {
     uint32_t tokenInStride;
     uint32_t tokenOutStride;
     uint32_t tokenInStrideContinue;
+    // Per-token row stride of the *cast* workSpace (bf16, rope stripped, heads
+    // of this tile packed contiguously).  CastX writes each token as m*k
+    // contiguous elements, so the matmul A-matrix (read from workSpace) must be
+    // indexed with this stride — NOT tokenInStrideContinue, which is the stride
+    // of the original float X layout (numHead * matmulK) and only coincides
+    // when a tile covers every head (tNumHead == numHead).
+    uint32_t wsTokenStride;
 };
 
 struct MMBufParams {

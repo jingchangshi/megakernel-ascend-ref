@@ -432,11 +432,13 @@ class Glm52Attention(nn.Module):
         torch.Tensor,
         torch.Tensor,
         torch.Tensor,
+        torch.Tensor,
     ]:
         """Q/KV 投影 + Q 吸收 + RoPE + 写 KV cache。
 
-        Returns: ``(q_out, kvkr_cache, q_a_normed_out, q_a_normed_scale,
-        q_a_proj_out, q_b_proj_out, q_input_quantized, q_input_scale)``.
+        Returns: ``(q_out, kvkr_cache, kv_a_out, q_a_normed_out,
+        q_a_normed_scale, q_a_proj_out, q_b_proj_out, q_input_quantized,
+        q_input_scale)``.
             q_a_normed_scale          : fp8(e8m0) activation scale (indexer 用)
             q_a_normed_out : fp8(e4m3) Q latent (indexer 用)
             q_out          : bf16 [BS, Hl, Dkv] (稀疏注意力用)
@@ -477,6 +479,7 @@ class Glm52Attention(nn.Module):
         return (
             q_out,
             kvkr_cache,
+            kv_a_out,
             q_a_normed_out,
             q_a_normed_scale,
             q_a_proj_out,
@@ -495,6 +498,7 @@ class Glm52Attention(nn.Module):
         (
             q_out,
             kvkr_cache,
+            kv_a_out,
             q_a_normed_out,
             q_a_normed_scale,
             q_a_proj_out,
@@ -517,6 +521,7 @@ class Glm52Attention(nn.Module):
             "attention_q_input_quantized": q_input_quantized,
             "attention_q_input_scale": q_input_scale,
             "attention_q_a_projection": q_a_proj_out,
+            "attention_kv_a_projection": kv_a_out,
             # rms_norm_dynamic_mxfp8 returns FP8 data plus one E8M0 scale
             # per 32 values.  The comparison script dequantizes this pair
             # before comparing it with Native's BF16 q_lora tensor.

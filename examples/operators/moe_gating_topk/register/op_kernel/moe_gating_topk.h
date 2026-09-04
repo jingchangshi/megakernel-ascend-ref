@@ -194,6 +194,15 @@ constexpr Reg::CastTrait castTraitB322B16 = {
     RoundMode::CAST_RINT,
 };
 
+__aicore__ inline void RoundFp32RegisterToBf16(
+    Reg::RegTensor<float>& value, Reg::MaskReg& preg)
+{
+    // Native materializes the router projection as BF16 before activation.
+    Reg::RegTensor<bfloat16_t> rounded;
+    Reg::Cast<bfloat16_t, float, castTraitB322B16>(rounded, value, preg);
+    Reg::Cast<float, bfloat16_t, castTraitB162B32>(value, rounded, preg);
+}
+
 template <typename T>
 __aicore__ inline void LoadOneTensorForDtypeT(
     __local_mem__ T* input, Reg::RegTensor<float>& dst, Reg::MaskReg& preg, uint32_t offset)
@@ -224,6 +233,8 @@ __aicore__ inline void StoreOneTensorForDtypeT(
         Cast<bfloat16_t, float, castTraitB322B16>(xBf16, src, preg);
         DataCopy<bfloat16_t, Reg::StoreDist::DIST_PACK_B32>(((__local_mem__ bfloat16_t*)output + offset), xBf16, preg);
     } else {
+        // Native stores selected routing weights through a BF16 boundary.
+        RoundFp32RegisterToBf16(src, preg);
         DataCopy(((__local_mem__ float*)output + offset), src, preg);
     }
 }
@@ -424,6 +435,9 @@ MoeGatingTopKRegbase<T>::SigmoidWithBias(LocalTensor<T> xInLocalTensor, LocalTen
             preg0 = MicroAPI::UpdateMask<float>(size);
             LoadTwoTensorForDtypeT<T>(inputAddr, biasAddr, vregInFp32, vregBiasFp32, preg0, preg0,
                                            i * VL_FLOAT_SIZE, i * VL_FLOAT_SIZE);
+            if constexpr (IsSameType<T, float>::value) {
+                RoundFp32RegisterToBf16(vregInFp32, preg0);
+            }
             MicroAPI::Muls(vreg1, vregInFp32, static_cast<float>(-1), preg0);
             MicroAPI::Exp(vreg2, vreg1, preg0);
             MicroAPI::Adds(vreg3, vreg2, static_cast<float>(1), preg0);
@@ -467,6 +481,9 @@ MoeGatingTopKRegbase<T>::SigmoidWithoutBias(LocalTensor<T> xInLocalTensor, Local
         for (uint16_t i = 0; i < vfLoopNum; i++) {
             preg0 = MicroAPI::UpdateMask<float>(size);
             LoadOneTensorForDtypeT<T>(inputAddr, vregInFp32, preg0, i * VL_FLOAT_SIZE);
+            if constexpr (IsSameType<T, float>::value) {
+                RoundFp32RegisterToBf16(vregInFp32, preg0);
+            }
             MicroAPI::Muls(vreg1, vregInFp32, static_cast<float>(-1), preg0);
             MicroAPI::Exp(vreg2, vreg1, preg0);
             MicroAPI::Adds(vreg3, vreg2, static_cast<float>(1), preg0);
@@ -526,6 +543,9 @@ MoeGatingTopKRegbase<T>::SoftplusWithBias(LocalTensor<T> xInLocalTensor, LocalTe
             preg0 = MicroAPI::UpdateMask<float>(size);
             LoadTwoTensorForDtypeT<T>(inputAddr, biasAddr, vregInFp32, vregBiasFp32, preg0, preg0,
                                            i * VL_FLOAT_SIZE, i * VL_FLOAT_SIZE);
+            if constexpr (IsSameType<T, float>::value) {
+                RoundFp32RegisterToBf16(vregInFp32, preg0);
+            }
             MicroAPI::Exp(vreg1, vregInFp32, preg0);
             MicroAPI::Adds(vreg2, vreg1, static_cast<float>(1), preg0);
             MicroAPI::Ln(vreg3, vreg2, preg0);
@@ -569,6 +589,9 @@ MoeGatingTopKRegbase<T>::SoftplusWithoutBias(LocalTensor<T> xInLocalTensor, Loca
         for (uint16_t i = 0; i < vfLoopNum; i++) {
             preg0 = MicroAPI::UpdateMask<float>(size);
             LoadOneTensorForDtypeT<T>(inputAddr, vregInFp32, preg0, i * VL_FLOAT_SIZE);
+            if constexpr (IsSameType<T, float>::value) {
+                RoundFp32RegisterToBf16(vregInFp32, preg0);
+            }
             MicroAPI::Exp(vreg1, vregInFp32, preg0);
             MicroAPI::Adds(vreg2, vreg1, static_cast<float>(1), preg0);
             MicroAPI::Ln(vreg3, vreg2, preg0);

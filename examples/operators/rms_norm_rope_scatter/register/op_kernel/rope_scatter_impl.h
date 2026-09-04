@@ -177,6 +177,18 @@ __aicore__ inline void RotaryPosEmbPerTensor(LocalTensor<O> &outputLocal, const 
     DataCopyPad(kFp32Local, inputGm, copyParams, padParams);
     SetFlag<HardEvent::MTE2_V>(EVENT_ID0);
     WaitFlag<HardEvent::MTE2_V>(EVENT_ID0);
+
+    // kv_a_proj is BF16 at the Native npu_quant_matmul boundary.  Round the
+    // 64-D RoPE tail before rotary math while keeping Mega's producer ABI
+    // FP32.  Scratch region 4 is unused by the existing rotary path.
+    LocalTensor<bfloat16_t> kBf16Boundary =
+        shareTmpUb.ReinterpretCast<C>()[baseOffset + cnt * 4]
+            .template ReinterpretCast<bfloat16_t>();
+    Cast(kBf16Boundary, kFp32Local, RoundMode::CAST_RINT, cnt);
+    AscendC::PipeBarrier<PIPE_V>();
+    Cast(kFp32Local, kBf16Boundary, RoundMode::CAST_NONE, cnt);
+    AscendC::PipeBarrier<PIPE_V>();
+
     LocalTensor<C> ropeShareUB = shareTmpUb.ReinterpretCast<C>()[baseOffset + cnt];
     // RotaryPosEmb内部需要 2*cnt
     LocalTensor<C> kFp32OutputLocal = shareTmpUb.ReinterpretCast<C>()[baseOffset + cnt * 3];

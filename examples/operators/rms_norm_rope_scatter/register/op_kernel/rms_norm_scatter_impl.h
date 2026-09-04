@@ -31,6 +31,17 @@ __aicore__ inline void RmsNormNormal(const LocalTensor<float> &outputLocal, cons
     SetFlag<HardEvent::MTE2_V>(EVENT_ID0);
     WaitFlag<HardEvent::MTE2_V>(EVENT_ID0);
 
+    // Match Native's BF16 kv_a quant-matmul boundary while preserving the
+    // FP32 graph ABI.  The temporary is covered by this fused kernel's shared
+    // UB allocation.
+    LocalTensor<bfloat16_t> xBf16Boundary =
+        shareTmpUb[rmsNormScatterParams.col * sizeof(float)]
+            .ReinterpretCast<bfloat16_t>();
+    Cast(xBf16Boundary, xFp32Local, RoundMode::CAST_RINT, cnt);
+    PipeBarrier<PIPE_V>();
+    Cast(xFp32Local, xBf16Boundary, RoundMode::CAST_NONE, cnt);
+    PipeBarrier<PIPE_V>();
+
     SetFlag<HardEvent::MTE3_V>(EVENT_ID1);
     WaitFlag<HardEvent::MTE3_V>(EVENT_ID1);
 

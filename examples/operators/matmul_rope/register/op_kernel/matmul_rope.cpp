@@ -54,6 +54,12 @@ extern "C" __attribute__((noinline)) __aicore__ void matmul_rope_impl(
         mmParam.tokenInStride = numHead * mmParam.mInStride;
         mmParam.tokenOutStride = numHead * mmParam.mOutStride;
         mmParam.tokenInStrideContinue = numHead * matmulK;
+        // CastX lays the workSpace out as [bs tokens, m heads * matmulK] with no
+        // inter-head/inter-token padding, so the matmul A-matrix (sourced from
+        // workSpace, not from the original float X) must use m*matmulK as its
+        // per-token row stride.  Using numHead*matmulK here reads token1 from
+        // far past the tile's workSpace region whenever tNumHead < numHead.
+        mmParam.wsTokenStride = mmParam.m * matmulK;
         __gm__ uint8_t *tileX = X + (startT * mmParam.tokenInStride + startN * mmParam.mInStride) * sizeof(float);
         __gm__ uint8_t *tileW = W + (startN * matmulN * matmulK) * sizeof(bfloat16_t);
         __gm__ uint8_t *tileWorkSpace = WorkSpace + (mmParam.bs * mmParam.m * mmParam.k * tId) * sizeof(bfloat16_t);

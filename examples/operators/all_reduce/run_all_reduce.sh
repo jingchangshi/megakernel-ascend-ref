@@ -1,22 +1,22 @@
 #!/bin/bash
 # Usage:
-#   ./run_all_reduce.sh <rankSize> <device_spec> [measure_iters] [warmup_iters]
+#   ./run_all_reduce.sh <rankSize> <device_spec> [dim0] [dim1] [measure_iters] [warmup_iters]
 #
 # device_spec:
 #   A-B       contiguous devices; rank 0 maps to A, rank 1 maps to A+1, ...
 #   A,B,...   explicit rank-to-device mapping in rank order
 #
 # Examples:
-#   ./run_all_reduce.sh 2 0-1
-#   ./run_all_reduce.sh 4 0-3
-#   ./run_all_reduce.sh 4 4-7
-#   ./run_all_reduce.sh 4 1,2,3,0
-#   ./run_all_reduce.sh 8 0-7
+#   ./run.sh 2 0-1
+#   ./run.sh 4 0-3
+#   ./run.sh 4 4-7
+#   ./run.sh 4 1,2,3,0
+#   ./run.sh 8 0-7 8 6144
 
 set -euo pipefail
 
-if [ $# -lt 2 ] || [ $# -gt 4 ]; then
-    echo "Usage: $0 <rankSize> <device_spec> [measure_iters] [warmup_iters]"
+if [ $# -lt 2 ] || [ $# -gt 6 ]; then
+    echo "Usage: $0 <rankSize> <device_spec> [dim0] [dim1] [measure_iters] [warmup_iters]"
     echo ""
     echo "device_spec:"
     echo "  A-B       contiguous devices"
@@ -26,18 +26,26 @@ if [ $# -lt 2 ] || [ $# -gt 4 ]; then
     echo "  $0 2 0-1"
     echo "  $0 4 0-3"
     echo "  $0 4 1,2,3,0"
-    echo "  $0 8 0-7"
+    echo "  $0 8 0-7 8 6144"
     exit 1
 fi
 
 RANK_SIZE=$1
 DEVICE_SPEC=$2
-MEASURE_ITERS=${3:-20}
-WARMUP_ITERS=${4:-5}
+DIM0=${3:-8}
+DIM1=${4:-6144}
+MEASURE_ITERS=${5:-20}
+WARMUP_ITERS=${6:-5}
 
 # ── Validate rank size ──
 if ! [[ "$RANK_SIZE" =~ ^[0-9]+$ ]] || [ "$RANK_SIZE" -le 0 ]; then
     echo "ERROR: invalid rankSize: $RANK_SIZE"
+    exit 1
+fi
+
+if ! [[ "$DIM0" =~ ^[0-9]+$ ]] || [ "$DIM0" -le 0 ] ||
+   ! [[ "$DIM1" =~ ^[0-9]+$ ]] || [ "$DIM1" -le 0 ]; then
+    echo "ERROR: dim0 and dim1 must be positive integers"
     exit 1
 fi
 
@@ -119,6 +127,7 @@ echo "=== Launching all_reduce ==="
 echo "    mode     : single Mega launch per round, host-side repeats"
 echo "    rankSize : $RANK_SIZE"
 echo "    devices  : ${DEVICES[*]} (rank order)"
+echo "    shape    : [$DIM0, $DIM1]"
 echo "    warmup   : $WARMUP_ITERS"
 echo "    iters    : $MEASURE_ITERS"
 echo "    logs     : $LOG_DIR"
@@ -131,7 +140,7 @@ for ((rank=0; rank<RANK_SIZE; rank++)); do
     dev=${DEVICES[$rank]}
 
     log_file="${LOG_DIR}/rank${rank}.log"
-    "$EXE" "$dev" "$rank" "$RANK_SIZE" "$MEASURE_ITERS" "$WARMUP_ITERS" >"$log_file" 2>&1 &
+    "$EXE" "$dev" "$rank" "$RANK_SIZE" "$DIM0" "$DIM1" "$MEASURE_ITERS" "$WARMUP_ITERS" >"$log_file" 2>&1 &
     pid=$!
     PIDS+=("$pid")
     LOG_FILES+=("$log_file")

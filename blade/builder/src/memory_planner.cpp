@@ -1,6 +1,7 @@
 #include "memory_planner.h"
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <queue>
@@ -549,6 +550,12 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     size_t curShmem = alignUp(kAllReduceSyncReserve, defaultMemAlign);
 #if MEMORY_REUSE_ENABLE == 0
     tensorMemoryInfos.clear();
+#else
+    // Diagnostic isolation without enabling Dump's output-binding/sync behavior.
+    const char *disableReuse = std::getenv("MK_DISABLE_MEMORY_REUSE");
+    if (disableReuse != nullptr && std::string_view(disableReuse) == "1") {
+        tensorMemoryInfos.clear();
+    }
 #endif
     for (const auto &t : g.tensors) {
 #if TENSOR_SHAPE_PRINT_ENABLE

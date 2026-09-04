@@ -33,6 +33,15 @@ void Session::buildOpGraph() {
     descIdxToGraphId_.resize(desc_.tensors.size(), -1);
 
     std::unordered_set<int> outputDescIdxs;
+    const std::unordered_set<int> retainedOutputIdxs(
+        desc_.retainedOutputIndices.begin(), desc_.retainedOutputIndices.end());
+    for (int idx : retainedOutputIdxs) {
+        if (idx < 0 || static_cast<size_t>(idx) >= desc_.tensors.size() ||
+            static_cast<size_t>(idx) >= desc_.tensorAddrs.size() ||
+            desc_.tensorAddrs[idx] == 0) {
+            throw std::runtime_error("Retained output requires a valid captured address");
+        }
+    }
     std::unordered_set<int> consumedDescIdxs;
     for (const auto& od : desc_.ops) {
         for (int idx : od.outputIndices) {
@@ -85,7 +94,8 @@ void Session::buildOpGraph() {
             // Recyclable pool and disables memory planning for Python graphs.
             // Tensor-dump builds intentionally retain all eager addresses so
             // every captured intermediate remains observable from Python.
-            bool bindCapturedOutput = consumedDescIdxs.count(descIdx) == 0;
+            bool bindCapturedOutput = consumedDescIdxs.count(descIdx) == 0 ||
+                retainedOutputIdxs.count(descIdx) != 0;
 #ifdef ENABLE_TENSOR_DUMP
             bindCapturedOutput = true;
 #endif
@@ -298,6 +308,23 @@ void* Session::getDevicePtr(const std::string& tensorName) {
 void Session::setShmemMemory(void* shmemBase, size_t shmemSize) {
     shmemBasePtr_ = shmemBase;
     shmemSize_ = shmemSize;
+}
+
+void* Session::getDevicePtrByDescIndex(int descIndex) {
+    if (descIndex < 0 || static_cast<size_t>(descIndex) >= descIdxToGraphId_.size()) {
+        throw std::runtime_error("Invalid SessionDesc tensor index: " + std::to_string(descIndex));
+    }
+    const int graphTensorId = descIdxToGraphId_[descIndex];
+    if (graphTensorId < 0) {
+        throw std::runtime_error("SessionDesc tensor has no graph mapping: " + std::to_string(descIndex));
+    }
+    if (useSkipInactive_) {
+        auto skipBuf = std::static_pointer_cast<BufferManager<callbacks::SkipInactiveCtx>>(skipBufferMgr_);
+        if (!skipBuf) throw std::runtime_error("Session has not been built");
+        return skipBuf->devicePtr(graphTensorId);
+    }
+    if (!bufferMgr_) throw std::runtime_error("Session has not been built");
+    return bufferMgr_->devicePtr(graphTensorId);
 }
 
 } // namespace mk

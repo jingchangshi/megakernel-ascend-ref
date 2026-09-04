@@ -204,6 +204,7 @@ using namespace AscendC;
 
 constexpr uint32_t ONE_SHOT_FLAG_STRIDE = ALL_REDUCE_SYNC_FLAG_STRIDE;
 constexpr uint32_t ONE_SHOT_A3_UB_SIZE = 90 * 1024;
+constexpr uint32_t ONE_SHOT_UB_ALIGN_BYTES = 32;
 
 inline __aicore__ uint32_t GetOneShotUbSize()
 {
@@ -281,98 +282,130 @@ inline __aicore__ void GetOneShotChunkInfo(
     uint32_t rowSize,
     uint32_t rankSize,
     uint32_t chunkId,
-    uint32_t &chunkOffset,
-    uint32_t &chunkLen)
+    uint32_t &chunkElementOffset,
+    uint32_t &chunkElements)
 {
     // uint32_t baseRows = totalRows / rankSize;
     // uint32_t extraRows = totalRows % rankSize;
     // uint32_t chunkRows = baseRows + (chunkId < extraRows ? 1 : 0);
     // uint32_t rowOffset = chunkId * baseRows + (chunkId < extraRows ? chunkId : extraRows);
-    // chunkOffset = rowOffset * rowSize;
-    // chunkLen = chunkRows * rowSize;
-    uint32_t totalCount = totalRows * rowSize;
-    chunkLen = totalCount / rankSize;
-    chunkOffset = chunkId * chunkLen;
+    // chunkElementOffset = rowOffset * rowSize;
+    // chunkElements = chunkRows * rowSize;
+    uint32_t totalElements = totalRows * rowSize;
+    chunkElements = totalElements / rankSize;
+    chunkElementOffset = chunkId * chunkElements;
 }
 
 template <typename T>
 inline __aicore__ void ReduceBlockPrologue(
     GM_ADDR stageShmem,
-    uint32_t elementOffset,
-    uint32_t currentElements)
+    __gm__ int32_t *stageReadyFlags,
+    int32_t generation,
+    uint32_t blockElementOffset,
+    uint32_t blockElements,
+    uint32_t rank)
 {
+    AscendC::DataCopyExtParams copyParams(1, blockElements * sizeof(T), 0, 0, 0);
+    AscendC::DataCopyPadExtParams<T> padParams(false, 0, 0, 0);
+
+    // rank 0 是所有 PE 共同的累加起点。这里只保证 rank 0 的 DMA 已发射，
+    // 不等待搬运完成，让 Mainloop 可以继续发射其他 rank 的搬运任务。
+    __gm__ int32_t *rankZeroFlag = stageReadyFlags;
+    __gm__ int32_t *rankZeroReady =
+        reinterpret_cast<__gm__ int32_t *>(shmem_ptr(rankZeroFlag, rank));
+    shmem_signal_wait_until(rankZeroReady, ACLSHMEM_CMP_EQ, generation);
+
     AscendC::LocalTensor<T> sumBuffer;
     sumBuffer.address_.logicPos = static_cast<uint8_t>(AscendC::TPosition::VECIN);
     sumBuffer.address_.bufferAddr = static_cast<uint64_t>(0UL);
 
-    AscendC::GlobalTensor<T> stage;
-    stage.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(stageShmem));
-
-    AscendC::DataCopyExtParams copyParams(1, currentElements * sizeof(T), 0, 0, 0);
-    AscendC::DataCopyPadExtParams<T> padParams(false, 0, 0, 0);
-    AscendC::DataCopyPad(sumBuffer, stage[elementOffset], copyParams, padParams);
-    AscendC::PipeBarrier<PIPE_ALL>();
+    __gm__ T *rankZeroStage =
+        reinterpret_cast<__gm__ T *>(shmem_ptr(stageShmem, 0));
+    AscendC::GlobalTensor<T> rankZeroInput;
+    rankZeroInput.SetGlobalBuffer(rankZeroStage);
+    AscendC::DataCopyPad(
+        sumBuffer, rankZeroInput[blockElementOffset], copyParams, padParams);
+    AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(static_cast<AscendC::TEventID>(0));
 }
 
 template <typename T>
 inline __aicore__ void ReduceBlockMainloop(
     GM_ADDR stageShmem,
-    uint32_t elementOffset,
-    uint32_t currentElements,
+    __gm__ int32_t *stageReadyFlags,
+    int32_t generation,
+    uint32_t blockElementOffset,
+    uint32_t blockElements,
+    uint32_t ubSlotElements,
     uint32_t rank,
-    uint32_t readyMask)
+    uint32_t rankSize)
 {
     AscendC::LocalTensor<T> sumBuffer;
     sumBuffer.address_.logicPos = static_cast<uint8_t>(AscendC::TPosition::VECIN);
     sumBuffer.address_.bufferAddr = static_cast<uint64_t>(0UL);
 
-    AscendC::LocalTensor<T> peerBuffer;
-    peerBuffer.address_.logicPos = static_cast<uint8_t>(AscendC::TPosition::VECIN);
-    peerBuffer.address_.bufferAddr = static_cast<uint64_t>(currentElements * sizeof(T));
-
-    AscendC::DataCopyExtParams copyParams(1, currentElements * sizeof(T), 0, 0, 0);
+    AscendC::DataCopyExtParams copyParams(1, blockElements * sizeof(T), 0, 0, 0);
     AscendC::DataCopyPadExtParams<T> padParams(false, 0, 0, 0);
 
-    // copy 阶段：所有 peer 的跨卡 DataCopyPad 背靠背全发出，MTE2 硬件流水并行处理多个远端读，互相隐藏通信延迟。
-    // 每 peer 配一个 MTE2_V event，供 add 阶段按 peer 粒度等待，避免 全局 PipeBarrier 把 copy 与 add 强制串行。
-    uint32_t mask = readyMask;
-    uint32_t peerIdx = 0;
-    while (mask != 0) {
-        if ((mask & 1u) && (peerIdx != rank)) {
-            __gm__ T *remoteStage = reinterpret_cast<__gm__ T *>(shmem_ptr(stageShmem, peerIdx));
-            AscendC::GlobalTensor<T> remote;
-            remote.SetGlobalBuffer(remoteStage);
-            uint32_t peerBufferOffset = peerIdx * currentElements;
-            AscendC::DataCopyPad(peerBuffer[peerBufferOffset], remote[elementOffset], copyParams, padParams);
-            AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(static_cast<AscendC::TEventID>(peerIdx));
-        }
+    // rank 0 已由 Prologue 发射。其余 rank 按 ready 时机尽早搬入独立 UB
+    // 槽位；reduceRank 只按全局 rank 递增，保证 BF16 累加顺序一致。
+    uint32_t allRanksMask = (1u << rankSize) - 1u;
+    uint32_t issuedRanksMask = 1u;
+    for (uint32_t reduceRank = 0; reduceRank < rankSize; ++reduceRank) {
+        uint32_t reduceRankMask = 1u << reduceRank;
+        do {
+            // 等待当前 reduceRank 可发射时，顺便发射其他已经 ready 的 rank。
+            // 全部 DMA 发射后不再访问 ready flag，只按 rank 顺序等待和累加。
+            if (issuedRanksMask != allRanksMask) {
+                for (uint32_t sourceRank = 1; sourceRank < rankSize; ++sourceRank) {
+                    uint32_t sourceRankMask = 1u << sourceRank;
+                    if ((issuedRanksMask & sourceRankMask) != 0) {
+                        continue;
+                    }
 
-        mask >>= 1;
-        ++peerIdx;
-    }
+                    __gm__ int32_t *sourceFlag =
+                        stageReadyFlags + sourceRank * ONE_SHOT_FLAG_STRIDE;
+                    __gm__ int32_t *sourceReady =
+                        reinterpret_cast<__gm__ int32_t *>(shmem_ptr(sourceFlag, rank));
+                    if (!aclshmem_int32_test(sourceReady, ACLSHMEM_CMP_EQ, generation)) {
+                        continue;
+                    }
 
-    // add 阶段：每加一个 peer 只等它自己的 MTE2_V 事件，不等所有 peer 拷完。peer N 的 Add (V 流水) 与 peer N+1 的 DataCopy (MTE2 流水)
-    // 硬件并行，把整段 add 藏进 copy 尾部的时间里。各 peer 的 UB 区域互不重叠，故无需 V_MTE2 反向同步。
-    mask = readyMask;
-    peerIdx = 0;
-    while (mask != 0) {
-        if ((mask & 1u) && (peerIdx != rank)) {
-            uint32_t peerBufferOffset = peerIdx * currentElements;
-            AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(static_cast<AscendC::TEventID>(peerIdx));
-            AscendC::Add(sumBuffer, sumBuffer, peerBuffer[peerBufferOffset], currentElements);
+                    AscendC::LocalTensor<T> sourceSlot;
+                    sourceSlot.address_.logicPos = static_cast<uint8_t>(AscendC::TPosition::VECIN);
+                    sourceSlot.address_.bufferAddr =
+                        static_cast<uint64_t>(sourceRank) * ubSlotElements * sizeof(T);
+
+                    __gm__ T *remoteStage =
+                        reinterpret_cast<__gm__ T *>(shmem_ptr(stageShmem, sourceRank));
+                    AscendC::GlobalTensor<T> remote;
+                    remote.SetGlobalBuffer(remoteStage);
+                    AscendC::DataCopyPad(
+                        sourceSlot, remote[blockElementOffset], copyParams, padParams);
+                    AscendC::SetFlag<AscendC::HardEvent::MTE2_V>(
+                        static_cast<AscendC::TEventID>(sourceRank));
+                    issuedRanksMask |= sourceRankMask;
+                }
+            }
+        } while ((issuedRanksMask & reduceRankMask) == 0);
+
+        AscendC::WaitFlag<AscendC::HardEvent::MTE2_V>(
+            static_cast<AscendC::TEventID>(reduceRank));
+        if (reduceRank != 0) {
+            AscendC::LocalTensor<T> sourceSlot;
+            sourceSlot.address_.logicPos = static_cast<uint8_t>(AscendC::TPosition::VECIN);
+            sourceSlot.address_.bufferAddr =
+                static_cast<uint64_t>(reduceRank) * ubSlotElements * sizeof(T);
+            AscendC::Add(sumBuffer, sumBuffer, sourceSlot, blockElements);
             AscendC::PipeBarrier<PIPE_V>();
         }
-
-        mask >>= 1;
-        ++peerIdx;
     }
 }
 
 template <typename T>
 inline __aicore__ void ReduceBlockEpilogue(
     GM_ADDR outData,
-    uint32_t elementOffset,
-    uint32_t currentElements
+    uint32_t blockElementOffset,
+    uint32_t blockElements
     )
 {
     AscendC::LocalTensor<T> sumBuffer;
@@ -382,13 +415,13 @@ inline __aicore__ void ReduceBlockEpilogue(
     AscendC::GlobalTensor<T> output;
     output.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(outData));
 
-    AscendC::DataCopyExtParams copyParams(1, currentElements * sizeof(T), 0, 0, 0);
+    AscendC::DataCopyExtParams copyParams(1, blockElements * sizeof(T), 0, 0, 0);
     AscendC::DataCopyPadExtParams<T> padParams(false, 0, 0, 0);
 
     AscendC::SetFlag<AscendC::HardEvent::V_MTE3>(static_cast<AscendC::TEventID>(0));
     AscendC::WaitFlag<AscendC::HardEvent::V_MTE3>(static_cast<AscendC::TEventID>(0));
 
-    AscendC::DataCopyPad(output[elementOffset], sumBuffer, copyParams);
+    AscendC::DataCopyPad(output[blockElementOffset], sumBuffer, copyParams);
     AscendC::PipeBarrier<PIPE_MTE3>();
 }
 
@@ -398,107 +431,86 @@ inline __aicore__ void allreduce_one(
     GM_ADDR outData,
     GM_ADDR stageShmem,
     GM_ADDR syncShmem,
-    uint32_t len,
+    uint32_t totalElements,
     uint32_t rowSize,
     uint32_t rank,
     uint32_t rankSize,
     uint32_t chunkId)
 {
-    uint32_t totalRows = len / rowSize;
-    uint32_t chunkOffset = 0;
-    uint32_t chunkLen = 0;
-    GetOneShotChunkInfo(totalRows, rowSize, rankSize, chunkId, chunkOffset, chunkLen);
+    uint32_t totalRows = totalElements / rowSize;
+    uint32_t chunkElementOffset = 0;
+    uint32_t chunkElements = 0;
+    GetOneShotChunkInfo(
+        totalRows, rowSize, rankSize, chunkId, chunkElementOffset, chunkElements);
 
     // generation 跨轮自增，持久化在 sync_shmem 后半段的 per-chunk localEpoch 计数器里。
     // 每轮 generation = *localEpoch + 1；reduce 结束写回 *localEpoch = generation + dcci。
     // 这样 ready flag 残留的旧 generation 不会与新值相等，无需每轮清零。
-    __gm__ int32_t *flags = reinterpret_cast<__gm__ int32_t *>(syncShmem);
-    __gm__ int32_t *readyFlags = flags;
-    __gm__ int32_t *localEpochs = flags + rankSize * ONE_SHOT_FLAG_STRIDE;
+    __gm__ int32_t *stageReadyFlags = reinterpret_cast<__gm__ int32_t *>(syncShmem);
+    __gm__ int32_t *localEpochs = stageReadyFlags + rankSize * ONE_SHOT_FLAG_STRIDE;
     __gm__ int32_t *localEpoch = localEpochs + chunkId * ONE_SHOT_FLAG_STRIDE;
     int32_t generation = *localEpoch + 1;
 
     uint32_t ubSize = GetOneShotUbSize();
-    uint32_t blockElements = ubSize / sizeof(T) / 2;
-    uint32_t blockCount = AscendC::DivCeil(chunkLen, blockElements);
+    uint32_t ubSlotBytes = ubSize / rankSize;
+    ubSlotBytes = ubSlotBytes / ONE_SHOT_UB_ALIGN_BYTES * ONE_SHOT_UB_ALIGN_BYTES;  // 32B 对齐
+    uint32_t ubSlotElements = ubSlotBytes / sizeof(T);  // 每个 rank 的 UB 槽位容量
+    uint32_t blockCount = AscendC::DivCeil(chunkElements, ubSlotElements);  // 需要处理的 block 轮数
+
+    // 阶段 0：ChunkId 0 负责把本 rank 的完整输入复制到对称 stage 一次，无需考虑轮次。
+    // 后续各个 block 从同一个 stage 中读取不同的数据片段。
+    __gm__ int32_t *localStageReady =
+        stageReadyFlags + rank * ONE_SHOT_FLAG_STRIDE;  // 本 rank 的 stage 数据就绪 flag
+    if (chunkId == 0) {
+        AscendC::GlobalTensor<T> src;
+        AscendC::GlobalTensor<T> dst;
+        src.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(inData));
+        dst.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(stageShmem));
+        CopyOneShotGMToGM(dst, src, totalElements, totalElements);
+        shmem_quiet();
+        AscendC::PipeBarrier<PIPE_ALL>();
+        shmemx_signal_op(localStageReady, generation, ACLSHMEM_SIGNAL_SET, rank);
+    }
+    if (chunkId != 0) {
+        shmem_signal_wait_until(localStageReady, ACLSHMEM_CMP_EQ, generation);
+    }
+    if (chunkId != rank) {
+        shmemx_signal_op(localStageReady, generation, ACLSHMEM_SIGNAL_SET, chunkId);
+    }
 
     for (uint32_t blockId = 0; blockId < blockCount; ++blockId) {
-        uint32_t blockOffset = blockId * blockElements;
-        uint32_t currentElements = (blockOffset + blockElements < chunkLen) ? blockElements : chunkLen - blockOffset;
-        uint32_t elementOffset = chunkOffset + blockOffset;
+        uint32_t blockOffsetInChunk = blockId * ubSlotElements;
+        uint32_t blockElements =
+            (blockOffsetInChunk + ubSlotElements < chunkElements)
+            ? ubSlotElements
+            : chunkElements - blockOffsetInChunk;
+        uint32_t blockElementOffset = chunkElementOffset + blockOffsetInChunk;
 
-        // state - 0
-        // TODO：这里还没有针对大 batch size 进行优化
-        __gm__ int32_t *copyReady = readyFlags + rank * ONE_SHOT_FLAG_STRIDE; // 用 readyFlags[rank] 表示本 rank 的数据 ok
-
-        if (chunkId == 0) {
-            AscendC::GlobalTensor<T> src;
-            AscendC::GlobalTensor<T> dst;
-            src.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(inData));
-            dst.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(stageShmem));
-            CopyOneShotGMToGM(dst, src, len, len);
-            shmem_quiet();
-            AscendC::PipeBarrier<PIPE_ALL>();
-            shmemx_signal_op(copyReady, generation, ACLSHMEM_SIGNAL_SET, rank);
-        }
-        if (chunkId != 0)
-            shmem_signal_wait_until(copyReady, ACLSHMEM_CMP_EQ, generation);
-        if (chunkId != rank) {
-            __gm__ int32_t *chunkReady = readyFlags + rank * ONE_SHOT_FLAG_STRIDE;
-            shmemx_signal_op(chunkReady, generation, ACLSHMEM_SIGNAL_SET, chunkId);
-        }
-
-
-
-        // state - 1
+        // state - 1  待远端数据就绪后，每个AIV拉远端数据到本地UB slot
         ReduceBlockPrologue<T>(
             stageShmem,
-            elementOffset,
-            currentElements);
-
-        uint32_t allMask = (1u << rankSize) - 1u; // 假设 ranksize 小于32
-        uint32_t pendingMask = allMask & ~(1u << rank);    
+            stageReadyFlags,
+            generation,
+            blockElementOffset,
+            blockElements,
+            rank);
 
         // state - 2
-        while (pendingMask != 0) {
-            uint32_t readyMask = 0;
-
-            // 收集本轮所有 ready peer
-            for (uint32_t peer = 0; peer < rankSize; peer++) {
-                uint32_t peerMask = 1u << peer;
-                if (peer == rank)
-                    continue;
-                if ((pendingMask & peerMask) == 0)
-                    continue;
-
-                __gm__ int32_t *checkReady = readyFlags + peer * ONE_SHOT_FLAG_STRIDE;
-                __gm__ int32_t *peerReady = reinterpret_cast<__gm__ int32_t *>(shmem_ptr(checkReady, rank));
-                bool ready = aclshmem_int32_test(peerReady, ACLSHMEM_CMP_EQ, generation);
-
-                if (ready) {
-                    readyMask |= peerMask;
-                    break;
-                }
-            }
-            if (readyMask != 0) {
-                // 从 pending 集合删除
-                ReduceBlockMainloop<T>(
-                    stageShmem,
-                    elementOffset,
-                    currentElements,
-                    rank,
-                    readyMask);
-
-                pendingMask &= ~readyMask;
-                continue;
-            }
-        }
+        ReduceBlockMainloop<T>(
+            stageShmem,
+            stageReadyFlags,
+            generation,
+            blockElementOffset,
+            blockElements,
+            ubSlotElements,
+            rank,
+            rankSize);
 
         // state - 3
         ReduceBlockEpilogue<T>(
             outData,
-            elementOffset,
-            currentElements);
+            blockElementOffset,
+            blockElements);
 
         AscendC::PipeBarrier<PIPE_ALL>();
     }
