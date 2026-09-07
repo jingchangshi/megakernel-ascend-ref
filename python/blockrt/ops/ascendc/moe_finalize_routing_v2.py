@@ -39,6 +39,7 @@ def _impl_moe_finalize_routing_v2(
     scales: Tensor,
     expert_idx: Tensor,
     user_ws: Tensor,
+    round_routed_before_skip: bool = False,
 ) -> Tensor:
     """Capture-aware AscendC moe_finalize_routing_v2.
 
@@ -58,10 +59,23 @@ def _impl_moe_finalize_routing_v2(
             inputs=[expanded_x, expanded_row_idx, skip1, skip2, bias, scales, expert_idx, user_ws],
             outputs=[out],
             kernel_bundle=_kernel_bundle,
-            attrs={'skip2_is_null': int(skip2.numel() == 0), 'bias_is_null': int(bias.numel() == 0)},
+            attrs={'skip2_is_null': int(skip2.numel() == 0), 'bias_is_null': int(bias.numel() == 0),
+                   'round_routed_before_skip': int(round_routed_before_skip)},
         )
         return ctx.record(opnode)
 
+    if round_routed_before_skip:
+        # Eager execution can materialize the boundary directly; capture uses
+        # the fused kernel so no extra graph node or zero skip buffer is needed.
+        routed = blockrt_ops.moe_finalize_routing_v2(
+            expanded_x, expanded_row_idx, torch.zeros_like(skip1),
+            torch.zeros_like(skip2), bias, scales, expert_idx, user_ws)
+        combined = routed.float()
+        if skip1.numel():
+            combined = combined + skip1.float()
+        if skip2.numel():
+            combined = combined + skip2.float()
+        return combined.to(routed.dtype)
     return blockrt_ops.moe_finalize_routing_v2(
         expanded_x, expanded_row_idx, skip1, skip2,
         bias, scales, expert_idx, user_ws)

@@ -1420,7 +1420,10 @@ MoeGatingTopKRegbase<T>::Init(GM_ADDR x, GM_ADDR bias, GM_ADDR inputIds, GM_ADDR
     perGroupExpertCount_ = tilingData_->perGroupExpertCount;
     perGroupExpertCountAlign_ = tilingData_->perGroupExpertCountAlign;
     expertCountAlign_ = Align(perGroupExpertCountAlign_ * groupCount_, sizeof(float));
-    routedScalingFactor_ = tilingData_->routedScalingFactor;
+    // GLM applies routedScalingFactor after the routed finalize result has
+    // been materialized in BF16. Keep the selected top-k weights unscaled so
+    // finalize sees the same weights and rounding boundary as Native.
+    routedScalingFactor_ = 1.0f;
     groupSelectMode_ = tilingData_->groupSelectMode;
     eps_ = tilingData_->eps;
     hashFlag_ = tilingData_->hashFlag == 1;

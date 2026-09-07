@@ -128,6 +128,7 @@ struct MoeFinalizeRoutingV2TilingData {
     // DataType enum value for scales.  The activation/output dtype and routing
     // weight dtype are independent (GLM uses BF16 activations + FP32 scales).
     int64_t scalesDataType;
+    int64_t roundRoutedBeforeSkip = 0;
 };
 
 // REGISTER_TILING_DATA_CLASS(MoeFinalizeRoutingV2, MoeFinalizeRoutingV2TilingData)
