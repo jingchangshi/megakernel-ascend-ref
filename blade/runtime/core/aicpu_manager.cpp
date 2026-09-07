@@ -233,9 +233,11 @@ struct AicpuLocal {
         // 用于 checkComplete 区分预通知和真完成：预通知 setCond 时 ++，真完成 setCond 时 --。
         uint64_t preNotifyPending;
         uint32_t preLoadFlag, lastDMB;
+#ifdef ENABLE_PLATFORM_A3
         uint64_t regHighValue;
         uint32_t regLow4;
         uint32_t regHigh4;
+#endif
     };
     struct __attribute__((aligned(64))) ThreadInfo {
         uint8_t dispatchSignal;
@@ -339,6 +341,7 @@ uint64_t getReg32(uint32_t globalBlockID, uint32_t reg)
 
 static inline void setRegStnpHigh(AicpuLocal::CoreInfo& ci, uint32_t reg, uint32_t data)
 {
+#ifdef ENABLE_PLATFORM_A3
     uint64_t val = data;
     volatile uint64_t* addr = reinterpret_cast<volatile uint64_t*>(reinterpret_cast<char*>(ci.regBase) + reg);
     // 只修改old_low高32bit
@@ -351,6 +354,7 @@ static inline void setRegStnpHigh(AicpuLocal::CoreInfo& ci, uint32_t reg, uint32
         : "memory"
     );
     ci.regHigh4 = data;
+#endif
 }
 
 static inline void setRegStnpHigh(uint32_t globalBlockID, uint32_t reg, uint32_t data)
@@ -360,6 +364,8 @@ static inline void setRegStnpHigh(uint32_t globalBlockID, uint32_t reg, uint32_t
 
 static inline void setRegStnpLow(AicpuLocal::CoreInfo& ci, uint32_t reg, uint32_t data)
 {
+#ifdef ENABLE_PLATFORM_A3
+
     uint64_t val = data;
     volatile uint64_t* addr = reinterpret_cast<volatile uint64_t*>(reinterpret_cast<char*>(ci.regBase) + reg);
     uint64_t new_low = (static_cast<uint64_t>(ci.regHigh4) << 32) | val;
@@ -371,6 +377,7 @@ static inline void setRegStnpLow(AicpuLocal::CoreInfo& ci, uint32_t reg, uint32_
         : "memory"
     );
     ci.regLow4 = data;
+#endif
 }
 
 static inline void setRegStnpLow(uint32_t globalBlockID, uint32_t reg, uint32_t data)
@@ -540,8 +547,10 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 ci.preNotifyPending = 0;
                 ci.lastDMB = 0;
                 ci.preLoadFlag = 0;
+#ifdef ENABLE_PLATFORM_A3
                 ci.regHigh4 = 0;
                 ci.regLow4 = 0;
+#endif
 #if MEGAKERNEL_KO_ENABLE
                 if (dfxVal & DFX_AIC_FLAG) {
                     MK_ASSERT(ci.globalBlockID < totalDim);
@@ -558,8 +567,12 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_OPEN, true,
                          REG_SPR_FAST_PATH_CLOSE);
 #endif
+#ifdef ENABLE_PLATFORM_A3
                 ci.regHighValue = getDataBaseHighValue(x.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG);
                 setRegStnpLow(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
+#elif ENABLE_PLATFORM_A5
+                setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0);
+#endif
                 //setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, 0x343);
 #if MEGAKERNEL_KO_ENABLE
                 setReg32(ci.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
@@ -921,7 +934,12 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     PROFILE_END_L(writeTask, LOG_LEVEL_2, curTid)
 
     PROFILE_BEGIN_L(updateDMB, LOG_LEVEL_2)
+#ifdef ENABLE_PLATFORM_A3
     setRegStnpLow(ci, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
+#elif ENABLE_PLATFORM_A5
+    setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++ci.lastDMB);
+#endif
+
     PROFILE_END_L(updateDMB, LOG_LEVEL_2, curTid)
     return 0;
 }
@@ -1484,7 +1502,11 @@ extern "C" int notifyPreTileRun(int cid, int opId, int tileId, int* sbp)
     // PROFILE_BEGIN_L(n, 0)
     // setReg(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, (((uint64_t)(++ci.preLoadFlag) << PRELOAD_FLAG_SHIFT_BITS) | (ci.lastDMB)));
     auto& ci = g_lctx.coreInfo[cid];
+#ifdef ENABLE_PLATFORM_A3
     setRegStnpHigh(ci, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG, ++g_lctx.preloadFlags[cid]);
+#elif ENABLE_PLATFORM_A5
+    setReg32(ci.globalBlockID, SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG + 4, ++g_lctx.preloadFlags[cid]);
+#endif
     // PROFILE_END_L(n, 0, curTid)
 #ifdef FAST_PATH_OPEN_CLOSE_EACH_TIME
     setReg32(cid, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
