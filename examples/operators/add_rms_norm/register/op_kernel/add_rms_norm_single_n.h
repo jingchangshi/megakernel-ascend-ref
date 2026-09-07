@@ -285,11 +285,11 @@ private:
         WaitFlag<HardEvent::S_V>(eventSV);
         Muls(xFp32Local, xFp32Local, rstdValue, numCol);
         PipeBarrier<PIPE_V>();
+        // Match torch_npu AddRmsNorm semantics: keep the normalized value in
+        // FP32 through the gamma multiplication and round to BF16 only once at
+        // the final output.  Casting to BF16 here caused layer-to-layer error
+        // growth even when the add result, rstd, and gamma were identical.
         WaitFlag<HardEvent::MTE3_V>(eventMTE3V);
-        Cast(x1Local, xFp32Local, RoundMode::CAST_RINT, numCol);
-        PipeBarrier<PIPE_V>();
-        Cast(xFp32Local, x1Local, RoundMode::CAST_NONE, numCol);
-        PipeBarrier<PIPE_V>();
         WaitFlag<HardEvent::MTE2_V>(eventMTE2V2);
 #if defined(__CCE_AICORE__) && (__CCE_AICORE__ == 220 || __CCE_AICORE__ == 310)
         WaitFlag<HardEvent::MTE3_V>(eventMTE3V2);

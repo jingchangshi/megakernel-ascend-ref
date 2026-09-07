@@ -2,6 +2,7 @@
 #include "op_host/moe_finalize_routing_v2_tiling.h"
 #include "blade.h"
 #include <acl/acl.h>
+#include <stdexcept>
 
 namespace mk::operators {
 
@@ -183,6 +184,11 @@ std::vector<mk::TileSize> MoeFinalizeRoutingV2TilingFunc(
     tilingData.workSpaceSize = fullTiling.workSpaceSize;
     tilingData.nHParallelMode = fullTiling.nHParallelMode;
     tilingData.scalesDataType = static_cast<int64_t>(TileOpsHelper::ConvertDType(ctx.inputs[5].dtype));
+    tilingData.roundRoutedBeforeSkip = ctx.attrs.get<int64_t>("round_routed_before_skip", 0);
+    if (tilingData.roundRoutedBeforeSkip &&
+        (tilingData.tilingKey != 20033 || ctx.inputs[0].dtype != DType::BF16)) {
+        throw std::runtime_error("round_routed_before_skip requires BF16 no-bias CutH (tiling key 20033)");
+    }
 
     int64_t hiddenDim = ctx.outputs[0].shape.size() > 1 ? ctx.outputs[0].shape[1] : 1;
     int64_t coreNum = fullTiling.usedCoreNum;

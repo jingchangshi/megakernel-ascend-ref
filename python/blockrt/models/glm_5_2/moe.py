@@ -109,4 +109,4 @@ class MoeFinalizeRouting(nn.Module):
             self.skip1 if skip1 is None else skip1, self.skip2,
             self.bias, scales,
             expert_idx,
-            self.user_ws)
+            self.user_ws, round_routed_before_skip=True)
