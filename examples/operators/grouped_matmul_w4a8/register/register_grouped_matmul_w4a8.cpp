@@ -1,6 +1,8 @@
 #include "register_grouped_matmul_w4a8.h"
 
 #include "blade.h"
+#include <algorithm>
+#include <stdexcept>
 
 namespace mk::operators {
 
@@ -54,15 +56,21 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     
     int64_t totalM = ctx.inputs[0].shape[0];
     int64_t numGroups = ctx.inputs[1].shape[0];
-    int64_t perM = totalM / numGroups;
+    int64_t expertsPerTile = ctx.attrs.get<int64_t>("experts_per_tile", 1);
+    if (numGroups <= 0 || expertsPerTile <= 0) {
+        throw std::invalid_argument("numGroups and experts_per_tile must be positive");
+    }
+    expertsPerTile = std::min(expertsPerTile, numGroups);
+    const int64_t groupTiles = (numGroups + expertsPerTile - 1) / expertsPerTile;
 
     opArgs.M = static_cast<uint64_t>(totalM); 
     opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[1] * ctx.inputs[1].shape[4]);
     opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[2] * ctx.inputs[1].shape[3]);
     opArgs.numGroups = static_cast<uint64_t>(numGroups);
+    opArgs.expertsPerTile = static_cast<uint64_t>(expertsPerTile);
 
-    return {mk::repeatedTile("Y", {totalM, static_cast<int64_t>(opArgs.N)}, numGroups),
-        mk::TileSize{"expert", std::vector<int64_t>{1}}
+    return {mk::repeatedTile("Y", {totalM, static_cast<int64_t>(opArgs.N)}, groupTiles),
+        mk::TileSize{"expert", std::vector<int64_t>{expertsPerTile}}
     };
 }
 

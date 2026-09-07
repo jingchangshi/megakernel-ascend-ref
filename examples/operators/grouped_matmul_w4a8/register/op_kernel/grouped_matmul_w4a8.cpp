@@ -151,8 +151,15 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
         layoutMxScaleA, deviceMxScaleB, layoutMxScaleB, deviceC, 
         layoutC};
 
-    MatmulKernel gemm_op;
-    gemm_op(params);
+    // Each scheduler tile owns a consecutive range of experts. Recreate the
+    // per-expert resources so cube/vector event state is reset together.
+    const uint32_t expertsPerTile = static_cast<uint32_t>(args_ptr[4]);
+    const uint32_t firstExpert = static_cast<uint32_t>(tId) * expertsPerTile;
+    for (uint32_t offset = 0; offset < expertsPerTile && firstExpert + offset < problemCount; ++offset) {
+        params.tileId = firstExpert + offset;
+        MatmulKernel gemm_op;
+        gemm_op(params);
+    }
 }
 
 // ============================================================================

@@ -86,22 +86,24 @@ public:
 
     __aicore__ inline void Process(uint16_t tileIdx, uint16_t tileNum)
     {
-        if (tileIdx >= usedCoreNums) {
+        const int64_t expertIdx = static_cast<int64_t>(tileIdx) * tilingData->expertsPerTile;
+        if (expertIdx >= usedCoreNums) {
             return;
         }
 
-        // Expert-based tiling: tileIdx = expert index.
-        // Read per-expert row range from groupList (cumsum array).
-        int64_t expertIdx = static_cast<int64_t>(tileIdx);
+        // SwiGLU and MX quantization are row-local: adjacent experts can
+        // share one row range, including empty experts and a partial tail.
+        const int64_t expertEnd = expertIdx + tilingData->expertsPerTile < usedCoreNums
+            ? expertIdx + tilingData->expertsPerTile : usedCoreNums;
         int64_t startRow = 0;
         int64_t rowOfExpert = 0;
         if (hasGroupIndex_) {
             int64_t endRow = 0;
             if (expertIdx == 0) {
-                endRow = groupIndexGm.GetValue(0);
+                endRow = groupIndexGm.GetValue(expertEnd - 1);
             } else {
                 startRow = groupIndexGm.GetValue(expertIdx - 1);
-                endRow = groupIndexGm.GetValue(expertIdx);
+                endRow = groupIndexGm.GetValue(expertEnd - 1);
             }
             rowOfExpert = endRow - startRow;
         } else {

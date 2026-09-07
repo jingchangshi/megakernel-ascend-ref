@@ -52,6 +52,7 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_group_quant_impl(__g
     tiling.gFactor = params->gFactor;
     tiling.tailGFactor = params->tailGFactor;
     tiling.coreNum = params->coreNum;
+    tiling.expertsPerTile = params->expertsPerTile;
 
     TPipe tPipe;
     
