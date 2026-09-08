@@ -37,7 +37,7 @@ std::vector<mk::TileSize> AllGatherTilingFunc(
     // [numTokens, vocabSize] = [numTokens, dim1 * rankSize].
     opArgs.tilingData.numTokens = static_cast<uint32_t>(dim0);
 
-    return {mk::repeatedTile("y", {dim0, dim1}, rankSize)};
+    return {mk::repeatedTile("y", {dim0, dim1 * rankSize}, rankSize)};
 }
 
 } // namespace mk::operators
