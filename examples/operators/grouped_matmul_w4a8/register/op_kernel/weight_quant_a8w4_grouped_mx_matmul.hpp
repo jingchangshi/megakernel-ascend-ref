@@ -191,18 +191,31 @@ public:
         AscendC::GlobalTensor<ElementC> gmC;
         gmC.SetGlobalBuffer((__gm__ ElementC*)params.ptrC);
         auto tensorC = tla::MakeTensor(gmC, params.layoutC, Arch::PositionGM{});
+        AscendC::GlobalTensor<ElementGroupList> groupList;
+        groupList.SetGlobalBuffer((__gm__ ElementGroupList*)params.ptrGroupList);
 
-        const uint32_t firstExpert = params.tileId * params.expertsPerTile;
+        const uint32_t firstActive = params.tileId * params.expertsPerTile;
         for (uint32_t expertOffset = 0; expertOffset < params.expertsPerTile;
              ++expertOffset) {
-        uint32_t groupIdx = firstExpert + expertOffset;
+        const uint32_t activeOrdinal = firstActive + expertOffset;
+        uint32_t groupIdx = params.problemCount;
+        uint32_t activeSeen = 0;
+        uint32_t scanPrev = 0;
+        for (uint32_t candidate = 0; candidate < params.problemCount; ++candidate) {
+            const uint32_t scanCurrent = groupList.GetValue(candidate);
+            if (scanCurrent > scanPrev) {
+                if (activeSeen == activeOrdinal) {
+                    groupIdx = candidate;
+                    break;
+                }
+                ++activeSeen;
+            }
+            scanPrev = scanCurrent;
+        }
         if (groupIdx >= params.problemCount) break;
 
         AscendC::GlobalTensor<ElementA> gmA;
         gmA.SetGlobalBuffer((__gm__ ElementA*)params.ptrA);
-
-        AscendC::GlobalTensor<ElementGroupList> groupList;
-        groupList.SetGlobalBuffer((__gm__ ElementGroupList*)params.ptrGroupList);
 
         uint32_t currentCumsum = groupList.GetValue(groupIdx);
         uint32_t prevCumsum = (groupIdx == 0) ? 0 : groupList.GetValue(groupIdx - 1);
@@ -293,15 +306,28 @@ public:
         PrologueParams prologueParams{L1TileShape{}, params.layoutPrologueB, false, resource};
 
         BlockPrologue blockPrologue(prologueParams);
-
-        const uint32_t firstExpert = params.tileId * params.expertsPerTile;
-        for (uint32_t expertOffset = 0; expertOffset < params.expertsPerTile;
-             ++expertOffset) {
-        uint32_t groupIdx = firstExpert + expertOffset;
-        if (groupIdx >= params.problemCount) break;
-
         AscendC::GlobalTensor<ElementGroupList> groupList;
         groupList.SetGlobalBuffer((__gm__ ElementGroupList*)params.ptrGroupList);
+
+        const uint32_t firstActive = params.tileId * params.expertsPerTile;
+        for (uint32_t expertOffset = 0; expertOffset < params.expertsPerTile;
+             ++expertOffset) {
+        const uint32_t activeOrdinal = firstActive + expertOffset;
+        uint32_t groupIdx = params.problemCount;
+        uint32_t activeSeen = 0;
+        uint32_t scanPrev = 0;
+        for (uint32_t candidate = 0; candidate < params.problemCount; ++candidate) {
+            const uint32_t scanCurrent = groupList.GetValue(candidate);
+            if (scanCurrent > scanPrev) {
+                if (activeSeen == activeOrdinal) {
+                    groupIdx = candidate;
+                    break;
+                }
+                ++activeSeen;
+            }
+            scanPrev = scanCurrent;
+        }
+        if (groupIdx >= params.problemCount) break;
 
         uint32_t currentCumsum = groupList.GetValue(groupIdx);
         uint32_t prevCumsum = (groupIdx == 0) ? 0 : groupList.GetValue(groupIdx - 1);

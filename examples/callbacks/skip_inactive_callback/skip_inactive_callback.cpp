@@ -105,7 +105,9 @@ struct SkipInactivePolicy {
             return true;
         }
 
-        std::vector<uint8_t> activeGroups(groupTileCount, 0);
+        // Kernels interpret tile IDs as compact active-group ordinals, not as
+        // fixed expert-ID ranges. Validate the compact list here, then launch
+        // exactly ceil(activeCount / expertsPerTile) leading tiles.
         for (uint32_t i = 0; i < activeCount; ++i) {
             const int32_t expertValue = activeExperts[i + 1];
             if (expertValue < 0 ||
@@ -114,17 +116,13 @@ struct SkipInactivePolicy {
                        expertValue, i);
                 continue;
             }
-            const uint32_t expert = static_cast<uint32_t>(expertValue);
-            activeGroups[expert / ctx.expertsPerTile] = 1;
         }
 
-        uint32_t activeGroupCount = 0;
-        readyTiles.reserve(groupTileCount);
-        for (uint32_t group = 0; group < groupTileCount; ++group) {
-            if (activeGroups[group]) {
-                readyTiles.push_back(ctx.ops[gmmOpId].baseIndex + group);
-                ++activeGroupCount;
-            }
+        const uint32_t activeGroupCount =
+            (activeCount + ctx.expertsPerTile - 1) / ctx.expertsPerTile;
+        readyTiles.reserve(activeGroupCount);
+        for (uint32_t group = 0; group < activeGroupCount; ++group) {
+            readyTiles.push_back(ctx.ops[gmmOpId].baseIndex + group);
         }
 
         propagateInactiveGroups(

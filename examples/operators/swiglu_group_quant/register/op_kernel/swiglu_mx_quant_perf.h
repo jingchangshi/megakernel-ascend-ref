@@ -86,25 +86,34 @@ public:
 
     __aicore__ inline void Process(uint16_t tileIdx, uint16_t tileNum)
     {
-        const int64_t expertIdx = static_cast<int64_t>(tileIdx) * tilingData->expertsPerTile;
-        if (expertIdx >= usedCoreNums) {
-            return;
-        }
-
-        // SwiGLU and MX quantization are row-local: adjacent experts can
-        // share one row range, including empty experts and a partial tail.
-        const int64_t expertEnd = expertIdx + tilingData->expertsPerTile < usedCoreNums
-            ? expertIdx + tilingData->expertsPerTile : usedCoreNums;
+        const int64_t firstActive =
+            static_cast<int64_t>(tileIdx) * tilingData->expertsPerTile;
         int64_t startRow = 0;
         int64_t rowOfExpert = 0;
         if (hasGroupIndex_) {
+            int64_t activeSeen = 0;
+            int64_t selected = 0;
+            int64_t previous = 0;
             int64_t endRow = 0;
-            if (expertIdx == 0) {
-                endRow = groupIndexGm.GetValue(expertEnd - 1);
-            } else {
-                startRow = groupIndexGm.GetValue(expertIdx - 1);
-                endRow = groupIndexGm.GetValue(expertEnd - 1);
+            for (int64_t expert = 0; expert < usedCoreNums; ++expert) {
+                const int64_t current = groupIndexGm.GetValue(expert);
+                if (current > previous) {
+                    if (activeSeen >= firstActive &&
+                        selected < tilingData->expertsPerTile) {
+                        if (selected == 0) {
+                            startRow = previous;
+                        }
+                        endRow = current;
+                        ++selected;
+                    }
+                    ++activeSeen;
+                    if (selected == tilingData->expertsPerTile) {
+                        break;
+                    }
+                }
+                previous = current;
             }
+            if (selected == 0) return;
             rowOfExpert = endRow - startRow;
         } else {
             // Fallback: no groupList, process all rows as a single block
