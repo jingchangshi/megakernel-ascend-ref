@@ -100,6 +100,7 @@ inline __aicore__ void InitTilingData(const __gm__ MoeFinalizeRoutingV2TilingDat
     tilingdata.workSpaceSize = p_tilingdata->workSpaceSize;
     tilingdata.nHParallelMode = p_tilingdata->nHParallelMode;
     tilingdata.scalesDataType = p_tilingdata->scalesDataType;
+    tilingdata.roundRoutedBeforeSkip = p_tilingdata->roundRoutedBeforeSkip;
 }
 
 inline __aicore__ bool TilingKeyIs(MoeFinalizeRoutingV2TilingData& tilingData, int64_t tilingKey)

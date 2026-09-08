@@ -341,6 +341,11 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::Com
     } else {
         initFlag_ = false;
     }
+    if (tilingData_.roundRoutedBeforeSkip) {
+        // Keep the dequeued skip tensors intact until routed accumulation is done.
+        // The first expert initializes the FP32 accumulator independently.
+        initFlag_ = false;
+    }
     LocalTensor<T> expandedPermutedTmpUbDb0 = expandedPermutedRowsBufDb0_.Get<T>();
     LocalTensor<T> expandedPermutedTmpUbDb1 = expandedPermutedRowsBufDb1_.Get<T>();
     LocalTensor<float> expandedPermutedRowsCastUb0 = expandedPermutedRowsCastBuf0_.Get<float>();
@@ -590,7 +595,33 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::Com
     wait_flag(PIPE_V, PIPE_S, EVENT_ID2);
     wait_flag(PIPE_V, PIPE_S, EVENT_ID3);
     PipeBarrier<PIPE_V>();
-    Cast(outLocal, skip1CastUb, RoundMode::CAST_ROUND, dataLen);
+    if (tilingData_.roundRoutedBeforeSkip) {
+        Cast(outLocal, skip1CastUb, RoundMode::CAST_RINT, dataLen);
+        PipeBarrier<PIPE_V>();
+        Cast(skip1CastUb, outLocal, RoundMode::CAST_NONE, dataLen);
+        PipeBarrier<PIPE_V>();
+        // Native scales the already-rounded BF16 routed result in-place,
+        // creating another BF16 boundary before the shared-expert addition.
+        Muls(skip1CastUb, skip1CastUb, 2.5f, dataLen);
+        PipeBarrier<PIPE_V>();
+        Cast(outLocal, skip1CastUb, RoundMode::CAST_RINT, dataLen);
+        PipeBarrier<PIPE_V>();
+        Cast(skip1CastUb, outLocal, RoundMode::CAST_NONE, dataLen);
+        PipeBarrier<PIPE_V>();
+        if (tilingData_.skip1IsNull == 0) {
+            Cast(expandedPermutedRowsCastUb0, skip1Local, RoundMode::CAST_NONE, dataLen);
+            PipeBarrier<PIPE_V>();
+            Add(skip1CastUb, skip1CastUb, expandedPermutedRowsCastUb0, dataLen);
+            PipeBarrier<PIPE_V>();
+        }
+        if (tilingData_.skip2IsNull == 0) {
+            Add(skip1CastUb, skip1CastUb, skip2CastUb, dataLen);
+            PipeBarrier<PIPE_V>();
+        }
+        Cast(outLocal, skip1CastUb, RoundMode::CAST_RINT, dataLen);
+    } else {
+        Cast(outLocal, skip1CastUb, RoundMode::CAST_ROUND, dataLen);
+    }
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
     outQueue_.EnQue(outLocal);
 

@@ -574,9 +574,15 @@ class Glm52DecoderLayer(nn.Module):
                 semantic["residual_input_decoderLayerOp"] = residual
             # ① input_layernorm: 对输入做 RMSNorm + residual 融合
             #    第一层 residual=None 用单独 RMSNorm; 后续层用融合 AddRmsNorm
+            input_norm_is_fused = residual is not None
             hidden_state, residual = self.input_layernorm(hidden_state, residual)
             semantic["output_inputLayernormOp"] = hidden_state
             semantic["residual_after_inputLayernormOp"] = residual
+            if input_norm_is_fused:
+                semantic["inputLayernormRstdOp"] = (
+                    self.input_layernorm._last_add_rms_norm_rstd
+                )
+                semantic["inputLayernormWeightOp"] = self.input_layernorm.weight
             semantic["input_selfAttnOp"] = hidden_state
 
             hidden_state, topk_indices = self.self_attn(
