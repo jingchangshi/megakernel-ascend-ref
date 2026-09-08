@@ -627,12 +627,6 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
     // [blockDim+startBID*vdc, blockDim+endBID*vdc)，避免两类核共用一个游标相互覆盖，
     // 导致每次在 AIC/AIV 间切换时另一侧 round-robin 起点被错误回退到 startId。
     uint32_t& lastBID = (type == OP_TYPE_VEC) ? ti.lastAivBID : ti.lastAicBID;
-    // A MIX tile must run on one AIC together with all AIV sub-cores that are
-    // physically paired with it.  Selecting from cubeIdleBitmap alone can
-    // therefore choose an idle AIC whose paired AIVs are busy with standalone
-    // vector work.  The AIC half then starts early and waits for its AIV half.
-    // Score the complete physical core group instead: prefer a wholly idle
-    // group, otherwise minimize its worst queue depth and then its total load.
     if (type == OP_TYPE_MIX) {
         const int32_t startId = static_cast<int32_t>(ti.startBID);
         const int32_t endId = static_cast<int32_t>(ti.endBID);
@@ -688,22 +682,6 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
         return bestId;
     }
 
-    // 快路径：存在空闲核，直接 ctz 定位（O(1)）
-    if (type == OP_TYPE_VEC) {
-        const uint64_t bm = ti.vecIdleBitmap;
-        if (bm) {
-            const int32_t cid = static_cast<int32_t>(ti.vecBitIdxBase) + __builtin_ctzll(bm);
-            lastBID = cid;
-            return cid;
-        }
-    } else {
-        const uint64_t bm = ti.cubeIdleBitmap;
-        if (bm) {
-            const int32_t cid = static_cast<int32_t>(ti.cubeBitIdxBase) + __builtin_ctzll(bm);
-            lastBID = cid;
-            return cid;
-        }
-    }
     int32_t startId = ti.startBID;
     int32_t endId = ti.endBID;
     // blockDim/vdc 在一次 run 内只初始化一次且不修改，缓存到局部变量避免循环内重复加载
