@@ -1,4 +1,5 @@
 #include "register_matmulA5.h"
+#include "../../common/matmul_dispatch_tiling.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -171,6 +172,10 @@ static std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
                      ((tilingData.N + 128 - 1) / 128);
     }
     
+    // This coarse output uses BasicMatmulTla's strided block loop. Router
+    // and spatial TM/TN registrations deliberately keep their old policy.
+    totalTiles = detail::matmulDispatchTiles(totalTiles, "matmul_lmheadA5",
+                                            tilingData.M, tilingData.N, tilingData.K);
     return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
                                    static_cast<int64_t>(tilingData.N)},
                              static_cast<int64_t>(totalTiles))};
