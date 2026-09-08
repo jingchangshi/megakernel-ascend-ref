@@ -7,7 +7,7 @@ MK_MOE_EXPERTS_PER_TILE=4 bash examples/models/glm_5_2/run_tp2.sh 0 1 2 3 4 5 6 
 ```
 
 The positive integer applies to W4A8 gate/up, grouped SwiGLU+MX quantization,
-and W4A8 down. Default: 1 (existing behavior). Values above the expert count
+and W4A8 down. Default: 2. Values above the expert count
 are clamped, including the single shared expert. Direct C++ graph callers
 can supply the `experts_per_tile` op attribute; use the same value throughout
 the routed up/SwiGLU/down chain.

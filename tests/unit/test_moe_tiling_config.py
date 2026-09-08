@@ -12,9 +12,10 @@ spec.loader.exec_module(module)
 
 
 class TestMoeTilingConfig(unittest.TestCase):
-    def test_default_preserves_one_expert(self):
+    def test_default_groups_two_experts(self):
         with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(module.experts_per_tile(256), 1)
+            self.assertEqual(module.experts_per_tile(256), 2)
+            self.assertEqual(module.experts_per_tile(1), 1)
 
     def test_group_width_and_shared_expert_clamp(self):
         with patch.dict(os.environ, {"MK_MOE_EXPERTS_PER_TILE": "4"}):
