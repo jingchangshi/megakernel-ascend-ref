@@ -34,7 +34,7 @@ struct Tile {
 // myCounter/depList 存的是相对 counters 首地址的"字节偏移"(uint32), 序列化原样下发;
 // AI Core 侧通过 AicCtx.countersBase + offset 重建绝对地址, 不再在 SetCounterSyncInfo 重定位.
 #define COUNTER_DEP_MAX_NUM 8
-#define MY_COUNTER_MAX_NUM 4
+#define MY_COUNTER_MAX_NUM 768
 
 struct __attribute__((aligned(64))) HostCounterSyncInfo { // 总大小=2+2(pad)+4*4+2+2+2+2(pad)+4*8=64bytes
     uint16_t myCount;

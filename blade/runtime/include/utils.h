@@ -52,7 +52,7 @@ struct Metrics {
 };
 
 #define COUNTER_DEP_MAX_NUM 8
-#define MY_COUNTER_MAX_NUM 4
+#define MY_COUNTER_MAX_NUM 768
 
 // TaskEle::launchMeta high 32 bits. Keep the pre-dispatch hot fields in the
 // task ring cacheline so AICore does not have to fetch the CounterSyncInfo
