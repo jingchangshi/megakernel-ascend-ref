@@ -1,3 +1,5 @@
+import os
+
 import torch
 import torch.nn as nn
 from dataclasses import dataclass, replace
@@ -25,6 +27,9 @@ class Glm52MTPDraftOutput:
     final_positions: torch.Tensor
     first_topk_indices: torch.Tensor | None
     step_logits: tuple[torch.Tensor, ...] | None = None # [bs, vocab_size]
+    # Selected extend hidden paired with token_ids[:, 0]. SGLang keeps its
+    # original single-seed relay intact even when it also carries a full chain.
+    first_hidden_states: torch.Tensor | None = None
 
 
 class Glm52MTPSharedHead(nn.Module):
@@ -227,6 +232,8 @@ class Glm52MTPProposer(nn.Module):
     MTP layer's own KV/index caches, not the target model's cache tensors.
     """
 
+    sglang_fused_extend_abi = 1
+
     def __init__(
         self,
         mtp_model: Glm52MTPModel,
@@ -253,6 +260,15 @@ class Glm52MTPProposer(nn.Module):
     ) -> torch.Tensor:
         selected = self._select_rows(topk_indices, indices)
         return selected.unsqueeze(1)
+
+    @staticmethod
+    def _select_fused_extend_hidden(tensor, indices):
+        # The BF16 index kernel writes output 0 ONLY. The INT32 top-k path
+        # uses the existing _select_topk_rows/output 1 (without +1) unchanged.
+        if tensor.dtype != torch.bfloat16 or tensor.ndim != 2:
+            raise TypeError("SGLang fused extend requires 2D BF16 hidden states")
+        selected, _ = torch.ops.mk_ascendc.index(tensor, indices)
+        return selected
     
     def forward(
         self,
@@ -315,6 +331,23 @@ class Glm52MTPProposer(nn.Module):
         skip_position_zero_mask = bool(
             getattr(self, "skip_position_zero_mask", False)
         )
+        fused_extend = (
+            os.environ.get("MK_FUSED_DRAFT", "0").lower() in ("1", "true", "yes", "y")
+            and identity_recurrent_sampling
+            and batch_size == 1
+            and num_spec_steps > 1
+            and input_ids.numel() == num_spec_steps + 1
+        )
+        first_hidden_states = None
+        if fused_extend:
+            for info in next_batch_infos:
+                pos = info.index_rope_positions
+                if (
+                    pos.shape != (1,)
+                    or pos.dtype != positions.dtype
+                    or pos.device != positions.device
+                ):
+                    raise ValueError("Each MK fused recurrence needs one matching stable position")
 
         for step in range(num_spec_steps):
             token_hidden = self.token_embedder(current_input_ids)
@@ -331,11 +364,16 @@ class Glm52MTPProposer(nn.Module):
                 ),
                 mask_position_zero=not skip_position_zero_mask,
             )
-            sampled_logits_hidden = (
-                logits_hidden
-                if identity_recurrent_sampling
-                else self._select_rows(logits_hidden, sample_indices)
-            ) #[X,H] ,[M] -->[M,H]
+            if fused_extend and step == 0:
+                sampled_logits_hidden = self._select_fused_extend_hidden(
+                    logits_hidden, sample_indices
+                )
+            else:
+                sampled_logits_hidden = (
+                    logits_hidden
+                    if identity_recurrent_sampling
+                    else self._select_rows(logits_hidden, sample_indices)
+                ) #[X,H] ,[M] -->[M,H]
             logits = self.mtp_model.compute_logits(sampled_logits_hidden, step)
             if return_step_logits and capture is not None:
                 capture.retain_output(logits)
@@ -352,11 +390,20 @@ class Glm52MTPProposer(nn.Module):
             if return_step_logits:
                 step_logits.append(logits)
 
-            selected_recycle = (
-                recycle_hidden
-                if identity_recurrent_sampling
-                else self._select_rows(recycle_hidden, sample_indices)
-            ) #[X,H] [M]-->[M,H]
+            if fused_extend and step == 0:
+                selected_recycle = self._select_fused_extend_hidden(
+                    recycle_hidden, sample_indices
+                )
+                first_hidden_states = selected_recycle
+                if capture is not None:
+                    # Retain before the next MTP step consumes this output.
+                    capture.retain_output(first_hidden_states)
+            else:
+                selected_recycle = (
+                    recycle_hidden
+                    if identity_recurrent_sampling
+                    else self._select_rows(recycle_hidden, sample_indices)
+                ) #[X,H] [M]-->[M,H]
             if identity_recurrent_sampling:
                 selected_positions = current_positions
                 selected_positions_add1 = None
@@ -405,4 +452,5 @@ class Glm52MTPProposer(nn.Module):
             final_positions=current_positions,
             first_topk_indices=first_topk_indices,
             step_logits=tuple(step_logits) if return_step_logits else None,
+            first_hidden_states=first_hidden_states,
         )
