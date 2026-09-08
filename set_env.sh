@@ -44,6 +44,9 @@ export DEVICE_ID=3
 
 export DEVICE_IP=192.168.1.$((199 - DEVICE_ID))
 
+# ── Routed MoE tiling ────────────────────────────────────────────────────
+export MK_MOE_EXPERTS_PER_TILE="${MK_MOE_EXPERTS_PER_TILE:-2}"
+
 # ── Runtime profiling ───────────────────────────────────────────────────
 # Profiling instrumentation is always present in the binary and is selected
 # when the workload starts. ENABLE_PROFILE_AICORE requires ENABLE_PROFILE=ON.
@@ -74,6 +77,8 @@ echo ""
 echo "  DEVICE_ID             = ${DEVICE_ID}"
 echo "  NPU_ID                = ${NPU_ID}"
 echo "  DEVICE_IP             = ${DEVICE_IP}"
+echo ""
+echo "  MK_MOE_EXPERTS_PER_TILE = ${MK_MOE_EXPERTS_PER_TILE}"
 echo ""
 echo "  ENABLE_PROFILE        = ${ENABLE_PROFILE}"
 echo "  ENABLE_PROFILE_AICORE = ${ENABLE_PROFILE_AICORE}"
