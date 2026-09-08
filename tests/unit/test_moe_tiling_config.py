@@ -10,17 +10,27 @@ spec.loader.exec_module(module)
 
 
 class TestMoeTilingConfig(unittest.TestCase):
-    def test_auto_grouping_uses_one_wave(self):
-        self.assertEqual(module.experts_per_tile(256, 8), 1)
-        self.assertEqual(module.experts_per_tile(256, 64), 2)
-        self.assertEqual(module.experts_per_tile(256, 65), 3)
-        self.assertEqual(module.experts_per_tile(16, 64), 1)
+    def test_uses_every_available_aicore_lane(self):
+        self.assertEqual(module.expert_tile_count(256, 8), 8)
+        self.assertEqual(module.expert_tile_count(256, 32), 32)
+        self.assertEqual(module.expert_tile_count(256, 64), 32)
+        self.assertEqual(module.expert_tile_count(16, 64), 16)
 
     def test_invalid_configuration(self):
         for args in ((0, 64), (256, 0), (256, 64, 0)):
             with self.subTest(args=args):
                 with self.assertRaises(ValueError):
-                    module.experts_per_tile(*args)
+                    module.expert_tile_count(*args)
+
+    def test_runtime_striping_is_complete_and_balanced(self):
+        for active in (1, 8, 31, 32, 33, 64, 255):
+            tile_count = module.expert_tile_count(256, active)
+            assignments = [list(range(tile, active, tile_count))
+                           for tile in range(tile_count)]
+            flattened = [expert for tile in assignments for expert in tile]
+            self.assertEqual(sorted(flattened), list(range(active)))
+            work = [len(tile) for tile in assignments]
+            self.assertLessEqual(max(work) - min(work), 1)
 
 
 if __name__ == "__main__":

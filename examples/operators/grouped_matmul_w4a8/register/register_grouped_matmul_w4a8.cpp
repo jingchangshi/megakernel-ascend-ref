@@ -56,21 +56,25 @@ std::vector<mk::TileSize> GroupedMatmulTilingFunc(
     
     int64_t totalM = ctx.inputs[0].shape[0];
     int64_t numGroups = ctx.inputs[1].shape[0];
-    int64_t expertsPerTile = ctx.attrs.get<int64_t>("experts_per_tile", 1);
-    if (numGroups <= 0 || expertsPerTile <= 0) {
-        throw std::invalid_argument("numGroups and experts_per_tile must be positive");
+    // One logical tile per possible AICore lane. At runtime active experts
+    // are striped over these lanes instead of assigning a fixed expert count.
+    int64_t expertTileCount = ctx.attrs.get<int64_t>("expert_tile_count", 32);
+    if (numGroups <= 0 || expertTileCount <= 0) {
+        throw std::invalid_argument("numGroups and expert_tile_count must be positive");
     }
-    expertsPerTile = std::min(expertsPerTile, numGroups);
-    const int64_t groupTiles = (numGroups + expertsPerTile - 1) / expertsPerTile;
+    expertTileCount = std::min(expertTileCount, numGroups);
 
     opArgs.M = static_cast<uint64_t>(totalM); 
     opArgs.K = static_cast<uint64_t>(ctx.inputs[1].shape[1] * ctx.inputs[1].shape[4]);
     opArgs.N = static_cast<uint64_t>(ctx.inputs[1].shape[2] * ctx.inputs[1].shape[3]);
     opArgs.numGroups = static_cast<uint64_t>(numGroups);
-    opArgs.expertsPerTile = static_cast<uint64_t>(expertsPerTile);
+    opArgs.expertTileCount = static_cast<uint64_t>(expertTileCount);
+    std::vector<int64_t> expertSplits(
+        static_cast<size_t>(expertTileCount), numGroups / expertTileCount);
+    for (int64_t i = 0; i < numGroups % expertTileCount; ++i) ++expertSplits[i];
 
-    return {mk::repeatedTile("Y", {totalM, static_cast<int64_t>(opArgs.N)}, groupTiles),
-        mk::TileSize{"expert", std::vector<int64_t>{expertsPerTile}}
+    return {mk::repeatedTile("Y", {totalM, static_cast<int64_t>(opArgs.N)}, expertTileCount),
+        mk::TileSize{"expert", std::vector<std::vector<int64_t>>{expertSplits}}
     };
 }
 

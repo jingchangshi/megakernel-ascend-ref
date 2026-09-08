@@ -1,4 +1,5 @@
 #include "skip_inactive_callback.h"
+#include <algorithm>
 
 // NOTE: SkipInactiveCtx::prepare() is implemented in
 // blade/builder/src/launch_plan/skip_inactive_prepare.cpp (host-side),
@@ -97,17 +98,16 @@ struct SkipInactivePolicy {
 
         const uint32_t activeCount = static_cast<uint32_t>(activeCountValue);
         const uint32_t groupTileCount = ctx.ops[gmmOpId].totalTiles;
-        if (groupTileCount == 0 || ctx.expertsPerTile == 0 ||
-            groupTileCount !=
-                (ctx.numExperts + ctx.expertsPerTile - 1) / ctx.expertsPerTile) {
-            mk_err("[compact_active] invalid grouping gmm=%u experts=%u expertsPerTile=%u tiles=%u",
+        const uint32_t expertTileCount = ctx.expertsPerTile;
+        if (groupTileCount == 0 || expertTileCount == 0 ||
+            groupTileCount != std::min(ctx.numExperts, expertTileCount)) {
+            mk_err("[compact_active] invalid expert lanes gmm=%u experts=%u lanes=%u tiles=%u",
                    gmmOpId, ctx.numExperts, ctx.expertsPerTile, groupTileCount);
             return true;
         }
 
-        // Kernels interpret tile IDs as compact active-group ordinals, not as
-        // fixed expert-ID ranges. Validate the compact list here, then launch
-        // exactly ceil(activeCount / expertsPerTile) leading tiles.
+        // Each leading tile is one AICore lane. Kernels stripe compact active
+        // expert ordinals over tileCount, so all available lanes participate.
         for (uint32_t i = 0; i < activeCount; ++i) {
             const int32_t expertValue = activeExperts[i + 1];
             if (expertValue < 0 ||
@@ -118,15 +118,14 @@ struct SkipInactivePolicy {
             }
         }
 
-        const uint32_t activeGroupCount =
-            (activeCount + ctx.expertsPerTile - 1) / ctx.expertsPerTile;
-        readyTiles.reserve(activeGroupCount);
-        for (uint32_t group = 0; group < activeGroupCount; ++group) {
-            readyTiles.push_back(ctx.ops[gmmOpId].baseIndex + group);
+        const uint32_t activeTileCount = std::min(activeCount, groupTileCount);
+        readyTiles.reserve(activeTileCount);
+        for (uint32_t tile = 0; tile < activeTileCount; ++tile) {
+            readyTiles.push_back(ctx.ops[gmmOpId].baseIndex + tile);
         }
 
         propagateInactiveGroups(
-            ctx, gmmOpId, groupTileCount, groupTileCount - activeGroupCount);
+            ctx, gmmOpId, groupTileCount, groupTileCount - activeTileCount);
         return true;
     }
 };

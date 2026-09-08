@@ -17,7 +17,7 @@ from blockrt.opnode.types import KernelType, OpType
 from blockrt.ops.registry import _get_capture_context
 
 from blockrt.constants import kernel_object_path
-from .moe_tiling import experts_per_tile
+from .moe_tiling import expert_tile_count
 
 
 # ── Meta (abstract) impl for PT2 shape inference ──────────────────────────
@@ -112,7 +112,7 @@ def _impl_grouped_matmul_w4a8(
             outputs=[out, expert],
             kernel_bundle=_kernel_bundle,
             attrs={"num_experts": num_experts, "tile_n": tile_n,
-                   "experts_per_tile": experts_per_tile(
+                   "expert_tile_count": expert_tile_count(
                        int(w.shape[0]), int(x.shape[0])
                    )},
             input_shape_overrides={1: logical_w_shape},

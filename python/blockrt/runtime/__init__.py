@@ -249,22 +249,20 @@ class MegakernelRuntime(BaseRuntime):
         desc.aicpuBlockDim = 2
         desc.numExperts = self._num_experts
         desc.skipSteps = self._skip_steps
-        # This must exactly match the routed MoE op attributes.  The grouping
-        # width is derived from the captured bs * topk, so recover it from the
-        # routed GMM node instead of recomputing it from num_experts alone.
+        # Legacy C++ field name; GLM stores the routed expert AICore lane count.
         if hasattr(desc, "moeExpertsPerTile"):
-            routed_widths = {
-                int(node.attrs["experts_per_tile"])
+            routed_tile_counts = {
+                int(node.attrs["expert_tile_count"])
                 for node in self._nodes
                 if node.attrs.get("num_experts") == self._num_experts
-                and "experts_per_tile" in node.attrs
+                and "expert_tile_count" in node.attrs
             }
-            if self._num_experts and len(routed_widths) != 1:
+            if self._num_experts and len(routed_tile_counts) != 1:
                 raise RuntimeError(
-                    "Expected one routed MoE experts_per_tile value, got "
-                    f"{sorted(routed_widths)}"
+                    "Expected one routed MoE expert_tile_count value, got "
+                    f"{sorted(routed_tile_counts)}"
                 )
-            desc.moeExpertsPerTile = next(iter(routed_widths), 1)
+            desc.moeExpertsPerTile = next(iter(routed_tile_counts), 1)
         desc.enableStaticFusion = self._enable_static_fusion
         return desc
 

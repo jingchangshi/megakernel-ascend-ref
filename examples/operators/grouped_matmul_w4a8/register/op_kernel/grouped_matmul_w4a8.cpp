@@ -151,10 +151,10 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
     using MatmulKernel =
         Gemm::Kernel::A8W4GroupedMxMatmul<BlockMmad, BlockPrologue, BlockEpilogue, BlockScheduler, ElementGroupList>;
     
-    const uint32_t expertsPerTile = static_cast<uint32_t>(args_ptr[4]);
+    const uint32_t expertTileCount = static_cast<uint32_t>(args_ptr[4]);
     typename MatmulKernel::Params params{
         problemShape, problemCount, 
-        (uint32_t)tId, (uint32_t)tCnt, expertsPerTile,
+        (uint32_t)tId, (uint32_t)tCnt, expertTileCount,
         deviceGroupList, deviceA,        
         layoutA, deviceB, layoutprologueB, deviceMxScaleA,
         layoutMxScaleA, deviceMxScaleB, layoutMxScaleB, deviceC, 

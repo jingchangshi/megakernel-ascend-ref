@@ -65,7 +65,7 @@ public:
         uint32_t problemCount;
         uint32_t tileId; // tile 代替核心分配任务
         uint32_t tileN;// 总共多少 tile
-        uint32_t expertsPerTile;
+        uint32_t expertTileCount;
         GM_ADDR ptrGroupList;
         GM_ADDR ptrA;
         LayoutA layoutA;
@@ -87,14 +87,14 @@ public:
         CATLASS_HOST_DEVICE
         Params(
             GemmCoord const& problemShape_, uint32_t problemCount_, 
-            uint32_t tileId_, uint32_t tileN_, uint32_t expertsPerTile_, //add tile info
+            uint32_t tileId_, uint32_t tileN_, uint32_t expertTileCount_,
             GM_ADDR ptrGroupList_, GM_ADDR ptrA_,
             LayoutA layoutA_, GM_ADDR ptrB_, LayoutPrologueB layoutPrologueB_, GM_ADDR ptrMxScaleA_,
             LayoutMxScaleA layoutMxScaleA_, GM_ADDR ptrMxScaleB_, LayoutMxScaleB layoutMxScaleB_, GM_ADDR ptrC_,
             LayoutC layoutC_, GM_ADDR ptrBias_ = nullptr)
             : problemShape(problemShape_),
               problemCount(problemCount_),
-              tileId(tileId_), tileN(tileN_), expertsPerTile(expertsPerTile_), //add tile info
+              tileId(tileId_), tileN(tileN_), expertTileCount(expertTileCount_),
               ptrGroupList(ptrGroupList_),
               ptrA(ptrA_),
               layoutA(layoutA_),
@@ -115,7 +115,7 @@ public:
         uint32_t problemCount;
         uint32_t tileId;
         uint32_t tileN;
-        uint32_t expertsPerTile{1};
+        uint32_t expertTileCount{1};
         uint8_t* ptrGroupList;
         uint8_t* ptrA;
         LayoutA layoutA;
@@ -144,7 +144,7 @@ public:
 
     static Params ToUnderlyingArguments(const Arguments& args, uint8_t* workspace)
     {
-        Params params{args.problemShape,   args.problemCount, args.tileId,      args.tileN, args.expertsPerTile,
+        Params params{args.problemShape,   args.problemCount, args.tileId,      args.tileN, args.expertTileCount,
                       args.ptrGroupList,   args.ptrA,
                       args.layoutA,        args.ptrB,         args.layoutPrologueB, args.ptrMxScaleA,
                       args.layoutMxScaleA, args.ptrMxScaleB,  args.layoutMxScaleB,  args.ptrC,
@@ -194,10 +194,13 @@ public:
         AscendC::GlobalTensor<ElementGroupList> groupList;
         groupList.SetGlobalBuffer((__gm__ ElementGroupList*)params.ptrGroupList);
 
-        const uint32_t firstActive = params.tileId * params.expertsPerTile;
-        for (uint32_t expertOffset = 0; expertOffset < params.expertsPerTile;
+        // Dynamically stripe active experts over the launched AICore lanes.
+        // This keeps all 32 lanes busy when at least 32 experts are active and
+        // balances the remainder without a fixed experts-per-tile grouping.
+        const uint32_t firstActive = params.tileId;
+        for (uint32_t expertOffset = 0; expertOffset < params.problemCount;
              ++expertOffset) {
-        const uint32_t activeOrdinal = firstActive + expertOffset;
+        const uint32_t activeOrdinal = firstActive + expertOffset * params.tileN;
         uint32_t groupIdx = params.problemCount;
         uint32_t activeSeen = 0;
         uint32_t scanPrev = 0;
@@ -309,10 +312,10 @@ public:
         AscendC::GlobalTensor<ElementGroupList> groupList;
         groupList.SetGlobalBuffer((__gm__ ElementGroupList*)params.ptrGroupList);
 
-        const uint32_t firstActive = params.tileId * params.expertsPerTile;
-        for (uint32_t expertOffset = 0; expertOffset < params.expertsPerTile;
+        const uint32_t firstActive = params.tileId;
+        for (uint32_t expertOffset = 0; expertOffset < params.problemCount;
              ++expertOffset) {
-        const uint32_t activeOrdinal = firstActive + expertOffset;
+        const uint32_t activeOrdinal = firstActive + expertOffset * params.tileN;
         uint32_t groupIdx = params.problemCount;
         uint32_t activeSeen = 0;
         uint32_t scanPrev = 0;

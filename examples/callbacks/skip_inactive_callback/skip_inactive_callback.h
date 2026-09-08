@@ -21,7 +21,9 @@ struct SkipInactiveCtx : CbCtxBase {
     uint32_t *producerTileReadyCount{nullptr};   // completed tiles per producer
     uint32_t numExperts{0};                   // experts per layer (for tilesPerExpert)
     uint32_t skipSteps{0};                    // ops between up_gate and down
-    uint32_t expertsPerTile{1};               // consecutive experts in one MoE tile
+    // Legacy serialized field name. GLM-5.2 stores the number of AICore
+    // expert lanes here; experts are striped dynamically across those lanes.
+    uint32_t expertsPerTile{1};
 
     static size_t alignUp(size_t v, size_t a) {
         return (v + a - 1) & ~(a - 1);
