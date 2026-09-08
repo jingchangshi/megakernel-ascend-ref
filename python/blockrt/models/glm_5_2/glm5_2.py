@@ -367,7 +367,17 @@ class Glm52MegaKernel:
             # Retain the final-normalized target hidden tensor produced by this
             # same graph.  SGLang consumes it only for TARGET_VERIFY/MTP.
             self.last_hidden_states = hidden_states
-        #print(f"{cap._nodes=}")
+        print("\n===== TARGET DAG NODES =====", flush=True)
+        for op_id, node in enumerate(cap._nodes):
+            print(
+                f"opId={op_id:<4} "
+                f"op={node.op_name:<40} "
+                f"inputs={[(tuple(t.shape), t.dtype) for t in node.inputs]} "
+                f"outputs={[(tuple(t.shape),t.dtype) for t in node.outputs]}",
+                flush=True,
+            )
+
+        print("===== END MTP DAG NODES =====\n", flush=True)
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
         skip_steps = 2 if num_experts else 0  # up_gate → swiglu → down_proj: skip 2 on inactive
         graph = cap.build(device_id=self.device_id,
@@ -1115,7 +1125,7 @@ class Glm52MegaKernel:
         dtype_mismatch = []
 
         for key, meta_t in target_sd.items():
-            print(f"[Debug] {key} shape is {tuple(meta_t.shape)}")
+            # print(f"[Debug] {key} shape is {tuple(meta_t.shape)}")
             if key not in weights_dict:
                 missing.append((key, tuple(meta_t.shape), meta_t.dtype))
                 continue
@@ -1134,11 +1144,11 @@ class Glm52MegaKernel:
                 and tuple(source_weight.shape) == tuple(meta_t.shape)
             ):
                 source_weight = source_weight.transpose(0, 1)
-                print(
-                    f"[q_b TP square fix] restored SGLang [in,out] to "
-                    f"[out,in]: key={key} shape={tuple(source_weight.shape)}",
-                    flush=True,
-                )
+                # print(
+                #     f"[q_b TP square fix] restored SGLang [in,out] to "
+                #     f"[out,in]: key={key} shape={tuple(source_weight.shape)}",
+                #     flush=True,
+                # )
 
             weight = self._adapt_weight(key, source_weight, meta_t)
             if tuple(meta_t.shape) != tuple(weight.shape):

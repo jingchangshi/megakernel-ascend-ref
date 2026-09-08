@@ -29,6 +29,7 @@ class MxFp8Linear(nn.Module):
             in_dim: int,
             out_dim: int,
             trans_b: bool = False,
+            total_tiles: int = -1
     ):
         super().__init__()
         self.in_dim = in_dim
@@ -37,6 +38,7 @@ class MxFp8Linear(nn.Module):
         self.weight_scale = nn.Parameter(torch.empty(out_dim, in_dim // MX_BLOCK_SIZE, dtype=torch.uint8),
                                          requires_grad=False)
         self.trans_b = trans_b
+        self.total_tiles = total_tiles
 
     def preprocess_weights(self):
         block_size = (32, 16)
@@ -96,10 +98,9 @@ class MxFp8Linear(nn.Module):
                     "MxFp8Linear weight must be ND [N,K] or prepared NZ 4-D; "
                     f"got shape={tuple(self.weight.shape)}"
                 )
-            return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale)
+            return ops.matmul_mxfp8(x, self.weight, x_scale, self.weight_scale, self.total_tiles)
         else:
-            return ops.matmul_mxfp8_colmajor(x, self.weight, x_scale, self.weight_scale)
-
+            return ops.matmul_mxfp8_colmajor(x, self.weight, x_scale, self.weight_scale, self.total_tiles)
 
 class RMSNormDynamicMxFp8(nn.Module):
     def __init__(
@@ -199,14 +200,15 @@ class DSAIndexer(nn.Module):
 
         # wq_b: q_lora_rank → index_n_heads * index_head_dim
         self.wq_b = MxFp8Linear(
-            in_dim=self.q_lora_rank,
-            out_dim=self.index_n_heads * self.index_head_dim,
-            trans_b=True
+            in_dim=self.q_lora_rank, #2048
+            out_dim=self.index_n_heads * self.index_head_dim, # 32*128=4096
+            trans_b=True,
+            total_tiles=16
         )
         # wk: hidden_size → index_head_dim
-        self.wk = Linear(self.hidden_size, self.index_head_dim, quantized=False)
+        self.wk = Linear(self.hidden_size, self.index_head_dim, quantized=False, total_tiles=8)
         # weights_proj: hidden_size → index_n_heads
-        self.weights_proj = Linear(self.hidden_size, self.index_n_heads, quantized=False)
+        self.weights_proj = Linear(self.hidden_size, self.index_n_heads, quantized=False, total_tiles=4)
 
         # k_norm: layernorm over index_head_dim
         self.k_norm = LayerNorm(normalized_shape=self.index_head_dim, dtype=torch.float32)
@@ -227,7 +229,8 @@ class DSAIndexer(nn.Module):
         index_k_scale_buffer = forward_batch_info.index_k_scale_buffer
 
         idx_q = self.wq_b(q_lora_output, q_scale)
-        idx_k = self.k_norm(self.wk(hidden_state), self.epsilon)
+        wk = self.wk(hidden_state) #14
+        idx_k = self.k_norm(wk, self.epsilon)
         idx_q, idx_k = ops.indexer_rope(
             index_rope_positions,
             idx_q,
@@ -248,7 +251,7 @@ class DSAIndexer(nn.Module):
         index_k_buffer = ops.scatter_update(index_k_buffer[self.layer_id], slot_mapping, idx_k)
         index_k_scale_buffer = ops.scatter_update(index_k_scale_buffer[self.layer_id], slot_mapping, idx_k_scale.reshape(-1, 1))
 
-        weights = self.weights_proj(hidden_state)
+        weights = self.weights_proj(hidden_state) #21
         weights_for_alignment = weights
 
         # todo
@@ -327,18 +330,18 @@ class Glm52Attention(nn.Module):
         # ── Q projection (low-rank absorbed) ──────────────────────────────
         # q_a_proj: hidden_size → q_lora_rank
         self.q_a_proj = MxFp8Linear(
-            in_dim=self.hidden_size, out_dim=self.q_lora_rank,
+            in_dim=self.hidden_size, out_dim=self.q_lora_rank, total_tiles = 16
         )
         self.q_a_layernorm = RMSNormDynamicMxFp8(hidden_size=self.q_lora_rank, dtype=torch.float32)
         # q_b_proj: q_lora_rank → num_heads * qk_head_dim
         self.q_b_proj = MxFp8Linear(
-            in_dim=self.q_lora_rank, out_dim=self.num_heads * self.qk_head_dim,
+            in_dim=self.q_lora_rank, out_dim=self.num_heads * self.qk_head_dim, total_tiles = 16
         )
 
         # ── KV projection (fused latent + MQA k_rope) ─────────────────────
         # kv_a_proj_with_mqa: hidden_size → kv_lora_rank + qk_rope_head_dim
         self.kv_a_proj_with_mqa = MxFp8Linear(
-            in_dim=self.hidden_size, out_dim=self.kv_a_dim,
+            in_dim=self.hidden_size, out_dim=self.kv_a_dim, total_tiles = 8
         )
         self.kv_a_layernorm = RMSNormRopeScatter(hidden_size=self.kv_lora_rank, dtype=torch.float32)
         # kv_b_proj: loaded as a whole via state_dict, then split
@@ -355,11 +358,16 @@ class Glm52Attention(nn.Module):
 
         # ── Output projection ─────────────────────────────────────────────
         # o_proj: num_heads * v_head_dim → hidden_size
+        # [TILE-32] tc 24 -> TN=256/24t: d90770ce config; N256K2048 branch
+        # is network-proven (wq_b runs it green). Supersedes the EXP-3
+        # tc=96 workaround (TN=64/96t) forced by the Bug B {64,128} era:
+        # TN=128/48t feeding fused_all_reduce loses precision.
         self.o_proj = MxFp8Linear(
             in_dim=self.num_heads * self.v_head_dim,
-            out_dim=self.hidden_size,
+            out_dim=self.hidden_size, #6144
             trans_b=True,
-        )
+            total_tiles=24
+        ) # oproj 32tile对比24tile不会更快
 
         # ── DSA indexer ──
         if self.dsa_layer_skips_topk(self.layer_id, model_args.num_hidden_layers):
@@ -450,13 +458,13 @@ class Glm52Attention(nn.Module):
         # todo
         x_scale = x_scale.reshape(x_scale.shape[0], -1)
 
-        q_a_proj_out = self.q_a_proj(x, x_scale)
+        q_a_proj_out = self.q_a_proj(x, x_scale) #7
 
         q_a_normed_out, q_a_normed_scale = self.q_a_layernorm(
             q_a_proj_out, self.variance_epsilon
         )
 
-        q_b_proj_out = self.q_b_proj(q_a_normed_out, q_a_normed_scale)
+        q_b_proj_out = self.q_b_proj(q_a_normed_out, q_a_normed_scale) #9 降低tile数 与 #13并行
 
         q_out = ops.matmul_rope(
             q_b_proj_out, self.w_kc, forward_batch_info.mla_sin_cache, forward_batch_info.mla_cos_cache
@@ -465,9 +473,9 @@ class Glm52Attention(nn.Module):
         q_out = q_out.reshape(forward_batch_info.q_seq_len.shape[0],
                               q_out.shape[0] // forward_batch_info.q_seq_len.shape[0], q_out.shape[1], q_out.shape[2])
 
-        kv_a_out = self.kv_a_proj_with_mqa(x, x_scale)
+        kv_a_out = self.kv_a_proj_with_mqa(x, x_scale) #11
 
-        kvkr_cache = self.kv_a_layernorm(
+        kvkr_cache = self.kv_a_layernorm(#12
             kv_a_out,
             forward_batch_info.mla_sin_cache,
             forward_batch_info.mla_cos_cache,

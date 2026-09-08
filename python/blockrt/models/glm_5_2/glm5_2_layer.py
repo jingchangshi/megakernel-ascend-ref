@@ -81,10 +81,16 @@ class Glm52DenseMLP(nn.Module):
             # batchmatmul restores the logical shape for host tiling.
             # Scales: [N, K/64, MX_SCALE_COPY_GROUP_NUM(=2)].
             gate_n = intermediate_size // tp_size  # Column parallel: split N
-            self.gate_up_proj = MXFP8Linear(hidden_size, gate_n, 32, True)
+            # [EXP-5] tc 16 -> tn=64 (N64K2048, the matmulA5_fp8 production
+            # config) instead of tc=32 -> tn=32 (N32K2048, no precedent for
+            # TN=32 anywhere in the MX kernel family).
+            self.gate_up_proj = MXFP8Linear(hidden_size, gate_n, 32, True, total_tiles=16)
             down_k = gate_n
             # 输出大小因为allreduce，不要除以tp_size
-            self.down_proj = MXFP8Linear(down_k, hidden_size)
+        # [TILE-32] tc 32 -> TN=192/32t: d90770ce config; N192K1536
+        # unit-tested with all_reduce (Compare success). Supersedes EXP-4
+        # tc=96 (TN=64/96t) forced by the Bug B {64,128} clamp era.
+        self.down_proj = MXFP8Linear(down_k, hidden_size, 32, total_tiles=32)
 
         if tp_size > 1:
             self.all_reduce = AllReduce()
@@ -208,10 +214,16 @@ class Glm52MoESharedExpert(nn.Module):
         down_out_features = model_args.hidden_size
         # W4A8Linear receives logical K/N. It allocates K_blocks/2 physical
         # uint8 storage and batchmatmul restores the logical NZ shape.
-        self.gate_up_proj = MXFP8Linear(up_in_features, int(up_out_features), 32, True)
+        # [BISECT-R5] tc 16->8: under round-up clamp, ceil(512/16)=32 hits
+        # TN=32 (L1ConfigN32K6144) - no precedent in the MX kernel family.
+        # tc=8 restores the green TN=64/8t.
+        self.gate_up_proj = MXFP8Linear(up_in_features, int(up_out_features), 32, True, total_tiles=8)
         self.activ = SwigluGroupQuant(-1, n_shared_experts)
         # down_proj uses the same logical-K convention.
-        self.down_proj = MXFP8Linear(down_in_features, down_out_features, 32)
+        # [TILE-32] tc 32 -> TN=192/32t: d90770ce config; N192K256
+        # unit-tested with all_reduce (Compare success). Supersedes EXP-4
+        # tc=96 (TN=64/96t) forced by the Bug B {64,128} clamp era.
+        self.down_proj = MXFP8Linear(down_in_features, down_out_features, 32, total_tiles=32)
         self._alignment_tensors: dict[str, Tensor] = {}
 
     def forward(

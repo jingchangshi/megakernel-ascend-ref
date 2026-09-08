@@ -20,8 +20,8 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
     op.output("yOrigin").like(op.input("x")).shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::BF16).poolHint(MemoryPool::Recyclable);
     op.output("expert").like(op.input("groupList")).shape({dim("groupList", 0)});
 
-    // Expert-lane tiling: corresponding GMM/SwiGLU/down tiles own the same
-    // strided subset of runtime-active experts.
+    // Expert-based tiling: each expert is one tile.
+    // Computation outputs tile by "em" (expert+M combined) and column dims.
     // Reads all of x and groupList (conservative data dependency).
     op.outputTile("y")
         .tileDims("em", "n")
@@ -35,7 +35,7 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
         .tileDims("em", "n")
         //.reads("x", {axismap::all(), axismap::all()})
         .reads("groupList", {axismap::all()});
-    // The expert range tracks exactly the same range in the preceding op.
+    // Expert output: per-expert tile, reads corresponding expert from expert_depend.
     op.outputTile("expert")
         .tileDims("e")
         .reads("expert_depend", {axismap::dim("e")});
@@ -64,11 +64,11 @@ std::vector<mk::TileSize> SwigluGroupQuantTilingFunc(
     int64_t coreNum = std::min(row, static_cast<int64_t>(56));
     float clampLimit = static_cast<float>(ctx.attrs.get<double>("clampLimit", 0.0));
 
-    // Expert-based tiling: pass numGroups to DoOpTiling.
+    // Expert-based tiling: pass numGroups to DoOpTiling
     tilingData = DoOpTiling(row, col, hasWeight, clampLimit, ubSize, quantMode, coreNum, numGroups);
     tilingData.expertTileCount = expertTileCount;
 
-    // All outputs use the same number of AICore expert lanes.
+    // Build expert-based tiles: numGroups tiles for each computation output + 1 per expert for expert output
     int64_t dim2 = 2;
     int64_t k = col / 2 / 32 / 2;
     int64_t e = dim2;
@@ -76,14 +76,14 @@ std::vector<mk::TileSize> SwigluGroupQuantTilingFunc(
         static_cast<size_t>(expertTileCount), numGroups / expertTileCount);
     for (int64_t i = 0; i < numGroups % expertTileCount; ++i) ++expertSplits[i];
 
-    std::cout << "SwigluGroupQuant expert-based tiling: numGroups=" << numGroups
-              << " expertTileCount=" << expertTileCount
-              << " row=" << row << " col=" << col
-              << " splitD=" << tilingData.splitD
-              << " rowFactor=" << tilingData.rowFactor
-              << " dFactor=" << tilingData.dFactor << std::endl;
+    // std::cout << "SwigluGroupQuant expert-based tiling: numGroups=" << numGroups
+    //          << " expertTileCount=" << expertTileCount
+    //          << " row=" << row << " col=" << col
+    //          << " splitD=" << tilingData.splitD
+    //          << " rowFactor=" << tilingData.rowFactor
+    //          << " dFactor=" << tilingData.dFactor << std::endl;
 
-    // Repeated computation tiles use groupList to resolve their strided rows.
+    // Use repeatedTile: numGroups identical tiles, each covering the full row x col space.
     return {
         mk::repeatedTile("y", {row, tilingData.splitD}, expertTileCount),
         mk::repeatedTile("yScale", {row, k, e}, expertTileCount),
