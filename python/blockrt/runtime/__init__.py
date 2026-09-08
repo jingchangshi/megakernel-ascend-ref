@@ -249,12 +249,22 @@ class MegakernelRuntime(BaseRuntime):
         desc.aicpuBlockDim = 2
         desc.numExperts = self._num_experts
         desc.skipSteps = self._skip_steps
-        # This must match the routed MoE op attributes.  The callback needs
-        # the exact group width to map compact expert IDs to grouped tiles;
-        # it cannot be recovered from ceil(num_experts / group_width).
+        # This must exactly match the routed MoE op attributes.  The grouping
+        # width is derived from the captured bs * topk, so recover it from the
+        # routed GMM node instead of recomputing it from num_experts alone.
         if hasattr(desc, "moeExpertsPerTile"):
-            from blockrt.ops.ascendc.moe_tiling import experts_per_tile
-            desc.moeExpertsPerTile = experts_per_tile(self._num_experts)
+            routed_widths = {
+                int(node.attrs["experts_per_tile"])
+                for node in self._nodes
+                if node.attrs.get("num_experts") == self._num_experts
+                and "experts_per_tile" in node.attrs
+            }
+            if self._num_experts and len(routed_widths) != 1:
+                raise RuntimeError(
+                    "Expected one routed MoE experts_per_tile value, got "
+                    f"{sorted(routed_widths)}"
+                )
+            desc.moeExpertsPerTile = next(iter(routed_widths), 1)
         desc.enableStaticFusion = self._enable_static_fusion
         return desc
 
