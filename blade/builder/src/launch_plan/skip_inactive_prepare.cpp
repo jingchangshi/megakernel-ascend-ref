@@ -64,11 +64,6 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
         if (!opTypeIs(static_cast<uint32_t>(gmmOp), "tiled_grouped_matmul_gateup_w4a8")) {
             continue;
         }
-        // The compact-expert callback assumes one tile per expert. Grouped
-        // tiles use ordinary graph edges; their kernels skip empty experts.
-        if (ops[gmmOp].totalTiles != numExperts) {
-            continue;
-        }
         const auto x = opHandles[gmmOp].io[0];
         const auto groupList = opHandles[gmmOp].io[2];
         const auto activeExperts = opHandles[gmmOp].io[5];

@@ -230,6 +230,7 @@ void Session::build() {
             compiler.buildLaunchPlan<callbacks::SkipInactiveCtx>(graph, opts));
         skipPlan->ctx.numExperts = desc_.numExperts;
         skipPlan->ctx.skipSteps = desc_.skipSteps;
+        skipPlan->ctx.expertsPerTile = desc_.moeExpertsPerTile;
         skipPlan_ = skipPlan;
 
         buildReverseIndex();

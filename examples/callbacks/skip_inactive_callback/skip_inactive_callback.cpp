@@ -6,11 +6,12 @@
 // compiled into libbuildGraph.so (x86), not the aarch64 callback .so.
 
 namespace {
-void propagateInactiveExperts(
+void propagateInactiveGroups(
     mk::callbacks::SkipInactiveCtx &ctx,
     uint32_t gmmOpId,
-    uint32_t inactiveExperts) {
-    if (inactiveExperts == 0 || ctx.numExperts == 0) {
+    uint32_t gmmGroupTiles,
+    uint32_t inactiveGroups) {
+    if (inactiveGroups == 0 || gmmGroupTiles == 0) {
         return;
     }
     const uint32_t moeDownOp = gmmOpId + ctx.skipSteps;
@@ -20,10 +21,15 @@ void propagateInactiveExperts(
         return;
     }
 
-    const uint32_t downTilesPerExpert =
-        ctx.ops[moeDownOp].totalTiles / ctx.numExperts;
+    const uint32_t downTileCount = ctx.ops[moeDownOp].totalTiles;
+    if (downTileCount % gmmGroupTiles != 0) {
+        mk_err("[compact_active] incompatible grouped tiles: gmm=%u down=%u",
+               gmmGroupTiles, downTileCount);
+        return;
+    }
+    const uint32_t downTilesPerGroup = downTileCount / gmmGroupTiles;
     const int32_t completedDownTiles = static_cast<int32_t>(
-        inactiveExperts * downTilesPerExpert);
+        inactiveGroups * downTilesPerGroup);
     const uint32_t downTile0Index = ctx.ops[moeDownOp].baseIndex;
     const auto &downTile0 = ctx.tiles[downTile0Index];
     const auto *tos = ctx.edges + downTile0.offset;
@@ -90,9 +96,16 @@ struct SkipInactivePolicy {
         }
 
         const uint32_t activeCount = static_cast<uint32_t>(activeCountValue);
-        const uint32_t tilesPerExpert =
-            ctx.ops[gmmOpId].totalTiles / ctx.numExperts;
-        readyTiles.reserve(activeCount * tilesPerExpert);
+        const uint32_t groupTileCount = ctx.ops[gmmOpId].totalTiles;
+        if (groupTileCount == 0 || ctx.expertsPerTile == 0 ||
+            groupTileCount !=
+                (ctx.numExperts + ctx.expertsPerTile - 1) / ctx.expertsPerTile) {
+            mk_err("[compact_active] invalid grouping gmm=%u experts=%u expertsPerTile=%u tiles=%u",
+                   gmmOpId, ctx.numExperts, ctx.expertsPerTile, groupTileCount);
+            return true;
+        }
+
+        std::vector<uint8_t> activeGroups(groupTileCount, 0);
         for (uint32_t i = 0; i < activeCount; ++i) {
             const int32_t expertValue = activeExperts[i + 1];
             if (expertValue < 0 ||
@@ -102,14 +115,20 @@ struct SkipInactivePolicy {
                 continue;
             }
             const uint32_t expert = static_cast<uint32_t>(expertValue);
-            const uint32_t first =
-                ctx.ops[gmmOpId].baseIndex + expert * tilesPerExpert;
-            for (uint32_t tile = 0; tile < tilesPerExpert; ++tile) {
-                readyTiles.push_back(first + tile);
+            activeGroups[expert / ctx.expertsPerTile] = 1;
+        }
+
+        uint32_t activeGroupCount = 0;
+        readyTiles.reserve(groupTileCount);
+        for (uint32_t group = 0; group < groupTileCount; ++group) {
+            if (activeGroups[group]) {
+                readyTiles.push_back(ctx.ops[gmmOpId].baseIndex + group);
+                ++activeGroupCount;
             }
         }
 
-        propagateInactiveExperts(ctx, gmmOpId, ctx.numExperts - activeCount);
+        propagateInactiveGroups(
+            ctx, gmmOpId, groupTileCount, groupTileCount - activeGroupCount);
         return true;
     }
 };

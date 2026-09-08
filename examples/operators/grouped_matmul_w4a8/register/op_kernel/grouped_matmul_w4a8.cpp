@@ -44,6 +44,14 @@ struct W4A8GroupedConfigBalanced {
     using L0TileShape = Shape<Int<128>, Int<256>, Int<128>>;
 };
 
+// Routed MoE inference has a small total M and an even smaller per-expert M.
+// Avoid provisioning/copying the 128-row Balanced tile for these experts.
+// This matches the proven small-M shape used by the standalone A8W4 matmul.
+struct W4A8GroupedConfigSmallM {
+    using L1TileShape = Shape<Int<16>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<16>, Int<256>, Int<128>>;
+};
+
 // ============================================================================
 // 模板化的 Grouped Matmul 实现
 // ============================================================================
@@ -143,23 +151,24 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
     using MatmulKernel =
         Gemm::Kernel::A8W4GroupedMxMatmul<BlockMmad, BlockPrologue, BlockEpilogue, BlockScheduler, ElementGroupList>;
     
+    const uint32_t expertsPerTile = static_cast<uint32_t>(args_ptr[4]);
     typename MatmulKernel::Params params{
         problemShape, problemCount, 
-        (uint32_t)tId, (uint32_t)tCnt,
+        (uint32_t)tId, (uint32_t)tCnt, expertsPerTile,
         deviceGroupList, deviceA,        
         layoutA, deviceB, layoutprologueB, deviceMxScaleA,
         layoutMxScaleA, deviceMxScaleB, layoutMxScaleB, deviceC, 
         layoutC};
 
-    // Each scheduler tile owns a consecutive range of experts. Recreate the
-    // per-expert resources so cube/vector event state is reset together.
-    const uint32_t expertsPerTile = static_cast<uint32_t>(args_ptr[4]);
-    const uint32_t firstExpert = static_cast<uint32_t>(tId) * expertsPerTile;
-    for (uint32_t offset = 0; offset < expertsPerTile && firstExpert + offset < problemCount; ++offset) {
-        params.tileId = firstExpert + offset;
-        MatmulKernel gemm_op;
-        gemm_op(params);
-    }
+    // Each scheduler tile owns a consecutive range of experts.  Keep one
+    // kernel object alive for the whole range so its AIC/AIV resources,
+    // double-buffer flags, and constructor/destructor synchronization are
+    // initialized and drained once per scheduler tile rather than once per
+    // expert.  operator() still completes an expert before advancing, so the
+    // resource reuse does not change output ordering or overwrite in-flight
+    // buffers.
+    MatmulKernel gemm_op;
+    gemm_op(params);
 }
 
 // ============================================================================
@@ -169,11 +178,14 @@ extern "C" __attribute__((noinline)) __aicore__
 void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, 
                                 uint16_t tId, uint16_t tCnt) {
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
+    uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
     uint32_t k = (uint32_t)(args_ptr[2]);
     
     // 根据 shape 选择不同的 TileShape 配置
-    if (n <= 512 && k >= 2048) {
+    if (m <= 64) {
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigSmallM>(ios, args, tId, tCnt);
+    } else if (n <= 512 && k >= 2048) {
         // N 小, K 大
         tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigLargeK>(ios, args, tId, tCnt);
     } else if (n >= 2048 && k <= 512) {
