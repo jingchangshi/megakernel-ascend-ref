@@ -1437,6 +1437,24 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
             flush=True,
         )
 
+        import os
+
+        # Keep MK_FUSED_DRAFT=0 on the original loader. ModelSlim hands off
+        # [in,out] weights, but TP8 q_b is square, so shape-only adaptation
+        # cannot recover [out,in]. Remember the post-load naming convention
+        # BEFORE weight_scale_inv is renamed below, as the target loader does.
+        fix_fused_q_b_layout = os.environ.get("MK_FUSED_DRAFT", "0").strip().lower() in (
+            "1", "true", "yes", "y", "on",
+        )
+        sglang_postprocessed_weight_keys = (
+            {
+                key[: -len("weight_scale_inv")] + "weight"
+                for key in mapped_weights
+                if key.endswith("weight_scale_inv")
+            }
+            if fix_fused_q_b_layout else set()
+        )
+
         for key in list(mapped_weights):
             if key.endswith("weight_scale_inv"):
                 mapped = key[: -len("_inv")]
@@ -1454,7 +1472,32 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
             if key not in mapped_weights:
                 missing.append((key, tuple(meta_t.shape), meta_t.dtype))
                 continue
-            weight = self._adapt_weight(key, mapped_weights[key], meta_t)
+            source_weight = mapped_weights[key]
+            if (
+                fix_fused_q_b_layout
+                and key.endswith(".self_attn.q_b_proj.weight")
+                and source_weight.dtype == torch.float8_e4m3fn
+                and source_weight.ndim == 2
+                and source_weight.shape[0] == source_weight.shape[1]
+                and tuple(source_weight.shape) == tuple(meta_t.shape)
+                and (
+                    key in sglang_postprocessed_weight_keys
+                    or (
+                        source_weight.stride(0) == 1
+                        and source_weight.stride(1) == source_weight.shape[0]
+                    )
+                )
+            ):
+                # A transpose view restores orientation without touching FP8
+                # payload bytes or adding per-forward work. Already-canonical
+                # MK [out,in] weights and non-square adaptation stay unchanged.
+                source_weight = source_weight.transpose(0, 1)
+                print(
+                    f"[MTP q_b TP square fix] restored SGLang [in,out] to "
+                    f"[out,in]: key={key} shape={tuple(source_weight.shape)}",
+                    flush=True,
+                )
+            weight = self._adapt_weight(key, source_weight, meta_t)
             if tuple(meta_t.shape) != tuple(weight.shape):
                 shape_mismatch.append(
                     (key, tuple(meta_t.shape), tuple(weight.shape))
