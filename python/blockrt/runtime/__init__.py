@@ -246,7 +246,7 @@ class MegakernelRuntime(BaseRuntime):
         desc.megaKernelHome = self._mega_home
         desc.callbackLibPath = self._lib_so_path
         desc.aicoreBlockDim = _get_aicore_count(self.device_id)
-        desc.aicpuBlockDim = 2
+        desc.aicpuBlockDim = 4
         desc.numExperts = self._num_experts
         desc.skipSteps = self._skip_steps
         # Legacy C++ field name; GLM stores the routed expert AICore lane count.
