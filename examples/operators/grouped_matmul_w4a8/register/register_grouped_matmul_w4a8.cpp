@@ -23,7 +23,7 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
         .reads("W", {axismap::all(), axismap::all(), axismap::all(), axismap::all(), axismap::all()});
     op.outputTile("expert")
         .tileDims("e")
-        .reads("expert_depend", {axismap::all()});
+        .reads("expert_depend", {axismap::dim("e")});
     op.skipPreDispatch();
     return op;
 }
@@ -48,7 +48,7 @@ mk::SchemaBuilder defineGroupedMatmulDownSchema() {
         .reads("W", {axismap::all(), axismap::all(), axismap::all(), axismap::all(), axismap::all()});
     op.outputTile("expert")
         .tileDims("e")
-        .reads("expert_depend", {axismap::all()});
+        .reads("expert_depend", {axismap::dim("e")});
     return op;
 }
 

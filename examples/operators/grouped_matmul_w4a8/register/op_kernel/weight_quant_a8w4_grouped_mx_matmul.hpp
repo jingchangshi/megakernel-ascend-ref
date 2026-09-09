@@ -187,8 +187,7 @@ public:
     template <class TensorC>
     CATLASS_DEVICE uint32_t RunAicBlocks(
         Params const& params, BlockMmad& blockMmad, TensorC const& tensorC,
-        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx,
-        uint32_t firstBlock, uint32_t blockStride)
+        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx)
     {
         if (groupIdx >= params.problemCount) return 0;
         const uint32_t currentCumsum = groupList.GetValue(groupIdx);
@@ -228,7 +227,7 @@ public:
         AscendC::GlobalTensor<GlobalTensorBiasType> gmBias;
         auto tensorBias = tla::MakeTensor(gmBias, tla::MakeLayout(params.problemShape.n()), Arch::PositionGM{});
 
-        for (uint32_t loopIdx = firstBlock; loopIdx < blockCount; loopIdx += blockStride) {
+        for (uint32_t loopIdx = 0; loopIdx < blockCount; ++loopIdx) {
             GemmCoord blockCoord = scheduler.GetBlockCoord(loopIdx);
             GemmCoord actualBlockShape = scheduler.GetActualBlockShape(blockCoord);
             auto tensorBlockA = GetTile(
@@ -261,8 +260,7 @@ public:
     CATLASS_DEVICE uint32_t RunAivBlocks(
         Params const& params, BlockPrologue& blockPrologue,
         typename BlockPrologue::Params const& prologueParams,
-        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx,
-        uint32_t firstBlock, uint32_t blockStride)
+        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx)
     {
         if (groupIdx >= params.problemCount) return 0;
         const uint32_t currentCumsum = groupList.GetValue(groupIdx);
@@ -284,7 +282,7 @@ public:
             ? AscendC::CacheMode::CACHE_MODE_DISABLE
             : AscendC::CacheMode::CACHE_MODE_NORMAL);
 
-        for (uint32_t loopIdx = firstBlock; loopIdx < blockCount; loopIdx += blockStride) {
+        for (uint32_t loopIdx = 0; loopIdx < blockCount; ++loopIdx) {
             GemmCoord blockCoord = scheduler.GetBlockCoord(loopIdx);
             GemmCoord actualBlockShape = scheduler.GetActualBlockShape(blockCoord);
             auto blockTensorB = GetTile(
@@ -295,8 +293,8 @@ public:
         return blockCount;
     }
 
-    /// Full expert rounds stay expert-local. The final partial round is split
-    /// by GEMM block over every lane, matching the common BS8/topk8 workload.
+    /// Each lane processes a strided list of active experts. Keep the mapping
+    /// lane-local so gate-up, SwiGLU, and down can retain their pipeline.
     template <>
     CATLASS_DEVICE void operator()<AscendC::AIC>(Params const& params)
     {
@@ -313,19 +311,9 @@ public:
         if (laneCount == 0) return;
         const uint32_t activeCount = Min(
             static_cast<uint32_t>(activeExperts.GetValue(0)), params.problemCount);
-        const uint32_t fullExpertCount = (activeCount / laneCount) * laneCount;
-        for (uint32_t ordinal = params.tileId; ordinal < fullExpertCount; ordinal += laneCount) {
+        for (uint32_t ordinal = params.tileId; ordinal < activeCount; ordinal += laneCount) {
             const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(ordinal + 1));
-            RunAicBlocks(params, blockMmad, tensorC, groupList, groupIdx, 0, 1);
-        }
-
-        uint32_t tailBlockBase = 0;
-        for (uint32_t ordinal = fullExpertCount; ordinal < activeCount; ++ordinal) {
-            const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(ordinal + 1));
-            const uint32_t firstBlock =
-                (params.tileId + laneCount - (tailBlockBase % laneCount)) % laneCount;
-            tailBlockBase += RunAicBlocks(
-                params, blockMmad, tensorC, groupList, groupIdx, firstBlock, laneCount);
+            RunAicBlocks(params, blockMmad, tensorC, groupList, groupIdx);
         }
 
         if constexpr (BlockMmad::DispatchPolicy::ASYNC) {
@@ -349,19 +337,9 @@ public:
         if (laneCount == 0) return;
         const uint32_t activeCount = Min(
             static_cast<uint32_t>(activeExperts.GetValue(0)), params.problemCount);
-        const uint32_t fullExpertCount = (activeCount / laneCount) * laneCount;
-        for (uint32_t ordinal = params.tileId; ordinal < fullExpertCount; ordinal += laneCount) {
+        for (uint32_t ordinal = params.tileId; ordinal < activeCount; ordinal += laneCount) {
             const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(ordinal + 1));
-            RunAivBlocks(params, blockPrologue, prologueParams, groupList, groupIdx, 0, 1);
-        }
-
-        uint32_t tailBlockBase = 0;
-        for (uint32_t ordinal = fullExpertCount; ordinal < activeCount; ++ordinal) {
-            const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(ordinal + 1));
-            const uint32_t firstBlock =
-                (params.tileId + laneCount - (tailBlockBase % laneCount)) % laneCount;
-            tailBlockBase += RunAivBlocks(
-                params, blockPrologue, prologueParams, groupList, groupIdx, firstBlock, laneCount);
+            RunAivBlocks(params, blockPrologue, prologueParams, groupList, groupIdx);
         }
         AscendC::PipeBarrier<PIPE_ALL>();
     }

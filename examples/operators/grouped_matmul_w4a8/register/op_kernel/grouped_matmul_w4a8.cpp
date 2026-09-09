@@ -161,9 +161,9 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
         layoutMxScaleA, deviceMxScaleB, layoutMxScaleB, deviceC, 
         layoutC};
 
-    // Keep one kernel object alive across the lane's full experts and its
-    // share of the partial-wave blocks so AIC/AIV resources and double-buffer
-    // synchronization are initialized and drained only once.
+    // Keep one kernel object alive across all experts assigned to this lane so
+    // AIC/AIV resources and double-buffer synchronization are initialized and
+    // drained only once.
     MatmulKernel gemm_op;
     gemm_op(params);
 }
