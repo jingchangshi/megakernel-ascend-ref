@@ -23,6 +23,7 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
     op.outputTile("expert")
         .tileDims("e")
         .reads("expert_depend", {axismap::dim("e")});
+    op.skipPreDispatch();
     return op;
 }
 
