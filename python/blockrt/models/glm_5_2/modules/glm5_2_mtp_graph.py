@@ -111,7 +111,10 @@ class Glm52MTPGraphRunner(nn.Module):
             # eager storage must stay alive for SGLang's tree construction.
             capture.retain_output(output.token_ids)
             capture.retain_output(output.final_hidden_states)
-            capture.retain_output(output.final_positions)
+            if not getattr(self.proposer, "positions_are_metadata", False):
+                capture.retain_output(output.final_positions)
+            # Fused extend keeps metadata alive through the cached output;
+            # graph-external raw positions must NOT enter retainedOutputIndices.
         #=============
 
         print("\n===== MTP DAG NODES =====", flush=True)
