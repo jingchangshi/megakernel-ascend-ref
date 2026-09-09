@@ -66,9 +66,10 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
     __gm__ uint8_t *deviceGroupList = (__gm__ uint8_t*)(ios_ptr[2]); 
     __gm__ uint8_t *deviceMxScaleA = (__gm__ uint8_t*)(ios_ptr[3]); 
     __gm__ uint8_t *deviceMxScaleB = (__gm__ uint8_t*)(ios_ptr[4]); 
-    __gm__ uint8_t *expert_depend = (__gm__ uint8_t*)(ios_ptr[5]); // unused
-    __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[6]);
-    __gm__ uint8_t *expert = (__gm__ uint8_t*)(ios_ptr[7]); // unused
+    __gm__ uint8_t *deviceActiveExperts = (__gm__ uint8_t*)(ios_ptr[5]);
+    __gm__ uint8_t *expert_depend = (__gm__ uint8_t*)(ios_ptr[6]); // dependency only
+    __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[7]);
+    __gm__ uint8_t *expert = (__gm__ uint8_t*)(ios_ptr[8]); // dependency only
 
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; 
     uint32_t m = (uint32_t)(args_ptr[0]); 
@@ -155,18 +156,14 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
     typename MatmulKernel::Params params{
         problemShape, problemCount, 
         (uint32_t)tId, (uint32_t)tCnt, expertTileCount,
-        deviceGroupList, deviceA,        
+        deviceGroupList, deviceActiveExperts, deviceA,
         layoutA, deviceB, layoutprologueB, deviceMxScaleA,
         layoutMxScaleA, deviceMxScaleB, layoutMxScaleB, deviceC, 
         layoutC};
 
-    // Each scheduler tile owns a consecutive range of experts.  Keep one
-    // kernel object alive for the whole range so its AIC/AIV resources,
-    // double-buffer flags, and constructor/destructor synchronization are
-    // initialized and drained once per scheduler tile rather than once per
-    // expert.  operator() still completes an expert before advancing, so the
-    // resource reuse does not change output ordering or overwrite in-flight
-    // buffers.
+    // Keep one kernel object alive across the lane's full experts and its
+    // share of the partial-wave blocks so AIC/AIV resources and double-buffer
+    // synchronization are initialized and drained only once.
     MatmulKernel gemm_op;
     gemm_op(params);
 }

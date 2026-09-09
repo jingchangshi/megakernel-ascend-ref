@@ -326,6 +326,7 @@ class Glm52MoEExpert(nn.Module):
             ready_expert_swiglu,
             self.w2_weight,
             self.w2_weight_scale,
+            activeExperts,
         )
         x_out = self.finalize_routing(
             downOut, expandedRowIdxOut, expert_idx_out, topk_out, skip1=skip1

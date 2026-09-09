@@ -71,7 +71,7 @@ ascendc_lib.define("rms_norm_rope_scatter(Tensor x, Tensor gamma, Tensor sin, Te
 ascendc_lib.define("quant_lightning_indexer(Tensor query, Tensor key, Tensor weights, Tensor query_dequant_scale, Tensor key_dequant_scale, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_key, Tensor block_table, int sparse_count, int sparse_mode) -> Tensor")
 ascendc_lib.define("kv_quant_sparse_flash_attention(Tensor query, Tensor key, Tensor value, Tensor sparse_indices, Tensor block_table, Tensor actual_seq_lengths_query, Tensor actual_seq_lengths_kv, float scale_value, int sparse_mode, int rope_head_dim) -> Tensor")
 ascendc_lib.define("dynamic_mx_quant(Tensor x) -> (Tensor, Tensor)")
-ascendc_lib.define("grouped_matmul_w4a8(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b,Tensor expert_depend, int num_experts, int tile_n, bool gate_up = False) -> (Tensor, Tensor)")
+ascendc_lib.define("grouped_matmul_w4a8(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b, Tensor active_experts, Tensor expert_depend, int num_experts, int tile_n, bool gate_up = False) -> (Tensor, Tensor)")
 ascendc_lib.define("batchmatmul(Tensor x, Tensor w, Tensor x_scale, Tensor w_scale) -> Tensor")
 ascendc_lib.define("add(Tensor x1, Tensor x2) -> Tensor")
 ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace) -> (Tensor, Tensor, Tensor)")

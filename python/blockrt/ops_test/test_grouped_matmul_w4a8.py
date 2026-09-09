@@ -144,11 +144,16 @@ def generate_data(M, K, N, num_groups, group_sizes):
                             b_packed[g, kb, n_blk, n_inner, byte_col] = (b_packed[g, kb, n_blk, n_inner, byte_col] & 0x0F) | ((fp4_idx & 0x0F) << 4)
     
     group_list = torch.cumsum(torch.tensor(group_sizes, dtype=torch.int64), dim=0)
+    active_ids = [idx for idx, size in enumerate(group_sizes) if size > 0]
+    active_experts = torch.zeros(num_groups + 1, dtype=torch.int32)
+    active_experts[0] = len(active_ids)
+    active_experts[1:len(active_ids) + 1] = torch.tensor(active_ids, dtype=torch.int32)
     
     return {
         'x': a_quant,
         'w': b_packed,
         'group_list': group_list,
+        'active_experts': active_experts,
         'x_scale': a_scale,
         'w_scale': b_scale,
         'M': M, 'K': K, 'N': N,
@@ -165,9 +170,10 @@ class GroupedMatmulW4A8TestModule(nn.Module):
         super().__init__()
         self.num_experts = num_experts
 
-    def forward(self, x, w, group_list, x_scale, w_scale):
+    def forward(self, x, w, group_list, x_scale, w_scale, active_experts):
         return torch.ops.mk_ascendc.grouped_matmul_w4a8(
-            x, w, group_list, x_scale, w_scale, self.num_experts
+            x, w, group_list, x_scale, w_scale, active_experts, active_experts,
+            self.num_experts, self.num_experts
         )
 
 # ==========================================
@@ -179,9 +185,9 @@ class SingleOpTestKernel:
         self.device_id = torch.npu.current_device()
         self.model = GroupedMatmulW4A8TestModule(num_experts)
 
-    def forward(self, x, w, group_list, x_scale, w_scale):
+    def forward(self, x, w, group_list, x_scale, w_scale, active_experts):
         with DAGCapture() as cap:
-            self.outs = self.model.forward(x, w, group_list, x_scale, w_scale)
+            self.outs = self.model.forward(x, w, group_list, x_scale, w_scale, active_experts)
         graph = cap.build(device_id=self.device_id)
         graph.run()
         return self.outs
@@ -216,11 +222,14 @@ if __name__ == "__main__":
     x_npu = data['x'].to(torch.uint8).to(f"npu:{DEVICE_ID}")
     w_npu = data['w'].to(torch.uint8).to(f"npu:{DEVICE_ID}")
     group_list_npu = data['group_list'].to(torch.int64).to(f"npu:{DEVICE_ID}")
+    active_experts_npu = data['active_experts'].to(f"npu:{DEVICE_ID}")
     x_scale_npu = data['x_scale'].to(torch.uint8).to(f"npu:{DEVICE_ID}")
     w_scale_npu = data['w_scale'].to(torch.uint8).to(f"npu:{DEVICE_ID}")
     
     try:
-        npu_y = kernel.forward(x_npu, w_npu, group_list_npu, x_scale_npu, w_scale_npu)
+        npu_y = kernel.forward(
+            x_npu, w_npu, group_list_npu, x_scale_npu, w_scale_npu,
+            active_experts_npu)
         torch.npu.synchronize()
         print("✅ NPU 执行成功")
         print(f"\nnpu_y shape: {npu_y.shape}")

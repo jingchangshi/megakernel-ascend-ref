@@ -35,10 +35,11 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
         .tileDims("em", "n")
         //.reads("x", {axismap::all(), axismap::all()})
         .reads("groupList", {axismap::all()});
-    // The expert range tracks exactly the same range in the preceding op.
+    // GMM redistributes the final partial expert wave across all lanes, so
+    // every SwiGLU lane must observe completion of that whole GMM stage.
     op.outputTile("expert")
         .tileDims("e")
-        .reads("expert_depend", {axismap::dim("e")});
+        .reads("expert_depend", {axismap::all()});
     return op;
 }
 

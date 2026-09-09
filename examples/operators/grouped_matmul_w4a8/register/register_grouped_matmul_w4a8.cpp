@@ -8,7 +8,7 @@ namespace mk::operators {
 
 mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
     using namespace mk;
-    auto op = schemaBuilder("tiled_grouped_matmul_gateup_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "expert_depend").outputs("Y", "expert");
+    auto op = schemaBuilder("tiled_grouped_matmul_gateup_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "active_experts", "expert_depend").outputs("Y", "expert");
     op.output("Y")
          .like(op.input("X"))
          .dtype(DType::BF16)
@@ -19,17 +19,18 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
     op.outputTile("Y")
         .tileDims("em", "h")
         .reads("groupList", {axismap::all()})
+        .reads("active_experts", {axismap::all()})
         .reads("W", {axismap::all(), axismap::all(), axismap::all(), axismap::all(), axismap::all()});
     op.outputTile("expert")
         .tileDims("e")
-        .reads("expert_depend", {axismap::dim("e")});
+        .reads("expert_depend", {axismap::all()});
     op.skipPreDispatch();
     return op;
 }
 
 mk::SchemaBuilder defineGroupedMatmulDownSchema() {
     using namespace mk;
-    auto op = schemaBuilder("tiled_grouped_matmul_down_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "expert_depend").outputs("Y", "expert");
+    auto op = schemaBuilder("tiled_grouped_matmul_down_w4a8").inputs("X", "W", "groupList", "scaleA", "scaleB", "active_experts", "expert_depend").outputs("Y", "expert");
     op.output("Y")
          .like(op.input("X"))
          .dtype(DType::BF16)
@@ -43,10 +44,11 @@ mk::SchemaBuilder defineGroupedMatmulDownSchema() {
     op.outputTile("Y")
         .tileDims("em", "h")
         //.reads("X", {axismap::all(), axismap::all()})
+        .reads("active_experts", {axismap::all()})
         .reads("W", {axismap::all(), axismap::all(), axismap::all(), axismap::all(), axismap::all()});
     op.outputTile("expert")
         .tileDims("e")
-        .reads("expert_depend", {axismap::dim("e")});
+        .reads("expert_depend", {axismap::all()});
     return op;
 }
 
