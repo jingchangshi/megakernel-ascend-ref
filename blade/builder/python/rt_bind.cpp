@@ -323,6 +323,7 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         .def_readwrite("aicoreBlockDim", &mk::SessionDesc::aicoreBlockDim)
         .def_readwrite("numExperts", &mk::SessionDesc::numExperts)
         .def_readwrite("skipSteps", &mk::SessionDesc::skipSteps)
+        .def_readwrite("moeExpertsPerTile", &mk::SessionDesc::moeExpertsPerTile)
         .def_readwrite("enableStaticFusion", &mk::SessionDesc::enableStaticFusion);
 
     py::class_<mk::Session>(m, "Session")

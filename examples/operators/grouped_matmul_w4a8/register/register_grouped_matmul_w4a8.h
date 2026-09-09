@@ -7,6 +7,7 @@ namespace mk::operators {
 struct GroupedMatmulOpArgs {
     uint64_t M, N, K;
     uint64_t numGroups;
+    uint64_t expertTileCount = 1;
 };
 
 } // namespace mk::operators

@@ -21,6 +21,9 @@ struct SkipInactiveCtx : CbCtxBase {
     uint32_t *producerTileReadyCount{nullptr};   // completed tiles per producer
     uint32_t numExperts{0};                   // experts per layer (for tilesPerExpert)
     uint32_t skipSteps{0};                    // ops between up_gate and down
+    // Legacy serialized field name. GLM-5.2 stores the number of AICore
+    // expert lanes here; experts are striped dynamically across those lanes.
+    uint32_t expertsPerTile{1};
 
     static size_t alignUp(size_t v, size_t a) {
         return (v + a - 1) & ~(a - 1);
@@ -36,6 +39,8 @@ struct SkipInactiveCtx : CbCtxBase {
         cursor += sizeof(uint32_t);       // numExperts
         cursor = alignUp(cursor, alignof(uint32_t));
         cursor += sizeof(uint32_t);       // skipSteps
+        cursor = alignUp(cursor, alignof(uint32_t));
+        cursor += sizeof(uint32_t);       // expertsPerTile
         if (opCount > 0) {
             cursor = alignUp(cursor, alignof(uint64_t));
             cursor += static_cast<size_t>(opCount) * sizeof(uint64_t);
@@ -59,6 +64,9 @@ struct SkipInactiveCtx : CbCtxBase {
         cursor += sizeof(uint32_t);
         cursor = alignUp(cursor, alignof(uint32_t));
         std::memcpy(blob.data() + cursor, &skipSteps, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(blob.data() + cursor, &expertsPerTile, sizeof(uint32_t));
         cursor += sizeof(uint32_t);
         if (opCount > 0 && activeExpertAddrs && gmmByProducer) {
             cursor = alignUp(cursor, alignof(uint64_t));
@@ -89,6 +97,9 @@ struct SkipInactiveCtx : CbCtxBase {
         cursor += sizeof(uint32_t);
         cursor = alignUp(cursor, alignof(uint32_t));
         std::memcpy(&skipSteps, bytes + cursor, sizeof(uint32_t));
+        cursor += sizeof(uint32_t);
+        cursor = alignUp(cursor, alignof(uint32_t));
+        std::memcpy(&expertsPerTile, bytes + cursor, sizeof(uint32_t));
         cursor += sizeof(uint32_t);
         if (opCount > 0) {
             cursor = alignUp(cursor, alignof(uint64_t));

@@ -900,6 +900,7 @@ mk::MErrorCode Qwen3Model::compilePlan()
         plan_ = std::make_shared<mk::LaunchPlan<mk::callbacks::SkipInactiveCtx>>(compiler.buildLaunchPlan<mk::callbacks::SkipInactiveCtx>(graph, compileOpts));
         plan_->ctx.numExperts = numExperts_;
         plan_->ctx.skipSteps = 2;
+        plan_->ctx.expertsPerTile = 1;
         // groupListAddrs is auto-populated in build() after bindOpHandles()
         // so that device addresses are resolved from the plan's opHandles.
 

@@ -249,6 +249,20 @@ class MegakernelRuntime(BaseRuntime):
         desc.aicpuBlockDim = 2
         desc.numExperts = self._num_experts
         desc.skipSteps = self._skip_steps
+        # Legacy C++ field name; GLM stores the routed expert AICore lane count.
+        if hasattr(desc, "moeExpertsPerTile"):
+            routed_tile_counts = {
+                int(node.attrs["expert_tile_count"])
+                for node in self._nodes
+                if node.attrs.get("num_experts") == self._num_experts
+                and "expert_tile_count" in node.attrs
+            }
+            if self._num_experts and len(routed_tile_counts) != 1:
+                raise RuntimeError(
+                    "Expected one routed MoE expert_tile_count value, got "
+                    f"{sorted(routed_tile_counts)}"
+                )
+            desc.moeExpertsPerTile = next(iter(routed_tile_counts), 1)
         desc.enableStaticFusion = self._enable_static_fusion
         return desc
 
