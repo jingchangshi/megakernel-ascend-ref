@@ -271,7 +271,7 @@ void tiled_grouped_matmul_w4a8_swiglu_impl(
         GM_ADDR yOrigin = reinterpret_cast<GM_ADDR>(io[10]);
         SwigluGroupQuantTilingData tiling = LoadSwigluTiling(args);
 
-        TPipe pipe;
+        AscendC::TPipe pipe;
         SwigluGroupQuant::SwigluMxQuantPerf<
             bfloat16_t, FP8E4M3, FP8E8M0, true> op;
         op.Init(
