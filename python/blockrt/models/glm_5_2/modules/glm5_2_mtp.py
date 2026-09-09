@@ -421,6 +421,20 @@ class Glm52FusedMTPProposer(Glm52MTPProposer):
     # particular, IndexShare skips the only raw-position consumer after step 0.
     positions_are_metadata = True
 
+    def __init__(self, mtp_model, token_embedder):
+        super().__init__(mtp_model, token_embedder)
+        import os
+
+        # This changes DAG topology, not replay-time inputs. Freeze the flag
+        # per fused proposer; changing the environment requires a restart.
+        # The original decode proposer never reads or uses this switch.
+        enabled_values = ("1", "true", "yes", "y", "on")
+        self._fused_draft_step_opt = (
+            os.environ.get("MK_FUSED_DRAFT", "0").strip().lower() in enabled_values
+            and os.environ.get("MK_FUSED_DRAFT_STEP_OPT", "0").strip().lower()
+            in enabled_values
+        )
+
     @staticmethod
     def _select_extend_hidden(tensor, indices):
         if tensor.ndim != 2 or tensor.dtype != torch.bfloat16:
@@ -474,7 +488,8 @@ class Glm52FusedMTPProposer(Glm52MTPProposer):
                 mask_position_zero=False,
             )
             if step == 0:
-                sampled_hidden = self._select_extend_hidden(raw_hidden, token_indices_to_sample)
+                if not self._fused_draft_step_opt:
+                    sampled_hidden = self._select_extend_hidden(raw_hidden, token_indices_to_sample)
                 current_hidden = self._select_extend_hidden(recycle_hidden, token_indices_to_sample)
                 first_hidden = current_hidden
                 if capture is not None:
@@ -488,8 +503,19 @@ class Glm52FusedMTPProposer(Glm52MTPProposer):
             else:
                 sampled_hidden, current_hidden = raw_hidden, recycle_hidden
 
-            # Preserve the baseline pre-final-norm -> shared head computation.
-            logits = self.mtp_model.compute_logits(sampled_hidden, step)
+            if self._fused_draft_step_opt:
+                # Decoder already applied this exact layer's shared final
+                # norm to recycle_hidden. RMSNorm is row-local, so selecting
+                # its A-1 row is equivalent to normalizing the selected raw
+                # row. Keep the same ParallelLinear (and TP collectives).
+                if capture is not None and step + 1 == num_spec_steps:
+                    # The final hidden is a public output AND now an LM-head
+                    # input. Retain before that consumer can release storage.
+                    capture.retain_output(current_hidden)
+                logits = self.mtp_model.layers[0].shared_head.head(current_hidden)
+            else:
+                # Exact pre-STEP_OPT path: selected raw hidden -> norm -> head.
+                logits = self.mtp_model.compute_logits(sampled_hidden, step)
             if return_step_logits:
                 step_logits.append(logits)
                 if capture is not None:
