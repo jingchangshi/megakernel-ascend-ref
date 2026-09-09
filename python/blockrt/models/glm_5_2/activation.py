@@ -7,8 +7,6 @@ class SwigluGroupQuant(nn.Module):
         super().__init__()
         self.expert_num = expert_num
         self.dim = dim
-    def forward(self, x: Tensor, group_list: Tensor, active_experts: Tensor,
-                expert_depend: Tensor):
-        return torch.ops.mk_ascendc.swiglu_group_quant(
-            x, group_list, active_experts, expert_depend,
-            self.dim, self.expert_num)
+    def forward(self, x: Tensor, group_list: Tensor, expert_depend: Tensor):
+        return torch.ops.mk_ascendc.swiglu_group_quant(x, group_list, expert_depend, self.dim, self.expert_num)
+    

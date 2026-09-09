@@ -11,7 +11,7 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
     using namespace mk;
     int dim2 = 2;
     auto op = schemaBuilder("swiglu_group_quant")
-        .inputs("x", "groupList", "active_experts", "expert_depend")
+        .inputs("x", "groupList", "expert_depend")
         .outputs("y", "yScale", "yOrigin", "expert");
     op.output("y").shape({dim("x", 0), dim("x", 1) / 2}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
     // One E8M0 byte covers 32 output activations; the trailing dimension
@@ -26,18 +26,15 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
     op.outputTile("y")
         .tileDims("em", "n")
         //.reads("x", {axismap::all(), axismap::all()})
-        .reads("groupList", {axismap::all()})
-        .reads("active_experts", {axismap::all()});
+        .reads("groupList", {axismap::all()});
     op.outputTile("yScale")
         .tileDims("em", "k", "e2")
         //.reads("x", {axismap::all(), axismap::all()})
-        .reads("groupList", {axismap::all()})
-        .reads("active_experts", {axismap::all()});
+        .reads("groupList", {axismap::all()});
     op.outputTile("yOrigin")
         .tileDims("em", "n")
         //.reads("x", {axismap::all(), axismap::all()})
-        .reads("groupList", {axismap::all()})
-        .reads("active_experts", {axismap::all()});
+        .reads("groupList", {axismap::all()});
     // The expert range tracks exactly the same range in the preceding op.
     op.outputTile("expert")
         .tileDims("e")
