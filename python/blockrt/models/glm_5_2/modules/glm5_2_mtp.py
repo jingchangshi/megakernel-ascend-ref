@@ -418,7 +418,7 @@ class Glm52FusedMTPProposer(Glm52MTPProposer):
     """Opt-in BS=1 extend + recurrence; the original proposer stays untouched."""
 
     # Raw positions are supplied by SGLang, not produced by this DAG. In
-    # particular, IndexShare skips the only raw-position consumer after step 0.
+    # particular, IndexShare skips the raw-position consumer after decode #1.
     positions_are_metadata = True
 
     def __init__(self, mtp_model, token_embedder):
@@ -469,6 +469,8 @@ class Glm52FusedMTPProposer(Glm52MTPProposer):
             or len(next_batch_infos) != num_spec_steps - 1
             or draft_token_ids_tensor is None
             or draft_token_ids_tensor.shape != (num_spec_steps, 1)
+            or later_sample_indices is None
+            or later_sample_indices.shape != (1,)
         ):
             raise ValueError("Invalid BS=1 fixed-width fused MTP inputs")
         if self.mtp_model.num_mtp_layers != 1 or not self.mtp_model.index_share_for_mtp_iteration:
@@ -478,12 +480,16 @@ class Glm52FusedMTPProposer(Glm52MTPProposer):
         current_ids, current_hidden = input_ids, target_hidden_states
         current_positions, current_info = positions, first_batch_info
         first_hidden = first_topk = None
+        recurrent_topk = None
         step_logits = []
         for step in range(num_spec_steps):
             raw_hidden, recycle_hidden, topk = self.mtp_model(
                 current_info, current_positions, self.token_embedder(current_ids),
                 current_hidden, position_zero=position_zero, spec_step_idx=step,
-                prev_topk_indices=first_topk, force_reuse_topk=step > 0,
+                # Keep the split-path sharing boundary inside this one DAG:
+                # extend computes its own indices, then decode #1 starts a
+                # fresh IndexShare group for the recurrent suffix.
+                prev_topk_indices=recurrent_topk, force_reuse_topk=step > 1,
                 # Only steady-state extend is admitted; SGLang checks L > 0.
                 mask_position_zero=False,
             )
@@ -502,6 +508,19 @@ class Glm52FusedMTPProposer(Glm52MTPProposer):
                     capture.retain_output(first_topk)
             else:
                 sampled_hidden, current_hidden = raw_hidden, recycle_hidden
+                if step == 1:
+                    if topk is None or topk.dtype != torch.int32:
+                        raise RuntimeError("First fused decode must produce INT32 indexer top-k")
+                    # Match the original suffix's INT32 row selection. The
+                    # indexer's raw output has already been consumed by
+                    # attention and may have released eager storage; select
+                    # into a new output before retaining the shared seed.
+                    # Keep first_topk as the extend output for ABI compatibility.
+                    recurrent_topk = self._select_topk_rows(topk, later_sample_indices)
+                    if capture is not None:
+                        # Later decode steps consume this same tensor more
+                        # than once; retain before the first such consumer.
+                        capture.retain_output(recurrent_topk)
 
             if self._fused_draft_step_opt:
                 # Decoder already applied this exact layer's shared final
