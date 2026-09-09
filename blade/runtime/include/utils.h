@@ -1,11 +1,5 @@
 #pragma once
 
-// Pre-dispatch has two events per eligible tile: early notification and
-// actual completion. Both AICore and AICPU must use the same ring protocol.
-#if defined(ENABLE_PRE_DISPATCH) && !defined(LOAD_BALANCE)
-#define LOAD_BALANCE
-#endif
-
 #include <string>
 #include <ostream>
 #include <cstdint>
