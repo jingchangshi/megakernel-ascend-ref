@@ -161,6 +161,8 @@ add_custom_command(
             ${AICPU_MANAGER_SRC}
             -o ${AICPU_MANAGER_LIB_PATH}
     DEPENDS ${AICPU_MANAGER_SRC}
+            ${MK_SOURCE_DIR}/blade/runtime/include/utils.h
+            ${MK_SOURCE_DIR}/blade/runtime/include/scheduler_policy.h
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
     VERBATIM
 )
