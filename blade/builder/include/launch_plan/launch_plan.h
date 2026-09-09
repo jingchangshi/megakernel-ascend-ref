@@ -45,19 +45,12 @@ struct OpHandle {
     void *tilingData{nullptr};
     size_t tilingDataSize{0};
     MK_KernelType kernel_type{MK_KernelType::CUBE};
-    // Per-op unified pre-dispatch syncMeta (packed myCount/depCount/skip/nextSkip),
-    // or SYNC_META_SENTINEL when this op's tiles do not share one. Filled by
-    // launch_planner after building per-tile CounterSyncInfo; flows through
-    // fill_op_ctx_table into OpCtx.syncMeta so host packLaunchMeta can skip the
-    // per-tile dependInfo four-field read when unified.
-    uint32_t unifiedSyncMeta{SYNC_META_SENTINEL};
 
     OpHandle() = default;
 
     OpHandle(const OpHandle &other)
         : tilingDataSize(other.tilingDataSize),
           kernel_type(other.kernel_type),
-          unifiedSyncMeta(other.unifiedSyncMeta),
           tilingDataAlign_(other.tilingDataAlign_)
     {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
@@ -76,7 +69,6 @@ struct OpHandle {
             tilingData = nullptr;
             tilingDataSize = other.tilingDataSize;
             kernel_type = other.kernel_type;
-            unifiedSyncMeta = other.unifiedSyncMeta;
             tilingDataAlign_ = other.tilingDataAlign_;
             cloneTilingDataFrom(other);
         }
@@ -87,7 +79,6 @@ struct OpHandle {
         : tilingData(other.tilingData),
           tilingDataSize(other.tilingDataSize),
           kernel_type(other.kernel_type),
-          unifiedSyncMeta(other.unifiedSyncMeta),
           tilingDataAlign_(other.tilingDataAlign_)
     {
         std::memcpy(kernelName, other.kernelName, sizeof(kernelName));
@@ -109,7 +100,6 @@ struct OpHandle {
             tilingData = other.tilingData;
             tilingDataSize = other.tilingDataSize;
             kernel_type = other.kernel_type;
-            unifiedSyncMeta = other.unifiedSyncMeta;
             tilingDataAlign_ = other.tilingDataAlign_;
             other.tilingData = nullptr;
             other.tilingDataSize = 0;
