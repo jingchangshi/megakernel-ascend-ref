@@ -28,8 +28,9 @@ class SwigluMxQuantPerf {
 public:
     __aicore__ inline SwigluMxQuantPerf() {}
 
-    __aicore__ inline void Init(GM_ADDR x, GM_ADDR weight, GM_ADDR groupIndex, GM_ADDR y, GM_ADDR scale,
-                                GM_ADDR yOrigin, const SwigluGroupQuantTilingData* tilingDataPtr,
+    __aicore__ inline void Init(GM_ADDR x, GM_ADDR weight, GM_ADDR groupIndex, GM_ADDR activeExperts,
+                                GM_ADDR y, GM_ADDR scale, GM_ADDR yOrigin,
+                                const SwigluGroupQuantTilingData* tilingDataPtr,
                                 TPipe* pipePtr, uint16_t tileIdx, uint16_t tileNum)
     {
         pipe = pipePtr;
@@ -46,6 +47,7 @@ public:
         if (groupIndex != nullptr) {
             hasGroupIndex_ = true;
             groupIndexGm.SetGlobalBuffer((__gm__ int64_t*)groupIndex);
+            activeExpertsGm.SetGlobalBuffer((__gm__ int32_t*)activeExperts);
         }
         usedCoreNums = tilingData->g;
 
@@ -91,19 +93,17 @@ public:
             return;
         }
 
-        int64_t activeSeen = 0;
-        int64_t nextActive = tileIdx;
-        int64_t previous = 0;
-        for (int64_t expert = 0; expert < usedCoreNums; ++expert) {
+        const int64_t reportedActiveCount =
+            static_cast<int64_t>(activeExpertsGm.GetValue(0));
+        const int64_t activeCount = reportedActiveCount <= 0
+            ? 0
+            : (reportedActiveCount < usedCoreNums ? reportedActiveCount : usedCoreNums);
+        for (int64_t ordinal = tileIdx; ordinal < activeCount; ordinal += tileNum) {
+            const int64_t expert = static_cast<int64_t>(activeExpertsGm.GetValue(ordinal + 1));
+            if (expert < 0 || expert >= usedCoreNums) continue;
             const int64_t current = groupIndexGm.GetValue(expert);
-            if (current > previous) {
-                if (activeSeen == nextActive) {
-                    ProcessRows(previous, current - previous);
-                    nextActive += tileNum;
-                }
-                ++activeSeen;
-            }
-            previous = current;
+            const int64_t previous = (expert == 0) ? 0 : groupIndexGm.GetValue(expert - 1);
+            ProcessRows(previous, current - previous);
         }
     }
 
@@ -262,6 +262,7 @@ private:
     GlobalTensor<float> weightGm;
     GlobalTensor<T0> yOriginGm;
     GlobalTensor<int64_t> groupIndexGm;
+    GlobalTensor<int32_t> activeExpertsGm;
 
     TQue<QuePosition::VECIN, 1> x0Que;
     TQue<QuePosition::VECIN, 1> x1Que;

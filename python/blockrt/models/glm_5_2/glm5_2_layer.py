@@ -229,9 +229,10 @@ class Glm52MoESharedExpert(nn.Module):
         # and a dummy expert_depend of size 1.
         M = gate_up_input.shape[0]
         group_list = torch.tensor([M], dtype=torch.int64, device=gate_up_input.device)
+        active_experts = torch.tensor([1, 0], dtype=torch.int32, device=gate_up_input.device)
         expert_depend = torch.tensor([1], dtype=torch.int64, device=gate_up_input.device)
         computed_swiglu_quant, swiglu_scale, computed_swiglu, _ = self.activ(
-            gate_up_input, group_list, expert_depend
+            gate_up_input, group_list, active_experts, expert_depend
         )
         logical_down_input = Glm52DenseMLP._use_override(
             "shared_expert_swiglu_output", computed_swiglu, swiglu_override
@@ -317,7 +318,7 @@ class Glm52MoEExpert(nn.Module):
         )
         # Pass group_list (expertTokensCountOrCumsumOut) and expert_depend (ready_expert) for expert-based tiling
         swigluQuant, swigluScale, swigluOrigin, ready_expert_swiglu = self.activ(
-            gateUpOut, expertCumsum, ready_expert
+            gateUpOut, expertCumsum, activeExperts, ready_expert
         )
         downOut, ready_expert_ = self.down_proj(
             swigluQuant,

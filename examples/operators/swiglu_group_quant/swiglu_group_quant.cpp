@@ -119,6 +119,7 @@ int main() {
     GraphTensor x = gb.tensor("x", {row, col}, DType::BF16).pool(MemoryPool::Recyclable);
     // groupList: cumsum of per-expert row counts. Single expert with all rows.
     GraphTensor groupList = gb.tensor("groupList", {numGroups}, DType::I64);
+    GraphTensor activeExperts = gb.tensor("active_experts", {numGroups + 1}, DType::I32);
     // expert_depend: dummy dependency signal from previous op.
     GraphTensor expertDepend = gb.tensor("expert_depend", {numGroups}, DType::I64);
 
@@ -129,7 +130,7 @@ int main() {
     attrs.items["coreNum"] = static_cast<int64_t>(coreNum);
     attrs.items["clampLimit"] = static_cast<double>(clampLimit);
 
-    auto op_result = ops::swiglu_group_quant(attrs, x, groupList, expertDepend);
+    auto op_result = ops::swiglu_group_quant(attrs, x, groupList, activeExperts, expertDepend);
 
     OpGraph graph = gb.buildOpGraph();
     LaunchPlanner compiler;
@@ -163,6 +164,8 @@ int main() {
     // Set groupList: single expert covering all rows (cumsum = [row])
     std::vector<int64_t> hostGroupList = {row};
     bufferManager.copyToTensor("groupList", hostGroupList.data());
+    std::vector<int32_t> hostActiveExperts = {1, 0};
+    bufferManager.copyToTensor("active_experts", hostActiveExperts.data());
     // Set expert_depend: dummy signal (all ones)
     std::vector<int64_t> hostExpertDepend = {1};
     bufferManager.copyToTensor("expert_depend", hostExpertDepend.data());

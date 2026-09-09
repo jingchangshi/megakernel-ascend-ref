@@ -31,7 +31,10 @@ _kernel_bundle = KernelBundle(
 )
 
 
-def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, expert_depend: Tensor, dim: int = -1, expert_num: int = 256, block_in: int = 32) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, active_experts: Tensor,
+                             expert_depend: Tensor, dim: int = -1,
+                             expert_num: int = 256, block_in: int = 32
+                             ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
     """Capture-aware AscendC swiglu with expert-based tiling.
 
     - Under :class:`~blockrt.runtime.tracer.DAGCapture`: records an ``OpNode``
@@ -42,6 +45,7 @@ def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, expert_depend: Tenso
         x:            Activation  [M, 2*D] BF16 (gate + up concatenated).
         group_list:   Expert cumsum row counts [num_experts] int64 — determines
                       per-expert row boundaries for expert-based tiling.
+        active_experts: Runtime ``[count, expert_id...]`` table from routing.
         expert_depend: Expert dependency signal from previous op [num_experts].
         dim:          Dimension to split for SwiGLU (default -1).
         expert_num:   Number of experts (default 256).
@@ -62,7 +66,7 @@ def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, expert_depend: Tenso
         expert = torch.empty_like(expert_depend, dtype=torch.int64, device=x.device)
         opnode = OpNode.from_capture(
             op_name="swiglu_group_quant",
-            inputs=[x, group_list, expert_depend],
+            inputs=[x, group_list, active_experts, expert_depend],
             outputs=[y, yScale, yOrigin, expert],
             kernel_bundle=_kernel_bundle,
             attrs={"expert_tile_count": expert_tile_count(
