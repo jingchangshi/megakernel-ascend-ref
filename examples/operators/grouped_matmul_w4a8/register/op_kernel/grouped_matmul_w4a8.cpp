@@ -18,9 +18,17 @@
 #include "tla/layout.hpp"
 
 #include "weight_quant_a8w4_grouped_mx_matmul.hpp"
+#include "../../../swiglu_group_quant/register/op_kernel/swiglu_mx_quant_perf.h"
 
 using namespace Catlass;
 using namespace tla;
+
+namespace {
+constexpr uint8_t FUSED_STAGE_SYNC_MODE = 4;
+constexpr uint16_t FUSED_GATEUP_READY_FLAG = 12;
+constexpr uint16_t FUSED_SECOND_AIV_FLAG_OFFSET = 16;
+constexpr uint64_t MATMUL_TILING_FIELD_COUNT = 5;
+}
 
 // ============================================================================
 // TileShape 配置
@@ -67,9 +75,8 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
     __gm__ uint8_t *deviceMxScaleA = (__gm__ uint8_t*)(ios_ptr[3]); 
     __gm__ uint8_t *deviceMxScaleB = (__gm__ uint8_t*)(ios_ptr[4]); 
     __gm__ uint8_t *deviceActiveExperts = (__gm__ uint8_t*)(ios_ptr[5]);
-    __gm__ uint8_t *expert_depend = (__gm__ uint8_t*)(ios_ptr[6]); // dependency only
+    // ios_ptr[6] is the graph-only expert dependency.
     __gm__ uint8_t *deviceC = (__gm__ uint8_t*)(ios_ptr[7]);
-    __gm__ uint8_t *expert = (__gm__ uint8_t*)(ios_ptr[8]); // dependency only
 
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args; 
     uint32_t m = (uint32_t)(args_ptr[0]); 
@@ -194,8 +201,94 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     }
 }
 
+__aicore__ inline SwigluGroupQuantTilingData LoadSwigluTiling(
+    __gm__ uint8_t *args)
+{
+    __gm__ SwigluGroupQuantTilingData *params =
+        reinterpret_cast<__gm__ SwigluGroupQuantTilingData *>(
+            args + MATMUL_TILING_FIELD_COUNT * sizeof(uint64_t));
+    SwigluGroupQuantTilingData tiling;
+    tiling.bs = params->bs;
+    tiling.d = params->d;
+    tiling.splitD = params->splitD;
+    tiling.scaleCol = params->scaleCol;
+    tiling.rowOfFormerBlock = params->rowOfFormerBlock;
+    tiling.rowOfTailBlock = params->rowOfTailBlock;
+    tiling.rowLoopOfFormerBlock = params->rowLoopOfFormerBlock;
+    tiling.rowLoopOfTailBlock = params->rowLoopOfTailBlock;
+    tiling.rowFactor = params->rowFactor;
+    tiling.tailRowFactorOfFormerBlock = params->tailRowFactorOfFormerBlock;
+    tiling.tailRowFactorOfTailBlock = params->tailRowFactorOfTailBlock;
+    tiling.dLoop = params->dLoop;
+    tiling.dFactor = params->dFactor;
+    tiling.tailDFactor = params->tailDFactor;
+    tiling.roundScale = params->roundScale;
+    tiling.outputOrigin = params->outputOrigin;
+    tiling.clampLimit = params->clampLimit;
+    tiling.hasClampLimit = params->hasClampLimit;
+    tiling.g = params->g;
+    tiling.ubSize = params->ubSize;
+    tiling.gLoop = params->gLoop;
+    tiling.gFactor = params->gFactor;
+    tiling.tailGFactor = params->tailGFactor;
+    tiling.coreNum = params->coreNum;
+    tiling.expertTileCount = params->expertTileCount;
+    return tiling;
+}
+
+extern "C" __attribute__((noinline)) __aicore__
+void tiled_grouped_matmul_w4a8_swiglu_impl(
+    __gm__ uint8_t *ios, __gm__ uint8_t *args,
+    uint16_t tId, uint16_t tCnt)
+{
+    // Stage 1 uses the existing, proven A8W4 mixed kernel and writes its BF16
+    // gate/up result to the first output. Keeping this buffer inside one graph
+    // node removes the separate SwiGLU tile dispatch while preserving accuracy.
+    tiled_grouped_matmul_w4a8_impl(ios, args, tId, tCnt);
+
+    // The AIC has drained all pending MMAD stores before reaching this point.
+    // Notify both AIV sub-cores; only sub-core 0 performs the vector stage so
+    // the fused node uses the same 32-way expert-lane mapping as the stable path.
+    if ASCEND_IS_AIC {
+        AscendC::CrossCoreSetFlag<FUSED_STAGE_SYNC_MODE, PIPE_FIX>(
+            FUSED_GATEUP_READY_FLAG);
+        AscendC::CrossCoreSetFlag<FUSED_STAGE_SYNC_MODE, PIPE_FIX>(
+            FUSED_GATEUP_READY_FLAG + FUSED_SECOND_AIV_FLAG_OFFSET);
+        return;
+    }
+    if ASCEND_IS_AIV {
+        AscendC::CrossCoreWaitFlag<FUSED_STAGE_SYNC_MODE, PIPE_V>(
+            FUSED_GATEUP_READY_FLAG);
+        if (AscendC::GetSubBlockIdx() != 0) {
+            return;
+        }
+
+        __gm__ uint64_t *io = reinterpret_cast<__gm__ uint64_t *>(ios);
+        GM_ADDR groupList = reinterpret_cast<GM_ADDR>(io[2]);
+        GM_ADDR gateUp = reinterpret_cast<GM_ADDR>(io[7]);
+        GM_ADDR y = reinterpret_cast<GM_ADDR>(io[8]);
+        GM_ADDR yScale = reinterpret_cast<GM_ADDR>(io[9]);
+        GM_ADDR yOrigin = reinterpret_cast<GM_ADDR>(io[10]);
+        SwigluGroupQuantTilingData tiling = LoadSwigluTiling(args);
+
+        TPipe pipe;
+        SwigluGroupQuant::SwigluMxQuantPerf<
+            bfloat16_t, FP8E4M3, FP8E8M0, true> op;
+        op.Init(
+            gateUp, nullptr, groupList, y, yScale, yOrigin,
+            &tiling, &pipe, tId, tCnt);
+        op.Process(tId, tCnt);
+    }
+}
+
 extern "C" __global__ __aicore__ 
 void tiled_grouped_matmul_w4a8() { 
     __gm__ uint8_t* null_ptr = nullptr;
     tiled_grouped_matmul_w4a8_impl(null_ptr, nullptr, 0, 0);
+}
+
+extern "C" __global__ __aicore__
+void tiled_grouped_matmul_w4a8_swiglu()
+{
+    tiled_grouped_matmul_w4a8_swiglu_impl(nullptr, nullptr, 0, 0);
 }
