@@ -98,16 +98,18 @@ inline [aicore] void syncCounter(__gm__ struct CounterSyncInfo *info, uint16_t m
 inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint16_t depCount,
                                        __gm__ uint8_t *countersBase)
 {
+    __gm__ uint32_t *depList = reinterpret_cast<__gm__ uint32_t *>(
+       countersBase + info->depListOffset);
 #ifdef ENABLE_PLATFORM_A5
     for (int i = 0; i < depCount; ++i) {
-        atomicAdd((__gm__ int32_t *)(countersBase + info->depList[i]), -1);
+        atomicAdd((__gm__ int32_t *)(countersBase + depList[i]), -1);
     }
 #else
     set_atomic_none();
     set_atomic_add();
     set_atomic_s32();
     for (int i = 0; i < depCount; ++i) {
-        __gm__ uint8_t *dst = countersBase + info->depList[i];
+        __gm__ uint8_t *dst = countersBase + depList[i];
         st_atomic(-1, dst);
         dcci((__gm__ int32_t *)dst, SINGLE_CACHE_LINE, CACHELINE_OUT);
         __asm__ __volatile__("");

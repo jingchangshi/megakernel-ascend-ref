@@ -75,13 +75,13 @@ constexpr uint32_t SYNC_META_SENTINEL = 0xFFFFFFFFu;
 // 通知: AI Core 对出边计数器 atomic_sub(depList[i], 1)
 // myCounter/depList 存的是相对 counters 首地址的"字节偏移"(uint32), 不再存绝对指针;
 // AI Core 通过 AicCtx.countersBase + offset 重建计数器绝对地址, 以压缩本结构体体积.
-struct __attribute__((aligned(64))) CounterSyncInfo { // 总大小=2+2(pad)+4*4+2+2+2+2(pad)+4*8=64bytes
+struct __attribute__((aligned(64))) CounterSyncInfo {
     uint16_t myCount;
     uint32_t myCounter[MY_COUNTER_MAX_NUM];      // 相对 countersBase 的字节偏移, 自身节点+虚拟节点
     uint16_t depCount;                           // 出边数
     uint16_t skipPreDispatch;
     uint16_t nextTileSkipPreDispatch;
-    uint32_t depList[COUNTER_DEP_MAX_NUM];       // 相对 countersBase 的字节偏移, 指向 dst 计数器
+    uint32_t depListOffset;
 };
 
 // Pack opId/tileId/tileCnt into the single dispatchHeader word that AICore reads

@@ -46,6 +46,7 @@ struct BuiltCbCtxData {
     std::vector<char> opTypesBuf;
     uint32_t opTypeStride{0};
     std::vector<int32_t> countersBuf;
+    std::vector<uint32_t> counterDepListBuf;
     std::vector<HostCounterSyncInfo> counterSyncInfoBuf;
 };
 
@@ -95,6 +96,7 @@ static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
     view.opTypesData = storage.opTypesBuf.empty() ? nullptr : storage.opTypesBuf.data();
     view.counters = storage.countersBuf.empty() ? nullptr : storage.countersBuf.data();
     view.countersCopy = storage.countersBuf.empty() ? nullptr : storage.countersBuf.data();
+    view.counterDepList = storage.counterDepListBuf.empty() ? nullptr : storage.counterDepListBuf.data();
     view.counterSyncInfo = storage.counterSyncInfoBuf.empty() ? nullptr : storage.counterSyncInfoBuf.data();
     view.opTypeStride = storage.opTypeStride;
     view.opCount = static_cast<uint32_t>(storage.opsBuf.size());
@@ -195,7 +197,10 @@ static BuiltCbCtxData buildCbCtxData(
         }
     }
 
+    storage.counterDepListBuf.assign(storage.edgesBuf.size(), 0);
     storage.counterSyncInfoBuf.resize(nodeCount);
+    uint32_t depListCursor = 0;
+    const uint32_t depListBaseOffset = 2U * nodeCount * COUNTER_INTERVAL;
     for (uint32_t i = 0; i < nodeCount; ++i) {
         const auto &tile = storage.tilesBuf[i];
         if (tile.opId == UINT16_MAX) {
@@ -206,6 +211,8 @@ static BuiltCbCtxData buildCbCtxData(
         info.skipPreDispatch = g.ops[tile.opId].skipPreDispatch;
         info.nextTileSkipPreDispatch = 0;
         info.myCount = 0;
+        info.depListOffset = depListBaseOffset +
+                    depListCursor * static_cast<uint32_t>(sizeof(uint32_t));
 
         bool hasMySelf = false;
         const auto &prevTiles = tileToPrevTiles[i];
@@ -262,11 +269,19 @@ static BuiltCbCtxData buildCbCtxData(
                 continue;
             }
             if (info.depCount >= COUNTER_DEP_MAX_NUM) {
-                mk_err("[PID %d] depList overflow at tile %u (opId=%u): depCount=%u >= COUNTER_DEP_MAX_NUM=%d, truncating",
-                       pid, i, tile.opId, info.depCount, COUNTER_DEP_MAX_NUM);
-                break;
+                throw std::runtime_error(
+                    "pre-dispatch depList overflow at global tile " + std::to_string(i) +
+                    " (opId=" + std::to_string(tile.opId) +
+                    ", tileId=" + std::to_string(tile.tileId) +
+                    ", successors=" + std::to_string(postTiles.size()) +
+                    ", capacity=" + std::to_string(COUNTER_DEP_MAX_NUM) + ")");
             }
-            info.depList[info.depCount++] = static_cast<uint32_t>(postTileId * COUNTER_INTERVAL);
+            if (depListCursor >= storage.counterDepListBuf.size()) {
+                throw std::runtime_error("pre-dispatch packed depList exceeds tile graph edge count");
+            }
+            storage.counterDepListBuf[depListCursor++] =
+                static_cast<uint32_t>(postTileId * COUNTER_INTERVAL);
+            ++info.depCount;
         }
     }
 
@@ -285,9 +300,12 @@ static BuiltCbCtxData buildCbCtxData(
             depStr += std::to_string(info.myCounter[j] / COUNTER_INTERVAL);
         };
         depStr += "], depList=[";
+        const uint32_t depListStart =
+            (info.depListOffset - depListBaseOffset) / sizeof(uint32_t);
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(info.depList[j] / COUNTER_INTERVAL);
+            depStr += std::to_string(
+                storage.counterDepListBuf[depListStart + j] / COUNTER_INTERVAL);
         }
         depStr += "], myCounterValue=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
@@ -297,7 +315,8 @@ static BuiltCbCtxData buildCbCtxData(
         depStr += "], depListValue=[";
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(storage.countersBuf[info.depList[j] / COUNTER_INTERVAL]);
+            depStr += std::to_string(storage.countersBuf[
+                storage.counterDepListBuf[depListStart + j] / COUNTER_INTERVAL]);
         };
         depStr += "]";
         if (info.myCount > maxMyCount) maxMyCount = info.myCount;
@@ -315,8 +334,10 @@ static BuiltCbCtxData buildCbCtxData(
             if (info.depCount == 0) continue;
             uint32_t srcOpId = storage.tilesBuf[i].opId;
             uint32_t decrement = (srcOpId != UINT16_MAX && opIsMix[srcOpId]) ? 3 : 1;
+            const uint32_t depListStart =
+                (info.depListOffset - depListBaseOffset) / sizeof(uint32_t);
             for (uint32_t j = 0; j < info.depCount; ++j) {
-                uint32_t dst = static_cast<uint32_t>(info.depList[j] / COUNTER_INTERVAL);
+                uint32_t dst = storage.counterDepListBuf[depListStart + j] / COUNTER_INTERVAL;
                 remainCounters[dst] -= decrement;
             }
         }
