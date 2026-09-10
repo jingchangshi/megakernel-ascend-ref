@@ -46,6 +46,7 @@ struct BuiltCbCtxData {
     std::vector<char> opTypesBuf;
     uint32_t opTypeStride{0};
     std::vector<int32_t> countersBuf;
+    std::vector<uint32_t> counterDepListBuf;
     std::vector<HostCounterSyncInfo> counterSyncInfoBuf;
 };
 
@@ -95,6 +96,7 @@ static CbCtxBase makeCbCtxView(BuiltCbCtxData &storage) {
     view.opTypesData = storage.opTypesBuf.empty() ? nullptr : storage.opTypesBuf.data();
     view.counters = storage.countersBuf.empty() ? nullptr : storage.countersBuf.data();
     view.countersCopy = storage.countersBuf.empty() ? nullptr : storage.countersBuf.data();
+    view.counterDepList = storage.counterDepListBuf.empty() ? nullptr : storage.counterDepListBuf.data();
     view.counterSyncInfo = storage.counterSyncInfoBuf.empty() ? nullptr : storage.counterSyncInfoBuf.data();
     view.opTypeStride = storage.opTypeStride;
     view.opCount = static_cast<uint32_t>(storage.opsBuf.size());
@@ -195,7 +197,10 @@ static BuiltCbCtxData buildCbCtxData(
         }
     }
 
+    storage.counterDepListBuf.assign(storage.edgesBuf.size(), 0);
     storage.counterSyncInfoBuf.resize(nodeCount);
+    uint32_t depListCursor = 0;
+    const uint32_t depListBaseOffset = 2U * nodeCount * COUNTER_INTERVAL;
     for (uint32_t i = 0; i < nodeCount; ++i) {
         const auto &tile = storage.tilesBuf[i];
         if (tile.opId == UINT16_MAX) {
@@ -206,6 +211,8 @@ static BuiltCbCtxData buildCbCtxData(
         info.skipPreDispatch = g.ops[tile.opId].skipPreDispatch;
         info.nextTileSkipPreDispatch = 0;
         info.myCount = 0;
+        info.depListOffset = depListBaseOffset +
+                    depListCursor * static_cast<uint32_t>(sizeof(uint32_t));
 
         bool hasMySelf = false;
         const auto &prevTiles = tileToPrevTiles[i];
@@ -220,7 +227,7 @@ static BuiltCbCtxData buildCbCtxData(
                         ", predecessors=" + std::to_string(prevTiles.size()) +
                         ", capacity=" + std::to_string(MY_COUNTER_MAX_NUM) + ")");
                 }
-                info.myCounter[info.myCount++] = static_cast<uint64_t>(prevTileId * COUNTER_INTERVAL);
+                info.myCounter[info.myCount++] = static_cast<uint32_t>(prevTileId * COUNTER_INTERVAL);
             } else {
                 if (!hasMySelf) {
                     if (info.myCount >= MY_COUNTER_MAX_NUM) {
@@ -231,7 +238,7 @@ static BuiltCbCtxData buildCbCtxData(
                             ", predecessors=" + std::to_string(prevTiles.size()) +
                             ", capacity=" + std::to_string(MY_COUNTER_MAX_NUM) + ")");
                     }
-                    info.myCounter[info.myCount++] = static_cast<uint64_t>(i * COUNTER_INTERVAL);
+                    info.myCounter[info.myCount++] = static_cast<uint32_t>(i * COUNTER_INTERVAL);
                     hasMySelf = true;
                 }
             }
@@ -262,15 +269,25 @@ static BuiltCbCtxData buildCbCtxData(
                 continue;
             }
             if (info.depCount >= COUNTER_DEP_MAX_NUM) {
-                mk_err("[PID %d] depList overflow at tile %u (opId=%u): depCount=%u >= COUNTER_DEP_MAX_NUM=%d, truncating",
-                       pid, i, tile.opId, info.depCount, COUNTER_DEP_MAX_NUM);
-                break;
+                throw std::runtime_error(
+                    "pre-dispatch depList overflow at global tile " + std::to_string(i) +
+                    " (opId=" + std::to_string(tile.opId) +
+                    ", tileId=" + std::to_string(tile.tileId) +
+                    ", successors=" + std::to_string(postTiles.size()) +
+                    ", capacity=" + std::to_string(COUNTER_DEP_MAX_NUM) + ")");
             }
-            info.depList[info.depCount++] = static_cast<uint64_t>(postTileId * COUNTER_INTERVAL);
+            if (depListCursor >= storage.counterDepListBuf.size()) {
+                throw std::runtime_error("pre-dispatch packed depList exceeds tile graph edge count");
+            }
+            storage.counterDepListBuf[depListCursor++] =
+                static_cast<uint32_t>(postTileId * COUNTER_INTERVAL);
+            ++info.depCount;
         }
     }
 
 #ifndef NDEBUG
+    int maxMyCount = 0;
+    int maxDepCount = 0;
     for (uint32_t i = 0; i < nodeCount; ++i) {
         auto &info = storage.counterSyncInfoBuf[i];
         const auto &tile = storage.tilesBuf[i];
@@ -283,9 +300,12 @@ static BuiltCbCtxData buildCbCtxData(
             depStr += std::to_string(info.myCounter[j] / COUNTER_INTERVAL);
         };
         depStr += "], depList=[";
+        const uint32_t depListStart =
+            (info.depListOffset - depListBaseOffset) / sizeof(uint32_t);
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(info.depList[j] / COUNTER_INTERVAL);
+            depStr += std::to_string(
+                storage.counterDepListBuf[depListStart + j] / COUNTER_INTERVAL);
         }
         depStr += "], myCounterValue=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
@@ -295,12 +315,15 @@ static BuiltCbCtxData buildCbCtxData(
         depStr += "], depListValue=[";
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            depStr += std::to_string(storage.countersBuf[info.depList[j] / COUNTER_INTERVAL]);
+            depStr += std::to_string(storage.countersBuf[
+                storage.counterDepListBuf[depListStart + j] / COUNTER_INTERVAL]);
         };
         depStr += "]";
-
+        if (info.myCount > maxMyCount) maxMyCount = info.myCount;
+        if (info.depCount > maxDepCount) maxDepCount = info.depCount;
         mk_debug("%s", depStr.c_str());
     }
+    mk_debug("maxMyCount: %d, maxDepCount: %d", maxMyCount, maxDepCount);
 
     {
         // 拷贝一份 countersBuf 用于模拟
@@ -311,8 +334,10 @@ static BuiltCbCtxData buildCbCtxData(
             if (info.depCount == 0) continue;
             uint32_t srcOpId = storage.tilesBuf[i].opId;
             uint32_t decrement = (srcOpId != UINT16_MAX && opIsMix[srcOpId]) ? 3 : 1;
+            const uint32_t depListStart =
+                (info.depListOffset - depListBaseOffset) / sizeof(uint32_t);
             for (uint32_t j = 0; j < info.depCount; ++j) {
-                uint32_t dst = static_cast<uint32_t>(info.depList[j] / COUNTER_INTERVAL);
+                uint32_t dst = storage.counterDepListBuf[depListStart + j] / COUNTER_INTERVAL;
                 remainCounters[dst] -= decrement;
             }
         }
@@ -719,6 +744,43 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
         }
     }
     auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp);
+
+    // Aggregate per-tile syncMeta up to per-op. If every tile of an op packs the
+    // same syncMeta (myCount/depCount/skipPreDispatch/nextTileSkipPreDispatch all
+    // equal), store that packed value in OpHandle.unifiedSyncMeta so host
+    // packLaunchMeta can skip the per-tile dependInfo four-field read. Otherwise
+    // leave SYNC_META_SENTINEL and host falls back to reading dependInfo per tile.
+    // AICore reads syncMeta only from launchMeta high 32 bits either way. Virtual
+    // nodes (opId == UINT16_MAX) and ops with no tiles are excluded.
+    {
+        const uint32_t opCount = static_cast<uint32_t>(plan.opHandles.size());
+        const uint32_t tileCount = static_cast<uint32_t>(cbCtxData.tilesBuf.size());
+        std::vector<uint32_t> firstMeta(opCount, 0);
+        std::vector<bool> seen(opCount, false);
+        std::vector<bool> uniform(opCount, true);
+        for (uint32_t i = 0; i < tileCount; ++i) {
+            const auto &tile = cbCtxData.tilesBuf[i];
+            if (tile.opId == UINT16_MAX || tile.opId >= opCount) {
+                continue;
+            }
+            const auto &info = cbCtxData.counterSyncInfoBuf[i];
+            const uint32_t meta = packSyncMeta(static_cast<uint32_t>(info.myCount),
+                                               static_cast<uint32_t>(info.depCount),
+                                               static_cast<uint32_t>(info.skipPreDispatch),
+                                               static_cast<uint32_t>(info.nextTileSkipPreDispatch));
+            if (!seen[tile.opId]) {
+                firstMeta[tile.opId] = meta;
+                seen[tile.opId] = true;
+            } else if (firstMeta[tile.opId] != meta) {
+                uniform[tile.opId] = false;
+            }
+        }
+        for (uint32_t opId = 0; opId < opCount; ++opId) {
+            plan.opHandles[opId].unifiedSyncMeta =
+                (seen[opId] && uniform[opId]) ? firstMeta[opId] : SYNC_META_SENTINEL;
+        }
+    }
+
     plan.ctx = makeCbCtxView(cbCtxData);
     plan.syncSerializedCbCtx();
 
