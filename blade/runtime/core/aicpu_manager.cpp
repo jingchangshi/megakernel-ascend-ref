@@ -214,9 +214,6 @@ struct rte_ring* g_taskQueueAiv;
 struct rte_ring* g_taskQueueAic;
 struct rte_ring* g_taskPrefetchQueueAic;
 struct rte_ring* g_taskPrefetchQueueAiv;
-// Tasks published to the shared AIC queue but not yet issued.  This lets
-// callback-generated work preserve FIFO order with an older producer tail.
-std::atomic<uint32_t> g_taskQueueAicPending{0};
 typedef size_t aligned_size_t_64;
 struct AicpuLocal {
     struct CoreInfo {
@@ -958,8 +955,8 @@ std::mutex g_tasks_mtx;
 #define LAZY_AIV_ENQUEUE_MIN 12
 #elif defined(ENABLE_PLATFORM_A5)
 #define LAZY_SIZE_MAX 64
-#define LAZY_AIC_ENQUEUE_MIN 24
-#define LAZY_AIV_ENQUEUE_MIN 48
+#define LAZY_AIC_ENQUEUE_MIN 32
+#define LAZY_AIV_ENQUEUE_MIN 64
 #else
 #define LAZY_SIZE_MAX 48
 #define LAZY_AIC_ENQUEUE_MIN 24
@@ -1009,29 +1006,15 @@ static void lazyEnqueAicTiles(uint16_t tid)
     const auto aicCnt = lazy.indexAic.size();
     g_lctx.tileLaunchedCnt.fetch_add(aicCnt + lazy.mixCnts * vdc, std::memory_order_relaxed);
 
-    // If an older wave is still shared, append this complete batch behind it.
-    // Direct-launching a newer consumer here lets it overtake producer tiles
-    // already waiting in g_taskQueueAic.
-    const bool olderTasksPending =
-        g_taskQueueAicPending.load(std::memory_order_acquire) != 0;
-    const size_t directCnt = olderTasksPending
-        ? 0
-        : std::min<size_t>(static_cast<size_t>(ci.unUsedAic), aicCnt);
-    const size_t queuedCnt = aicCnt - directCnt;
-
     uint32_t freeSpace;
-    if (queuedCnt > 0) {
-        // Reserve the pending count before publishing into the MP ring so a
-        // concurrent consumer cannot decrement an unreserved entry.
-        g_taskQueueAicPending.fetch_add(
-            static_cast<uint32_t>(queuedCnt), std::memory_order_release);
-        MK_ASSERT(queuedCnt ==
+    if (ci.unUsedAic < aicCnt) {
+        MK_ASSERT((aicCnt - ci.unUsedAic) ==
             rte_ring_enqueue_burst_elem(
-                g_taskQueueAic, static_cast<const void*>(lazy.indexAic.data() + directCnt),
-                sizeof(uint64_t), queuedCnt, &freeSpace));
+                g_taskQueueAic, static_cast<const void*>(lazy.indexAic.data() + ci.unUsedAic),
+                sizeof(uint64_t), aicCnt - ci.unUsedAic, &freeSpace));
     }
 
-    int doCnt = static_cast<int>(directCnt);
+    int doCnt = std::min<size_t>(static_cast<size_t>(ci.unUsedAic), aicCnt);
     // 批量获取 CID：doCnt 已知且 CUBE/MIX 共用 cube 核区间，一次水填充分配代替逐次 getCIDToLaunch。
     // doCnt <= unUsedAic <= cubeRange <= 36，缓冲区 128 足够覆盖（越界由下方回退分支兜底）。
 	//PROFILE_BEGIN_L(getCIDBatchToLaunch, LOG_LEVEL_0)
@@ -1445,15 +1428,7 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
         lazyTileEnque(tid, true);
     }
 
-    size_t aicEnqueueThreshold = LAZY_AIC_ENQUEUE_MIN;
-    if (opType != OP_TYPE_VEC &&
-        tileCnt >= g_lctx.blockDim && g_lctx.blockDim > 0) {
-        // Publish one hardware-width wave at a time.  This avoids splitting a
-        // 32-tile A5 GMM into a 24-tile head and an 8-tile tail.
-        aicEnqueueThreshold = std::min<size_t>(
-            static_cast<size_t>(g_lctx.blockDim), LAZY_SIZE_MAX);
-    }
-    if (lazy.indexAic.size() >= aicEnqueueThreshold) {
+    if (lazy.indexAic.size() >= LAZY_AIC_ENQUEUE_MIN) {
         lazyTileEnque(tid, false);
     }
     return 0;
@@ -1476,12 +1451,9 @@ extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, voi
     // immediately so the other scheduler threads can place it on their idle
     // cores. Keep the original direct path for smaller ops: routing every
     // dispatched tile through the lazy queues adds visible scheduling latency.
-    const bool olderTasksPending =
-        g_taskQueueAicPending.load(std::memory_order_acquire) != 0;
     if (opType != OP_TYPE_VEC &&
-        (olderTasksPending ||
-         (tileCnt >= static_cast<int>(g_lctx.blockDim) &&
-          g_lctx.tInfo[curTid].unUsedAic == 0))) {
+        tileCnt >= static_cast<int>(g_lctx.blockDim) &&
+        g_lctx.tInfo[curTid].unUsedAic == 0) {
         const size_t offset = MEGA_KERNEL_TASK_SIZE * curTid;
         const size_t index = offset + ((g_index[curTid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
         g_tasks[index] = task;
@@ -1489,7 +1461,6 @@ extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, voi
         const uint32_t launchCnt = 1U +
             (opType == OP_TYPE_MIX ? static_cast<uint32_t>(g_lctx.vdc) : 0U);
         g_lctx.tileLaunchedCnt.fetch_add(launchCnt, std::memory_order_relaxed);
-        g_taskQueueAicPending.fetch_add(1, std::memory_order_release);
         MK_ASSERT(0 == rte_ring_enqueue(g_taskQueueAic, static_cast<void*>(&g_tasks[index])));
         return 0;
     }
@@ -1715,7 +1686,6 @@ extern "C" int testFunc(void* _args)
             g_taskPrefetchQueueAic = rte_ring_create(128, 0, g_rings_pool[3]);
             g_lctx.tileLaunchedCnt = 0;
             g_lctx.tileFinishedCnt = 0;
-            g_taskQueueAicPending.store(0, std::memory_order_release);
 
             // thread info init
             {
@@ -1932,10 +1902,6 @@ extern "C" int testFunc(void* _args)
                         }
                     }
                 }
-                // Keep dequeued tasks pending until every task in this burst
-                // has been issued, so a callback cannot launch newer work in
-                // the small window between dequeue and doLaunch.
-                g_taskQueueAicPending.fetch_sub(dequeueRet, std::memory_order_acq_rel);
                 PROFILE_END_L(doLaunch, LOG_LEVEL_2, curTid)
                 hasNormTask = true;
             }
@@ -2007,10 +1973,8 @@ extern "C" int testFunc(void* _args)
                 PROFILE_END_L(doLaunch, LOG_LEVEL_2, curTid)
             }
         }
-        // 预调度保持开启，但只有更早的普通 AIC 任务全部完成下发后才可取
-        // 预调度队列，避免下游算子抢占上游 wave 尚未覆盖的空闲核。
-        if (!hasNormTask && ci.unUsedAic != 0 &&
-            g_taskQueueAicPending.load(std::memory_order_acquire) == 0) {
+        // 不能获取正常任务，且存在空闲aic，进行预取操作
+        if (!hasNormTask && ci.unUsedAic != 0) {
             uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskPrefetchQueueAic, (void**)(&ele[0]),
                 sizeof(TaskEle *), std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
             if (dequeueRet > 0) {
