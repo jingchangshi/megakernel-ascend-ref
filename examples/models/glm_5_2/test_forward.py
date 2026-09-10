@@ -175,6 +175,7 @@ def main():
                 "reserved": torch.npu.memory_reserved(device),
             }
 
+        iteration_times = []
         for i in range(args.iterations):
             print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} begin", flush=True)
             torch.npu.synchronize()
@@ -184,7 +185,14 @@ def main():
             )
             torch.npu.synchronize()
             elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
-            print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} end, spend time: {elapsed_ms:.2f} ms", flush=True)
+            iteration_times.append(elapsed_ms)
+            cumulative_avg_ms = sum(iteration_times) / len(iteration_times)
+            print(
+                f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} end, "
+                f"spend time: {elapsed_ms:.2f} ms, "
+                f"cumulative avg over {len(iteration_times)} iters: {cumulative_avg_ms:.2f} ms",
+                flush=True,
+            )
             print(f"[rank {rank}] {output.shape=}", flush=True)
             if args.print_output:
                 print(f"[rank {rank}] {output=}", flush=True)
@@ -210,6 +218,23 @@ def main():
                 if graph is not None:
                     report.update(graph.capture_memory_stats)
                 print(f"[MEMORY_REUSE] {json.dumps(report, sort_keys=True)}", flush=True)
+
+        if iteration_times:
+            total_ms = sum(iteration_times)
+            avg_ms = total_ms / len(iteration_times)
+            min_ms = min(iteration_times)
+            max_ms = max(iteration_times)
+            # Skip the first iteration (warmup/graph-capture) for a stable
+            # steady-state average when there is more than one iteration.
+            steady_times = iteration_times[1:] if len(iteration_times) > 1 else iteration_times
+            steady_avg_ms = sum(steady_times) / len(steady_times)
+            print(
+                f"[rank {rank}] BS {num_tokens} SUMMARY "
+                f"iters={len(iteration_times)} total={total_ms:.2f} ms "
+                f"avg={avg_ms:.2f} ms min={min_ms:.2f} ms max={max_ms:.2f} ms "
+                f"steady_avg(skip first)={steady_avg_ms:.2f} ms",
+                flush=True,
+            )
 
     if dump_enable:
         glm5_mega.dump_layer_outputs("./mk_dump")
