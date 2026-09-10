@@ -1445,26 +1445,6 @@ extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, voi
     task.dependInfo = (struct CounterSyncInfo *)dependInfo;
     auto opType = g_lctx.opCtx[opCode].type;
     task.opType = static_cast<uint8_t>(opType);
-
-    // A full-width CUBE/MIX wave can be produced by one callback thread. Once
-    // that thread has occupied all of its local AICores, publish the overflow
-    // immediately so the other scheduler threads can place it on their idle
-    // cores. Keep the original direct path for smaller ops: routing every
-    // dispatched tile through the lazy queues adds visible scheduling latency.
-    if (opType != OP_TYPE_VEC &&
-        tileCnt >= static_cast<int>(g_lctx.blockDim) &&
-        g_lctx.tInfo[curTid].unUsedAic == 0) {
-        const size_t offset = MEGA_KERNEL_TASK_SIZE * curTid;
-        const size_t index = offset + ((g_index[curTid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
-        g_tasks[index] = task;
-
-        const uint32_t launchCnt = 1U +
-            (opType == OP_TYPE_MIX ? static_cast<uint32_t>(g_lctx.vdc) : 0U);
-        g_lctx.tileLaunchedCnt.fetch_add(launchCnt, std::memory_order_relaxed);
-        MK_ASSERT(0 == rte_ring_enqueue(g_taskQueueAic, static_cast<void*>(&g_tasks[index])));
-        return 0;
-    }
-
     if (opType == OP_TYPE_VEC) {
         g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
         uint32_t cId = getCIDToLaunch(curTid, OP_TYPE_VEC);
