@@ -185,7 +185,9 @@ class W4A8GroupedLinear(nn.Module):
         self.is_gate_up = is_gate_up
         self.num_experts = num_experts
 
-    def forward(self, x: Tensor, expert_idx: Tensor, x_scale: Tensor, ready_expert:Tensor,weight:Tensor,weight_scale:Tensor) -> Tuple[Tensor,Tensor]:
+    def forward(self, x: Tensor, expert_idx: Tensor, x_scale: Tensor, ready_expert: Tensor,
+                weight: Tensor, weight_scale: Tensor,
+                active_experts: Tensor | None = None) -> Tuple[Tensor, Tensor]:
         """Forward with grouped_matmul, dequantizing weights on the fly.
         TODO: Replace with ``grouped_matmul_mxfp8`` once available.
         """
@@ -203,4 +205,42 @@ class W4A8GroupedLinear(nn.Module):
                 f"activation_shape={tuple(x.shape)}"
             )
         
-        return torch.ops.mk_ascendc.grouped_matmul_w4a8(x, weight, expert_idx, x_scale, weight_scale, ready_expert, self.num_experts, self.num_experts, gate_up = self.is_gate_up)
+        if active_experts is None:
+            active_experts = ready_expert
+        return torch.ops.mk_ascendc.grouped_matmul_w4a8(
+            x, weight, expert_idx, x_scale, weight_scale,
+            active_experts, ready_expert,
+            self.num_experts, self.num_experts, gate_up=self.is_gate_up)
+
+    def forward_swiglu_quant(
+        self,
+        x: Tensor,
+        expert_idx: Tensor,
+        x_scale: Tensor,
+        ready_expert: Tensor,
+        weight: Tensor,
+        weight_scale: Tensor,
+        active_experts: Tensor,
+    ) -> Tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+        """Run routed gate-up GMM and SwiGLU MX quantization in one tile node."""
+        if not self.is_gate_up:
+            raise RuntimeError("forward_swiglu_quant requires a gate-up projection")
+        scale_blocks = (x.shape[1] + self.block_in - 1) // self.block_in
+        expected_scale_shape = (x.shape[0], (scale_blocks + 1) // 2, 2)
+        if tuple(x_scale.shape) != expected_scale_shape:
+            raise RuntimeError(
+                "W4A8GroupedLinear activation scale shape mismatch: "
+                f"actual={tuple(x_scale.shape)}, expected={expected_scale_shape}, "
+                f"activation_shape={tuple(x.shape)}"
+            )
+        return torch.ops.mk_ascendc.grouped_matmul_w4a8_swiglu_quant(
+            x,
+            weight,
+            expert_idx,
+            x_scale,
+            weight_scale,
+            active_experts,
+            ready_expert,
+            self.num_experts,
+            self.num_experts,
+        )
