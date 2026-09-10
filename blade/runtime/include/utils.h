@@ -90,10 +90,6 @@ struct __attribute__((aligned(64))) CounterSyncInfo {
 // by this helper; AICore no longer reads the individual opId/tileId/tileCnt fields.
 static inline uint64_t packDispatchHeader(uint16_t opId, uint16_t tileId, uint16_t tileCnt, uint8_t opType)
 {
-    // return static_cast<uint64_t>(opId)
-    //      | (static_cast<uint64_t>(tileId) << 16U)
-    //      | (static_cast<uint64_t>(tileCnt) << 32U)
-    //      | (static_cast<uint64_t>(opType) << 48U);
     return ((uint64_t)opId << 48) |
            ((uint64_t)tileId << 32) |
            ((uint64_t)tileCnt << 16) |

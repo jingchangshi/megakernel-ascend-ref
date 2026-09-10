@@ -36,7 +36,7 @@ struct Tile {
 #define COUNTER_DEP_MAX_NUM 768
 #define MY_COUNTER_MAX_NUM 8
 
-struct __attribute__((aligned(64))) HostCounterSyncInfo { // 总大小=2+2(pad)+4*4+2+2+2+2(pad)+4*8=64bytes
+struct __attribute__((aligned(64))) HostCounterSyncInfo {
     uint16_t myCount;
     uint32_t myCounter[MY_COUNTER_MAX_NUM];      // 相对 countersBase 的字节偏移, 自身节点+虚拟节点
     uint16_t depCount;                           // 出边数

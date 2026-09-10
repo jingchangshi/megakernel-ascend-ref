@@ -893,10 +893,6 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     // al->ring (device HBM): dc civac below invalidates the device cacheline, so
     // re-reading al->ring on completion would be a fresh device miss per tile.
      ci.hostRing[idx].dispatchHeader = ele.dispatchHeader;
-//    ci.hostRing[idx].eleSlot.opId = ele.opId;
-//    ci.hostRing[idx].eleSlot.tileId = ele.tileId;
-//    ci.hostRing[idx].eleSlot.tileCnt = ele.tileCnt;
-//    ci.hostRing[idx].eleSlot.opType = ele.opType;
     mk_debug("dispatchHeader = %llx, dispatchHeader = %llx opId %u, tileId %u tileCnt %u opType %d\n",
         ele.dispatchHeader, ci.hostRing[idx].dispatchHeader, ci.hostRing[idx].eleSlot.opId,
         ci.hostRing[idx].eleSlot.tileId, ci.hostRing[idx].eleSlot.tileCnt, ci.hostRing[idx].eleSlot.opType);
@@ -1121,103 +1117,6 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
     const int32_t blockDim = g_lctx.blockDim;
     const int32_t mixDone = 1 + g_lctx.vdc;
 
-// #ifdef LOAD_BALANCE
-//     // 遍历 setCond，用 ringConsumedIdx 索引 ring：
-//     // 预通知模式的 tile 有 2 次 setCond（预通知 + 真完成）：
-//     //   - 第 1 次（预通知）: 触发回调以提前调度下游，推进 ringConsumedIdx，但不计入 realCompletedTiles
-//     //   - 第 2 次（真完成）: 不触发回调，仅消耗 runningTaskCnt 使其归零
-//     // 非预通知模式 1 次 setCond 即真完成，触发回调。
-//     uint64_t realCompletedTiles = 0;
-//     uint64_t callbackTriggered = 0;
-//     PROFILE_BEGIN_L(getTileTask, LOG_LEVEL_2)
-//     for (uint64_t i = ci.finishedIdx; i < cond; ++i) {
-//         // preNotifyPending == 1: 当前 setCond 是预通知 tile 的真完成，ringConsumedIdx 已在预通知时推进，
-//         // 不能再读 ring（否则会读到下一个尚未 doLaunch 的位置）
-//         if (ci.preNotifyPending == 1) {
-//             ci.preNotifyPending = 0;
-//             realCompletedTiles++;
-//             continue;
-//         }
-//         size_t idx = static_cast<size_t>(ci.ringConsumedIdx & (TASK_RING_SIZE - 1));
-//         const auto& task = ci.hostRing[idx];
-//         // nextTileSkipPreDispatch is already packed into launchMeta's high 32 bits
-//         // (bit TASK_SYNC_NEXT_SKIP_SHIFT) by packLaunchMeta, so decode it from the
-//         // ring cacheline instead of dereferencing dependInfo (a device HBM pointer
-//         // — a dependent device miss per tile). Mirrors the AICore decode in
-//         // aicore.cpp RunTaskLoop. The dependInfo != nullptr guard is preserved so
-//         // tiles with no sync info are never treated as pre-dispatch.
-//         const uint32_t syncMeta = static_cast<uint32_t>(task.launchMeta >> 32);
-//         bool isPreDispatch = (task.dependInfo != nullptr)
-//                           && (((syncMeta >> TASK_SYNC_NEXT_SKIP_SHIFT) & 1U) == 0);
-//         if (isPreDispatch) {
-//             // 预通知 setCond: 触发回调提前调度下游，但不代表 tile 真完成
-//             ci.preNotifyPending = 1;
-//             ci.ringConsumedIdx++;
-//             callbackTriggered++;
-//             if (task.opType != OP_TYPE_MIX) {
-//                 processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
-//             } else {
-//                 uint16_t hindex = (task.opId << OP_ID_SHIFT_BITS) + task.tileId;
-//                 g_mix_counter[hindex]++;
-//                 if (g_mix_counter[hindex] == mixDone) {
-//                     g_mix_counter[hindex] = 0;
-//                     processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
-//                 }
-//             }
-//             continue;
-//         }
-//         // 非预通知模式: 1 次 setCond 即真完成
-//         ci.ringConsumedIdx++;
-//         realCompletedTiles++;
-//         callbackTriggered++;
-//         mk_info("checkComplete: curTid=%d cid=%d opId: %d, tileId: %d\n", curTid, cid, task.opId, task.tileId);
-//         if (task.opType != OP_TYPE_MIX) {
-//             processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
-//         } else {
-//             uint32_t hindex = (static_cast<uint32_t>(task.opId) << OP_ID_SHIFT_BITS) + task.tileId;
-//             g_mix_counter[hindex]++;
-//             if (g_mix_counter[hindex] == mixDone) {
-//                 g_mix_counter[hindex] = 0;
-//                 processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task);
-//             }
-//         }
-//     }
-//     PROFILE_END_L(getTileTask, LOG_LEVEL_2, curTid)
-
-//     auto& tInfo = g_lctx.tInfo[ci.threadID];
-//     const uint64_t finishCnt = realCompletedTiles;
-//     const bool isAic = (cid < blockDim);
-//     g_lctx.fastCoreInfo_RunningTaskCnt[cid] -= static_cast<uint16_t>(finishCnt);
-//     if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 0) {
-//         if (isAic) {
-//             if (tInfo.unUsedAic++ == 0) {
-//                 g_thread_has_ide_aic[ci.threadID].value = true;
-//             }
-//         } else {
-//             if (tInfo.unUsedAiv++ == 0) {
-//                 g_thread_has_ide_aiv[ci.threadID].value = true;
-//             }
-//         }
-//     }
-//     const uint32_t finish = static_cast<uint32_t>(finishCnt);
-//     uint32_t& running = isAic ? tInfo.runningAic : tInfo.runningAiv;
-//     if (running >= finish) {
-//         running -= finish;
-//     } else if (isAic) {
-//         mk_err("ERROR: checkComplete tInfo.runningAic < finishCnt, curTid=%d, cid=%d, tInfo.runningAic=%d, finishCnt=%d, cond=%d, ci.finishedIdx=%d\n",
-//             curTid, cid, tInfo.runningAic, finishCnt, cond, ci.finishedIdx);
-//     } else {
-//         mk_err("ERROR: checkComplete tInfo.runningAiv < finishCnt, curTid=%d, cid=%d, tInfo.runningAiv=%d, finishCnt=%d, cond=%d, ci.finishedIdx=%d\n",
-//             curTid, cid, tInfo.runningAiv, finishCnt, cond, ci.finishedIdx);
-//     }
-
-//     PROFILE_BEGIN_L(updateCheckCtx, LOG_LEVEL_2)
-//     tInfo.threadTileFinishCnt += realCompletedTiles;
-//     ci.finishedIdx = cond;
-//     PROFILE_END_L(updateCheckCtx, LOG_LEVEL_2, curTid)
-//     // 返回触发回调的次数（预通知 + 真完成），调用方据此决定是否执行 cb 和 lazyTileEnque
-//     return callbackTriggered;
-// #else
     auto& tInfo = g_lctx.tInfo[ci.threadID];
     uint64_t finishCnt = cond - ci.finishedIdx;
     g_lctx.fastCoreInfo_RunningTaskCnt[cid] -= static_cast<uint16_t>(finishCnt);
@@ -1271,7 +1170,6 @@ uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, in
     ci.finishedIdx = cond;
     PROFILE_END_L(updateCheckCtx, LOG_LEVEL_2, curTid)
     return finishCnt;
-// #endif
 }
 
 extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, void *dependInfo)
@@ -1288,13 +1186,10 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
     g_tasks[index].dependInfo = (struct CounterSyncInfo *)dependInfo;
     const uint32_t opType = g_lctx.opCtx[opCode].type;
     g_tasks[index].opType = static_cast<uint8_t>(opType);
-    //PROFILE_BEGIN_L(packTaskEle1, LOG_LEVEL_1)
     g_tasks[index].dispatchHeader = packDispatchHeader(static_cast<uint16_t>(opCode),
                                                        static_cast<uint16_t>(tileId),
                                                        static_cast<uint16_t>(tileCnt),
                                                        opType);
-    //PROFILE_END_L(packTaskEle1, LOG_LEVEL_1, curTid);
-	//PROFILE_BEGIN_L(packTaskEle2, LOG_LEVEL_1)
     g_tasks[index].launchMeta = packLaunchMeta(g_lctx.opCtx[opCode].kernel_type,
                                                (const CounterSyncInfo *)dependInfo,
                                                g_lctx.opCtx[opCode].syncMeta, curTid);
@@ -1304,7 +1199,6 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
     g_tasks[index].tiling_offset = g_lctx.opCtx[opCode].tiling_offset;
 
 	// opCtx
-    //PROFILE_END_L(packTaskEle2, LOG_LEVEL_1, curTid);
     auto& lazy = g_lazyTileInfo[tid];
     if (opType == OP_TYPE_VEC) {
         lazy.indexAiv.push_back(&(g_tasks[index]));

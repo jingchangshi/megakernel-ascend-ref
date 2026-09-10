@@ -80,7 +80,6 @@ inline [aicore] void syncCounter(__gm__ struct CounterSyncInfo *info, uint16_t m
                 }
             }
         }
-        //__asm__ __volatile__("");
     }
 #else
     int curIdx = 0;
@@ -245,7 +244,7 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
 #endif
         if constexpr (PROFILE_AICORE) {
             // 头开销
-            //pipe_barrier(PIPE_ALL);
+            pipe_barrier(PIPE_ALL);
             AddMetricStatistic(metrics, ele.opId, 7777, t9);
         }
         // 预下发poll: 轮询前向依赖算子是否满足
