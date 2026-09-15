@@ -199,11 +199,13 @@ class DSAIndexer(nn.Module):
         self.epsilon = model_args.rms_norm_eps
 
         # wq_b: q_lora_rank → index_n_heads * index_head_dim
+        # [TILE-PARITY] tc 32 -> TN=128/32t: match 6bcd0e6d tile count
+        # (N128K2048; green in the Bug B era per the EXP-3 note).
         self.wq_b = MxFp8Linear(
             in_dim=self.q_lora_rank, #2048
             out_dim=self.index_n_heads * self.index_head_dim, # 32*128=4096
             trans_b=True,
-            total_tiles=16
+            total_tiles=32
         )
         # wk: hidden_size → index_head_dim
         self.wk = Linear(self.hidden_size, self.index_head_dim, quantized=False, total_tiles=8)

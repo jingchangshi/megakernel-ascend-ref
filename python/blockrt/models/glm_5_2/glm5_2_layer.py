@@ -81,10 +81,10 @@ class Glm52DenseMLP(nn.Module):
             # batchmatmul restores the logical shape for host tiling.
             # Scales: [N, K/64, MX_SCALE_COPY_GROUP_NUM(=2)].
             gate_n = intermediate_size // tp_size  # Column parallel: split N
-            # [EXP-5] tc 16 -> tn=64 (N64K2048, the matmulA5_fp8 production
-            # config) instead of tc=32 -> tn=32 (N32K2048, no precedent for
-            # TN=32 anywhere in the MX kernel family).
-            self.gate_up_proj = MXFP8Linear(hidden_size, gate_n, 32, True, total_tiles=16)
+        # [TILE-PARITY] tc 24 -> TN=128/24t: match 6bcd0e6d tile count
+        # (N128K6144; this exact config was green through R3).
+        # Avoid TN=32 (tc=96): no precedent in the MX kernel family.
+        self.gate_up_proj = MXFP8Linear(hidden_size, gate_n, 32, True, total_tiles=24)
             down_k = gate_n
             # 输出大小因为allreduce，不要除以tp_size
         # [TILE-32] tc 32 -> TN=192/32t: d90770ce config; N192K1536
@@ -214,10 +214,11 @@ class Glm52MoESharedExpert(nn.Module):
         down_out_features = model_args.hidden_size
         # W4A8Linear receives logical K/N. It allocates K_blocks/2 physical
         # uint8 storage and batchmatmul restores the logical NZ shape.
-        # [BISECT-R5] tc 16->8: under round-up clamp, ceil(512/16)=32 hits
-        # TN=32 (L1ConfigN32K6144) - no precedent in the MX kernel family.
-        # tc=8 restores the green TN=64/8t.
-        self.gate_up_proj = MXFP8Linear(up_in_features, int(up_out_features), 32, True, total_tiles=8)
+        # [TILE-PARITY] tc 4 -> TN=128/4t: match 6bcd0e6d tile count
+        # (N128K6144; 4 blocks, 1 per worker). Do NOT use tc=16: under the
+        # round-up clamp it dispatches TN=32 (L1ConfigN32K6144), which has
+        # no precedent in the MX kernel family and breaks the full network.
+        self.gate_up_proj = MXFP8Linear(up_in_features, int(up_out_features), 32, True, total_tiles=4)
         self.activ = SwigluGroupQuant(-1, n_shared_experts)
         # down_proj uses the same logical-K convention.
         # [TILE-32] tc 32 -> TN=192/32t: d90770ce config; N192K256
