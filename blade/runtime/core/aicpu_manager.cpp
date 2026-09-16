@@ -635,14 +635,8 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
             return startId;
         }
 
+        // V9: MIX 路径固定 robinOffset=0（与 CUBE/VEC/batch 统一，完整复现旧 ctz 选核顺序）。
         int32_t robinOffset = 0;
-        if (lastBID >= static_cast<uint32_t>(startId) &&
-            lastBID < static_cast<uint32_t>(endId)) {
-            robinOffset = static_cast<int32_t>(lastBID) - startId + 1;
-            if (robinOffset >= range) {
-                robinOffset -= range;
-            }
-        }
 
         const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
         const int32_t blockDim = g_lctx.blockDim;
@@ -696,13 +690,9 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
 
     // Round-robin: 从上次选中的下一个核开始搜索。
     // robinOffset ∈ [1, range]，用一次比较-减法替代 % range（省去整数除法；range==0 时本分支不进入）。
+    // V9: CUBE/VEC 路径固定 robinOffset=0（V1 同款）。
     int32_t robinOffset = 0;
-    if (lastBID >= startId && lastBID < endId) {
-        robinOffset = lastBID - startId + 1;
-        if (robinOffset >= range) {
-            robinOffset -= range;
-        }
-    }
+    (void)lastBID;
 
     int32_t currId = startId + robinOffset;
     const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
@@ -797,13 +787,9 @@ int32_t getCIDBatchToLaunch(int tid, uint32_t type, int32_t batchCnt, uint32_t* 
     const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
 
     // round-robin 起点：与 getCIDToLaunch 同一推导（lastBID 的下一个核，回绕）。
+    // V9: batch 路径固定初始 robinOffset=0（V1 同款；批内水填充前进保持不变）。
     int32_t robinOffset = 0;
-    if (lastBID >= static_cast<uint32_t>(startId) && lastBID < static_cast<uint32_t>(endId)) {
-        robinOffset = static_cast<int32_t>(lastBID) - startId + 1;
-        if (robinOffset >= range) {
-            robinOffset -= range;
-        }
-    }
+    (void)lastBID;
     uint32_t newLastBID = lastBID;  // 末尾一次性回写，减少对 tInfo 的访存
 
     int32_t emitted = 0;
