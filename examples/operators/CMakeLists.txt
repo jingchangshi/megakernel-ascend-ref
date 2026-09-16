@@ -616,6 +616,8 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(quant_lightning_indexer)
     mk_add_example_with_shmem(all_gather)
     mk_add_operator(all_gather vec)
+    mk_add_example_with_shmem(moe_dispatch)
+    mk_add_operator(moe_dispatch vec)
     mk_add_operator(add_rms_norm vec)
     mk_add_example_with_shmem(all_reduce)
     mk_add_operator(all_reduce vec)
