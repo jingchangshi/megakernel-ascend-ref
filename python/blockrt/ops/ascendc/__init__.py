@@ -76,7 +76,7 @@ ascendc_lib.define("grouped_matmul_w4a8_swiglu_quant(Tensor x, Tensor w, Tensor 
 ascendc_lib.define("grouped_matmul_w4a8_finalize(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b, Tensor active_experts, Tensor expert_depend, Tensor row_map, Tensor expert_ids, Tensor routing_weights, Tensor? skip, int num_experts, float routed_scale) -> (Tensor, Tensor)")
 ascendc_lib.define("batchmatmul(Tensor x, Tensor w, Tensor x_scale, Tensor w_scale, int total_tiles=-1) -> Tensor")
 ascendc_lib.define("add(Tensor x1, Tensor x2) -> Tensor")
-ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace) -> (Tensor, Tensor, Tensor)")
+ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace, int k=8) -> (Tensor, Tensor, Tensor)")
 ascendc_lib.define("swiglu_group_quant(Tensor x, Tensor group_list, Tensor expert_depend, int dim=-1, int expert_num=256, int block_in=32) -> (Tensor, Tensor,Tensor,Tensor)")
 ascendc_lib.define("cumsum(Tensor x) -> Tensor")
 ascendc_lib.define("compact_active_experts(Tensor expert_counts) -> Tensor")

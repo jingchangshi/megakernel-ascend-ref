@@ -119,7 +119,8 @@ class MoeInitRoutingTilingBase {
  public:
   explicit MoeInitRoutingTilingBase() {}
   ~MoeInitRoutingTilingBase() = default;
-  TilingStatus DoTiling(MoeInitRoutingV3TilingData *TilingData, const char* OpName, size_t active_rows,
+  TilingStatus DoTiling(MoeInitRoutingV3TilingData *TilingData, const char* OpName,
+                                                int64_t numExperts, size_t active_rows,
                                                 std::vector<MoeInitRoutingTensorShape> InputShape, std::vector<MoeInitRoutingTensorShape> OutputShape);
   uint64_t GetUserWorkspace();
 
@@ -159,9 +160,9 @@ class MoeInitRoutingTilingBase {
   int64_t mrgSortListMaxElement = 1024;
   int64_t totalLength = 0;
   int64_t activateNum = 0;
-  int64_t expertEnd = 256;
+  int64_t expertEnd = 0;
   int64_t expertStart = 0;
-  int64_t expertNum = 256;
+  int64_t expertNum = 0;
   int64_t expertTokensNumType = 1;
   int64_t expertTokensNumFlag = 1;
   int64_t dropPadMode = 0;

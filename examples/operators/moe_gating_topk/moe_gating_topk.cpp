@@ -59,13 +59,13 @@ int main() {
     GraphBuilder gb;
     int64_t row = 8;
     int64_t col = 256;
-    int64_t k = 8;
+    int64_t k = 2;
     int64_t coreNum = 8;
     int64_t addBias = 1;
     int64_t kGroup = 1;
     int64_t groupCount = 1;
     int64_t groupSelectMode = 1;
-    int64_t renorm = 0;
+    int64_t renorm = 1;
     int64_t normType = 1;
     int64_t outFlag = 0;
     int64_t hashFlag = 0;
@@ -99,7 +99,7 @@ int main() {
 
     size_t y_size = row * k;
     size_t expertIdx_size = row * k;
-    size_t out_size = row * k;
+    size_t out_size = row * col;
 
     std::vector<float> hostX(x_size);
     std::vector<float> hostBias(bias_size);

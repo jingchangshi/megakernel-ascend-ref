@@ -13,9 +13,10 @@ using namespace TileOps;
 extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum, MkSyncCtx syncCtx)
 {
-    // ios layout (schema: inputs x,expertIdx,expertIdx,workspace; outputs expandedX,expandedRowIdx,expandedExpertIdx):
-    //   io[0]=x, io[1]=expertIdx, io[2]=expertIdx, io[3]=workspace,
-    //   io[4]=expandedX, io[5]=expandedRowIdx, io[6]=expandedExpertIdx
+    // ios layout (schema inputs x, expertIdx, expandedRowIdx, sort scratch;
+    // outputs expandedX and expandedScale):
+    //   io[0]=x, io[1]=expertIdx, io[2]=expandedRowIdx, io[3]=sort scratch,
+    //   io[4]=expandedX, io[5]=expandedScale
     // assist is read from moe_common.h __gm__ const (only used by tilingkey=1/3)
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     GM_ADDR x = (GM_ADDR)(ios_ptr[0]);

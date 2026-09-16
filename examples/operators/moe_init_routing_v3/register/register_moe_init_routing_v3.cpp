@@ -2,16 +2,22 @@
 #include "op_host/moe_init_routing_v3_tiling.h"
 #include "blade.h"
 
+#include <stdexcept>
+
 namespace mk::operators {
 
 mk::SchemaBuilder defineMoeInitRoutingV3Schema() {
     using namespace mk;
-    int64_t expertNum = 256;
     auto op = schemaBuilder("moe_init_routing_v3")
         .inputs("x", "expertIdx", "expandedRowIdx", "sortExpertAndTokenCount")
         .outputs("expandedX", "expandedScale");
     op.output("expandedX").shape({dim("expertIdx", 0) * dim("expertIdx", 1), dim("x", 1)}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
-    op.output("expandedScale").shape({dim("expertIdx", 0) * dim("expertIdx", 1), dim("x", 1) / 32 / 2, cst(2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
+    op.output("expandedScale")
+        .shape({dim("expertIdx", 0) * dim("expertIdx", 1),
+            ((dim("x", 1) + cst(31)) / cst(32) + cst(1)) / cst(2),
+            cst(2)})
+        .dtype(DType::FP8_E8M0)
+        .poolHint(MemoryPool::Recyclable);
     op.coarse();
     op.inlineSync();
     return op;
@@ -65,6 +71,19 @@ std::vector<mk::TileSize> MoeInitRoutingV3TilingFunc(
     const OpTilingContext &ctx,
     MoeInitRoutingV3OpArgs &tilingData) {
 
+    constexpr int64_t kMaxExperts = 4096;
+    if (ctx.inputs.size() != 4 || ctx.inputs[0].shape.size() != 2 ||
+        ctx.inputs[1].shape.size() != 2 || ctx.inputs[2].shape.size() != 1 ||
+        ctx.inputs[3].shape.size() != 1 ||
+        ctx.inputs[0].dtype != DType::BF16 ||
+        ctx.inputs[1].dtype != DType::I32 ||
+        ctx.inputs[2].dtype != DType::I32 ||
+        ctx.inputs[3].dtype != DType::I32) {
+        throw std::runtime_error(
+            "moe_init_routing_v3 expects BF16 x[N,H], I32 expertIdx[N,K], "
+            "I32 expandedRowIdx[N*K], and I32 sort scratch");
+    }
+
     // Build input shapes for DoTiling (only first 3 inputs: x, expertIdx, expertIdx)
     std::vector<::TileOps::MoeInitRoutingTensorShape> inputShapes;
     for (size_t i = 0; i < 4 && i < ctx.inputs.size(); i++) {
@@ -79,8 +98,20 @@ std::vector<mk::TileSize> MoeInitRoutingV3TilingFunc(
     int64_t k = ctx.inputs[1].shape[1];  // expertIdx cols (= topK)
     int64_t cols = ctx.inputs[0].shape[1];  // x cols (= hidden_size)
     int64_t totalLength = n * k;
-    int64_t expertNum = 256;
-    int64_t scaleCols = cols / 32 / 2;
+    int64_t expertNum = ctx.attrs.get<int64_t>("num_experts", 0);
+    int64_t scaleBlocks = (cols + 31) / 32;
+    int64_t scaleCols = (scaleBlocks + 1) / 2;
+    const int64_t alignedRows = ((totalLength + 7) / 8) * 8;
+    const int64_t alignedExperts = ((expertNum + 7) / 8) * 8;
+    const int64_t minScratchElements =
+        alignedRows * 2 + alignedExperts + 1;
+    if (n <= 0 || k <= 0 || cols <= 0 || expertNum <= 0 ||
+        expertNum > kMaxExperts || ctx.inputs[0].shape[0] != n ||
+        ctx.inputs[2].shape[0] != totalLength ||
+        ctx.inputs[3].shape[0] < minScratchElements) {
+        throw std::runtime_error(
+            "invalid shape or num_experts for moe_init_routing_v3");
+    }
     std::vector<::TileOps::MoeInitRoutingTensorShape> outputShapes;
     ::TileOps::MoeInitRoutingTensorShape expandedXShape;
     expandedXShape.DimInfo = {totalLength, cols};
@@ -93,8 +124,11 @@ std::vector<mk::TileSize> MoeInitRoutingV3TilingFunc(
     int64_t activeRows = ctx.inputs[1].shape[0];
     ::TileOps::MoeInitRoutingV3TilingData fullTiling;
     ::TileOps::MoeInitRoutingTilingBase tilingBase;
-    tilingBase.DoTiling(&fullTiling, "moe_init_routing_v3",
-                        static_cast<size_t>(activeRows), inputShapes, outputShapes);
+    if (tilingBase.DoTiling(&fullTiling, "moe_init_routing_v3",
+            expertNum, static_cast<size_t>(activeRows), inputShapes,
+            outputShapes) != ::TileOps::TilingStatus::TILING_SUCCESS) {
+        throw std::runtime_error("moe_init_routing_v3 tiling failed");
+    }
 
     CopyTilingFromTileOps(fullTiling, tilingData);
 

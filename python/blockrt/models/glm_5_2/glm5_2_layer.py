@@ -289,7 +289,7 @@ class Glm52MoEExpert(nn.Module):
         down_in_features = int(model_args.moe_intermediate_size / tp_size)
         down_out_features = model_args.hidden_size
 
-        self.init_routing = MoeInitRouting()
+        self.init_routing = MoeInitRouting(num_experts)
         actual_out = up_out_features * 2
         block_in = 32
         block_out = 16

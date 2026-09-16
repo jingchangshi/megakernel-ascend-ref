@@ -34,8 +34,8 @@ int main() {
     GraphBuilder gb;
 
     int64_t numTokens = 8;
-    int64_t numExperts = 256;
-    int64_t k = 8;
+    int64_t numExperts = 8;
+    int64_t k = 2;
     int64_t hiddenSize = 6144;
     int64_t activeRows = numTokens;
     int64_t expandedLen = numTokens * k;
@@ -49,6 +49,7 @@ int main() {
 
     OpAttributes attrs;
     attrs.items["active_rows"] = std::vector<int64_t>{activeRows};
+    attrs.items["num_experts"] = numExperts;
 
     auto op_result = gb.addOpWithShapeInfer("moe_sort_expertidx_and_token_count", "moe_sort_expertidx_and_token_count",
         {expertx.id()}, attrs);
@@ -61,16 +62,19 @@ int main() {
 
     int64_t expertIdxSize = numTokens * k;
     int64_t expandedRowIdxSize = numTokens * k;
-    int64_t expertTokensCountOrCumsumSize = 256;
+    int64_t expertTokensCountOrCumsumSize = numExperts;
 
     std::vector<int32_t> hostExpertIdx(expertIdxSize);
     std::vector<int32_t> hostExpandedRowIdx(expandedRowIdxSize);
     std::vector<int64_t> hostExpertTokensCountOrCumsum(expertTokensCountOrCumsumSize, 0);
-    // 生成输入数据：每个 token 随机分配一个 expert id (0 ~ numExperts-1)
-    std::mt19937 rng(42);
-    std::uniform_int_distribution<int32_t> dist(0, static_cast<int32_t>(numExperts) - 1);
-    for (int64_t i = 0; i < expertIdxSize; ++i) {
-        hostExpertIdx[i] = dist(rng);
+    std::vector<int32_t> hostActiveExperts(numExperts + 1, 0);
+    // Every token/top-k branch has a deterministic route. Repeated experts
+    // exercise stable ordering while different tokens remain distinguishable.
+    for (int64_t token = 0; token < numTokens; ++token) {
+        for (int64_t topk = 0; topk < k; ++topk) {
+            hostExpertIdx[token * k + topk] =
+                static_cast<int32_t>((token * 3 + topk * 5) % numExperts);
+        }
     }
 
     // 构造 golden：按 (expert id, 原始索引) 稳定升序排序 (stable_sort 保证同 expert 内按原始 token 索引升序)
@@ -83,7 +87,11 @@ int main() {
 
     std::vector<int32_t> hostExpandedRowIdxGolden(expandedRowIdxSize);
     for (int64_t d = 0; d < expertIdxSize; ++d) {
-        hostExpandedRowIdxGolden[d] = static_cast<int32_t>(order[d]);
+        const int64_t srcTokenMajor = order[d];
+        const int64_t token = srcTokenMajor / k;
+        const int64_t topk = srcTokenMajor % k;
+        hostExpandedRowIdxGolden[topk * numTokens + token] =
+            static_cast<int32_t>(d);
     }
 
     std::vector<int64_t> hostExpertTokensCountOrCumsumGolden(expertTokensCountOrCumsumSize, 0);
@@ -92,6 +100,19 @@ int main() {
             hostExpertTokensCountOrCumsumGolden[hostExpertIdx[i]]++;
         }
     }
+    std::vector<int32_t> hostActiveExpertsGolden(numExperts + 1, 0);
+    int32_t activeCount = 0;
+    int64_t cumulative = 0;
+    for (int64_t expert = 0; expert < numExperts; ++expert) {
+        const int64_t count = hostExpertTokensCountOrCumsumGolden[expert];
+        if (count > 0) {
+            hostActiveExpertsGolden[++activeCount] =
+                static_cast<int32_t>(expert);
+        }
+        cumulative += count;
+        hostExpertTokensCountOrCumsumGolden[expert] = cumulative;
+    }
+    hostActiveExpertsGolden[0] = activeCount;
 
     BufferManager bufferManager(plan);
     bufferManager.allocate();
@@ -106,13 +127,9 @@ int main() {
     aclrtSynchronizeStream(stm);
     std::cout << "=== aclrtSynchronizeStream done ===" << std::endl;
 
-    int expanded_row_idx_id = op_result.output(1);
-    int expert_tokens_count_or_cumsum_id = op_result.output(2);
-
-
-
     bufferManager.copyFromTensor(hostExpandedRowIdx.data(), op_result.output(1));
     bufferManager.copyFromTensor(hostExpertTokensCountOrCumsum.data(), op_result.output(2));
+    bufferManager.copyFromTensor(hostActiveExperts.data(), op_result.output(3));
 
     std::cout << "=== MoeSortExpertIdxAndTokenCount Test Results ===" << std::endl;
     std::cout << "Shape: numTokens=" << numTokens << ", numExperts=" << numExperts
@@ -121,6 +138,7 @@ int main() {
 
 
     int64_t err_cnt = 0;
+    int64_t total_err_cnt = 0;
     for(uint32_t i = 0; i < hostExpandedRowIdx.size(); ++i){
         if(hostExpandedRowIdx[i] != hostExpandedRowIdxGolden[i]) {
             if(err_cnt<64) {
@@ -136,11 +154,12 @@ int main() {
     else{
         std::cout << "Total hostExpandedRowIdx error count is " << err_cnt << std::endl;
     }
+    total_err_cnt += err_cnt;
 
     err_cnt = 0;
     for(uint32_t i = 0; i < hostExpertTokensCountOrCumsum.size(); ++i){
         if(hostExpertTokensCountOrCumsum[i] != hostExpertTokensCountOrCumsumGolden[i]) {
-            if(err_cnt<256) {
+            if(err_cnt<numExperts) {
             std::cout << "err: " << i << ", " << (float)hostExpertTokensCountOrCumsum[i] << ", " << (float)hostExpertTokensCountOrCumsumGolden[i] << std::endl;
             }
             err_cnt++;
@@ -153,10 +172,22 @@ int main() {
     else{
         std::cout << "Total hostExpertTokensCountOrCumsum error count is " << err_cnt << std::endl;
     }
+    total_err_cnt += err_cnt;
+
+    err_cnt = 0;
+    for (uint32_t i = 0; i <= static_cast<uint32_t>(activeCount); ++i) {
+        if (hostActiveExperts[i] != hostActiveExpertsGolden[i]) {
+            std::cout << "active expert err: " << i << ", "
+                      << hostActiveExperts[i] << ", "
+                      << hostActiveExpertsGolden[i] << std::endl;
+            err_cnt++;
+        }
+    }
+    total_err_cnt += err_cnt;
 
     MK_ASSERT(ACL_ERROR_NONE == aclrtDestroyStream(stm));
     MK_ASSERT(ACL_ERROR_NONE == aclrtResetDevice(deviceId));
     MK_ASSERT(ACL_ERROR_NONE == aclFinalize());
 
-    return err_cnt ? 1 : 0;
+    return total_err_cnt ? 1 : 0;
 }

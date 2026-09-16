@@ -63,7 +63,10 @@ def _impl_moe_init_routing(
             inputs=[x, expert_idx, expanded_row_idx, sort_expert_and_token_count],
             outputs=[expanded_x, expanded_scale],
             kernel_bundle=_kernel_bundle,
+            attrs={"num_experts": int(num_experts)},
         )
         return ctx.record(opnode)
 
-    return blockrt_ops.moe_init_routing(x, expert_idx, expanded_row_idx, sort_expert_and_token_count)
+    return blockrt_ops.moe_init_routing(
+        x, expert_idx, expanded_row_idx, sort_expert_and_token_count,
+        int(num_experts))

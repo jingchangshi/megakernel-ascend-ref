@@ -149,10 +149,12 @@ __aicore__ inline void MoeExpertTokensCount::Init(GM_ADDR expertTokensCount, GM_
                                             Align(tilingData->n * tilingData->k, sizeof(int32_t)) * 2 +
                                             Align(actualExpertNum_, sizeof(int32_t)));
     int64_t sortedExpertIdxInLen = Max(perCorePerLoopElements_, perCoreLastLoopElements_);
-    pipe_->InitBuffer(expertIdxCountOutQueue_, 1, 256 * sizeof(int64_t));
+    pipe_->InitBuffer(expertIdxCountOutQueue_, 1,
+        AlignBytes(actualExpertNum_, sizeof(int64_t)));
     // pipe_->InitBuffer(sortedExpertIdxInQueue_, 1, AlignBytes(sortedExpertIdxInLen, sizeof(int32_t)));
     pipe_->InitBuffer(expertTotalCountQueue_, 1, AlignBytes(1, sizeof(int32_t)));
-    pipe_->InitBuffer(activeExpertsOutQueue_, 1, AlignBytes(257, sizeof(int32_t)));
+    pipe_->InitBuffer(activeExpertsOutQueue_, 1,
+        AlignBytes(actualExpertNum_ + 1, sizeof(int32_t)));
 }
 
 __aicore__ inline void MoeExpertTokensCount::Process(uint16_t tileIdx, uint16_t tileNum)
@@ -160,12 +162,9 @@ __aicore__ inline void MoeExpertTokensCount::Process(uint16_t tileIdx, uint16_t 
     if (tileIdx == 0) {
 
         LocalTensor<int64_t> expertCountOutLocal = expertIdxCountOutQueue_.AllocTensor<int64_t>();
-        // AllocTensor 不会清零 UB。下面的计数是 GetValue()+1 的读改写累加，
-        // 必须先清零计数器，否则每次 replay 都会在上一层/上一请求残留的
-        // UB 数据上累加，导致 group list 前缀和错误且每次运行结果不同。
-        //for (int64_t expert = 0; expert < expertCountElements_; ++expert) {
-        //    expertCountOutLocal.SetValue(expert, static_cast<int64_t>(0));
-        //}
+        // AllocTensor does not initialize UB; counting below is read-modify-write.
+        Duplicate(expertCountOutLocal, static_cast<int64_t>(0), expertCountElements_);
+        AscendC::PipeBarrier<PIPE_ALL>();
         for (int64_t i = 0; i < curCoreElements_; i++) {
             int64_t currExpertId = static_cast<int64_t>(sortedExpertIdxGm_.GetValue(i));
             if (currExpertId >= expertEnd_) {
