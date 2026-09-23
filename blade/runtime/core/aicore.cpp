@@ -284,6 +284,7 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
                 args = reinterpret_cast<__gm__ uint8_t *>(ele.data);
             }
             ascendCFunc(ios, args, tileId, tileCnt);
+            pipe_barrier(PIPE_ALL);
         }
         if constexpr (PROFILE_AICORE) {
             AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);

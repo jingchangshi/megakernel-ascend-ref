@@ -134,6 +134,7 @@ class Glm52DenseMLP(nn.Module):
             "swiglu_output", computed_swiglu, swiglu_override
         )
         out = self.down_proj(down_input)
+        local_out = out
         print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
@@ -144,6 +145,7 @@ class Glm52DenseMLP(nn.Module):
             "input_siluAndMulOp": gate_up_input,
             "output_siluAndMulOp": computed_swiglu,
             "input_downProjOp": down_input,
+            "output_downProjLocalOp": local_out,
             "output_downProjOp": out,
             "dense_gate_up_output": computed_gate_up,
             "dense_swiglu_output": computed_swiglu,
@@ -176,6 +178,7 @@ class Glm52DenseMLP(nn.Module):
         h_fp8, h_scale = torch.ops.mk_ascendc.dynamic_mx_quant(down_input)
         # Row parallel: partial [M, hidden_size], then allreduce
         out = self.down_proj(h_fp8, h_scale)
+        local_out = out
         print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
@@ -188,6 +191,7 @@ class Glm52DenseMLP(nn.Module):
             "input_downProjOp": down_input,
             "dense_down_quantized_input": h_fp8,
             "dense_down_input_scale": h_scale,
+            "output_downProjLocalOp": local_out,
             "output_downProjOp": out,
             "dense_gate_up_output": computed_up,
             "dense_swiglu_output": computed_swiglu,
