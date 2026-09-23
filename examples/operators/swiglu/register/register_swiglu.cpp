@@ -103,6 +103,9 @@ static void ComputeSwigluTilingArgs2D(const OpTilingContext& ctx, TileOps::SwiGl
     if (ret != 0) {
         throw std::runtime_error("SwiGluForwardTiling error (ret=" + std::to_string(ret) + ")");
     }
+    // The 2D graph assigns one output row to each tile. The kernel uses this
+    // value to select the row it processes, but the shared tiler leaves it 0.
+    opArgs.rowLenPerTile = 1;
 
     // opArgs.fields[0] = fullTilingData.rowLen;
     // opArgs.fields[1] = fullTilingData.colLen;
