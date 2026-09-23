@@ -85,8 +85,8 @@ class Glm52DenseMLP(nn.Module):
         # (N128K6144; this exact config was green through R3).
         # Avoid TN=32 (tc=96): no precedent in the MX kernel family.
         self.gate_up_proj = MXFP8Linear(hidden_size, gate_n, 32, True, total_tiles=24)
-            down_k = gate_n
-            # 输出大小因为allreduce，不要除以tp_size
+        down_k = gate_n
+        # 输出大小因为allreduce，不要除以tp_size
         # [TILE-32] tc 32 -> TN=192/32t: d90770ce config; N192K1536
         # unit-tested with all_reduce (Compare success). Supersedes EXP-4
         # tc=96 (TN=64/96t) forced by the Bug B {64,128} clamp era.
