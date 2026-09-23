@@ -417,10 +417,10 @@ class Glm52MegaKernel:
     def dump_layer_outputs(self, dump_dir: str) -> None:
         """Dump Native-compatible anchors or captured graph op tensors.
 
-        ``MK_DUMP_MODE=semantic`` (the default) writes only the per-layer
-        tensors recorded at the same mathematical boundaries as SGLang's
-        TensorDumper. ``ops`` writes graph-node inputs/outputs, and ``both``
-        writes both sets.
+        ``MK_DUMP_MODE=semantic`` (the default) writes per-layer tensors at
+        SGLang's semantic boundaries, plus the target model's final-normalized
+        hidden states and LM-head output. ``ops`` writes graph-node
+        inputs/outputs, and ``both`` writes both sets.
 
         Call AFTER :meth:`forward` so the captured tensors have been
         filled with real results by ``graph.run()``.  Each tensor is saved
@@ -521,6 +521,14 @@ class Glm52MegaKernel:
                             os.path.join(dump_dir, f"{stage}_{name}.npy"),
                             tensor,
                         )
+            for stage, name, tensor in (
+                ("final_norm", "output", self.last_hidden_states),
+                ("lm_head", "output", self.outs),
+            ):
+                if tensor is not None and selected(stage, name):
+                    self._safe_save(
+                        os.path.join(dump_dir, f"{stage}_{name}.npy"), tensor
+                    )
             info = self._last_forward_batch_info
             if info is not None:
                 slots = info.slot_mapping.reshape(-1).to(torch.long)
@@ -554,7 +562,10 @@ class Glm52MegaKernel:
                         and block_tables.shape[0] == 1
                     ):
                         logical = topk.reshape(-1).to(torch.long)
-                        logical = logical[logical >= 0]
+                        # Native dumps selected rows in sorted logical-index
+                        # order. Preserve duplicates, which represent repeated
+                        # selections by different query tokens.
+                        logical = torch.sort(logical[logical >= 0]).values
                         block_size = int(cache.shape[1])
                         logical_blocks = torch.div(
                             logical, block_size, rounding_mode="floor"

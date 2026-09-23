@@ -160,6 +160,12 @@ __aicore__ inline void MoeExpertTokensCount::Process(uint16_t tileIdx, uint16_t 
     if (tileIdx == 0) {
 
         LocalTensor<int64_t> expertCountOutLocal = expertIdxCountOutQueue_.AllocTensor<int64_t>();
+        // AllocTensor 不会清零 UB。下面的计数是 GetValue()+1 的读改写累加，
+        // 必须先清零计数器，否则每次 replay 都会在上一层/上一请求残留的
+        // UB 数据上累加，导致 group list 前缀和错误且每次运行结果不同。
+        //for (int64_t expert = 0; expert < expertCountElements_; ++expert) {
+        //    expertCountOutLocal.SetValue(expert, static_cast<int64_t>(0));
+        //}
         for (int64_t i = 0; i < curCoreElements_; i++) {
             int64_t currExpertId = static_cast<int64_t>(sortedExpertIdxGm_.GetValue(i));
             if (currExpertId >= expertEnd_) {
