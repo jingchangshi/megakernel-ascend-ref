@@ -37,6 +37,7 @@ struct OpNode {
     OpAttributes attrs;
     bool coarse; // 粗粒度
     bool skipPreDispatch; // 是否跳过细粒度预下发
+    bool inlineSync;      // syncCounter 是否下沉到算子 _impl 内部 (MK_SYNC_WAIT)
     std::vector<int> dependOpsId; // 当前op依赖的op
     std::vector<int> dependedOpsId; // 依赖当前op的op
 };

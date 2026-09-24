@@ -37,6 +37,7 @@ mk::SchemaBuilder defineKvQuantSparseFlashAttentionSchema()
         .reads("block_table", {axismap::dim("b"), axismap::all()})
         .reads("actual_seq_lengths_query", {axismap::dim("b")})
         .reads("actual_seq_lengths_kv", {axismap::dim("b")});
+    op.inlineSync();
     return op;
 }
 

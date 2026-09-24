@@ -65,6 +65,12 @@ public:
         return *this;
     }
 
+    SchemaBuilderBind& inlineSync()
+    {
+        builder_.inlineSync();
+        return *this;
+    }
+
     mk::TensorHandle input(std::string_view name)
     {
         return builder_.input(name);

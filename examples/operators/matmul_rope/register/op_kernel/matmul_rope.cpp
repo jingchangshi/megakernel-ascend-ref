@@ -1,10 +1,11 @@
 #include "matmul_rope.h"
 #include "../op_host/matmul_rope_tiling.h"
+#include "mk_sync.h"
 
 using namespace matmulRope;
 
 extern "C" __attribute__((noinline)) __aicore__ void matmul_rope_impl(
-    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt) {
+    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx) {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint8_t *X = (__gm__ uint8_t*)(ios_ptr[0]);
     __gm__ uint8_t *W = (__gm__ uint8_t*)(ios_ptr[1]);
@@ -67,6 +68,7 @@ extern "C" __attribute__((noinline)) __aicore__ void matmul_rope_impl(
         TPipe pipe;
         Matmul matmul(&pipe);
         matmul.Init(tileOut, tileX, tileW, tileWorkSpace);
+        MK_SYNC_WAIT(syncCtx);
         matmul.Process(mmParam);
     } else {
         // Rope
@@ -86,10 +88,12 @@ extern "C" __attribute__((noinline)) __aicore__ void matmul_rope_impl(
         TPipe pipe;
         RopeScatter ropeScatter(&pipe);
         ropeScatter.Init(tileOut, tileX, tileSin, tileCos, ropeScatterParam.bs, ropeScatterParam.row, ropeScatterParam.col);
+        MK_SYNC_WAIT(syncCtx);
         ropeScatter.Process(ropeScatterParam);
     }
 }
 
 extern "C" __global__ __aicore__ void matmul_rope() {
-    matmul_rope_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    matmul_rope_impl(nullptr, nullptr, 0, 0, noSync);
 }

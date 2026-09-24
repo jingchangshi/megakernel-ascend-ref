@@ -498,8 +498,8 @@ static_assert(sizeof(TaskEle) == 64, "TaskEle must be 64 bytes (one cacheline)")
 static_assert(alignof(TaskEle) == 64, "TaskEle must be 64-byte aligned");
 static_assert(sizeof(PreloadTaskInfo) == 64, "PreloadTaskInfo must be 64 bytes");
 static_assert(alignof(PreloadTaskInfo) == 64, "PreloadTaskInfo must be 64-byte aligned");
-static_assert(TASK_RING_SIZE == 128, "TASK_RING_SIZE must be 128");
 static_assert((TASK_RING_SIZE & (TASK_RING_SIZE - 1)) == 0, "TASK_RING_SIZE must be power of 2");
+static_assert(TASK_RING_SIZE < 256, "uint8 cond counter must exceed the in-flight ring size");
 
 static void test_tc_m5() {
     BENCH_HEADER("TC-M5: TaskEle / AicLocal Layout Verification");

@@ -6,6 +6,7 @@
  */
 
 #include "scatter_update_scalar.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 using namespace mk::operators;
@@ -18,7 +19,7 @@ template class KernelScatterUpdateScalar<int64_t>;
 
 extern "C" __attribute__((noinline)) __aicore__ void scatter_update_scalar_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args,
-    uint16_t tId, uint16_t tCnt)
+    uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     const __gm__ ScatterUpdateScalarTilingData* tiling =
         (const __gm__ ScatterUpdateScalarTilingData*)args;
@@ -35,31 +36,37 @@ extern "C" __attribute__((noinline)) __aicore__ void scatter_update_scalar_impl(
         // FP8 / int8 / uint8
         KernelScatterUpdateScalar<int8_t> op;
         op.Init(data, updates, y, tiling, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypeKey == 2) {
         // bf16 / fp16
         KernelScatterUpdateScalar<bfloat16_t> op;
         op.Init(data, updates, y, tiling, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypeKey == 4) {
         // int32
         KernelScatterUpdateScalar<int32_t> op;
         op.Init(data, updates, y, tiling, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypeKey == 5) {
         // int64
         KernelScatterUpdateScalar<int64_t> op;
         op.Init(data, updates, y, tiling, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else {
         // float32
         KernelScatterUpdateScalar<float> op;
         op.Init(data, updates, y, tiling, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     }
 }
 
 extern "C" __global__ __aicore__ void scatter_update_scalar()
 {
-    scatter_update_scalar_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    scatter_update_scalar_impl(nullptr, nullptr, 0, 0, noSync);
 }

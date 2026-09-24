@@ -15,6 +15,7 @@ static mk::SchemaBuilder defineMatmulSchema() {
         .tileDims("m", "n")
         .reads("A", {axismap::dim("m"), axismap::all()})
         .reads("B", {axismap::all(), axismap::dim("n")});
+    op.inlineSync();
     return op;
 }
 

@@ -17,6 +17,7 @@ static mk::SchemaBuilder defineMatmulFP8TransBSchema() {
     //     .tileDims("m", "n")
     //     .reads("A", {axismap::dim("m"), axismap::all()})
     //     .reads("B", {axismap::dim("n"), axismap::all()});
+    op.inlineSync();
     return op;
 }
 

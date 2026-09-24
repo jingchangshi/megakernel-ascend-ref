@@ -37,6 +37,7 @@ struct PhaseInfo {
     uint32_t innerTileStart;     // offset in the fused inner tile id space
     uint32_t ioOffset;           // first io slot for this phase
     uint32_t ioCount;            // number of io slots for this phase
+    bool inlineSync;
 };
 
 struct WavePlan {
@@ -329,7 +330,8 @@ KernelFusionResult generateFusedKernel(
             entry->tileOpFunction + "_impl",
             entry->tileOpType,
             globalStart, tileCount,
-            innerTileOffset, ioSlotOffset, ioCount});
+            innerTileOffset, ioSlotOffset, ioCount,
+            op.inlineSync});
         phases.back().sourcePath = resolveKernelSourcePath(*entry);
 
         innerTileOffset += tileCount;
@@ -504,7 +506,20 @@ KernelFusionResult generateFusedKernel(
     // linked from their relocatable build objects, keeping their headers and
     // file-scope symbols in separate translation units.
     KernelFusionResult result;
-    os << "#include \"kernel_operator.h\"\n\n";
+
+    bool anyInlineSync = false;
+    for (const auto &p : phases) {
+        if (p.inlineSync) {
+            anyInlineSync = true;
+            break;
+        }
+    }
+
+    os << "#include \"kernel_operator.h\"\n";
+    if (anyInlineSync) {
+        os << "#include \"mk_sync.h\"\n";
+    }
+    os << "\n";
     std::unordered_set<std::string> declaredImpls;
     std::unordered_set<std::string> linkedObjects;
     for (const auto &p : phases) {
@@ -513,9 +528,17 @@ KernelFusionResult generateFusedKernel(
                 "generateFusedKernel: '" + p.opType + "' has no objectName");
         }
         if (declaredImpls.insert(p.implName).second) {
-            os << "extern \"C\" __attribute__((noinline)) __aicore__ void "
-               << p.implName
-               << "(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t);\n";
+            // 已迁移算子 (5 参数 _impl): fused 链接同一 .o 符号, 声明须与定义签名一致,
+            // 否则调用栈布局错位. 未迁移算子保持 4 参数声明.
+            if (p.inlineSync) {
+                os << "extern \"C\" __attribute__((noinline)) __aicore__ void "
+                   << p.implName
+                   << "(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t, MkSyncCtx);\n";
+            } else {
+                os << "extern \"C\" __attribute__((noinline)) __aicore__ void "
+                   << p.implName
+                   << "(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t);\n";
+            }
         }
         if (linkedObjects.insert(p.objectPath).second) {
             result.objectPaths.push_back(p.objectPath);
@@ -550,7 +573,11 @@ KernelFusionResult generateFusedKernel(
        << "    __gm__ uint32_t *rowPtr = reinterpret_cast<__gm__ uint32_t *>(iosPtr["
        << rowPtrSlot << "]);\n"
        << "    __gm__ uint32_t *colIdx = reinterpret_cast<__gm__ uint32_t *>(iosPtr["
-       << colIdxSlot << "]);\n\n";
+       << colIdxSlot << "]);\n";
+    if (anyInlineSync) {
+        os << "    MkSyncCtx noSync{};  // myCount=0 -> 子算子内 MK_SYNC_WAIT 为 no-op\n";
+    }
+    os << "\n";
 
     os << "    uint32_t workerCount = (tileCnt == 0) ? " << opts.numCores << " : tileCnt;\n"
        << "    if (workerCount > " << opts.numCores << ") workerCount = " << opts.numCores << ";\n"
@@ -614,10 +641,17 @@ KernelFusionResult generateFusedKernel(
                    << "            set_atomic_none();\n";
             }
 
-            os << "            " << p.implName
-               << "((__gm__ uint8_t *)(iosPtr + " << p.ioOffset << ") , "
-               << "tiling + " << tilingOffsets[pi] << ", "
-               << "static_cast<uint16_t>(t), " << p.tileCount << ");\n";
+            if (p.inlineSync) {
+                os << "            " << p.implName
+                   << "((__gm__ uint8_t *)(iosPtr + " << p.ioOffset << ") , "
+                   << "tiling + " << tilingOffsets[pi] << ", "
+                   << "static_cast<uint16_t>(t), " << p.tileCount << ", noSync);\n";
+            } else {
+                os << "            " << p.implName
+                   << "((__gm__ uint8_t *)(iosPtr + " << p.ioOffset << ") , "
+                   << "tiling + " << tilingOffsets[pi] << ", "
+                   << "static_cast<uint16_t>(t), " << p.tileCount << ");\n";
+            }
             if (phaseHasSuccessors[pi]) {
                 os << "            set_atomic_add();\n"
                    << "            set_atomic_s32();\n"

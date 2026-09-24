@@ -1,6 +1,7 @@
 #include "moe_sort_one_core.h"
 #include "moe_expert_tokens_count.h"
 #include "moe_common.h"
+#include "mk_sync.h"
 
 using namespace MoeSortExpertIdxAndTokenCount;
 using namespace TileOps;
@@ -8,7 +9,7 @@ using namespace TileOps;
 #define DTYPE_X half
 
 extern "C" __attribute__((noinline)) __aicore__ void moe_sort_expertidx_and_token_count_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum)
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum, MkSyncCtx syncCtx)
 {
     // return;
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
@@ -30,6 +31,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_sort_expertidx_and_toke
     TPipe pipe;
     MoeSortOneCore sortOp;
     sortOp.Init(expertIdx, expandedRowIdx, sortExpertAndTokenCount, tilingDataConstPtr, &pipe, tileIdx, tileNum);
+    MK_SYNC_WAIT(syncCtx);
     sortOp.Process(tileIdx, tileNum);
     AscendC::PipeBarrier<PIPE_ALL>();
 

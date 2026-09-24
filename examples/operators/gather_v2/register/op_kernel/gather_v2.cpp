@@ -20,11 +20,12 @@
  */
 
 #include "gather_v2_simd.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 using namespace gatherv2;
 
-extern "C" __attribute__((noinline)) __aicore__ void gather_v2_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt)
+extern "C" __attribute__((noinline)) __aicore__ void gather_v2_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint8_t *x = (__gm__ uint8_t*)(ios_ptr[0]);
@@ -59,14 +60,17 @@ extern "C" __attribute__((noinline)) __aicore__ void gather_v2_impl(__gm__ uint8
     if (tiling.indicesDtypeSize == 8) {
         Gatherv2Simd<int64_t> gatherv2Op;
         gatherv2Op.Init(x_gm, indices_gm, nullptr, y_gm, &tiling);
+        MK_SYNC_WAIT(syncCtx);
         gatherv2Op.Process(tId, tCnt);
     } else {
         Gatherv2Simd<int32_t> gatherv2Op;
         gatherv2Op.Init(x_gm, indices_gm, nullptr, y_gm, &tiling);
+        MK_SYNC_WAIT(syncCtx);
         gatherv2Op.Process(tId, tCnt);
     }
 }
 
 extern "C" __global__ __aicore__ void gather_v2(){
-    gather_v2_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    gather_v2_impl(nullptr, nullptr, 0, 0, noSync);
 }

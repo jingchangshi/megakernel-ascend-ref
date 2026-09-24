@@ -257,6 +257,7 @@ StaticFusionArtifact compileOrLoadFusedKernel(
         "-I" + toolkits + "/aarch64-linux/pkg_inc/runtime/runtime "
         "-I" + toolkits + "/aarch64-linux/include "
         "-I" + toolkits + "/aarch64-linux/tikcpp/tikcfw "
+        "-I " + projectDir + "/blade/runtime/include "
         "-I" + std::string(TRDPARTY_SRC_DIR) + "/catlass/include";
 #ifdef ENABLE_PLATFORM_A5
     includes += " -I" + std::string(TRDPARTY_SRC_DIR) + "/catlass_a5/include"

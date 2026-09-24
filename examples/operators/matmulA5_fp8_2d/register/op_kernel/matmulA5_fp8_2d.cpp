@@ -11,6 +11,7 @@
 #include "tla/layout.hpp"
 
 #include "matmulA5_fp8_2d_tla.hpp"
+#include "mk_sync.h"
 
 using namespace Catlass;
 using namespace tla;
@@ -40,7 +41,7 @@ struct L1ConfigBalanced {
 };
 template<typename L1Config>
 __aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
     // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
@@ -108,6 +109,7 @@ __aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
                 deviceC, layoutC};
 
         MatmulKernel matmulOp;
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     } else {
         using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 1>;
@@ -124,37 +126,40 @@ __aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
                 deviceC, layoutC};
 
         MatmulKernel matmulOp;
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     }
 }
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_matmul_impl(
-    __gm__ uint8_t* ios, 
-    __gm__ uint8_t* args, 
-    uint16_t tId, 
-    uint16_t tCnt
+    __gm__ uint8_t* ios,
+    __gm__ uint8_t* args,
+    uint16_t tId,
+    uint16_t tCnt,
+    MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
     uint32_t k = (uint32_t)(args_ptr[2]);
-    
+
     if (m <= 16) {
         // M <= 16 的情况
         if (n == 4096 && k == 2048) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigLargeN4096>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigLargeN4096>(ios, args, tId, tCnt, syncCtx);
         } else if (n == 6144 && k == 2048) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigLargeN6144>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigLargeN6144>(ios, args, tId, tCnt, syncCtx);
         } else {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigBalanced>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigBalanced>(ios, args, tId, tCnt, syncCtx);
         }
     } else {
-        tiled_matmulA5_fp8_2d_impl<L1ConfigBalanced>(ios, args, tId, tCnt);
+        tiled_matmulA5_fp8_2d_impl<L1ConfigBalanced>(ios, args, tId, tCnt, syncCtx);
     }
 }
 
 
 extern "C" __global__ __aicore__ void tiled_matmulA5_fp8_transB_matmul(){
     __gm__ uint8_t* null_ptr = nullptr;
-   tiled_matmulA5_fp8_transB_matmul_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+   tiled_matmulA5_fp8_transB_matmul_impl(null_ptr, nullptr, 0, 0, noSync);
 }
 

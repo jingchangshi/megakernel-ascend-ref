@@ -4,11 +4,12 @@
  */
 
 #include "arg_max_v2.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 
 extern "C" __attribute__((noinline)) __aicore__
-void tiled_arg_max_v2_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt)
+void tiled_arg_max_v2_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t* ios_ptr = (__gm__ uint64_t*)ios;
     uint64_t logits = ios_ptr[0];
@@ -25,19 +26,23 @@ void tiled_arg_max_v2_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t t
     if (tilingData.inputDtype == ARG_MAX_V2_DTYPE_FP16) {
         KernelArgMaxV2<half> op;
         op.Init((__gm__ const half*)logits, (__gm__ int32_t*)tokenIds, tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (tilingData.inputDtype == ARG_MAX_V2_DTYPE_BF16) {
         KernelArgMaxV2<bfloat16_t> op;
         op.Init((__gm__ const bfloat16_t*)logits, (__gm__ int32_t*)tokenIds, tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else {
         KernelArgMaxV2<float> op;
         op.Init((__gm__ const float*)logits, (__gm__ int32_t*)tokenIds, tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     }
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_arg_max_v2()
 {
-    tiled_arg_max_v2_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_arg_max_v2_impl(nullptr, nullptr, 0, 0, noSync);
 }

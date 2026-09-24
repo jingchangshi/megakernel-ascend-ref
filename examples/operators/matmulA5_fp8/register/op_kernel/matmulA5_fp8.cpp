@@ -9,6 +9,7 @@
 #include "catlass/status.hpp"
 #include "catlass/gemm/device/device_gemm.hpp"
 #include "tla/layout.hpp"
+#include "mk_sync.h"
 
 #include "mx_batched_matmul_tla.h"
 
@@ -16,7 +17,7 @@ using namespace Catlass;
 using namespace tla;
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -85,6 +86,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
                 deviceC, layoutC, strideC};
 
         MatmulKernel matmulOp;
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     } else {
         using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 1>;
@@ -101,11 +103,13 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_impl(
                 deviceC, layoutC, strideC};
 
         MatmulKernel matmulOp;
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     }
 }
 
 extern "C" __global__ __aicore__ void tiled_matmulA5_fp8(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmulA5_fp8_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmulA5_fp8_impl(null_ptr, nullptr, 0, 0, noSync);
 }
