@@ -20,6 +20,7 @@
 #include "catlass/status.hpp"
 #include "catlass/gemm/device/device_gemm.hpp"
 #include "../op_host/common_type.hpp"
+#include "mk_sync.h"
 
 using namespace Catlass;
 
@@ -80,7 +81,7 @@ using FAInfer = FAInferKernel<BlockMmadQK, BlockMmadPV, BlockMmadQKTail, BlockMm
 // args = tilingData region (FaiOpArgs: batch, numHeadsTotal, q_seq_len)
 // tileId/tileCnt = tile index/count for multi-AICore parallelism
 extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_mk_impl(
-        __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileId, uint16_t tileCnt)
+        __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileId, uint16_t tileCnt, MkSyncCtx syncCtx)
 {
     // ios region: io[0..15] — order matches schema inputs then outputs
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
@@ -142,9 +143,11 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_fai_mk_impl(
                             oTile, sTile, pTile, oTempTile, oUpdateTile, (__gm__ uint8_t*)faTilingData, batchId};
 
     FAInfer flashAttnInfer;
+    MK_SYNC_WAIT(syncCtx);
     flashAttnInfer(params);
 }
 
 extern "C" __global__ __aicore__ void tiled_fai_mk(){
-    tiled_fai_mk_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_fai_mk_impl(nullptr, nullptr, 0, 0, noSync);
 }

@@ -22,6 +22,7 @@ mk::SchemaBuilder defineMatmulRopeSchema() {
         .reads("W", {axismap::dim("n"), axismap::all(), axismap::all()})
         .reads("Sin", {axismap::dim("b"), axismap::all()})
         .reads("Cos", {axismap::dim("b"), axismap::all()});
+    op.inlineSync();
     return op;
 }
 

@@ -9,8 +9,9 @@
 #endif
 #include "../op_host/allgather_tiling.h"
 #include "allgather.h"
+#include "mk_sync.h"
 
-extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt)
+extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t *)ios;
     GM_ADDR inData = (GM_ADDR)(ios_ptr[0]);
@@ -25,11 +26,14 @@ extern "C" __attribute__((noinline)) __aicore__ void all_gather_kernel_impl(__gm
     uint32_t numTokens = tiling_ptr->numTokens;
 
     if (tileI >= rankSize) {
+        MK_SYNC_WAIT(syncCtx);
         return;
     }
+    MK_SYNC_WAIT(syncCtx);
     all_gather_shmem(inData, outData, shmemBuf, len, rank, rankSize, tileI, numTokens);
 }
 
 extern "C" __global__ __aicore__ void all_gather_kernel(){
-    all_gather_kernel_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    all_gather_kernel_impl(nullptr, nullptr, 0, 0, noSync);
 }

@@ -4,12 +4,13 @@
  */
 
 #include "concat_D.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 
 extern "C" __attribute__((noinline)) __aicore__ 
 void concat_D_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
-                   uint16_t tId, uint16_t tCnt)
+                   uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t* args_ptr = (__gm__ uint64_t*)((__gm__ char*)ios);
     GM_ADDR x1 = (GM_ADDR)(args_ptr[0]);
@@ -20,10 +21,12 @@ void concat_D_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
 
     KernelConcatD<bfloat16_t> op;
     op.Init(x1, x2, y, tilingData, tId, tCnt);
+    MK_SYNC_WAIT(syncCtx);
     op.Process();
 }
 
 extern "C" __global__ __aicore__ void concat_D()
 {
-    concat_D_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    concat_D_impl(nullptr, nullptr, 0, 0, noSync);
 }

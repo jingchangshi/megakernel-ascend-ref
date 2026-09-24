@@ -67,6 +67,10 @@ struct DevEnv {
     DevPtr aicCtx = nullptr;
     DevPtr aicLocal = nullptr;
     DevPtr cbData = nullptr;
+    // Per-core cond region (MEGA_COND_REGION_SIZE bytes). Allocated once and reset
+    // on the AICore stream before every kernel launch. Holds one int32 completion
+    // counter per globalBlockID (4 bytes/core; A5 atomicAdd, A3 st_dev into byte0).
+    DevPtr condRegion = nullptr;
     uint64_t cbDependScoreBoardOffset = 0;
     uint64_t cbDependScoreBoardSize = 0;
 
@@ -220,6 +224,13 @@ int mega_init_device(uint32_t devId)
     MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
+    // Persistent cond region: one uint8 wraparound counter per core, packed 64/cacheline.
+    // cond region: 每核独占 4 字节 int32 槽 (4B/core), 故总核数 * 4 必须 ≤ region 大小。
+    // Allocated & zeroed ONCE here (survives all graph switches; re-zeroed per launch on aicStream)。
+    // A5 atomicAdd 整字累加不溢出 (int32 范围 ~2e9); A3 st_dev 写槽内字节0, 主机按 int32 读高位恒 0。
+    MK_ASSERT(static_cast<uint64_t>(env.aicDim + env.aivDim) * 4UL <= MEGA_COND_REGION_SIZE);
+    MK_ASSERT(0 == aclrtMalloc(&env.condRegion, MEGA_COND_REGION_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtMemsetAsync(env.condRegion, MEGA_COND_REGION_SIZE, 0, MEGA_COND_REGION_SIZE, env.aicStream));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.doneEv, ACL_EVENT_SYNC));
     env.inited = true;
@@ -326,13 +337,14 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
     int ret = 0;
     MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
-    AicpuCtxArgs args;
+    AicpuCtxArgs args{};
     strcpy_s(args.kernelName, sizeof(args.kernelName), "testFunc");
     strcpy_s(args.soName, sizeof(args.soName), "libaicpu_manager.so");
     args.cbData = env.cbData;
     args.ctx = (AicCtx *)env.aicCtx;
     args.aicpuDim = aicpuBlockDim;
     args.flags = flags;
+    args.condRegion = env.condRegion;
 #ifdef ENABLE_PLATFORM_A3
     args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
 #endif
@@ -867,6 +879,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         size_t clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
         MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
     }
+    MK_ASSERT(0 == aclrtMemsetAsync(env.condRegion, MEGA_COND_REGION_SIZE, 0, MEGA_COND_REGION_SIZE, env.aicStream));
     HOST_PROF_BEGIN_L(mega_init_ctx_load_and_launch_callback, 2)
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, env.aicStream));
     if (env.cbMap.find(cb) == env.cbMap.end()) {
@@ -1008,13 +1021,14 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data)
 
     DevEnv &env = g_devEnv[devId];
 
-    AicpuCtxArgs args;
+    AicpuCtxArgs args{};
     strcpy_s(args.kernelName, sizeof(args.kernelName), "aicpu_mq_agent");
     strcpy_s(args.soName, sizeof(args.soName), "libaicpu_manager.so");
     args.cbData = data;
     args.ctx = static_cast<AicCtx *>(env.aicCtx);
     uint32_t aicpuBlockDim = 1; // 每个req stream只启动一个apicpu_agent
     args.aicpuDim = aicpuBlockDim;
+    args.condRegion = env.condRegion;
     rtAicpuArgsEx_t rtArgs;
     memset_s(&rtArgs, sizeof(rtArgs), 0, sizeof(rtArgs));
     rtArgs.args = &args;

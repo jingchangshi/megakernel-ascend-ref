@@ -39,6 +39,7 @@ mk::SchemaBuilder defineSwigluGroupQuantSchema() {
     op.outputTile("expert")
         .tileDims("e")
         .reads("expert_depend", {axismap::dim("e")});
+    op.inlineSync();
     return op;
 }
 

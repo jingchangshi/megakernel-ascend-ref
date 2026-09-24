@@ -15,6 +15,7 @@ mk::SchemaBuilder defineMoeSortExpertIdxAndTokenCountSchema() {
     op.output("expertTokensCountOrCumsum").shape({cst(256)}).dtype(DType::I64).poolHint(MemoryPool::Recyclable);
     op.output("activeExperts").shape({cst(257)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
     op.coarse();
+    op.inlineSync();
     return op;
 }
 

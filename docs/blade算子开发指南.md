@@ -1641,13 +1641,22 @@ unsigned int useShmem = static_cast<unsigned int>(args_ptr[5]);
 
 ### 7.6 Matmul kernel wrapper 示例
 
+> **依赖同步下沉 (MkSyncCtx)**：MegaKernel 把 `syncCounter` 自旋等待下沉到算子
+> `_impl` 内部。算子新增第 5 参数 `MkSyncCtx syncCtx`，在 init 头开销（读 tiling /
+> 构造对象，仅读 host 元数据）之后、**首次读上游输出 GM 数据之前**调用
+> `MK_SYNC_WAIT(syncCtx)`，让头开销与轮询重叠。`syncCtx.myCount==0`（无依赖 /
+> skip / fused 子算子传 no-op）时为 no-op。详见 `mk_sync.h`。
+
 ```cpp
+#include "mk_sync.h"
+
 extern "C" __attribute__((noinline)) __aicore__
 void tiled_matmul_impl(
     __gm__ uint8_t* ios,
     __gm__ uint8_t* args,
     uint16_t tId,
-    uint16_t tCnt) {
+    uint16_t tCnt,
+    MkSyncCtx syncCtx) {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
 
@@ -1671,15 +1680,18 @@ void tiled_matmul_impl(
     uint64_t validM = min(TM, M - mStart);
     uint64_t validN = min(TN, N - nStart);
 
-    // 1. Prepare tile pointers / offsets
-    // 2. Load A and B tile
-    // 3. Compute C tile
-    // 4. Store C tile with boundary handling
+    // 1. Prepare tile pointers / offsets (头开销: 仅读 host 元数据, 可与轮询重叠)
+    // 2. 首次读上游输出 GM 数据 (A/B) 前等待依赖计数器归零
+    MK_SYNC_WAIT(syncCtx);
+    // 3. Load A and B tile
+    // 4. Compute C tile
+    // 5. Store C tile with boundary handling
 }
 
 extern "C" __global__ __aicore__
 void tiled_matmul() {
-    tiled_matmul_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmul_impl(nullptr, nullptr, 0, 0, noSync);
 }
 ```
 

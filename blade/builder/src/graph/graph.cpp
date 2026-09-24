@@ -205,9 +205,10 @@ OpResult GraphBuilder::addOp(const std::string &type, const std::string &name,
     op.outputs = outputs;
     op.workspaces = workspaceIds;
     op.attrs = attrs;
-    mk_info("opId: %d, op name: %s, schema->coarse = %d, schema->skipPreDispatch = %d", id, op.name.c_str(), (uint32_t)schema->coarse, (uint32_t)schema->skipPreDispatch);
+    mk_info("opId: %d, op name: %s, schema->coarse = %d, schema->skipPreDispatch = %d, schema->inlineSync = %d", id, op.name.c_str(), (uint32_t)schema->coarse, (uint32_t)schema->skipPreDispatch, (uint32_t)schema->inlineSync);
     op.coarse = schema->coarse;
     op.skipPreDispatch = schema->skipPreDispatch;
+    op.inlineSync = schema->inlineSync;
 
     g_.ops.push_back(op);
     return OpResult{id, outputs};
@@ -288,7 +289,8 @@ OpResult GraphBuilder::addOpWithShapeInfer(const std::string &opType, const std:
     op.attrs = attrs;
     op.coarse = schema->coarse;
     op.skipPreDispatch = schema->skipPreDispatch;
-    mk_info("opId: %d, op name: %s, schema->coarse = %d, schema->skipPreDispatch = %d", id, op.name.c_str(), (uint32_t)schema->coarse, (uint32_t)schema->skipPreDispatch);
+    op.inlineSync = schema->inlineSync;
+    mk_info("opId: %d, op name: %s, schema->coarse = %d, schema->skipPreDispatch = %d, schema->inlineSync = %d", id, op.name.c_str(), (uint32_t)schema->coarse, (uint32_t)schema->skipPreDispatch, (uint32_t)schema->inlineSync);
 
     g_.ops.push_back(op);
     return OpResult{id, outputIds};

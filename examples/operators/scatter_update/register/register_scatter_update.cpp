@@ -25,6 +25,7 @@ mk::SchemaBuilder defineScatterUpdateSchema() {
         .reads("indices", { axismap::dim("m"), axismap::all() })
         .reads("updates", { axismap::dim("m"), axismap::all() });
 
+    op.inlineSync();
     return op;
 }
 

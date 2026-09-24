@@ -12,6 +12,7 @@
 #define MEGA_MAX_AIC_CTX_SIZE (2UL<<20)
 // BS=1场景大小作为默认值，后续超出会重新分配
 #define MEGA_DEFAULT_CB_CTX_SIZE (4UL<<20)
+#define MEGA_COND_REGION_SIZE 16384
 #define DFX_AIV_FLAG (1<<16)
 #define DFX_AIC_FLAG (2<<16)
 #define DFX_STS_MASK 0xffff
@@ -29,6 +30,10 @@ enum AicDfxSts{
 
 #define QUIT_OPCODE ((uint16_t)(-1))
 #define TASK_RING_SIZE 16
+static_assert((TASK_RING_SIZE & (TASK_RING_SIZE - 1)) == 0,
+              "TASK_RING_SIZE must be a power of two");
+static_assert(TASK_RING_SIZE < 256,
+              "uint8 cond counter must exceed the in-flight ring size");
 #define MAX_BYTE_SIZE (67584)  // 每个ringbuffer最大空间占用
 #define NUM_RINGS 5      // 最多申请多少个ringbuffer
 
@@ -62,6 +67,12 @@ constexpr uint32_t TASK_SYNC_DEP_COUNT_SHIFT = 4U;
 constexpr uint32_t TASK_SYNC_DEP_COUNT_MASK = 0x3FFU;
 constexpr uint32_t TASK_SYNC_SKIP_SHIFT = 14U;
 constexpr uint32_t TASK_SYNC_NEXT_SKIP_SHIFT = 15U;
+static_assert(COUNTER_DEP_MAX_NUM <= TASK_SYNC_DEP_COUNT_MASK,
+              "depCount does not fit in TaskEle::launchMeta");
+static_assert(MY_COUNTER_MAX_NUM <= TASK_SYNC_MY_COUNT_MASK,
+              "myCount does not fit in TaskEle::launchMeta");
+
+constexpr uint32_t TASK_SYNC_INLINE_SYNC_SHIFT = 16U;
 
 // Sentinel stored in OpCtx.syncMeta when an op's tiles do NOT share a single
 // unified syncMeta (myCount/depCount/skipPreDispatch/nextTileSkipPreDispatch
@@ -137,14 +148,14 @@ struct __attribute__((aligned(64))) TaskEle {
 
 enum {
   OLD_PRELOAD_INFO = 0,
-  NEW_PRELOAD_INFO 
+  NEW_PRELOAD_INFO
 };
 
 struct __attribute__((aligned(64))) PreloadTaskInfo {
     uint16_t opId;
     int16_t tileId; // -1代表下发所有tile
     uint32_t baseIndex; // 算子tile0对应的全局index
-    uint16_t tileCnt; 
+    uint16_t tileCnt;
     uint64_t valid = OLD_PRELOAD_INFO;
     __gm__ void* scoreboardBasePtr = nullptr; // 存储下发核的cid
 };
@@ -156,6 +167,10 @@ struct __attribute__((aligned(64))) AicLocal{
     uint16_t subBlockID;
     uint16_t globalBlockID;
     volatile uint32_t dfxSts; //for dfx and handshake
+    // 该核在 cond region 中的 int32 设备地址(按 AICPU 线程分段布局, handShakeAic 时由 AICPU 写入)。
+    // A5: 每核独占 4 字节 int32 槽, atomicAdd 直接加不污染邻居; A3: st_dev 写槽内字节0 (主机按 int32 读,
+    // 高位字节恒 0)。布局: 段内每核占 4 字节, segSize 按 4B*segCidCnt 向 64 对齐。
+    __gm__ int32_t* condAddr = nullptr;
     TaskEle ring[TASK_RING_SIZE]__attribute__((aligned(64))); //aicore read-only, or will have data inconsistency
 };
 
@@ -214,14 +229,25 @@ inline std::ostream& operator<<(std::ostream& os, MK_KernelType type)
 // Shared by runtime (packLaunchMeta) and builder (launch_planner per-op
 // aggregation) so both sides agree on the exact bit layout. Host-safe: no
 // __gm__/CCE dependency, usable from builder code.
-static inline uint32_t packSyncMeta(uint32_t myCount, uint32_t depCount,
-                                    uint32_t skipPreDispatch, uint32_t nextTileSkipPreDispatch)
+// inlineSync 默认 0: 仅试点已迁移算子 (builder 白名单) 传 1, 见 TASK_SYNC_INLINE_SYNC_SHIFT.
+static constexpr uint32_t packSyncMeta(uint32_t myCount, uint32_t depCount,
+                                       uint32_t skipPreDispatch, uint32_t nextTileSkipPreDispatch,
+                                       uint32_t inlineSync = 0)
 {
     return myCount
          | (depCount << TASK_SYNC_DEP_COUNT_SHIFT)
          | (skipPreDispatch << TASK_SYNC_SKIP_SHIFT)
-         | ((nextTileSkipPreDispatch != 0) << TASK_SYNC_NEXT_SKIP_SHIFT);
+         | ((nextTileSkipPreDispatch != 0) << TASK_SYNC_NEXT_SKIP_SHIFT)
+         | ((inlineSync != 0) << TASK_SYNC_INLINE_SYNC_SHIFT);
 }
+
+static_assert(((packSyncMeta(MY_COUNTER_MAX_NUM, COUNTER_DEP_MAX_NUM, 1, 1)
+                >> TASK_SYNC_DEP_COUNT_SHIFT) & TASK_SYNC_DEP_COUNT_MASK)
+              == COUNTER_DEP_MAX_NUM,
+              "maximum depCount must round-trip through syncMeta");
+static_assert(((TASK_SYNC_DEP_COUNT_MASK << TASK_SYNC_DEP_COUNT_SHIFT) &
+              ((1U << TASK_SYNC_SKIP_SHIFT) | (1U << TASK_SYNC_NEXT_SKIP_SHIFT))) == 0,
+              "depCount and skip flags overlap in syncMeta");
 
 // Pack the per-launch metadata AICore reads from the task ring cacheline so it
 // can decide wait/notify without first fetching the CounterSyncInfo header.
@@ -245,14 +271,10 @@ static inline uint64_t packLaunchMeta(MK_KernelType kernelType,
         // Unified: builder pre-aggregated, reuse directly.
         syncMeta = opSyncMeta;
     } else if (dependInfo != nullptr) {
-		//PROFILE_BEGIN_L(fecthDepInfo1, LOG_LEVEL_1)
-		uint32_t myCount = static_cast<uint32_t>(dependInfo->myCount);
-        //PROFILE_END_L(fecthDepInfo1, LOG_LEVEL_1, curTid);
-		//PROFILE_BEGIN_L(fecthDepInfo2, LOG_LEVEL_1)
-		uint32_t depCount = static_cast<uint32_t>(dependInfo->depCount);
-		uint32_t skipPreDispatch = static_cast<uint32_t>(dependInfo->skipPreDispatch);
-		uint32_t nextTileSkipPreDispatch = static_cast<uint32_t>(dependInfo->nextTileSkipPreDispatch);
-		//PROFILE_END_L(fecthDepInfo2, LOG_LEVEL_1, curTid);
+	uint32_t myCount = static_cast<uint32_t>(dependInfo->myCount);
+	uint32_t depCount = static_cast<uint32_t>(dependInfo->depCount);
+	uint32_t skipPreDispatch = static_cast<uint32_t>(dependInfo->skipPreDispatch);
+	uint32_t nextTileSkipPreDispatch = static_cast<uint32_t>(dependInfo->nextTileSkipPreDispatch);
 
         syncMeta = packSyncMeta(myCount, depCount, skipPreDispatch, nextTileSkipPreDispatch);
     }
@@ -386,6 +408,9 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
 #ifdef ENABLE_PLATFORM_A5
     uint64_t regsAddr[DAV_3510::MAX_CORE * 3];
 #endif
+    // Direct pass-through avoids encoding a runtime device pointer in the
+    // serialized callback blob and keeps that blob's layout device-independent.
+    void *condRegion = nullptr;
 };
 
 struct set_aic_id_arg {
