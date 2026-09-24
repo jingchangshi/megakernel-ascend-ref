@@ -12,6 +12,7 @@ mk::SchemaBuilder defineAllGatherSchema() {
     op.workspace("shmem_buf").like(op.input("x")).shape({dim("x", 0), dim("x", 1)}).poolHint(MemoryPool::ShmemRecyclable);
     op.coarse();
     op.skipPreDispatch();
+    op.inlineSync();
     return op;
 }
 

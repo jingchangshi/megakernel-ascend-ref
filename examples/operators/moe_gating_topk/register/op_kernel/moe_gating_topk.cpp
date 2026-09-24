@@ -11,6 +11,7 @@
 #include "kernel_operator.h"
 #include "../op_host/moe_gating_top_k_tiling.h"
 #include "moe_gating_topk.h"
+#include "mk_sync.h"
 using namespace AscendC;
 using namespace MoeGatingTopK;
 
@@ -20,7 +21,7 @@ using namespace MoeGatingTopK;
 #define TILING_KEY_HASH_INT64_INT64 10003
 #define TILING_KEY_HASH_INT64_INT32 10004
 
-extern "C" __attribute__((noinline)) __aicore__ void moe_gating_topk_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum)
+extern "C" __attribute__((noinline)) __aicore__ void moe_gating_topk_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum, MkSyncCtx syncCtx)
 {
     // ios: input/output tensor pointers
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)ios;
@@ -55,13 +56,15 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_gating_topk_impl(__gm__
     tiling.hashFlag = params->hashFlag;
 
     TPipe tPipe;
-    
+
     MoeGatingTopKRegbase<float> op;
     op.Init(x, bias, nullptr, nullptr, y, expertIdx, out, workspace, &tiling, &tPipe, tileIdx, tileNum);
+    MK_SYNC_WAIT(syncCtx);
     op.Process();
     
 }
 
 extern "C" __global__ __aicore__ void moe_gating_topk(){
-    moe_gating_topk_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    moe_gating_topk_impl(nullptr, nullptr, 0, 0, noSync);
 }

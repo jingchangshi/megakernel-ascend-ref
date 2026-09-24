@@ -4,13 +4,14 @@
  */
 
 #include "index.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 using namespace mk::operators;
 
 extern "C" __attribute__((noinline)) __aicore__ void index_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args,
-    uint16_t tId, uint16_t tCnt)
+    uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t* ios_ptr = (__gm__ uint64_t*)((__gm__ char*)ios);
     GM_ADDR x       = (GM_ADDR)(ios_ptr[0]);   // input  x(INT32/BF16, [D, inner])
@@ -26,20 +27,24 @@ extern "C" __attribute__((noinline)) __aicore__ void index_impl(
         if (i32indices) {
             KernelIndex<int32_t, int32_t> op;
             op.Init(x, indices, y, yBefore, tiling, tId, tCnt);
+            MK_SYNC_WAIT(syncCtx);
             op.Process();
         } else {
             KernelIndex<int32_t, int64_t> op;
             op.Init(x, indices, y, yBefore, tiling, tId, tCnt);
+            MK_SYNC_WAIT(syncCtx);
             op.Process();
         }
     } else {                                   // BF16
         if (i32indices) {
             KernelIndex<bfloat16_t, int32_t> op;
             op.Init(x, indices, y, yBefore, tiling, tId, tCnt);
+            MK_SYNC_WAIT(syncCtx);
             op.Process();
         } else {
             KernelIndex<bfloat16_t, int64_t> op;
             op.Init(x, indices, y, yBefore, tiling, tId, tCnt);
+            MK_SYNC_WAIT(syncCtx);
             op.Process();
         }
     }
@@ -47,5 +52,6 @@ extern "C" __attribute__((noinline)) __aicore__ void index_impl(
 
 extern "C" __global__ __aicore__ void index()
 {
-    index_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    index_impl(nullptr, nullptr, 0, 0, noSync);
 }

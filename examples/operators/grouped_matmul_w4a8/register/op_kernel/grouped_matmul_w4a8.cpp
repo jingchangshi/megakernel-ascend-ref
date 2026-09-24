@@ -16,6 +16,7 @@
 #include "catlass/status.hpp"
 
 #include "tla/layout.hpp"
+#include "mk_sync.h"
 
 #include "weight_quant_a8w4_grouped_mx_matmul.hpp"
 #include "../../../swiglu_group_quant/register/op_kernel/swiglu_mx_quant_perf.h"
@@ -66,7 +67,7 @@ struct W4A8GroupedConfigSmallM {
 template <typename L1Config>
 __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, 
-    uint16_t tId, uint16_t tCnt) {
+    uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx) {
     
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios; 
     __gm__ uint8_t *deviceA = (__gm__ uint8_t*)(ios_ptr[0]); 
@@ -172,6 +173,7 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
     // AIC/AIV resources and double-buffer synchronization are initialized and
     // drained only once.
     MatmulKernel gemm_op;
+    MK_SYNC_WAIT(syncCtx);
     gemm_op(params);
 }
 
@@ -180,7 +182,7 @@ __aicore__ inline void tiled_grouped_matmul_w4a8_impl(
 // ============================================================================
 extern "C" __attribute__((noinline)) __aicore__ 
 void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, 
-                                uint16_t tId, uint16_t tCnt) {
+                                uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx) {
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
@@ -188,16 +190,16 @@ void tiled_grouped_matmul_w4a8_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     
     // 根据 shape 选择不同的 TileShape 配置
     if (m <= 64) {
-        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigSmallM>(ios, args, tId, tCnt);
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigSmallM>(ios, args, tId, tCnt, syncCtx);
     } else if (n <= 512 && k >= 2048) {
         // N 小, K 大
-        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigLargeK>(ios, args, tId, tCnt);
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigLargeK>(ios, args, tId, tCnt, syncCtx);
     } else if (n >= 2048 && k <= 512) {
         // N 大, K 小
-        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigLargeN>(ios, args, tId, tCnt);
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigLargeN>(ios, args, tId, tCnt, syncCtx);
     } else {
         // 默认配置
-        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigBalanced>(ios, args, tId, tCnt);
+        tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigBalanced>(ios, args, tId, tCnt, syncCtx);
     }
 }
 
@@ -239,12 +241,12 @@ __aicore__ inline SwigluGroupQuantTilingData LoadSwigluTiling(
 extern "C" __attribute__((noinline)) __aicore__
 void tiled_grouped_matmul_w4a8_swiglu_impl(
     __gm__ uint8_t *ios, __gm__ uint8_t *args,
-    uint16_t tId, uint16_t tCnt)
+    uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     // Stage 1 uses the existing, proven A8W4 mixed kernel and writes its BF16
     // gate/up result to the first output. Keeping this buffer inside one graph
     // node removes the separate SwiGLU tile dispatch while preserving accuracy.
-    tiled_grouped_matmul_w4a8_impl(ios, args, tId, tCnt);
+    tiled_grouped_matmul_w4a8_impl(ios, args, tId, tCnt, syncCtx);
 
     // The AIC has drained all pending MMAD stores before reaching this point.
     // Notify both AIV sub-cores; only sub-core 0 performs the vector stage so
@@ -284,11 +286,13 @@ void tiled_grouped_matmul_w4a8_swiglu_impl(
 extern "C" __global__ __aicore__ 
 void tiled_grouped_matmul_w4a8() { 
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_grouped_matmul_w4a8_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_grouped_matmul_w4a8_impl(null_ptr, nullptr, 0, 0, noSync);
 }
 
 extern "C" __global__ __aicore__
 void tiled_grouped_matmul_w4a8_swiglu()
 {
-    tiled_grouped_matmul_w4a8_swiglu_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_grouped_matmul_w4a8_swiglu_impl(nullptr, nullptr, 0, 0, noSync);
 }

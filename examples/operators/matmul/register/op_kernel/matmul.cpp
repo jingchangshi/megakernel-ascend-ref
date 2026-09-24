@@ -10,6 +10,7 @@
 #include "catlass/gemm/device/device_gemm.hpp"
 
 #include "matmul.h"
+#include "mk_sync.h"
 
 using namespace Catlass;
 
@@ -159,7 +160,7 @@ extern "C" __global__ __aicore__ void tiled_matmul_gate_mk(){
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
     // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
@@ -224,12 +225,14 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_impl(
 
     MatmulKernel::Params params{actualTileShape, tilePtrA, layoutATile, tilePtrB, layoutBTile, tilePtrC, layoutCTile};
 
+    MK_SYNC_WAIT(syncCtx);
     gemm_op(params);
 }
 
 extern "C" __global__ __aicore__ void tiled_matmul(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmul_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmul_impl(null_ptr, nullptr, 0, 0, noSync);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajor_impl(

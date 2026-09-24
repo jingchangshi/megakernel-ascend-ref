@@ -11,6 +11,7 @@
  */
 #include "kernel_operator.h"
 #include "../op_host/layer_norm_v4_tiling.h"
+#include "mk_sync.h"
 #include "block/block_layer_norm_copy_in_x.h"
 #include "block/block_layer_norm_copy_out.h"
 #include "kernel/kernel_layer_norm.h"
@@ -50,7 +51,7 @@ __aicore__ inline void LaunchLayerNormV4Common(
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_layer_norm_v4_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt)
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     (void)tCnt;
 
@@ -69,15 +70,19 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_layer_norm_v4_impl(
     uint64_t key = tilingData->tilingKey;
 
     if (key == 700) {
+        MK_SYNC_WAIT(syncCtx);
         LaunchLayerNormV4Common<float, float>(x, normalized_shape, gamma, beta, y, mean, rstd, workspace, tiling, tId);
         return;
     } else if (key == 701) {
+        MK_SYNC_WAIT(syncCtx);
         LaunchLayerNormV4Common<half, half>(x, normalized_shape, gamma, beta, y, mean, rstd, workspace, tiling, tId);
         return;
     } else if (key == 702) {
+        MK_SYNC_WAIT(syncCtx);
         LaunchLayerNormV4Common<bfloat16_t, bfloat16_t>(x, normalized_shape, gamma, beta, y, mean, rstd, workspace, tiling, tId);
         return;  
     } else if (key == 710) {
+        MK_SYNC_WAIT(syncCtx);
         LaunchLayerNormV4Common<bfloat16_t, float>(x, normalized_shape, gamma, beta, y, mean, rstd, workspace, tiling, tId);
         return;  
     } 
@@ -85,5 +90,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_layer_norm_v4_impl(
 
 extern "C" __global__ __aicore__ void tiled_layer_norm_v4()
 {
-    tiled_layer_norm_v4_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_layer_norm_v4_impl(nullptr, nullptr, 0, 0, noSync);
 }

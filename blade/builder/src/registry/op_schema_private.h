@@ -32,6 +32,7 @@ struct OpSchema {
     TileSpecFn tileSpec;
     bool coarse{false};
     bool skipPreDispatch{false};
+    bool inlineSync{false};
 };
 
 class OpSchemaRegistry {

@@ -29,6 +29,7 @@ mk::SchemaBuilder defineGroupedMatmulUpGateSchema() {
     op.outputTile("expert")
         .tileDims("e")
         .reads("expert_depend", {axismap::dim("e")});
+    op.inlineSync();
     return op;
 }
 
@@ -53,6 +54,7 @@ mk::SchemaBuilder defineGroupedMatmulDownSchema() {
     op.outputTile("expert")
         .tileDims("e")
         .reads("expert_depend", {axismap::dim("e")});
+    op.inlineSync();
     return op;
 }
 
@@ -105,6 +107,7 @@ mk::SchemaBuilder defineGroupedMatmulGateUpSwigluSchema() {
         .tileDims("e")
         .reads("expert_depend", {axismap::dim("e")});
     op.skipPreDispatch();
+    op.inlineSync();
     return op;
 }
 

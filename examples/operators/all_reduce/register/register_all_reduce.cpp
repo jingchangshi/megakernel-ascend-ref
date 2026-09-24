@@ -13,6 +13,7 @@ mk::SchemaBuilder defineAllReduceSchema() {
     // shmem_buf: 容纳数据拷贝区 + interData 区 (2x 输入大小)，框架在 shmem 上自动分配
     op.workspace("shmem_buf").like(op.input("x")).shape({dim("x", 0), dim("x", 1) * 2}).poolHint(MemoryPool::ShmemRecyclable);
     op.coarse();
+    op.inlineSync();
     return op;
 }
 
@@ -93,6 +94,7 @@ mk::SchemaBuilder defineAllReduceSchema() {
     op.outputTile("y")
         .tileDims("m", "n")
         .reads("x", {axismap::dim("m"), axismap::dim("n")});
+    op.inlineSync();
     return op;
 }
 

@@ -343,24 +343,22 @@ ENABLE_PROFILE=ON ENABLE_PROFILE_AICORE=ON PROFILE_FILTER_LEVEL=3 \
 | 项目 | 内容 |
 |------|------|
 | **设计文档引用** | `docs/runtime_performance_comprehensive_design.md` TC-S1 |
-| **解析目标** | `readCond` / `getTileTask` / `updateCheckCtx` 三个阶段的 trace event |
-| **关键指标** | **L10** 分解: 各阶段 mean/P50/P95/P99 (ns), 占比 (%) |
-| **数据要求** | `PROFILE_FILTER_LEVEL >= 2` (LEVEL_2 采集 checkComplete 内部事件) |
-| **覆盖热点** | **H6** (逐核读 COND) |
+| **解析目标** | `loadOwnedCondCachelines` / `realCheckComplete` 及 `checkComplete1/2/3` / `getTileTask` |
+| **关键指标** | 批量 HBM refresh 与完成扫描的 mean/P50/P95/P99 (ns), 占比 (%) |
+| **数据要求** | `PROFILE_FILTER_LEVEL >= 1`; 进一步分解 `checkComplete` 需 `>= 2` |
+| **覆盖热点** | 64B cacheline 批量 COND 读取与逐核解码 |
 
 **输出解读**:
 ```
 === TC-S1: checkComplete Latency Decomposition ===
   Stage                Count   Mean(ns)    P50(ns)    P95(ns)    P99(ns)   Min(ns)   Max(ns)
   ------------------------------------------------------------------------------------------
-  readCond              7680        320        300        450        600        250       1500
-  getTileTask           5120        180        160        280        400        120       2000
-  updateCheckCtx        5120         45         40         60         90         30        500
+  loadOwnedCondCachelines 256         400        390        450        500        360        800
+  realCheckComplete       256         180        160        280        400        120       2000
 
-  Total checkComplete mean: 545 ns
-  readCond:      58.7%  ← MMIO 读 COND 寄存器占主导
-  getTileTask:   33.0%
-  updateCheckCtx: 8.3%
+  Total polling-pass mean: 580 ns
+  HBM refresh: 69.0%
+  scan:        31.0%
 ```
 
 ### TC-S2: doLaunch 延迟分解
@@ -453,7 +451,7 @@ ENABLE_PROFILE=ON ENABLE_PROFILE_AICORE=ON PROFILE_FILTER_LEVEL=3 \
 | **TC-E1** | `run_bench_e2e.sh --mode=e1` | T1, L1/L12 P50/P95/P99 | 吞吐趋平, 尾部可控 | **是** |
 | **TC-E2** | `run_bench_e2e.sh --mode=e2` | T1, T2, U1 | 线性扩展, 边际递减 | **是** |
 | **TC-R2** | `run_bench_e2e.sh --mode=r2 --save/compare` | T1/L1/L12 回归率 | ≤ 5% 回归 | **是** |
-| **TC-S1** | `run_profile_parse.sh --test=s1` | L10 分解 (ns, %) | readCond 占主导 | 否 |
+| **TC-S1** | `run_profile_parse.sh --test=s1` | 批量 COND refresh/扫描分解 (ns, %) | HBM refresh 占比 | 否 |
 | **TC-S2** | `run_profile_parse.sh --test=s2` | L7 分解 (ns, %) | updateDMB > writeTask | 否 |
 | **TC-S3** | `run_profile_parse.sh --test=s3` | Q2 批量分布 | mean ≈ LAZY_MIN | 否 |
 | **TC-A3** | `run_profile_parse.sh --test=a3` | L9 P50/P95/P99, U1 | U1 > 70% | 否 |

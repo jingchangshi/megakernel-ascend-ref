@@ -18,6 +18,7 @@
 #include "tla/layout.hpp"
 
 #include "strided_batched_matmul_tla.hpp"
+#include "mk_sync.h"
 
 using namespace Catlass;
 using namespace tla;
@@ -29,7 +30,7 @@ constexpr bool transC = true;
 
 extern "C" __attribute__((noinline)) __aicore__ 
 void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, 
-                                uint16_t tId , uint16_t tCnt) { 
+                                uint16_t tId , uint16_t tCnt, MkSyncCtx syncCtx) {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios; 
     __gm__ uint8_t *deviceA = (__gm__ uint8_t*)(ios_ptr[0]); 
     __gm__ uint8_t *deviceB = (__gm__ uint8_t*)(ios_ptr[1]); 
@@ -106,7 +107,7 @@ void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
         typename MatmulKernel::Params params{
             batchCount, (uint32_t)tId, (uint32_t)tCnt, 
             problemShape, deviceA, layoutA, deviceB, layoutB, deviceC, layoutC};
-
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     } else {
         // Swizzle offset is 3 and direction is 1.
@@ -118,12 +119,13 @@ void tiled_matmul_transpose_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
         typename MatmulKernel::Params params{
             batchCount, (uint32_t)tId, (uint32_t)tCnt, 
             problemShape, deviceA, layoutA, deviceB, layoutB, deviceC, layoutC};
-
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     }
 } 
 
 extern "C" __global__ __aicore__ 
-void tiled_matmul_transpose() { 
-    tiled_matmul_transpose_impl(nullptr, nullptr, 0, 0); 
+void tiled_matmul_transpose() {
+    MkSyncCtx noSync{};
+    tiled_matmul_transpose_impl(nullptr, nullptr, 0, 0, noSync);
 }

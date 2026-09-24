@@ -5,6 +5,7 @@
 
 #include "kernel_operator.h"
 #include "../dynamic_quant_v2_tiling_data.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 
@@ -414,7 +415,7 @@ __aicore__ inline void DynamicQuantV2Op::ComputeAsymVF(
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_dynamic_quant_v2_impl(
-    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt) {
+    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx) {
     __gm__ uint64_t *io = (__gm__ uint64_t *)((__gm__ char *)ios);
     __gm__ bfloat16_t *xGm = (__gm__ bfloat16_t *)(io[0]);
     __gm__ fp8_e4m3fn_t *yGm = (__gm__ fp8_e4m3fn_t *)(io[1]);
@@ -443,11 +444,12 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_dynamic_quant_v2_impl
     TPipe pipe;
     DynamicQuantV2Op op;
     op.Init(pipe, xGm, yGm, sGm, oGm, td, tId);
+    MK_SYNC_WAIT(syncCtx);
     op.Process();
 }
 
 extern "C" __attribute__((noinline, used)) __aicore__ void tiled_dynamic_quant_v2_mk_impl(
-    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt) {
+    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx) {
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t *)args;
     uint32_t totalTiles = static_cast<uint32_t>(args_ptr[0]);
     uint32_t perCore = (totalTiles + tCnt - 1) / tCnt;
@@ -455,10 +457,19 @@ extern "C" __attribute__((noinline, used)) __aicore__ void tiled_dynamic_quant_v
     uint32_t end = start + perCore;
     if (end > totalTiles)
         end = totalTiles;
-    for (uint32_t tid = start; tid < end; ++tid)
-        tiled_dynamic_quant_v2_impl(ios, args, static_cast<uint16_t>(tid), static_cast<uint16_t>(totalTiles));
+    bool first = true;
+    for (uint32_t tid = start; tid < end; ++tid) {
+        if (first) {
+            tiled_dynamic_quant_v2_impl(ios, args, static_cast<uint16_t>(tid), static_cast<uint16_t>(totalTiles), syncCtx);
+            first = false;
+        } else {
+            MkSyncCtx noSync{};
+            tiled_dynamic_quant_v2_impl(ios, args, static_cast<uint16_t>(tid), static_cast<uint16_t>(totalTiles), noSync);
+        }
+    }
 }
 
 extern "C" __attribute__((used)) __global__ __aicore__ void tiled_dynamic_quant_v2_mk() {
-    tiled_dynamic_quant_v2_mk_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_dynamic_quant_v2_mk_impl(nullptr, nullptr, 0, 0, noSync);
 }

@@ -11,6 +11,7 @@
 #include "tla/layout.hpp"
 
 #include "a8w4_mx_batched_matmul.hpp"
+#include "mk_sync.h"
 
 using namespace Catlass;
 using namespace tla;
@@ -35,7 +36,7 @@ struct W4A8ConfigBalanced {
 
 template <typename L1Config>
 __aicore__ inline void tiled_matmulA5_w4a8_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -123,27 +124,29 @@ __aicore__ inline void tiled_matmulA5_w4a8_impl(
             deviceC, layoutC, strideC};
 
     MatmulKernel matmulOp;
+    MK_SYNC_WAIT(syncCtx);
     matmulOp(params);
 }
 
 // 根据 shape 选择配置
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t n = (uint32_t)(args_ptr[1]);
     uint32_t k = (uint32_t)(args_ptr[2]);
-    
+
     if (n <= 512 && k >= 2048) {
-        tiled_matmulA5_w4a8_impl<W4A8ConfigLargeK>(ios, args, tId, tCnt);
+        tiled_matmulA5_w4a8_impl<W4A8ConfigLargeK>(ios, args, tId, tCnt, syncCtx);
     } else if (n > 512 && k < 2048) {
-        tiled_matmulA5_w4a8_impl<W4A8ConfigLargeN>(ios, args, tId, tCnt);
+        tiled_matmulA5_w4a8_impl<W4A8ConfigLargeN>(ios, args, tId, tCnt, syncCtx);
     } else {
-        tiled_matmulA5_w4a8_impl<W4A8ConfigBalanced>(ios, args, tId, tCnt);
+        tiled_matmulA5_w4a8_impl<W4A8ConfigBalanced>(ios, args, tId, tCnt, syncCtx);
     }
 }
 
 extern "C" __global__ __aicore__ void tiled_matmulA5_w4a8(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmulA5_w4a8_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmulA5_w4a8_impl(null_ptr, nullptr, 0, 0, noSync);
 }

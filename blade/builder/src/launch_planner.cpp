@@ -209,6 +209,7 @@ static BuiltCbCtxData buildCbCtxData(
         auto &info = storage.counterSyncInfoBuf[i];
         info.depCount = 0;
         info.skipPreDispatch = g.ops[tile.opId].skipPreDispatch;
+        info.inlineSync = g.ops[tile.opId].inlineSync;
         info.nextTileSkipPreDispatch = 0;
         info.myCount = 0;
         info.depListOffset = depListBaseOffset +
@@ -767,7 +768,8 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
             const uint32_t meta = packSyncMeta(static_cast<uint32_t>(info.myCount),
                                                static_cast<uint32_t>(info.depCount),
                                                static_cast<uint32_t>(info.skipPreDispatch),
-                                               static_cast<uint32_t>(info.nextTileSkipPreDispatch));
+                                               static_cast<uint32_t>(info.nextTileSkipPreDispatch),
+                                               static_cast<uint32_t>(info.inlineSync));
             if (!seen[tile.opId]) {
                 firstMeta[tile.opId] = meta;
                 seen[tile.opId] = true;

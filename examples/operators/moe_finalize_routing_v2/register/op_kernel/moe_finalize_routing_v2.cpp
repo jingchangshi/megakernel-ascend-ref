@@ -28,6 +28,7 @@
 
 #include "kernel_operator.h"
 #include "../op_host/moe_finalize_routing_v2_tiling.h"
+#include "mk_sync.h"
 
 #define TILING_KEY_DTYPE_FLOAT_BIG_K_V2 20000
 #define TILING_KEY_DTYPE_FLOAT16_BIG_K_V2 20001
@@ -112,7 +113,7 @@ inline __aicore__ bool TilingKeyIs(MoeFinalizeRoutingV2TilingData& tilingData, i
 // Modified to work with MegaKernel framework: use ios for input/output addresses, args for tiling data
 extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_impl(__gm__ uint8_t* ios,
                                                                                   __gm__ uint8_t* args, uint16_t i,
-                                                                                  uint16_t j)
+                                                                                  uint16_t j, MkSyncCtx syncCtx)
 {
     // Get input/output addresses from ios
     __gm__ uint64_t* ios_ptr = (__gm__ uint64_t*)ios;
@@ -141,71 +142,85 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCutK<float, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_BIG_K_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCutK<half, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_BIG_K_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16CutK<bfloat16_t, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2BF16<bfloat16_t, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_DB_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDb<float, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_DB_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDb<half, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_CUTH_K2_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK2<float, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_CUTH_K2_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK2<half, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_K2_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16CuthK2<bfloat16_t, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_CUTH_K4_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK4<float, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_CUTH_K4_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK4<half, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_K4_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16CuthK4<bfloat16_t, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_CUTH_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuth<float, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_CUTH_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuth<half, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_V2)) {
 #ifdef ENABLE_PLATFORM_A5
@@ -213,28 +228,33 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
             MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, float, true> op(tilingData, pipe);
             op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
                     userWS, i);
+            MK_SYNC_WAIT(syncCtx);
             op.Process(i);
         } else {
             MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, true> op(tilingData, pipe);
             op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
                     userWS, i);
+            MK_SYNC_WAIT(syncCtx);
             op.Process(i);
         }
 #else
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
                 userWS, i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
 #endif
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_DB_ALL_BIAS_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDbAllBias<float, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_DB_ALL_BIAS_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDbAllBias<half, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         // AscendC::printf("[Init]OK\n");
         op.Process(i);
         // AscendC::printf("[Process]i:%d OK\n", i);
@@ -242,81 +262,97 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2BF16AllBias<bfloat16_t, true> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_CUTH_NETWORK_V2)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK2Optimized<float> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_BIG_K_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCutK<float, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_BIG_K_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCutK<half, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_BIG_K_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16CutK<bfloat16_t, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2BF16<bfloat16_t, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_DB_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDb<float, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_DB_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDb<half, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_CUTH_K2_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK2<float, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_CUTH_K2_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK2<half, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_K2_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16CuthK2<bfloat16_t, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_CUTH_K4_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK4<float, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_CUTH_K4_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuthK4<half, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_K4_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16CuthK4<bfloat16_t, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_CUTH_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuth<float, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_CUTH_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpCuth<half, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_CUTH_V2_WITHOUT_BIAS)) {
 #ifdef ENABLE_PLATFORM_A5
@@ -324,38 +360,45 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
             MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, float, false> op(tilingData, pipe);
             op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
                     userWS, i);
+            MK_SYNC_WAIT(syncCtx);
             op.Process(i);
         } else {
             MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, false> op(tilingData, pipe);
             op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
                     userWS, i);
+            MK_SYNC_WAIT(syncCtx);
             op.Process(i);
         }
 #else
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2Bf16Cuth<bfloat16_t, bfloat16_t, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out,
                 userWS, i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
 #endif
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_DB_ALL_BIAS_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDbAllBias<float, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT16_DB_ALL_BIAS_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2FpDbAllBias<half, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     } else if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_BF16_ALL_BIAS_V2_WITHOUT_BIAS)) {
         MoeFinalizeRoutingV2::MoeFinalizeRoutingV2BF16AllBias<bfloat16_t, false> op(tilingData, pipe);
         op.Init(expandedPermutedRows, expandedSrcToDstRow, skip1, skip2, bias, scales, expertForSourceRow, out, userWS,
                 i);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(i);
     }
 }
 
 extern "C" __global__ __aicore__ void moe_finalize_routing_v2()
 {
-    moe_finalize_routing_v2_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    moe_finalize_routing_v2_impl(nullptr, nullptr, 0, 0, noSync);
 }

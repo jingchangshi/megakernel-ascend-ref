@@ -10,6 +10,7 @@ mk::SchemaBuilder defineBenchMatmulSchema() {
         .tileDims("m", "n")
         .reads("A", {axismap::dim("m"), axismap::all()})
         .reads("B", {axismap::all(), axismap::dim("n")});
+    op.inlineSync();
     return op;
 }
 
@@ -47,6 +48,7 @@ mk::SchemaBuilder defineBenchMatmulFullSchema() {
         .tileDims("m", "n")
         .reads("A", {axismap::dim("m"), axismap::all()})
         .reads("B", {axismap::all(), axismap::dim("n")});
+    op.inlineSync();
     return op;
 }
 

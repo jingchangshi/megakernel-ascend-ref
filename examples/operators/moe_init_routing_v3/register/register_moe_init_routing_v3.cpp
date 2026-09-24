@@ -13,6 +13,7 @@ mk::SchemaBuilder defineMoeInitRoutingV3Schema() {
     op.output("expandedX").shape({dim("expertIdx", 0) * dim("expertIdx", 1), dim("x", 1)}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
     op.output("expandedScale").shape({dim("expertIdx", 0) * dim("expertIdx", 1), dim("x", 1) / 32 / 2, cst(2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
     op.coarse();
+    op.inlineSync();
     return op;
 }
 

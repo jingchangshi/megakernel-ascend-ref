@@ -3,6 +3,7 @@
 #include "moe_v3_gather_mxfp8_quant.h"
 // #include "moe_expert_tokens_count.h"
 #include "moe_common.h"
+#include "mk_sync.h"
 
 using namespace MoeInitRoutingV3;
 using namespace TileOps;
@@ -10,7 +11,7 @@ using namespace TileOps;
 #define DTYPE_X half
 
 extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum)
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum, MkSyncCtx syncCtx)
 {
     // ios layout (schema: inputs x,expertIdx,expertIdx,workspace; outputs expandedX,expandedRowIdx,expandedExpertIdx):
     //   io[0]=x, io[1]=expertIdx, io[2]=expertIdx, io[3]=workspace,
@@ -38,6 +39,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
 
     // Native GLM-5.2 quantizes the routed BF16 rows with
     // npu_dynamic_mx_quant(scaleAlg=0), whose OCP path does not clamp amax.
+    MK_SYNC_WAIT(syncCtx);
     MoeGatherOutMxfp8Quant<bfloat16_t, fp8_e4m3fn_t, false> gatherMxfp8QuantOp;
     gatherMxfp8QuantOp.Init(x, sortExpertAndTokenCount, expandedRowIdx, expandedX, expandedScale, tilingDataConstPtr, &pipe, tileIdx, tileNum);
     gatherMxfp8QuantOp.Process();

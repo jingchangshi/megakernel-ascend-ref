@@ -2,6 +2,7 @@
 #include "lib/matmul_intf.h"
 
 #include "kv_quant_sparse_flash_attention.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 
@@ -51,7 +52,8 @@ extern "C" __attribute__((noinline)) __aicore__ void kv_quant_sparse_flash_atten
     __gm__ uint8_t *ios,
     __gm__ uint8_t *args,
     uint16_t tId,
-    uint16_t tCnt)
+    uint16_t tCnt,
+    MkSyncCtx syncCtx)
 {
     Mega::KvQuantSparseFlashAttentionMkParams params = ParseIos(ios);
     __gm__ Mega::KvQuantSparseFlashAttentionTilingDataMla *tiling =
@@ -65,18 +67,24 @@ extern "C" __attribute__((noinline)) __aicore__ void kv_quant_sparse_flash_atten
 
     if (tiling->queryDtype == Mega::QSFA_DTYPE_BFLOAT16) {
         if (tiling->keyDtype == Mega::QSFA_DTYPE_FLOAT8_E4M3FN) {
+            MK_SYNC_WAIT(syncCtx);
             RunTyped<bfloat16_t, fp8_e4m3fn_t, bfloat16_t>(tile, tiling);
         } else if (tiling->keyDtype == Mega::QSFA_DTYPE_HIFLOAT8) {
+            MK_SYNC_WAIT(syncCtx);
             RunTyped<bfloat16_t, hifloat8_t, bfloat16_t>(tile, tiling);
         } else {
+            MK_SYNC_WAIT(syncCtx);
             RunTyped<bfloat16_t, int8_t, bfloat16_t>(tile, tiling);
         }
     } else {
         if (tiling->keyDtype == Mega::QSFA_DTYPE_FLOAT8_E4M3FN) {
+            MK_SYNC_WAIT(syncCtx);
             RunTyped<half, fp8_e4m3fn_t, half>(tile, tiling);
         } else if (tiling->keyDtype == Mega::QSFA_DTYPE_HIFLOAT8) {
+            MK_SYNC_WAIT(syncCtx);
             RunTyped<half, hifloat8_t, half>(tile, tiling);
         } else {
+            MK_SYNC_WAIT(syncCtx);
             RunTyped<half, int8_t, half>(tile, tiling);
         }
     }
@@ -85,5 +93,6 @@ extern "C" __attribute__((noinline)) __aicore__ void kv_quant_sparse_flash_atten
 extern "C" __global__ __aicore__ void kv_quant_sparse_flash_attention()
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_MIX_AIC_1_2);
-    kv_quant_sparse_flash_attention_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    kv_quant_sparse_flash_attention_impl(nullptr, nullptr, 0, 0, noSync);
 }
