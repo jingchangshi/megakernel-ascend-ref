@@ -1,0 +1,37 @@
+"""CPU-only tests for the shared MoE tiling configuration."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+SOURCE = Path(__file__).resolve().parents[2] / "python/blockrt/ops/ascendc/moe_tiling.py"
+spec = importlib.util.spec_from_file_location("moe_tiling_config", SOURCE)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class TestMoeTilingConfig(unittest.TestCase):
+    def test_uses_every_available_aicore_lane(self):
+        self.assertEqual(module.expert_tile_count(256, 8), 8)
+        self.assertEqual(module.expert_tile_count(256, 32), 32)
+        self.assertEqual(module.expert_tile_count(256, 64), 32)
+        self.assertEqual(module.expert_tile_count(16, 64), 16)
+
+    def test_invalid_configuration(self):
+        for args in ((0, 64), (256, 0), (256, 64, 0)):
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    module.expert_tile_count(*args)
+
+    def test_runtime_striping_is_complete_and_balanced(self):
+        for active in (1, 8, 31, 32, 33, 64, 255):
+            tile_count = module.expert_tile_count(256, active)
+            assignments = [list(range(tile, active, tile_count))
+                           for tile in range(tile_count)]
+            flattened = [expert for tile in assignments for expert in tile]
+            self.assertEqual(sorted(flattened), list(range(active)))
+            work = [len(tile) for tile in assignments]
+            self.assertLessEqual(max(work) - min(work), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

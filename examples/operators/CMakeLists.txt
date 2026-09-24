@@ -259,6 +259,7 @@ function(mk_add_example EXAMPLE_NAME)
             -o ${REGISTER_OBJ}
             ${REGISTER_SRC}
         DEPENDS ${REGISTER_SRC} ${EXAMPLE_HEADERS}
+            ${CMAKE_CURRENT_SOURCE_DIR}/common/matmul_dispatch_tiling.h
         WORKING_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR}
         COMMENT "Compiling ${EXAMPLE_NAME} registration with host compiler"
         VERBATIM
@@ -385,6 +386,7 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             -o ${REGISTER_OBJ}
             ${REGISTER_SRC}
         DEPENDS ${REGISTER_SRC} ${EXAMPLE_HEADERS}
+            ${CMAKE_CURRENT_SOURCE_DIR}/common/matmul_dispatch_tiling.h
         WORKING_DIRECTORY ${${EXAMPLE_NAME}_BUILD_DIR}
         COMMENT "Compiling ${EXAMPLE_NAME} registration with host compiler"
         VERBATIM

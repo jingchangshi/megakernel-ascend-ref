@@ -1,4 +1,5 @@
 #include "register_matmulA5_fp8_2d.h"
+#include "../../common/matmul_dispatch_tiling.h"
 
 #include <algorithm>
 
@@ -37,6 +38,10 @@ static std::vector<mk::TileSize> MatmulFP8TransBTilingFunc(
             totalTiles = ((tilingData.N + 256 - 1) / 256);
         }  
     }
+    // Keep the selected L1/L0 shapes intact. MxMatmulTla distributes all
+    // computation blocks over these workers via loopIdx += tileN.
+    totalTiles = detail::matmulDispatchTiles(totalTiles, "matmulA5_fp8_transB",
+                                            tilingData.M, tilingData.N, tilingData.K);
     return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
                                    static_cast<int64_t>(tilingData.N)},
                              static_cast<int64_t>(totalTiles))};

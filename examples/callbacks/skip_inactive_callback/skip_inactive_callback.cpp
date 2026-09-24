@@ -1,4 +1,5 @@
 #include "skip_inactive_callback.h"
+#include <algorithm>
 
 // NOTE: SkipInactiveCtx::prepare() is implemented in
 // blade/builder/src/launch_plan/skip_inactive_prepare.cpp (host-side),
@@ -6,11 +7,12 @@
 // compiled into libbuildGraph.so (x86), not the aarch64 callback .so.
 
 namespace {
-void propagateInactiveExperts(
+void propagateInactiveGroups(
     mk::callbacks::SkipInactiveCtx &ctx,
     uint32_t gmmOpId,
-    uint32_t inactiveExperts) {
-    if (inactiveExperts == 0 || ctx.numExperts == 0) {
+    uint32_t gmmGroupTiles,
+    uint32_t inactiveGroups) {
+    if (inactiveGroups == 0 || gmmGroupTiles == 0) {
         return;
     }
     const uint32_t moeDownOp = gmmOpId + ctx.skipSteps;
@@ -20,10 +22,15 @@ void propagateInactiveExperts(
         return;
     }
 
-    const uint32_t downTilesPerExpert =
-        ctx.ops[moeDownOp].totalTiles / ctx.numExperts;
+    const uint32_t downTileCount = ctx.ops[moeDownOp].totalTiles;
+    if (downTileCount % gmmGroupTiles != 0) {
+        mk_err("[compact_active] incompatible grouped tiles: gmm=%u down=%u",
+               gmmGroupTiles, downTileCount);
+        return;
+    }
+    const uint32_t downTilesPerGroup = downTileCount / gmmGroupTiles;
     const int32_t completedDownTiles = static_cast<int32_t>(
-        inactiveExperts * downTilesPerExpert);
+        inactiveGroups * downTilesPerGroup);
     const uint32_t downTile0Index = ctx.ops[moeDownOp].baseIndex;
     const auto &downTile0 = ctx.tiles[downTile0Index];
     const auto *tos = ctx.edges + downTile0.offset;
@@ -90,9 +97,17 @@ struct SkipInactivePolicy {
         }
 
         const uint32_t activeCount = static_cast<uint32_t>(activeCountValue);
-        const uint32_t tilesPerExpert =
-            ctx.ops[gmmOpId].totalTiles / ctx.numExperts;
-        readyTiles.reserve(activeCount * tilesPerExpert);
+        const uint32_t groupTileCount = ctx.ops[gmmOpId].totalTiles;
+        const uint32_t expertTileCount = ctx.expertsPerTile;
+        if (groupTileCount == 0 || expertTileCount == 0 ||
+            groupTileCount != std::min(ctx.numExperts, expertTileCount)) {
+            mk_err("[compact_active] invalid expert lanes gmm=%u experts=%u lanes=%u tiles=%u",
+                   gmmOpId, ctx.numExperts, ctx.expertsPerTile, groupTileCount);
+            return true;
+        }
+
+        // Each leading tile is one AICore lane. Kernels stripe compact active
+        // expert ordinals over tileCount, so all available lanes participate.
         for (uint32_t i = 0; i < activeCount; ++i) {
             const int32_t expertValue = activeExperts[i + 1];
             if (expertValue < 0 ||
@@ -101,15 +116,16 @@ struct SkipInactivePolicy {
                        expertValue, i);
                 continue;
             }
-            const uint32_t expert = static_cast<uint32_t>(expertValue);
-            const uint32_t first =
-                ctx.ops[gmmOpId].baseIndex + expert * tilesPerExpert;
-            for (uint32_t tile = 0; tile < tilesPerExpert; ++tile) {
-                readyTiles.push_back(first + tile);
-            }
         }
 
-        propagateInactiveExperts(ctx, gmmOpId, ctx.numExperts - activeCount);
+        const uint32_t activeTileCount = std::min(activeCount, groupTileCount);
+        readyTiles.reserve(activeTileCount);
+        for (uint32_t tile = 0; tile < activeTileCount; ++tile) {
+            readyTiles.push_back(ctx.ops[gmmOpId].baseIndex + tile);
+        }
+
+        propagateInactiveGroups(
+            ctx, gmmOpId, groupTileCount, groupTileCount - activeTileCount);
         return true;
     }
 };

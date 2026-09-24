@@ -42,6 +42,7 @@ struct SessionDesc {
     // Session uses the plain CbCtxBase path.
     uint32_t numExperts{0};
     uint32_t skipSteps{0};
+    uint32_t moeExpertsPerTile{1};
     // Enables graph-driven static fusion for operators that opt in through
     // their registration metadata. Disabled by default for compatibility.
     bool enableStaticFusion{false};

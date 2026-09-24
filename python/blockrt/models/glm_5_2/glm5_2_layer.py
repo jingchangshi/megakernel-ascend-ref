@@ -8,6 +8,7 @@ Reference: vLLM ``DeepseekV2Attention`` / ``DeepseekV2MoE``
 https://github.com/vllm-project/vllm/blob/main/vllm/model_executor/models/deepseek_v2.py
 """
 
+import os
 from typing import Dict, Optional, Tuple
 
 import torch
@@ -127,6 +128,7 @@ class Glm52DenseMLP(nn.Module):
             "swiglu_output", computed_swiglu, swiglu_override
         )
         out = self.down_proj(down_input)
+        local_out = out
         print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
@@ -137,6 +139,7 @@ class Glm52DenseMLP(nn.Module):
             "input_siluAndMulOp": gate_up_input,
             "output_siluAndMulOp": computed_swiglu,
             "input_downProjOp": down_input,
+            "output_downProjLocalOp": local_out,
             "output_downProjOp": out,
             "dense_gate_up_output": computed_gate_up,
             "dense_swiglu_output": computed_swiglu,
@@ -169,6 +172,7 @@ class Glm52DenseMLP(nn.Module):
         h_fp8, h_scale = torch.ops.mk_ascendc.dynamic_mx_quant(down_input)
         # Row parallel: partial [M, hidden_size], then allreduce
         out = self.down_proj(h_fp8, h_scale)
+        local_out = out
         print(f"[Glm52DenseMLP]{out.shape=}", flush=True)
         if self.tp_size > 1:
             out = self.all_reduce(out)
@@ -181,6 +185,7 @@ class Glm52DenseMLP(nn.Module):
             "input_downProjOp": down_input,
             "dense_down_quantized_input": h_fp8,
             "dense_down_input_scale": h_scale,
+            "output_downProjLocalOp": local_out,
             "output_downProjOp": out,
             "dense_gate_up_output": computed_up,
             "dense_swiglu_output": computed_swiglu,
@@ -286,6 +291,9 @@ class Glm52MoEExpert(nn.Module):
         )
         self.up_proj = W4A8GroupedLinear(num_experts, up_in_features, up_out_features, 32, 16, True)
         self.activ = SwigluGroupQuant(-1, model_args.num_experts_per_tok)
+        self.fuse_gateup_swiglu = os.getenv(
+            "MK_GLM52_FUSED_GATEUP_SWIGLU", "1"
+        ).strip().lower() not in {"0", "false", "off"}
         actual_out = down_out_features
         self.w2_weight = nn.Parameter(
             torch.empty([num_experts, (down_in_features // block_in // 2), 
@@ -307,18 +315,37 @@ class Glm52MoEExpert(nn.Module):
         # Sort/count emits the cumulative group list together with the active
         # expert list; no standalone prefix-sum tile is needed.
         routedInput = expandedXOut
-        gateUpOut, ready_expert = self.up_proj(
-            routedInput,
-            expertCumsum,
-            expanded_scale,
-            activeExperts,
-            self.w13_weight,
-            self.w13_weight_scale,
-        )
-        # Pass group_list (expertTokensCountOrCumsumOut) and expert_depend (ready_expert) for expert-based tiling
-        swigluQuant, swigluScale, swigluOrigin, ready_expert_swiglu = self.activ(
-            gateUpOut, expertCumsum, ready_expert
-        )
+        if self.fuse_gateup_swiglu:
+            (
+                gateUpOut,
+                swigluQuant,
+                swigluScale,
+                swigluOrigin,
+                ready_expert_swiglu,
+            ) = self.up_proj.forward_swiglu_quant(
+                routedInput,
+                expertCumsum,
+                expanded_scale,
+                activeExperts,
+                self.w13_weight,
+                self.w13_weight_scale,
+                activeExperts,
+            )
+        else:
+            gateUpOut, ready_expert = self.up_proj(
+                routedInput,
+                expertCumsum,
+                expanded_scale,
+                activeExperts,
+                self.w13_weight,
+                self.w13_weight_scale,
+            )
+            (
+                swigluQuant,
+                swigluScale,
+                swigluOrigin,
+                ready_expert_swiglu,
+            ) = self.activ(gateUpOut, expertCumsum, ready_expert)
         downOut, ready_expert_ = self.down_proj(
             swigluQuant,
             expertCumsum,
@@ -326,6 +353,7 @@ class Glm52MoEExpert(nn.Module):
             ready_expert_swiglu,
             self.w2_weight,
             self.w2_weight_scale,
+            activeExperts,
         )
         x_out = self.finalize_routing(
             downOut, expandedRowIdxOut, expert_idx_out, topk_out, skip1=skip1

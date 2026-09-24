@@ -17,11 +17,12 @@ from blockrt.opnode.types import KernelType, OpType
 from blockrt.ops.registry import _get_capture_context
 
 from blockrt.constants import kernel_object_path
+from .moe_tiling import expert_tile_count
 
 
 # ── Meta (abstract) impl for PT2 shape inference ──────────────────────────
 @torch.library.impl_abstract("mk_ascendc::grouped_matmul_w4a8")
-def _meta_grouped_matmul_w4a8(x, w, group_list, scale_a, scale_b, num_experts):
+def _meta_grouped_matmul_w4a8(x, w, group_list, scale_a, scale_b, active_experts, expert_depend, num_experts, tile_n, gate_up=False):
     M, N = x.shape[0], w.shape[2] * w.shape[3]
     return x.new_empty(M, N, dtype=torch.float16)
 
@@ -44,6 +45,7 @@ def _impl_grouped_matmul_w4a8(
     group_list: Tensor,
     scale_a: Tensor,
     scale_b: Tensor,
+    active_experts: Tensor,
     expert_depend: Tensor,
     num_experts: int,
     tile_n: int = 256,
@@ -57,6 +59,8 @@ def _impl_grouped_matmul_w4a8(
         group_list: Expert row  [num_experts] int64 — cumsum of rows per expert.
         scale_a:    Activation  [M, ceil(K/32)] FP8_E8M0 per-block scale.
         scale_b:    Weight      [num_experts, N, ceil(K/32)] FP8_E8M0 scale.
+        active_experts: Runtime ``[count, expert_id...]`` table from routing.
+        expert_depend: Tile-graph dependency signal from the preceding stage.
         num_experts: Number of experts (groups).
         tile_n:     N-tile size for kernel (default 256).
 
@@ -107,10 +111,13 @@ def _impl_grouped_matmul_w4a8(
         expert = torch.empty_like(group_list, device=x.device)
         opnode = OpNode.from_capture(
             op_name="tiled_grouped_matmul_gateup_w4a8" if gate_up else "tiled_grouped_matmul_down_w4a8",
-            inputs=[x, w, group_list, scale_a, scale_b, expert_depend],
+            inputs=[x, w, group_list, scale_a, scale_b, active_experts, expert_depend],
             outputs=[out, expert],
             kernel_bundle=_kernel_bundle,
-            attrs={"num_experts": num_experts, "tile_n": tile_n},
+            attrs={"num_experts": num_experts, "tile_n": tile_n,
+                   "expert_tile_count": expert_tile_count(
+                       int(w.shape[0]), int(x.shape[0])
+                   )},
             input_shape_overrides={1: logical_w_shape},
         )
         return ctx.record(opnode)

@@ -31,18 +31,18 @@ struct Tile {
 #define COUNTER_INTERVAL 64
 #endif
 // 与 runtime/utils.h 中的 CounterSyncInfo 布局一致
-// 注意: 序列化时 myCounter/depList 存的是相对偏移(byte offset),
-// 在 AI CPU 侧 SetCounterSyncInfo 中修正为绝对地址
+// myCounter/depList 存的是相对 counters 首地址的"字节偏移"(uint32), 序列化原样下发;
+// AI Core 侧通过 AicCtx.countersBase + offset 重建绝对地址, 不再在 SetCounterSyncInfo 重定位.
 #define COUNTER_DEP_MAX_NUM 768
 #define MY_COUNTER_MAX_NUM 8
 
 struct __attribute__((aligned(64))) HostCounterSyncInfo {
     uint16_t myCount;
-    uint64_t myCounter[MY_COUNTER_MAX_NUM];      // 相对偏移: MY_COUNTER_MAX_NUM * sizeof(uint64_t), 自身节点+虚拟节点
+    uint32_t myCounter[MY_COUNTER_MAX_NUM];      // 相对 countersBase 的字节偏移, 自身节点+虚拟节点
     uint16_t depCount;                           // 出边数
     uint16_t skipPreDispatch;
     uint16_t nextTileSkipPreDispatch;
-    uint64_t depList[COUNTER_DEP_MAX_NUM];        // 相对偏移: COUNTER_DEP_MAX_NUM * sizeof(uint64_t)
+    uint32_t depListOffset;       // 相对 countersBase 的字节偏移, 指向 dst 计数器
 };
 
 // Stable callback ABI. This struct is intentionally POD-like so it can be copied
@@ -57,6 +57,7 @@ struct CbCtxBase {
     const char *opTypesData{nullptr};                 // size: opCount * opTypeStride
     int32_t *counters{nullptr};                       // size: totalTileCount (indegree counter)
     int32_t *countersCopy{nullptr};                       // size: totalTileCount (indegree counter)
+    const uint32_t *counterDepList{nullptr};          // size: edgeCount (packed per-tile successor offsets)
     const HostCounterSyncInfo *counterSyncInfo{nullptr}; // size: totalTileCount (per-tile sync info)
     uint32_t opTypeStride{0};
     uint32_t opCount{0};
@@ -214,6 +215,7 @@ inline size_t CbCtxBase::serializedSize() const {
     cursor = alignUp(cursor, 64); // 确保counters的起始位置是64位对齐, aicore.cpp dcci接口刷新1个完整cacheline
     reserveSegment<int32_t>(cursor, totalTileCount * COUNTER_INTERVAL / sizeof(int32_t));                           // counters
     reserveSegment<int32_t>(cursor, totalTileCount * COUNTER_INTERVAL / sizeof(int32_t));                           // countersCopy
+    reserveSegment<uint32_t>(cursor, edgeCount);
     reserveSegment<HostCounterSyncInfo>(cursor, totalTileCount);               // per-tile sync info
     return cursor;
 }
@@ -238,6 +240,7 @@ inline std::vector<uint8_t> CbCtxBase::serialize() const {
     writeScalarConst<uint64_t>(blob.data(), 0, cursor); // countersSegmentOffset
     writeSegment<int32_t>(blob.data(), cursor, counters, totalTileCount * COUNTER_INTERVAL / sizeof(int32_t));
     writeSegment<int32_t>(blob.data(), cursor, countersCopy, totalTileCount * COUNTER_INTERVAL / sizeof(int32_t));
+    writeSegment<uint32_t>(blob.data(), cursor, counterDepList, edgeCount);
     writeSegment<HostCounterSyncInfo>(blob.data(), cursor, counterSyncInfo, totalTileCount);
 
     return blob;
@@ -246,24 +249,10 @@ inline std::vector<uint8_t> CbCtxBase::serialize() const {
 inline void CbCtxBase::SetCounterSyncInfo()
 {
     std::memcpy(counters, countersCopy, totalTileCount * COUNTER_INTERVAL);
-    const uint64_t offset = reinterpret_cast<uint64_t>(counters);
-    for (int i = 0; i < totalTileCount; ++i) {
-        auto &info = const_cast<HostCounterSyncInfo &>(counterSyncInfo[i]);
-        if (info.myCount > 0 && reinterpret_cast<uint64_t>(info.myCounter[0]) >= offset) {
-            break;  // 已重定位, 跳过后续tile
-        }
-        for (int j = 0; j < info.myCount; ++j) {
-            info.myCounter[j] = info.myCounter[j] + offset;
-        }
-
-        if (info.depCount > 0 && reinterpret_cast<uint64_t>(info.depList[0]) >= offset) {
-            break;  // 已重定位, 跳过后续tile
-        }
-        for (int j = 0; j < info.depCount; ++j) {
-            info.depList[j] = info.depList[j] + offset;
-        }
-    }
+    // myCounter/depList 保持相对 counters 首地址的字节偏移, 不再在此重定位为绝对地址;
+    // AI Core 通过 AicCtx.countersBase + offset 重建计数器绝对地址.
 #ifdef DEBUG
+    const uint32_t counterStride = COUNTER_INTERVAL / static_cast<uint32_t>(sizeof(int32_t));
     for (int i = 0; i < totalTileCount && i < 500; ++i) {
         auto &info = const_cast<HostCounterSyncInfo &>(counterSyncInfo[i]);
         const auto &tile = tiles[i];
@@ -273,38 +262,24 @@ inline void CbCtxBase::SetCounterSyncInfo()
             + ", myCounter=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
             if (j > 0) depStr += ", ";
-            if (reinterpret_cast<uint64_t>(info.myCounter[j]) >= offset) {
-                depStr += std::to_string((info.myCounter[j] - offset) / COUNTER_INTERVAL);
-            } else {
-                depStr += std::to_string(info.myCounter[j] / COUNTER_INTERVAL);
-            }
-        };
+            depStr += std::to_string(info.myCounter[j] / COUNTER_INTERVAL);
+        }
         depStr += "], depList=[";
+        const auto *depList = reinterpret_cast<const uint32_t *>(
+            reinterpret_cast<const uint8_t *>(counters) + info.depListOffset);
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            if (reinterpret_cast<uint64_t>(info.depList[j]) >= offset) {
-                depStr += std::to_string((info.depList[j] - offset) / COUNTER_INTERVAL);
-            } else {
-                depStr += std::to_string(info.depList[j] / COUNTER_INTERVAL);
-            }
+            depStr += std::to_string(depList[j] / COUNTER_INTERVAL);
         }
         depStr += "], myCounterValue=[";
         for (uint32_t j = 0; j < info.myCount; ++j) {
             if (j > 0) depStr += ", ";
-            if (reinterpret_cast<uint64_t>(info.myCounter[j]) >= offset) {
-                depStr += std::to_string(counters[(info.myCounter[j] - offset) / COUNTER_INTERVAL * 16]);
-            } else {
-                depStr += std::to_string(counters[info.myCounter[j] / COUNTER_INTERVAL * 16]);
-            }
+            depStr += std::to_string(counters[info.myCounter[j] / COUNTER_INTERVAL * counterStride]);
         };
         depStr += "], depListValue=[";
         for (uint32_t j = 0; j < info.depCount; ++j) {
             if (j > 0) depStr += ", ";
-            if (reinterpret_cast<uint64_t>(info.depList[j]) >= offset) {
-                depStr += std::to_string(counters[(info.depList[j] - offset) / COUNTER_INTERVAL * 16]);
-            } else {
-                depStr += std::to_string(counters[info.depList[j] / COUNTER_INTERVAL * 16]);
-            }
+            depStr += std::to_string(counters[depList[j] / COUNTER_INTERVAL * counterStride]);
         };
         depStr += "]";
 
@@ -336,6 +311,7 @@ inline bool CbCtxBase::deserialize(const void *blob) {
     cursor = alignUp(cursor, 64); // 确保counters的起始位置是64位对齐, aicore.cpp dcci接口刷新1个完整cacheline
     counters = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount) * COUNTER_INTERVAL / sizeof(int32_t)));
     countersCopy = const_cast<int32_t *>(readSegment<int32_t>(src, cursor, static_cast<size_t>(totalTileCount) * COUNTER_INTERVAL / sizeof(int32_t)));
+    counterDepList = readSegment<uint32_t>(src, cursor, static_cast<size_t>(edgeCount));
     counterSyncInfo = readSegment<HostCounterSyncInfo>(src, cursor, static_cast<size_t>(totalTileCount));
     return true;
 }

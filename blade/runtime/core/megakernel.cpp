@@ -646,6 +646,12 @@ inline void fill_aic_ctx_meta(AicCtx *ctx, const DevEnv &env, size_t opLen,
     ctx->ioCapacity = OpHandle::kIoCapacity;
     ctx->profileFlags = env.profileFlags;
     ctx->profileFilterLevel = env.profileFilterLevel;
+    // counters 数组在 GM 中的首地址 = cbData 设备地址 + 序列化头部记录的 counters 段偏移.
+    // setup_cb_data 先于 setup_or_update_ctx 执行, 故 env.cbData / env.cbDependScoreBoardOffset
+    // 在此已就绪. CounterSyncInfo.myCounter/depList 存的是相对此地址的字节偏移, AICore 用
+    // countersBase + offset 重建计数器绝对地址 (与 AICPU 侧 g_ctx.counters 完全一致).
+    ctx->countersBase = reinterpret_cast<__gm__ uint8_t*>(
+        reinterpret_cast<uintptr_t>(env.cbData) + env.cbDependScoreBoardOffset);
 }
 
 void init_aic_ctx(AicCtx *ctx, const DevEnv &env, size_t opLen, uint32_t blockDim, const std::string &cb)
@@ -679,6 +685,7 @@ int fill_op_ctx_table(DevEnv &env, OpHandle oh[], size_t opLen, AicCtx *ctx,
         y.tiling_offset = static_cast<uint32_t>(args_start - ctx_base);
         y.type = OP_TYPE_CUBE + (static_cast<uint32_t>(x.kernel_type) & OP_TYPE_MASK);
         y.kernel_type = x.kernel_type;
+        y.syncMeta = x.unifiedSyncMeta;
         size_t totalCtxSize = static_cast<size_t>(args_start - ctx_base) + x.tilingDataSize;
         if (totalCtxSize > MEGA_MAX_AIC_CTX_SIZE) {
             std::cerr << "MEGA Error: ctx buffer overflow at op " << i
