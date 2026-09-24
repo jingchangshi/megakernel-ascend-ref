@@ -115,9 +115,7 @@ def _impl_grouped_matmul_w4a8(
             outputs=[out, expert],
             kernel_bundle=_kernel_bundle,
             attrs={"num_experts": num_experts, "tile_n": tile_n,
-                   "expert_tile_count": expert_tile_count(
-                       int(w.shape[0]), int(x.shape[0])
-                   )},
+                   "expert_tile_count": expert_tile_count(int(w.shape[0]))},
             input_shape_overrides={1: logical_w_shape},
         )
         return ctx.record(opnode)

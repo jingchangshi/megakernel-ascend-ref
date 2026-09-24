@@ -10,21 +10,24 @@ spec.loader.exec_module(module)
 
 
 class TestMoeTilingConfig(unittest.TestCase):
-    def test_uses_every_available_aicore_lane(self):
-        self.assertEqual(module.expert_tile_count(256, 8), 8)
-        self.assertEqual(module.expert_tile_count(256, 32), 32)
-        self.assertEqual(module.expert_tile_count(256, 64), 32)
-        self.assertEqual(module.expert_tile_count(16, 64), 16)
+    def test_lane_count_is_batch_independent(self):
+        # The lane count must not depend on the captured batch shape, so
+        # every routed op in a graph (including the mixed extend/decode
+        # steps of the fused MTP draft) agrees on one session-wide value.
+        self.assertEqual(module.expert_tile_count(8), 8)
+        self.assertEqual(module.expert_tile_count(16), 16)
+        self.assertEqual(module.expert_tile_count(256), 32)
+        self.assertEqual(module.expert_tile_count(512), 32)
 
     def test_invalid_configuration(self):
-        for args in ((0, 64), (256, 0), (256, 64, 0)):
+        for args in ((0,), (256, 0)):
             with self.subTest(args=args):
                 with self.assertRaises(ValueError):
                     module.expert_tile_count(*args)
 
     def test_runtime_striping_is_complete_and_balanced(self):
         for active in (1, 8, 31, 32, 33, 64, 255):
-            tile_count = module.expert_tile_count(256, active)
+            tile_count = module.expert_tile_count(256)
             assignments = [list(range(tile, active, tile_count))
                            for tile in range(tile_count)]
             flattened = [expert for tile in assignments for expert in tile]
