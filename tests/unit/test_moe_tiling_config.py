@@ -10,6 +10,19 @@ spec.loader.exec_module(module)
 
 
 class TestMoeTilingConfig(unittest.TestCase):
+    def test_fused_down_preserves_full_core_waves(self):
+        for tokens in (8, 16, 32):
+            self.assertEqual(module.fused_down_tile_n(tokens, 6144, 256), 512)
+        for tokens in (1, 2, 3, 4, 5, 6, 7):
+            self.assertEqual(module.fused_down_tile_n(tokens, 6144, 256), 256)
+        self.assertEqual(module.fused_down_tile_n(8, 6208, 256), 256)
+        self.assertEqual(module.fused_down_tile_n(8, 6144, 320), 256)
+        # Selection is derived from resources, not a particular model width.
+        self.assertEqual(module.fused_down_tile_n(4, 4096, 128), 512)
+        for args in ((0, 6144, 256), (8, 0, 256), (8, 6144, 0), (8, 6144, 256, 0)):
+            with self.assertRaises(ValueError):
+                module.fused_down_tile_n(*args)
+
     def test_uses_every_available_aicore_lane(self):
         self.assertEqual(module.expert_tile_count(256, 8), 8)
         self.assertEqual(module.expert_tile_count(256, 32), 32)

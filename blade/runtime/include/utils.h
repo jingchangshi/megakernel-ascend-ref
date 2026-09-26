@@ -32,8 +32,8 @@ enum AicDfxSts{
 #define TASK_RING_SIZE 16
 static_assert((TASK_RING_SIZE & (TASK_RING_SIZE - 1)) == 0,
               "TASK_RING_SIZE must be a power of two");
-static_assert(TASK_RING_SIZE < 256,
-              "uint8 cond counter must exceed the in-flight ring size");
+static_assert(TASK_RING_SIZE * 2 < 256,
+              "uint8 cond counter must exceed all in-flight notifications");
 #define MAX_BYTE_SIZE (67584)  // 每个ringbuffer最大空间占用
 #define NUM_RINGS 5      // 最多申请多少个ringbuffer
 
@@ -91,6 +91,7 @@ struct __attribute__((aligned(64))) CounterSyncInfo {
     uint32_t myCounter[MY_COUNTER_MAX_NUM];      // 相对 countersBase 的字节偏移, 自身节点+虚拟节点
     uint16_t depCount;                           // 出边数
     uint16_t skipPreDispatch;
+    uint16_t inlineSync;  // Must match builder HostCounterSyncInfo.
     uint16_t nextTileSkipPreDispatch;
     uint32_t depListOffset;
 };
@@ -168,8 +169,8 @@ struct __attribute__((aligned(64))) AicLocal{
     uint16_t globalBlockID;
     volatile uint32_t dfxSts; //for dfx and handshake
     // 该核在 cond region 中的 int32 设备地址(按 AICPU 线程分段布局, handShakeAic 时由 AICPU 写入)。
-    // A5: 每核独占 4 字节 int32 槽, atomicAdd 直接加不污染邻居; A3: st_dev 写槽内字节0 (主机按 int32 读,
-    // 高位字节恒 0)。布局: 段内每核占 4 字节, segSize 按 4B*segCidCnt 向 64 对齐。
+    // A5: 每核独占 4 字节 int32 槽, atomicAdd 直接加不污染邻居; A3 使用 COND 寄存器通知。
+    // 布局: 段内每核占 4 字节, segSize 按 4B*segCidCnt 向 64 对齐。
     __gm__ int32_t* condAddr = nullptr;
     TaskEle ring[TASK_RING_SIZE]__attribute__((aligned(64))); //aicore read-only, or will have data inconsistency
 };
@@ -266,7 +267,6 @@ static inline uint64_t packLaunchMeta(MK_KernelType kernelType,
                                       uint32_t opSyncMeta, int curTid)
 {
     uint32_t syncMeta = 0;
-#if defined(ENABLE_PRE_DISPATCH)
     if (opSyncMeta != SYNC_META_SENTINEL) {
         // Unified: builder pre-aggregated, reuse directly.
         syncMeta = opSyncMeta;
@@ -276,11 +276,12 @@ static inline uint64_t packLaunchMeta(MK_KernelType kernelType,
 	uint32_t skipPreDispatch = static_cast<uint32_t>(dependInfo->skipPreDispatch);
 	uint32_t nextTileSkipPreDispatch = static_cast<uint32_t>(dependInfo->nextTileSkipPreDispatch);
 
-        syncMeta = packSyncMeta(myCount, depCount, skipPreDispatch, nextTileSkipPreDispatch);
+        syncMeta = packSyncMeta(myCount, depCount, skipPreDispatch, nextTileSkipPreDispatch,
+                                static_cast<uint32_t>(dependInfo->inlineSync));
     }
-#else
-    (void)dependInfo;
-    (void)opSyncMeta;
+#if !defined(ENABLE_PRE_DISPATCH)
+    // Kernel ABI is independent of dependency pre-dispatch. Keep only its bit.
+    syncMeta &= (1U << TASK_SYNC_INLINE_SYNC_SHIFT);
 #endif
     return static_cast<uint64_t>(static_cast<uint32_t>(kernelType))
          | (static_cast<uint64_t>(syncMeta) << 32U);

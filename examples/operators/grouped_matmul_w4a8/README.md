@@ -2,6 +2,46 @@
 # MegaKernel 
 > **注意**：社区包暂不支持 950 能力，后续支持的版本敬请期待。
 引用自 Catlass WeightQuantA8W4GroupedMxMatmul 算子
+
+## GLM5.2 W4A8 UB 融合
+
+两段 UB 融合默认开启，无需设置环境变量。重新编译设备核和主机注册后启动即可。
+以下开关可显式控制融合（默认均为 `1`）：
+
+```bash
+export MK_GLM52_FUSED_GATEUP_SWIGLU=1
+export MK_GLM52_FUSED_GATEUP_UB=1
+export MK_GLM52_FUSED_DOWN_FINALIZE=1
+```
+
+设置 `MK_GLM52_FUSED_GATEUP_UB=0` 或 `MK_GLM52_FUSED_DOWN_FINALIZE=0`
+可分别关闭两段 UB 融合；设置 `MK_GLM52_FUSED_GATEUP_SWIGLU=0` 可关闭 gate/up 与 SwiGLU 的组合路径。
+
+融合核使用两个结果槽。在预取下一块权重后，Vector 处理上一块结果；
+Cube 仅在复用对应槽时等待归还，结束时排空未完成槽。结果槽与 Catlass
+权重解包的 UB 区域分离。BF16 舍入、SwiGLU/MX 量化和 top-k 累加顺序保持不变。
+Dump 构建保留 gate/up、SwiGLU origin 和 down 中间结果；普通构建只写实际消费的输出。
+
+Gate/up 默认 N256。Down 在 N512 能形成完整且均衡的 32 核任务轮次、没有 N 尾块、
+且 K 不超过两个 K128 权重槽时自动选择 N512，否则使用 N256。
+N512 使用 K128 和一份 L0B 缓冲以满足片上容量；不能仅修改 N 常量。
+
+设备验证脚本支持中间结果逐位对照、改变输入的 replay 和串联 MoE 图计时：
+
+```bash
+# 生产自动分块与双缓冲
+python3 -m blockrt.ops_test.test_grouped_matmul_fusion \
+  --device 0 --tokens 8 --experts 256 --replays 6 --vary-input \
+  --benchmark 20 --graph-batch 8
+# 原串行同步/N256 对照（两段仍为 UB 融合）
+python3 -m blockrt.ops_test.test_grouped_matmul_fusion \
+  --device 0 --tokens 8 --experts 256 --pipeline-depth 1 --down-n 256 \
+  --benchmark 20 --graph-batch 8
+```
+
+`device_us` 是设备事件测得的串联图平均每段 MoE 耗时，包含 MegaKernel 内部调度。
+测试显式保留并对照中间结果；计时另外使用关闭中间结果写出的图。
+`--gate-n`、`--down-n` 和 `--pipeline-depth` 用于对照试验，不需要增加生产环境变量。
 ## 功能介绍
 - 演示 Ascend 950 上的伪量化场景下的 Group Mx Matmul 矩阵乘法：左矩阵 A 与伪量化后的右矩阵 B 经 MX 缩放（`float8_e8m0`）后在 Cube 上完成乘加，输出为 FP16。
 - 本示例中 A 元素类型为 `float8_e4m3_t`，B 元素类型为 `float4_e2m1x2_t`；缩放因子为 `float8_e8m0_t`。未启用 Bias（`ElementBias` 为 `void`）。

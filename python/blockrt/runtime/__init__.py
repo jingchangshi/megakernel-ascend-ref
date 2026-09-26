@@ -249,15 +249,30 @@ class MegakernelRuntime(BaseRuntime):
         desc.aicpuBlockDim = 2
         desc.numExperts = self._num_experts
         desc.skipSteps = self._skip_steps
+        independent_moe_tiles = any(
+            node.op_name in {
+                "tiled_grouped_matmul_down_nsplit_w4a8",
+                "tiled_grouped_matmul_gateup_swiglu_ub_w4a8",
+                "tiled_grouped_matmul_finalize_ub_w4a8",
+            }
+            for node in self._nodes
+        )
+        if independent_moe_tiles:
+            # SkipInactive propagates completion across matching expert lanes.
+            # N-split down lanes have different ownership (even if counts match),
+            # so use ordinary graph dependencies and dispatch all tiles.
+            desc.callbackLibPath = self._find_so("libdefault_callback.so")
+            desc.numExperts = 0
+            desc.skipSteps = 0
         # Legacy C++ field name; GLM stores the routed expert AICore lane count.
         if hasattr(desc, "moeExpertsPerTile"):
             routed_tile_counts = {
                 int(node.attrs["expert_tile_count"])
                 for node in self._nodes
-                if node.attrs.get("num_experts") == self._num_experts
+                if desc.numExperts and node.attrs.get("num_experts") == desc.numExperts
                 and "expert_tile_count" in node.attrs
             }
-            if self._num_experts and len(routed_tile_counts) != 1:
+            if desc.numExperts and len(routed_tile_counts) != 1:
                 raise RuntimeError(
                     "Expected one routed MoE expert_tile_count value, got "
                     f"{sorted(routed_tile_counts)}"
