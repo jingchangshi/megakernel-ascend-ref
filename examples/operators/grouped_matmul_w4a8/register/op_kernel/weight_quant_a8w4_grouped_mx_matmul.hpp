@@ -66,6 +66,7 @@ public:
         uint32_t tileId; // tile 代替核心分配任务
         uint32_t tileN;// 总共多少 tile
         uint32_t expertTileCount;
+        bool splitN;
         GM_ADDR ptrGroupList;
         GM_ADDR ptrActiveExperts;
         GM_ADDR ptrA;
@@ -88,14 +89,14 @@ public:
         CATLASS_HOST_DEVICE
         Params(
             GemmCoord const& problemShape_, uint32_t problemCount_, 
-            uint32_t tileId_, uint32_t tileN_, uint32_t expertTileCount_,
+            uint32_t tileId_, uint32_t tileN_, uint32_t expertTileCount_, bool splitN_,
             GM_ADDR ptrGroupList_, GM_ADDR ptrActiveExperts_, GM_ADDR ptrA_,
             LayoutA layoutA_, GM_ADDR ptrB_, LayoutPrologueB layoutPrologueB_, GM_ADDR ptrMxScaleA_,
             LayoutMxScaleA layoutMxScaleA_, GM_ADDR ptrMxScaleB_, LayoutMxScaleB layoutMxScaleB_, GM_ADDR ptrC_,
             LayoutC layoutC_, GM_ADDR ptrBias_ = nullptr)
             : problemShape(problemShape_),
               problemCount(problemCount_),
-              tileId(tileId_), tileN(tileN_), expertTileCount(expertTileCount_),
+              tileId(tileId_), tileN(tileN_), expertTileCount(expertTileCount_), splitN(splitN_),
               ptrGroupList(ptrGroupList_),
               ptrActiveExperts(ptrActiveExperts_),
               ptrA(ptrA_),
@@ -118,6 +119,7 @@ public:
         uint32_t tileId;
         uint32_t tileN;
         uint32_t expertTileCount{1};
+        bool splitN{false};
         uint8_t* ptrGroupList;
         uint8_t* ptrActiveExperts;
         uint8_t* ptrA;
@@ -147,7 +149,7 @@ public:
 
     static Params ToUnderlyingArguments(const Arguments& args, uint8_t* workspace)
     {
-        Params params{args.problemShape,   args.problemCount, args.tileId,      args.tileN, args.expertTileCount,
+        Params params{args.problemShape,   args.problemCount, args.tileId,      args.tileN, args.expertTileCount, args.splitN,
                       args.ptrGroupList,   args.ptrActiveExperts, args.ptrA,
                       args.layoutA,        args.ptrB,         args.layoutPrologueB, args.ptrMxScaleA,
                       args.layoutMxScaleA, args.ptrMxScaleB,  args.layoutMxScaleB,  args.ptrC,
@@ -187,7 +189,8 @@ public:
     template <class TensorC>
     CATLASS_DEVICE uint32_t RunAicBlocks(
         Params const& params, BlockMmad& blockMmad, TensorC const& tensorC,
-        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx)
+        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx,
+        uint32_t nSlice, uint32_t nSlices)
     {
         if (groupIdx >= params.problemCount) return 0;
         const uint32_t currentCumsum = groupList.GetValue(groupIdx);
@@ -229,6 +232,9 @@ public:
 
         for (uint32_t loopIdx = 0; loopIdx < blockCount; ++loopIdx) {
             GemmCoord blockCoord = scheduler.GetBlockCoord(loopIdx);
+            // Each N tile has exactly one owner. K accumulation within the
+            // tile is unchanged, so this schedule preserves BF16 results.
+            if (blockCoord.n() % nSlices != nSlice) continue;
             GemmCoord actualBlockShape = scheduler.GetActualBlockShape(blockCoord);
             auto tensorBlockA = GetTile(
                 tensorA, tla::MakeCoord(totalM + blockCoord.m() * tileM, blockCoord.k() * L1_TILE_K),
@@ -260,7 +266,8 @@ public:
     CATLASS_DEVICE uint32_t RunAivBlocks(
         Params const& params, BlockPrologue& blockPrologue,
         typename BlockPrologue::Params const& prologueParams,
-        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx)
+        AscendC::GlobalTensor<ElementGroupList>& groupList, uint32_t groupIdx,
+        uint32_t nSlice, uint32_t nSlices)
     {
         if (groupIdx >= params.problemCount) return 0;
         const uint32_t currentCumsum = groupList.GetValue(groupIdx);
@@ -284,6 +291,7 @@ public:
 
         for (uint32_t loopIdx = 0; loopIdx < blockCount; ++loopIdx) {
             GemmCoord blockCoord = scheduler.GetBlockCoord(loopIdx);
+            if (blockCoord.n() % nSlices != nSlice) continue;
             GemmCoord actualBlockShape = scheduler.GetActualBlockShape(blockCoord);
             auto blockTensorB = GetTile(
                 tensorGmB, tla::MakeCoord(blockCoord.k() * L1_TILE_K, blockCoord.n() * L1_TILE_N),
@@ -311,9 +319,16 @@ public:
         if (laneCount == 0) return;
         const uint32_t activeCount = Min(
             static_cast<uint32_t>(activeExperts.GetValue(0)), params.problemCount);
-        for (uint32_t ordinal = params.tileId; ordinal < activeCount; ordinal += laneCount) {
-            const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(ordinal + 1));
-            RunAicBlocks(params, blockMmad, tensorC, groupList, groupIdx);
+        if (activeCount == 0) return;
+        // When active experts are few, divide each expert's independent N
+        // tiles among otherwise idle lanes. AIC and AIV use the same mapping.
+        const uint32_t nSlices = params.splitN
+            ? Min(CeilDiv(laneCount, activeCount), CeilDiv(params.problemShape.n(), L1_TILE_N))
+            : 1;
+        for (uint32_t task = params.tileId; task < activeCount * nSlices; task += laneCount) {
+            const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(task / nSlices + 1));
+            RunAicBlocks(params, blockMmad, tensorC, groupList, groupIdx,
+                         task % nSlices, nSlices);
         }
 
         if constexpr (BlockMmad::DispatchPolicy::ASYNC) {
@@ -337,9 +352,14 @@ public:
         if (laneCount == 0) return;
         const uint32_t activeCount = Min(
             static_cast<uint32_t>(activeExperts.GetValue(0)), params.problemCount);
-        for (uint32_t ordinal = params.tileId; ordinal < activeCount; ordinal += laneCount) {
-            const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(ordinal + 1));
-            RunAivBlocks(params, blockPrologue, prologueParams, groupList, groupIdx);
+        if (activeCount == 0) return;
+        const uint32_t nSlices = params.splitN
+            ? Min(CeilDiv(laneCount, activeCount), CeilDiv(params.problemShape.n(), L1_TILE_N))
+            : 1;
+        for (uint32_t task = params.tileId; task < activeCount * nSlices; task += laneCount) {
+            const uint32_t groupIdx = static_cast<uint32_t>(activeExperts.GetValue(task / nSlices + 1));
+            RunAivBlocks(params, blockPrologue, prologueParams, groupList, groupIdx,
+                         task % nSlices, nSlices);
         }
         AscendC::PipeBarrier<PIPE_ALL>();
     }

@@ -11,6 +11,7 @@ from blockrt.models.glm_5_2.communicator import AllReduce
 from blockrt.models.glm_5_2.linear import Linear
 
 ops = torch.ops.mk_ascendc
+triton_ops = torch.ops.mk_triton
 
 # ACL_FORMAT_FRACTAL_NZ = 29
 _NZ_FORMAT = 29
@@ -228,12 +229,22 @@ class DSAIndexer(nn.Module):
 
         idx_q = self.wq_b(q_lora_output, q_scale)
         idx_k = self.k_norm(self.wk(hidden_state), self.epsilon)
-        idx_q, idx_k = ops.indexer_rope(
-            index_rope_positions,
-            idx_q,
-            idx_k,
+        idx_q_shape = idx_q.shape
+        idx_k_shape = idx_k.shape
+        idx_q = triton_ops.rope_siso(
+            idx_q.reshape(-1, self.index_n_heads, self.index_head_dim),
             index_cos_sin_cache,
-        )
+            index_rope_positions,
+            self.qk_rope_head_dim,
+            False,
+        ).reshape(idx_q_shape)
+        idx_k = triton_ops.rope_siso(
+            idx_k.reshape(-1, 1, self.index_head_dim),
+            index_cos_sin_cache,
+            index_rope_positions,
+            self.qk_rope_head_dim,
+            False,
+        ).reshape(idx_k_shape)
         idx_q_for_alignment = idx_q.reshape(
             -1, self.index_n_heads, self.index_head_dim
         )

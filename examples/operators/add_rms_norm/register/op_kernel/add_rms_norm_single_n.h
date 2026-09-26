@@ -255,9 +255,11 @@ private:
         // Normalize the original FP32 add result. x1Local is the separately
         // BF16-rounded residual output and would introduce an extra rounding.
 #if defined(__CCE_AICORE__) && __CCE_AICORE__ == 310
-        if (numCol == 6144) {
-            // Match ModelSlim Triton's lowered reduction: sum each 64-lane
-            // square vector, then accumulate those scalar sums in order.
+        constexpr uint32_t kFp32PerVector = AscendC::VECTOR_REG_WIDTH / sizeof(float);
+        if (numCol != 0 && numCol % kFp32PerVector == 0) {
+            // Match ModelSlim Triton's lowered reduction: sum each FP32
+            // vector, then accumulate those scalar sums in order.
+            const uint16_t numVectors = static_cast<uint16_t>(numCol / kFp32PerVector);
             auto src = (__local_mem__ float*)xFp32Local.GetPhyAddr();
             auto dst = (__local_mem__ float*)sqxLocal.GetPhyAddr();
             __VEC_SCOPE__ {
@@ -266,8 +268,8 @@ private:
                 MaskReg full = CreateMask<float, MaskPattern::ALL>();
                 MaskReg one = CreateMask<float, MaskPattern::VL1>();
                 Duplicate(sum, 0.0f, full);
-                for (uint16_t i = 0; i < 96; ++i) {
-                    DataCopy(values, src + i * 64);
+                for (uint16_t i = 0; i < numVectors; ++i) {
+                    DataCopy(values, src + i * kFp32PerVector);
                     Mul(values, values, values, full);
                     ReduceSum(partial, values, full);
                     Add(sum, sum, partial, one);
@@ -277,7 +279,7 @@ private:
             auto vs = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::V_S));
             SetFlag<HardEvent::V_S>(vs);
             WaitFlag<HardEvent::V_S>(vs);
-            sqxLocal.SetValue(0, sqxLocal.GetValue(0) / 6144.0f);
+            sqxLocal.SetValue(0, sqxLocal.GetValue(0) / static_cast<float>(numCol));
             auto sv = static_cast<event_t>(GetTPipePtr()->FetchEventID(HardEvent::S_V));
             SetFlag<HardEvent::S_V>(sv);
             WaitFlag<HardEvent::S_V>(sv);
