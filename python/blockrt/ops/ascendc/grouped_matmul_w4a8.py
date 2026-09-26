@@ -6,6 +6,7 @@ bundle.  Eager mode is **not** supported (no ``blockrt_ops`` pybind exists).
 Requires Ascend 950 (Catlass ``MmadA8W4Mx``).
 """
 
+import os
 from typing import Dict, Optional, Tuple
 
 import torch
@@ -34,6 +35,13 @@ _KERNEL_NAME = "tiled_grouped_matmul_w4a8"
 _kernel_bundle = KernelBundle(
     kernel_fn=_KERNEL_O,
     kernel_name=_KERNEL_NAME,
+    op_type=OpType.GROUPEDMATMULW4A8,
+    kernel_type=KernelType.AscendC_MIX,
+)
+
+_down_kernel_bundle = KernelBundle(
+    kernel_fn=_KERNEL_O,
+    kernel_name="tiled_grouped_matmul_w4a8_down",
     op_type=OpType.GROUPEDMATMULW4A8,
     kernel_type=KernelType.AscendC_MIX,
 )
@@ -109,13 +117,23 @@ def _impl_grouped_matmul_w4a8(
             )
         out = torch.empty((M, N), dtype=torch.bfloat16, device=x.device)
         expert = torch.empty_like(group_list, device=x.device)
+        split_down_n = (
+            not gate_up and os.getenv("MK_GLM52_DOWN_N_SPLIT", "0") == "1"
+        )
         opnode = OpNode.from_capture(
-            op_name="tiled_grouped_matmul_gateup_w4a8" if gate_up else "tiled_grouped_matmul_down_w4a8",
+            op_name=(
+                "tiled_grouped_matmul_gateup_w4a8" if gate_up else
+                "tiled_grouped_matmul_down_nsplit_w4a8" if split_down_n else
+                "tiled_grouped_matmul_down_w4a8"
+            ),
             inputs=[x, w, group_list, scale_a, scale_b, active_experts, expert_depend],
             outputs=[out, expert],
-            kernel_bundle=_kernel_bundle,
+            kernel_bundle=_down_kernel_bundle if split_down_n else _kernel_bundle,
             attrs={"num_experts": num_experts, "tile_n": tile_n,
-                   "expert_tile_count": expert_tile_count(int(w.shape[0]))},
+                   "expert_tile_count": (
+                       min(int(w.shape[0]), 32) if split_down_n
+                       else expert_tile_count(int(w.shape[0]), int(x.shape[0]))
+                   )},
             input_shape_overrides={1: logical_w_shape},
         )
         return ctx.record(opnode)

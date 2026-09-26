@@ -84,7 +84,18 @@ inline [aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint1
 #endif
 }
 
-using TritonFunc = void (*)(uint64_t, GM_ADDR, GM_ADDR, __gm__ int64_t *, int32_t, int32_t);
+#ifdef ENABLE_PLATFORM_A5
+// The current A5 regbase backend disables FFTS and lowers each rank-1 memref
+// to (allocated, aligned, offset, size, stride), followed by tile id/count.
+// This is the DEVICE-function ABI, not the global kernel launch ABI.
+using TritonFunc = void (*)(
+    GM_ADDR, GM_ADDR, int64_t, int64_t, int64_t,
+    GM_ADDR, GM_ADDR, int64_t, int64_t, int64_t,
+    __gm__ int64_t *, __gm__ int64_t *, int64_t, int64_t, int64_t,
+    int32_t, int32_t);
+#else
+using TritonFunc = void (*)(uint64_t, GM_ADDR, __gm__ int64_t *, int32_t, int32_t);
+#endif
 using AscendCFunc = void (*)(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t);
 using AscendCFuncSync = void (*)(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t, MkSyncCtx);
 
@@ -106,7 +117,6 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
     uint16_t skipPreDispatch = 0;
     uint16_t nextTileSkipPreDispatch = 0;
     uint16_t depCount = 0;
-    uint16_t inlineSync = 0;
     __gm__ struct CounterSyncInfo *localSyncInfo = nullptr;
     // counters 首地址在整个运行期不变, 提升至循环外读取一次. CounterSyncInfo.myCounter/depList
     // 存的是相对此地址的字节偏移, 在 syncCounter/notifyDownstream 中重建绝对地址.
@@ -181,6 +191,8 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
 #if __ENABLE_ASCENDC_PRINTF__
         AscendC::printf("enter aicore addr=%p mix_aiv_offset %p func=%p \n", ele.addr, mixAivOffset, func);
 #endif
+        // Preserve the kernel ABI even without dependency/pre-notify metadata.
+        const uint16_t inlineSync = (launchMeta >> (32U + TASK_SYNC_INLINE_SYNC_SHIFT)) & 1U;
 #if defined(ENABLE_PRE_DISPATCH)
         localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
         hasSyncInfo = (localSyncInfo != nullptr);
@@ -192,13 +204,11 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
             depCount = (syncMeta >> TASK_SYNC_DEP_COUNT_SHIFT) & TASK_SYNC_DEP_COUNT_MASK;
             skipPreDispatch = (syncMeta >> TASK_SYNC_SKIP_SHIFT) & 1U;
             nextTileSkipPreDispatch = (syncMeta >> TASK_SYNC_NEXT_SKIP_SHIFT) & 1U;
-            inlineSync = (syncMeta >> TASK_SYNC_INLINE_SYNC_SHIFT) & 1U;
         } else {
             myCount = 0;
             skipPreDispatch = 0;
             nextTileSkipPreDispatch = 0;
             depCount = 0;
-            inlineSync = 0;
         }
 #endif
         if constexpr (PROFILE_AICORE) {
@@ -234,14 +244,25 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
             } else {
                 MK_SYNC_WAIT(syncCtx);
             }
-            tritonFunc(ctx->fftsAddr, (GM_ADDR)0, (GM_ADDR)usrWorkspace,
+#ifdef ENABLE_PLATFORM_A5
+            auto ioTensors = reinterpret_cast<__gm__ int64_t *>(ctxBase + argsOffset);
+            // No lock/workspace storage is allocated by the current runtime;
+            // these descriptors have zero extent. The IO table has ioCapacity
+            // int64_t entries and uses a contiguous, zero-offset descriptor.
+            tritonFunc((GM_ADDR)0, (GM_ADDR)0, 0, 0, 1,
+                       usrWorkspace, usrWorkspace, 0, 0, 1,
+                       ioTensors, ioTensors, 0, ctx->ioCapacity, 1,
+                       tileid, tilecnt);
+#else
+            tritonFunc(ctx->fftsAddr, (GM_ADDR)usrWorkspace,
                        reinterpret_cast<__gm__ int64_t *>(ctxBase + argsOffset),
                        tileid, tilecnt);
+#endif
+            pipe_barrier(PIPE_ALL);
         } else {
             if (ele.data != nullptr) {
                 args = reinterpret_cast<__gm__ uint8_t *>(ele.data);
             }
-#if defined(ENABLE_PRE_DISPATCH)
             if (inlineSync) {
                 t1 = get_sys_cnt();
                 AscendCFuncSync ascendCFunc = reinterpret_cast<AscendCFuncSync>(func);
@@ -258,10 +279,6 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
                 }
                 ascendCFunc(ios, args, tileId, tileCnt);
             }
-#else
-            AscendCFunc ascendCFunc = reinterpret_cast<AscendCFunc>(func);
-            ascendCFunc(ios, args, tileId, tileCnt);
-#endif
             pipe_barrier(PIPE_ALL);
         }
         if constexpr (PROFILE_AICORE) {
@@ -274,14 +291,14 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
 #ifdef ENABLE_PLATFORM_A5
             atomicAdd(condAddr, 2);
 #else
-            st_dev((uint8_t)lastCond, reinterpret_cast<__gm__ uint8_t *>(condAddr), 0);
+            set_cond(lastCond);
 #endif
         } else {
             ++lastCond;
 #ifdef ENABLE_PLATFORM_A5
             atomicAdd(condAddr, 1);
 #else
-            st_dev((uint8_t)lastCond, reinterpret_cast<__gm__ uint8_t *>(condAddr), 0);
+            set_cond(lastCond);
 #endif
         }
         if (depCount > 0) {
@@ -298,7 +315,7 @@ inline [aicore] void RunTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx)
 #ifdef ENABLE_PLATFORM_A5
         atomicAdd(condAddr, 1);
 #else
-        st_dev((uint8_t)lastCond, reinterpret_cast<__gm__ uint8_t *>(condAddr), 0);
+        set_cond(lastCond);
 #endif
 #endif
     }

@@ -90,7 +90,7 @@ inline __aicore__ void mkSyncWait(MkSyncCtx sc)
 // 自旋返回后、kernel 继续前触发. lastCondPtr == nullptr (no-op / fused 子算子) 时跳过.
 // A5: cond 每核独占一个 int32 槽, atomicAdd((__gm__ int32_t*)condAddr, 1) 直接加,
 // 整字都是本核的, 进位进到自己高位字节, int32 范围实际不溢出. 无需 lastCond 镜像绕回.
-// 非 A5 保留原 st_dev 写绝对值 (condAddr 仍是按核布局的字节槽).
+// A3 uses its original COND register transport; AICPU polls the matching MMIO register.
 // 平台分支在宏定义层 (预处理指令不能出现在宏体), 两份宏体各自仅在展开 MK_SYNC_WAIT 处编译,
 // 保留 "set_cond 不下沉到函数体" 的 fused-kernel 兼容设计.
 #ifdef ENABLE_PLATFORM_A5
@@ -104,7 +104,7 @@ inline __aicore__ void mkSyncWait(MkSyncCtx sc)
 #define MK_SYNC_WAIT(sc) do { \
     mkSyncWait(sc); \
     if ((sc).lastCondPtr != nullptr && (sc).nextTileSkipPreDispatch == 0) { \
-        st_dev((uint8_t)++(*(sc).lastCondPtr), reinterpret_cast<__gm__ uint8_t *>((sc).condAddr), 0); \
+        set_cond(++(*(sc).lastCondPtr)); \
     } \
 } while (0)
 #endif
