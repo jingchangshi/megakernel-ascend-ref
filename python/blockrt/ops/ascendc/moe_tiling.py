@@ -26,7 +26,7 @@ def expert_tile_count(
     The lane count must be a graph-wide constant: ``SessionDesc`` carries a
     single ``moeExpertsPerTile`` and the skip-inactive callback validates
     every routed op's tile count against it.  Deriving it from the captured
-    batch shape breaks graphs that mix batch shapes ¡ª e.g. the fused MTP
+    batch shape breaks graphs that mix batch shapes â€” e.g. the fused MTP
     draft, whose extend step (num_tokens = num_spec_steps + 1) and recurrent
     decode steps (num_tokens = 1) would otherwise disagree.
 
