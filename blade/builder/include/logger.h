@@ -52,7 +52,7 @@ static inline void mk_logger_init_with_path(const char *log_path)
 {
     if (g_logfp) return;
     if (log_path && log_path[0] != '\0') {
-        g_logfp = fopen(log_path, "a+");
+        g_logfp = fopen(log_path, "w");
     }
 }
 
@@ -61,9 +61,9 @@ static inline void mk_logger_init()
     if (g_logfp) return;
     const char *log_path = getenv("MK_LOG_PATH");
     if (log_path && log_path[0] != '\0') {
-        g_logfp = fopen(log_path, "a+");
+        g_logfp = fopen(log_path, "w");
         if (g_logfp) {
-            auto _ret = freopen(log_path, "a+", stdout); (void)_ret;
+            auto _ret = freopen(log_path, "w", stdout); (void)_ret;
         }
     }
 }
