@@ -27,6 +27,11 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     if (tilingData.N / tilingData.TN > 24) {
         tilingData.TN = tilingData.N / 16;
     }
+    // The device retains N64 for shapes outside the validated decode path.
+    tilingData.baseN = ctx.attrs.get<int64_t>("base_n", 128);
+    if (tilingData.baseN != 64 && tilingData.baseN != 128) {
+        throw std::invalid_argument("matmul_mxfp8 base_n must be 64 or 128");
+    }
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
     return {{"C", sizes}};
 }

@@ -39,6 +39,17 @@ extern "C" __attribute__((noinline)) __aicore__ void matmul_mxfp8_impl(
     if ((mmParam.k / mmParam.baseK) % mmParam.stepK != 0) {
         mmParam.stepK = 3; // support k = 7680, mmInputType int8, no tail
     }
+    // Half of each L1-B slot is reserved for scales. A wider N block
+    // therefore uses two K256 stages, preserving the K accumulation order.
+    const uint32_t requestedBaseN = args_ptr[5];
+    const uint32_t wideN = 128;
+    const uint64_t scaleBytes = static_cast<uint64_t>(k / FP8_E4M3_BLOCK_SIZE) *
+        (Align(mmParam.m, BLOCK_CUBE_SIZE) + wideN);
+    if (requestedBaseN == wideN && mmParam.m <= 8 && mmParam.n >= wideN &&
+        k % (2 * mmParam.baseK) == 0 && scaleBytes <= L1_B_SIZE / 2) {
+        mmParam.baseN = wideN;
+        mmParam.stepK = 2;
+    }
     mmParam.kL1StepSize = mmParam.baseK * mmParam.stepK;
     mmParam.kScale = mmParam.k / FP8_E4M3_BLOCK_SIZE;
 

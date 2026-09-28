@@ -1,4 +1,6 @@
 export TRITON_CACHE_DIR=./cache
+# Clear before launching any worker; ./cache is the Triton override above.
+rm -rf -- "${HOME:?}/.triton/cache/" ./kernel_cache/* ./cache/ || exit 1
 # export TRITON_DEBUG=1  
 export PYTHONUNBUFFERED=1
 

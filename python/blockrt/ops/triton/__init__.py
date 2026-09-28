@@ -37,6 +37,11 @@ triton_lib.define(
     ") -> Tensor"
 )
 
+triton_lib.define(
+    "rope_dynamic_quant(Tensor qk, Tensor cos_sin_cache, Tensor position, "
+    "int rope_dim=0, bool is_neox_style=True) -> (Tensor, Tensor)"
+)
+
 # ── Import per-op files (triggers @impl registration below) ─────────────────
 from .qk_norm_rope import _impl_qk_norm_rope_update_kvcache  # noqa: E402
 from .paged_gqa import _impl_paged_gqa  # noqa: E402
@@ -46,6 +51,7 @@ from .silu_mul_up import _impl_silu_mul_up
 from .matmul import _impl_matmul  # noqa: E402
 from .fused_swiglu import _impl_fused_swiglu  # noqa: E402
 from .rope_siso import _impl_rope_siso  # noqa: E402
+from .rope_dynamic_quant import _impl_rope_dynamic_quant  # noqa: E402
 
 triton_lib.impl("qk_norm_rope_update_kvcache", _impl_qk_norm_rope_update_kvcache, "PrivateUse1")
 triton_lib.impl("paged_gqa", _impl_paged_gqa, "PrivateUse1")
@@ -55,3 +61,4 @@ triton_lib.impl("silu_mul_up", _impl_silu_mul_up, "PrivateUse1")
 triton_lib.impl("matmul", _impl_matmul, "PrivateUse1")
 triton_lib.impl("fused_swiglu", _impl_fused_swiglu, "PrivateUse1")
 triton_lib.impl("rope_siso", _impl_rope_siso, "PrivateUse1")
+triton_lib.impl("rope_dynamic_quant", _impl_rope_dynamic_quant, "PrivateUse1")
