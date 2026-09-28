@@ -43,17 +43,22 @@ static mk::SchemaBuilder defineMatmulF32Bf16Schema() {
 
 void DefaultTilingStrategy(int m, int n, int k, int l1m_block, int l1n_block, int l1k_block, uint64_t& tm, uint64_t& tn) {
     // Cap initial tile sizes to dimension sizes to avoid tile > dim
+#ifdef ENABLE_PLATFORM_A3
+    constexpr int max_aic = 24;
+#else
+    constexpr int max_aic = 32;
+#endif
     tm = std::min(l1m_block, m);
-    if ((n / l1n_block) > 24) {
-        tn = (n / 24 + 128 - 1) / 128 * 128;
+    if ((n / l1n_block) > max_aic) {
+        tn = (n / max_aic + 128 - 1) / 128 * 128;
     } else {
         tn = std::min(l1n_block, n);
     }
     tn = std::min((int)tn, n);
     // Ceiling division ensures tilesN >= 1 (since tn <= n after capping)
     int tilesN = (n + (int)tn - 1) / (int)tn;
-    if (tilesN > 0 && tilesN <= 12) {
-        int tilesM = 24 / tilesN;
+    if (tilesN > 0 && tilesN <= (max_aic / 2)) {
+        int tilesM = max_aic / tilesN;
         // Cap tilesM so that TM >= l1m_block, avoiding tiles too small for hardware MMAD
         int maxTilesM = (m + l1m_block - 1) / l1m_block;
         tilesM = std::min(tilesM, maxTilesM);
@@ -65,18 +70,6 @@ void DefaultTilingStrategy(int m, int n, int k, int l1m_block, int l1n_block, in
     return;
 }
 
-void TilingStrategyLmHead(int m, int n, int k, int l1m_block, int l1n_block, int l1k_block, uint64_t& tm, uint64_t& tn) {
-    // lmhead的N较大，可以只切N
-    tm = std::min(l1m_block, m);
-    if ((n / l1n_block) > 22) {
-        tn = (n / 22 + 128 - 1) / 128 * 128;
-    } else {
-        tn = std::min(l1n_block, n);
-    }
-    tn = std::min((int)tn, n);
-    return;
-}
-
 static std::vector<mk::TileSize> MatmulTilingFunc(
     const OpTilingContext &ctx,
     MatmulOpArgs &tilingData) {
@@ -84,10 +77,37 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     tilingData.N = ctx.inputs[1].shape[1];
     tilingData.K = ctx.inputs[1].shape[0];
     DefaultTilingStrategy(tilingData.M,tilingData.N,tilingData.K, 64, 256, 256, tilingData.TM,tilingData.TN);
+    // tiled_matmulA5_impl dispatches L1ConfigBalanced (M-tile 16, TN 128).
+    // TM/TN must match the kernel tile exactly or the host tile grid
+    // desynchronizes from the kernel block grid.
+    tilingData.TM = std::min<uint64_t>(tilingData.TM, 16);
+    tilingData.TN = std::min<uint64_t>(128, tilingData.N);
     std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
 
     return {{"C", sizes}};
 }
+
+namespace {
+// Largest value from supported[] that is <= tn. The kernel dispatch only has
+// exact-match branches for these TN values; the Regular-tiling tile graph
+// derives exact tile dependencies from the host TM/TN, so the kernel block
+// grid must stay identical to the host tile grid — TN may never fall outside
+// this set.
+int64_t clampToSupportedTN(int64_t tn, const int64_t *supported, size_t count)
+{
+    for (size_t i = count; i > 0; --i) {
+        if (tn >= supported[i - 1]) {
+            return supported[i - 1];
+        }
+    }
+    return supported[0];
+}
+
+// Exact-match TN branches in tiled_matmulA5_f32_bf16_impl (op_kernel/matmulA5.cpp).
+const int64_t kF32Bf16SupportedTN[] = {16, 32, 64, 128, 192, 256, 320};
+// Exact-match TN branches in tiled_matmul_columnmajorA5_impl (op_kernel/matmulA5.cpp).
+const int64_t kColumnMajorSupportedTN[] = {16, 32, 64, 128, 192, 256, 320, 608};
+} // namespace
 
 static std::vector<mk::TileSize> MatmulF32Bf16TilingFunc(
     const OpTilingContext &ctx,
@@ -102,28 +122,48 @@ static std::vector<mk::TileSize> MatmulF32Bf16TilingFunc(
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[0];
     tilingData.K = ctx.inputs[1].shape[1];
+
     uint64_t totalTiles = 0;
-    
-    if (tilingData.M <= 16) {
-        if (tilingData.N <= 512 && tilingData.K >= 2048) {
-            totalTiles = ((tilingData.N + 16 - 1) / 16);
-        }  else if (tilingData.N <= 512 && tilingData.K <= 512) {
-            totalTiles = ((tilingData.N + 16 - 1) / 16);
-        } else if (tilingData.N == 6144 && tilingData.K == 6144) {
-            totalTiles = ((tilingData.N + 192 - 1) / 192);
-        } else if (tilingData.N == 19360 && tilingData.K == 6144) {
-            totalTiles = ((tilingData.N + 304 - 1) / 304);
-        }else {
-            totalTiles = ((tilingData.N + 128 - 1) / 128);
-        } 
-    } else {
-        totalTiles = (tilingData.M + 64 - 1) / 64 * 
-                     ((tilingData.N + 128 - 1) / 128);
+    int align_n = 32;
+    int num_cores = ctx.attrs.get<int64_t>("tile_count", 32);
+    if (tilingData.N <= align_n * num_cores * 2) {
+        align_n = 16;
     }
-    
-    return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
-                                   static_cast<int64_t>(tilingData.N)},
-                             static_cast<int64_t>(totalTiles))};
+    if (tilingData.M <= 16) {
+        int tn = (tilingData.N + num_cores - 1) / num_cores;
+        tn = (tn + align_n - 1) / align_n * align_n;
+        if (tn < align_n) {
+            tn = align_n;
+        }
+        totalTiles = ((tilingData.N + tn - 1) / tn);
+        tilingData.TM = tilingData.M;
+        tilingData.TN = tn;
+    } else {
+        tilingData.TM = 16;
+        int mTiles = (tilingData.M + tilingData.TM - 1) / tilingData.TM; // ceil: kernel M-tile is 16
+        if (mTiles > num_cores) {
+            mTiles = num_cores;
+            // Kernel M-tile is 16; a larger host TM desynchronizes the M grid.
+            tilingData.TM = std::min<uint64_t>((tilingData.M + mTiles - 1) / mTiles, 16);
+        }
+        int nTiles = num_cores / mTiles;
+        int tn = (tilingData.N + nTiles - 1) / nTiles;
+        tn = (tn + align_n - 1) / align_n * align_n;
+        if (tn < align_n) {
+            tn = align_n;
+        }
+        tilingData.TN = tn;
+    }
+    tilingData.TN = clampToSupportedTN(
+        tilingData.TN, kF32Bf16SupportedTN, sizeof(kF32Bf16SupportedTN) / sizeof(kF32Bf16SupportedTN[0]));
+    tilingData.TN = std::min(tilingData.TN, tilingData.N);
+    tilingData.TM = std::min(tilingData.TM, tilingData.M);
+    // mk_err("[MatmulLmHeadTilingFunc]M:%d N:%d K:%d TM:%d TN:%d \n",
+    //     tilingData.M, tilingData.N, tilingData.K,
+    //     tilingData.TM, tilingData.TN
+    // );
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
+    return {{"C", sizes}};
 }
 
 static std::vector<mk::TileSize> MatmulQKVTilingFunc(
@@ -156,31 +196,46 @@ static std::vector<mk::TileSize> MatmulLmHeadTilingFunc(
     tilingData.K = ctx.inputs[1].shape[1];
     
     uint64_t totalTiles = 0;
-    
-    if (tilingData.M <= 16) {
-        if (tilingData.N <= 512 && tilingData.K >= 2048) {
-            totalTiles = ((tilingData.N + 16 - 1) / 16);
-        }  else if (tilingData.N <= 512 && tilingData.K <= 512) {
-            totalTiles = ((tilingData.N + 16 - 1) / 16);
-        } else if (tilingData.N == 6144 && tilingData.K == 6144) {
-            totalTiles = ((tilingData.N + 192 - 1) / 192);
-        } else if (tilingData.N == 19360 && tilingData.K == 6144) {
-            totalTiles = ((tilingData.N + 304 - 1) / 304);
-        }else {
-            totalTiles = ((tilingData.N + 128 - 1) / 128);
-        } 
-    } else {
-        totalTiles = (tilingData.M + 64 - 1) / 64 * 
-                     ((tilingData.N + 128 - 1) / 128);
+    int align_n = 32;
+    int num_cores = ctx.attrs.get<int64_t>("tile_count", 32);
+    if (tilingData.N <= align_n * num_cores * 2) {
+        align_n = 16;
     }
-    
-    // This coarse output uses BasicMatmulTla's strided block loop. Router
-    // and spatial TM/TN registrations deliberately keep their old policy.
-    totalTiles = detail::matmulDispatchTiles(totalTiles, "matmul_lmheadA5",
-                                            tilingData.M, tilingData.N, tilingData.K);
-    return {mk::repeatedTile("C", {static_cast<int64_t>(tilingData.M),
-                                   static_cast<int64_t>(tilingData.N)},
-                             static_cast<int64_t>(totalTiles))};
+    if (tilingData.M <= 16) {
+        int tn = (tilingData.N + num_cores - 1) / num_cores;
+        tn = (tn + align_n - 1) / align_n * align_n;
+        if (tn < align_n) {
+            tn = align_n;
+        }
+        totalTiles = ((tilingData.N + tn - 1) / tn);
+        tilingData.TM = tilingData.M;
+        tilingData.TN = tn;
+    } else {
+        tilingData.TM = 16;
+        int mTiles = (tilingData.M + tilingData.TM - 1) / tilingData.TM; // ceil: kernel M-tile is 16
+        if (mTiles > num_cores) {
+            mTiles = num_cores;
+            // Kernel M-tile is 16; a larger host TM desynchronizes the M grid.
+            tilingData.TM = std::min<uint64_t>((tilingData.M + mTiles - 1) / mTiles, 16);
+        }
+        int nTiles = num_cores / mTiles;
+        int tn = (tilingData.N + nTiles - 1) / nTiles;
+        tn = (tn + align_n - 1) / align_n * align_n;
+        if (tn < align_n) {
+            tn = align_n;
+        }
+        tilingData.TN = tn;
+    }
+    tilingData.TN = clampToSupportedTN(
+        tilingData.TN, kColumnMajorSupportedTN, sizeof(kColumnMajorSupportedTN) / sizeof(kColumnMajorSupportedTN[0]));
+    tilingData.TN = std::min(tilingData.TN, tilingData.N);
+    tilingData.TM = std::min(tilingData.TM, tilingData.M);
+    // mk_err("[MatmulLmHeadTilingFunc]M:%d N:%d K:%d TM:%d TN:%d \n",
+    //     tilingData.M, tilingData.N, tilingData.K,
+    //     tilingData.TM, tilingData.TN
+    // );
+    std::vector<int64_t> sizes = {static_cast<int64_t>(tilingData.TM), static_cast<int64_t>(tilingData.TN)};
+    return {{"C", sizes}};
 }
 
 static mk::SchemaBuilder defineMatmulQkvSchema() {
@@ -231,34 +286,6 @@ MK_DEFINE_OP(matmulA5,
         MK_KernelType::CUBE,
     }
 );
-
-// // matmul_qkv: same schema shape as Matmul, but uses the tiled_matmul_qkv_mk kernel
-// // (L1TileShape 32x128x512, optimized for small M like QKV projection)
-// MK_DEFINE_OP(matmul_qkv,
-//     mk::operators::MatmulOpArgs,
-//     mk::operators::defineMatmulQkvSchema,
-//     mk::operators::MatmulQKVTilingFunc,
-//     {
-//         "tiled_matmul_qkv_mk",
-//         "matmul",
-//         "./operators/matmul/kernel/matmul.cpp",
-//         MK_KernelType::CUBE,
-//     }
-// );
-
-// // matmul_gate: same schema shape as Matmul, but uses the tiled_matmul_gate_mk kernel
-// // (L1TileShape optimized for gate projection: M=num_tokens, N=num_experts, K=hidden_size)
-// MK_DEFINE_OP(matmul_gate,
-//     mk::operators::MatmulOpArgs,
-//     mk::operators::defineMatmulGateSchema,
-//     mk::operators::MatmulGateTilingFunc,
-//     {
-//         "tiled_matmul_gate_mk",
-//         "matmul",
-//         "./operators/matmul/kernel/matmul.cpp",
-//         MK_KernelType::CUBE,
-//     }
-// );
 
 MK_DEFINE_OP(matmul_lmheadA5,
     mk::operators::MatmulOpArgs,

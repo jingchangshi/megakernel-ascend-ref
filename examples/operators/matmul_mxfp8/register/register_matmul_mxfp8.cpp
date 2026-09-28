@@ -1,5 +1,7 @@
 #include "register_matmul_mxfp8.h"
 
+#include <iostream>
+
 namespace mk::operators {
 /**
  * A: format:ND, shape:(m, k)
@@ -23,10 +25,18 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     tilingData.N = ctx.inputs[1].shape[0] * ctx.inputs[1].shape[3];
     tilingData.K = ctx.inputs[1].shape[1] * ctx.inputs[1].shape[2];
     tilingData.TM = tilingData.M;
+
+    // Bisection round 1: restore the original tiling rule (last known-good
+    // for the full network). The tc-driven port produced TN values this
+    // kernel has never been validated with (16/64/96/192 instead of
+    // 128/256/384).
     tilingData.TN = 128;
     if (tilingData.N / tilingData.TN > 24) {
         tilingData.TN = tilingData.N / 16;
     }
+    std::clog << "[mxfp8-tiling] M=" << tilingData.M << " N=" << tilingData.N
+              << " K=" << tilingData.K << " -> TM=" << tilingData.TM << " TN=" << tilingData.TN
+              << " tiles=" << ((tilingData.N + tilingData.TN - 1) / tilingData.TN) << std::endl;
     // The device retains N64 for shapes outside the validated decode path.
     tilingData.baseN = ctx.attrs.get<int64_t>("base_n", 128);
     if (tilingData.baseN != 64 && tilingData.baseN != 128) {

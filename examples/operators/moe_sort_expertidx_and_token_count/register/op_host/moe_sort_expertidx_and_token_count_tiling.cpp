@@ -122,7 +122,7 @@ TilingStatus MoeSortExpertIdxAndTokenCountTilingBase::GetPlatformInfo()
     aivNum = 1;
 
     aicoreParams_.blockDim = aivNum;
-    std::cout<< "aivNum "<<  aivNum <<std::endl;
+    // std::cout<< "aivNum "<<  aivNum <<std::endl;
     uint64_t ubSizePlatForm = 196352;
     uint64_t l1SizePlatForm = 524032;
     uint64_t l0CSizePlatForm = 131072;

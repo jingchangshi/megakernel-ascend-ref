@@ -241,7 +241,7 @@ void Session::build() {
         }
         skipBuf->allocate();
         skipBuf->bindOpHandles();
-        skipPlan->DumpOpHandles();
+        // skipPlan->DumpOpHandles();
         skipPlan->syncSerializedCbCtx();  // calls prepare() for active-expert mappings
         skipBufferMgr_ = skipBuf;
 
@@ -258,7 +258,7 @@ void Session::build() {
         }
         bufferMgr_->allocate();
         bufferMgr_->bindOpHandles();
-        plan_->DumpOpHandles();
+        // plan_->DumpOpHandles();
         plan_->syncSerializedCbCtx();
 
         dumpTileGraphDot(graph, plan_->tileGraph, dotFile);

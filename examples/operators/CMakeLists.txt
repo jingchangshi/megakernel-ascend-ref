@@ -420,6 +420,11 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw
             -I${MK_INCLUDE_DIR}
             -I${MK_SOURCE_DIR}
+            # all_reduce/register is needed by examples that chain into
+            # ops::all_reduce (e.g. matmulA5_fp8_2d's Bug-B repro mode).
+            -I${CMAKE_CURRENT_SOURCE_DIR}/all_reduce/register
+            # dynamic_mx_quant/register likewise for the quant -> matmul chain.
+            -I${CMAKE_CURRENT_SOURCE_DIR}/dynamic_mx_quant/register
             ${SHMEM_INC_FLAGS}
             ${LIBMEGA_EXTRA_FLAGS}
             -o ${EXAMPLE_OBJ}
@@ -435,10 +440,13 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
     )
 
     # 步骤2b: 用 ccec 链接 example.o + register.o → exe
+    # NOTE: ${REGISTER_OBJ} is intentionally NOT linked here: with
+    # --whole-archive the identical member inside libmk_operators.a is
+    # already force-linked, and pulling in the separately-built copy would
+    # produce duplicate-symbol errors (e.g. defineAllReduceSchema).
     add_custom_target(build_${EXAMPLE_NAME} ALL
         COMMAND ${CCEC}
             ${EXAMPLE_OBJ}
-            ${REGISTER_OBJ}
             ${CCEC_HOST_LIB_FLAGS}
             -L${TORCH_LIB_DIR}
             -L${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64
@@ -449,7 +457,14 @@ function(mk_add_example_with_shmem EXAMPLE_NAME)
             ${SHMEM_LIB_FLAGS}
             -Wl,--disable-new-dtags
             -Wl,-rpath,${RPATH_VALUE}
+            # --whole-archive: MK_DEFINE_OP registrations live in static
+            # initializers of libmk_operators members. Without forcing the
+            # archive members in, unreferenced registrations (e.g.
+            # register_all_reduce.o from a matmul->AR test graph) are
+            # dropped and the op is missing from the registry at runtime.
+            -Wl,--whole-archive
             -lmk_operators
+            -Wl,--no-whole-archive
             -lmk_system_builder
             -lascendcl -lruntime -lmega -lstdc++ -lnnopbase -lm
             -lasrtc -lascendalog -lacl_rtc
@@ -608,7 +623,7 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(matmulA5)
     mk_add_example(matmulA5_fp8)
     mk_add_operator(matmulA5_fp8_2d cube)
-    mk_add_example(matmulA5_fp8_2d)
+    mk_add_example_with_shmem(matmulA5_fp8_2d)
     mk_add_example(matmulA5_w4a8)
     mk_add_example(swiglu_group_quant)
     mk_add_example(rms_norm_rope_scatter)
