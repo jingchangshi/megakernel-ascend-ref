@@ -125,3 +125,17 @@ C = (MxScaleA x A) * (MxScaleB x B) + Bias
 | 48 | 128 | 4096 | 1024 | 106.075 | 162.171 | 1.528833373 |
 
 本例采用了动态 tiling、L2 Cache Hit、Double Buffer 等优化，实现性能提升 10%+。
+
+### BS8 动态活跃专家数验证
+
+Gate/up 在能够由总路由行数和非空专家数证明每个专家只需一个 M tile 时，
+直接索引本 lane 的专家/N 任务，避免所有 lane 重复扫描整个活跃专家列表。
+专家数在每次执行时读取，不固定为 50；不满足条件时使用原扫描路径。
+GEMM 分块、任务所属 lane、SwiGLU/量化与 down/finalize 精度保持不变。
+
+```bash
+python3 -m blockrt.ops_test.test_grouped_matmul_fusion \
+  --device 0 --tokens 8 --experts 256 --active-experts 50 \
+  --replays 6 --vary-input --benchmark 100 --graph-batch 8
+# --active-experts 可改为 40/48/49/56/64；--skewed 生成同样活跃数的偏斜路由。
+```

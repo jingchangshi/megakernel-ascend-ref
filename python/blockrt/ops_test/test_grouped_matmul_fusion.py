@@ -13,9 +13,36 @@ from blockrt.runtime.tracer import DAGCapture
 from blockrt.models.glm_5_2.moe import MoeFinalizeRouting
 
 
-def make_inputs(tokens, experts, topk, hidden, intermediate, device):
+def make_inputs(tokens, experts, topk, hidden, intermediate, device, active_experts=None, skewed=False):
     torch.manual_seed(23)
-    ids = torch.stack([torch.randperm(experts)[:topk] for _ in range(tokens)]).int()
+    if active_experts is None:
+        if skewed:
+            raise ValueError("--skewed requires --active-experts")
+        ids = torch.stack([torch.randperm(experts)[:topk] for _ in range(tokens)]).int()
+    else:
+        if not topk <= active_experts <= min(experts, tokens * topk):
+            raise ValueError("active experts must be between topk and min(experts, tokens*topk)")
+        pool = torch.randperm(experts)[:active_experts]
+        if skewed and tokens > 1:
+            # Concentrate repeated assignments without repeating an expert
+            # within a token; every selected expert is still visited.
+            extra = tokens * topk - active_experts
+            hot, remainder = divmod(extra, tokens - 1)
+            rows = [list(range(hot)) for _ in range(tokens)]
+            next_expert = hot
+            if remainder:
+                for row in rows[:remainder + 1]:
+                    row.append(next_expert)
+                next_expert += 1
+            for row in rows:
+                while len(row) < topk:
+                    row.append(next_expert)
+                    next_expert += 1
+            ordinal = torch.tensor(rows)
+        else:
+            ordinal = torch.arange(tokens * topk).reshape(tokens, topk) % active_experts
+        ids = pool[ordinal].int()
+    print(f"routing: tokens={tokens} active_experts={ids.unique().numel()} skewed={skewed}", flush=True)
     order = torch.argsort(ids.flatten(), stable=True)
     row_map = torch.empty(tokens * topk, dtype=torch.int32)
     row_map[order] = torch.arange(tokens * topk, dtype=torch.int32)
@@ -116,6 +143,10 @@ def main():
     parser.add_argument('--device', type=int, default=0)
     parser.add_argument('--tokens', type=int, default=1)
     parser.add_argument('--experts', type=int, default=16)
+    parser.add_argument('--active-experts', type=int, default=None,
+                        help='Generate exactly this many active experts')
+    parser.add_argument('--skewed', action='store_true',
+                        help='Concentrate repeated routes while preserving active-expert count')
     parser.add_argument('--hidden', type=int, default=6144)
     parser.add_argument('--intermediate', type=int, default=256)
     parser.add_argument('--topk', type=int, default=8)
@@ -133,7 +164,7 @@ def main():
     args = parser.parse_args()
     torch.npu.set_device(args.device)
     data = make_inputs(args.tokens, args.experts, args.topk, args.hidden,
-                       args.intermediate, f'npu:{args.device}')
+                       args.intermediate, f'npu:{args.device}', args.active_experts, args.skewed)
     if args.no_skip:
         data['skip'] = None
     references = {}

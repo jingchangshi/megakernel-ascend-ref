@@ -250,6 +250,24 @@ private:
             const uint32_t nBlocks = DivUp(halfN, BLOCK_N);
             uint32_t firstTask = 0;
             const uint32_t activeCount = active.GetValue(0);
+            // Each listed expert owns at least one of p.m routed rows. If
+            // even the largest possible expert fits one M tile, task ordinal
+            // maps directly to expert/N tile. This is the same assignment as
+            // the prefix scan below, without every lane scanning every expert.
+            if (activeCount != 0 && p.m < static_cast<uint64_t>(activeCount) + BLOCK_M) {
+                for (uint32_t task = tileId; task < activeCount * nBlocks; task += tileCount) {
+                    const uint32_t expert = active.GetValue(task / nBlocks + 1);
+                    const uint32_t row = expert == 0 ? 0 : groups.GetValue(expert - 1);
+                    const uint32_t rows = groups.GetValue(expert) - row;
+                    const uint32_t col = task % nBlocks * BLOCK_N;
+                    const uint32_t cols = MinSize(BLOCK_N, halfN - col);
+                    Acquire<Cube>();
+                    Matmul<Cube>(block, pp, expert, row, rows, col, cols, ResultOffset());
+                    Matmul<Cube>(block, pp, expert, row, rows, col + halfN, cols, ResultOffset() + RESULT_BYTES);
+                    Handoff<Cube>(row, rows, col, cols);
+                }
+                return;
+            }
             for (uint32_t ordinal = 0; ordinal < activeCount; ++ordinal) {
                 const uint32_t expert = active.GetValue(ordinal + 1);
                 const uint32_t begin = expert == 0 ? 0 : groups.GetValue(expert - 1);
