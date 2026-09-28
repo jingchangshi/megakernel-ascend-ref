@@ -21,6 +21,23 @@ namespace mk {
 
 namespace {
 
+// Serialized tile metadata is read by the runtime through CounterSyncInfo.
+static_assert(sizeof(HostCounterSyncInfo) == sizeof(::CounterSyncInfo));
+static_assert(offsetof(HostCounterSyncInfo, myCount) ==
+              offsetof(::CounterSyncInfo, myCount));
+static_assert(offsetof(HostCounterSyncInfo, myCounter) ==
+              offsetof(::CounterSyncInfo, myCounter));
+static_assert(offsetof(HostCounterSyncInfo, depCount) ==
+              offsetof(::CounterSyncInfo, depCount));
+static_assert(offsetof(HostCounterSyncInfo, skipPreDispatch) ==
+              offsetof(::CounterSyncInfo, skipPreDispatch));
+static_assert(offsetof(HostCounterSyncInfo, inlineSync) ==
+              offsetof(::CounterSyncInfo, inlineSync));
+static_assert(offsetof(HostCounterSyncInfo, nextTileSkipPreDispatch) ==
+              offsetof(::CounterSyncInfo, nextTileSkipPreDispatch));
+static_assert(offsetof(HostCounterSyncInfo, depListOffset) ==
+              offsetof(::CounterSyncInfo, depListOffset));
+
 /// Resolve operator .o file path based on megaHome and objectName.
 /// Convention: <megaHome>/examples/operators/<objectName>/<objectName>.o
 std::string resolveObjectPath(const std::string &megaHome,
@@ -209,6 +226,7 @@ static BuiltCbCtxData buildCbCtxData(
         auto &info = storage.counterSyncInfoBuf[i];
         info.depCount = 0;
         info.skipPreDispatch = g.ops[tile.opId].skipPreDispatch;
+        info.inlineSync = g.ops[tile.opId].inlineSync;
         info.nextTileSkipPreDispatch = 0;
         info.myCount = 0;
         info.depListOffset = depListBaseOffset +
@@ -767,7 +785,8 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
             const uint32_t meta = packSyncMeta(static_cast<uint32_t>(info.myCount),
                                                static_cast<uint32_t>(info.depCount),
                                                static_cast<uint32_t>(info.skipPreDispatch),
-                                               static_cast<uint32_t>(info.nextTileSkipPreDispatch));
+                                               static_cast<uint32_t>(info.nextTileSkipPreDispatch),
+                                               static_cast<uint32_t>(info.inlineSync));
             if (!seen[tile.opId]) {
                 firstMeta[tile.opId] = meta;
                 seen[tile.opId] = true;

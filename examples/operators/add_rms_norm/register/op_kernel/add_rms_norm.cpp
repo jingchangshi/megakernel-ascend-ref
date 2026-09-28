@@ -18,6 +18,7 @@
 #include "add_rms_norm_multi_n.h"
 #include "add_rms_norm_single_n.h"
 #include "../op_host/add_rms_norm_tiling.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 
@@ -41,7 +42,7 @@ inline __aicore__ void InitTilingData(const __gm__ uint8_t* p_tilingdata, AddRms
     } while (0)
 
 extern "C" __attribute__((noinline)) __aicore__ void add_rms_norm_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
-                                                                       uint16_t tId, uint16_t tCnt)
+                                                                       uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t* args_ptr = (__gm__ uint64_t*)((__gm__ char*)ios);
     GM_ADDR x1 = (GM_ADDR)(args_ptr[0]);
@@ -65,58 +66,71 @@ extern "C" __attribute__((noinline)) __aicore__ void add_rms_norm_impl(__gm__ ui
     if (dtypekey == 10) {
         KernelAddRmsNorm<half> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 20) {
         KernelAddRmsNorm<float> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 30) {
         KernelAddRmsNorm<bfloat16_t> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 11) {
         KernelAddRmsNormSplitD<half> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 21) {
         KernelAddRmsNormSplitD<float> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 31) {
         KernelAddRmsNormSplitD<bfloat16_t> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 12) {
         TPipe pipe;
         KernelAddRmsNormMergeN<half> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, &pipe, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 22) {
         TPipe pipe;
         KernelAddRmsNormMergeN<float> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, &pipe, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 32) {
         TPipe pipe;
         KernelAddRmsNormMergeN<bfloat16_t> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, &pipe, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 13) {
         KernelAddRmsNormSingleN<half> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 23) {
         KernelAddRmsNormSingleN<float> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 33) {
         KernelAddRmsNormSingleN<bfloat16_t> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else if (dtypekey == 14) {
         TPipe pipe;
         KernelAddRmsNormMultiN<half> op;
         op.Init(x1, x2, gamma, y, rstd, x, &tilingData, &pipe, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     }
 }
@@ -149,6 +163,7 @@ inline __aicore__ void add_rms_norm_bf16_addr_impl(
 
 extern "C" __global__ __aicore__ void add_rms_norm()
 {
-    add_rms_norm_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    add_rms_norm_impl(nullptr, nullptr, 0, 0, noSync);
     return;
 }

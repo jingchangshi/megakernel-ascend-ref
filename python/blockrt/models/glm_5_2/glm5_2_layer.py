@@ -319,6 +319,8 @@ class Glm52MoEExpert(nn.Module):
         )
         self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, 16, False)
         self.finalize_routing = MoeFinalizeRouting()
+        self.fuse_down_finalize = os.getenv("MK_GLM52_FUSED_DOWN_FINALIZE", "1") == "1"
+        self.routed_scale = float(model_args.routed_scaling_factor)
         self._alignment_tensors: dict[str, Tensor] = {}
 
     def forward(self, hidden_states: Tensor, topk_out: Tensor, expert_idx_out: Tensor,
@@ -359,18 +361,21 @@ class Glm52MoEExpert(nn.Module):
                 swigluOrigin,
                 ready_expert_swiglu,
             ) = self.activ(gateUpOut, expertCumsum, ready_expert)
-        downOut, ready_expert_ = self.down_proj(
-            swigluQuant,
-            expertCumsum,
-            swigluScale,
-            ready_expert_swiglu,
-            self.w2_weight,
-            self.w2_weight_scale,
-            activeExperts,
-        )
-        x_out = self.finalize_routing(
-            downOut, expandedRowIdxOut, expert_idx_out, topk_out, skip1=skip1
-        )
+        if self.fuse_down_finalize:
+            downOut, x_out = torch.ops.mk_ascendc.grouped_matmul_w4a8_finalize(
+                swigluQuant, self.w2_weight, expertCumsum, swigluScale,
+                self.w2_weight_scale, activeExperts, ready_expert_swiglu,
+                expandedRowIdxOut, expert_idx_out, topk_out, skip1,
+                self.down_proj.num_experts, self.routed_scale,
+            )
+        else:
+            downOut, ready_expert_ = self.down_proj(
+                swigluQuant, expertCumsum, swigluScale, ready_expert_swiglu,
+                self.w2_weight, self.w2_weight_scale, activeExperts,
+            )
+            x_out = self.finalize_routing(
+                downOut, expandedRowIdxOut, expert_idx_out, topk_out, skip1=skip1
+            )
         self._alignment_tensors = {
             "routed_expanded_input": routedInput,
             "routed_expanded_input_scale": expanded_scale,

@@ -12,6 +12,7 @@ from blockrt.models.glm_5_2.modules.glm5_2_mtp import (
     Glm52MTPDraftOutput,
     Glm52MTPModel,
     Glm52MTPProposer,
+    Glm52FusedMTPProposer,
 )
 from blockrt.models.glm_5_2.modules.glm5_2_mtp_graph import Glm52MTPGraphRunner
 from blockrt.ops.registry import _reset_layer_id, _set_layer_id
@@ -1457,6 +1458,24 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
             flush=True,
         )
 
+        import os
+
+        # Keep MK_FUSED_DRAFT=0 on the original loader. ModelSlim hands off
+        # [in,out] weights, but TP8 q_b is square, so shape-only adaptation
+        # cannot recover [out,in]. Remember the post-load naming convention
+        # BEFORE weight_scale_inv is renamed below, as the target loader does.
+        fix_fused_q_b_layout = os.environ.get("MK_FUSED_DRAFT", "0").strip().lower() in (
+            "1", "true", "yes", "y", "on",
+        )
+        sglang_postprocessed_weight_keys = (
+            {
+                key[: -len("weight_scale_inv")] + "weight"
+                for key in mapped_weights
+                if key.endswith("weight_scale_inv")
+            }
+            if fix_fused_q_b_layout else set()
+        )
+
         for key in list(mapped_weights):
             if key.endswith("weight_scale_inv"):
                 mapped = key[: -len("_inv")]
@@ -1474,7 +1493,32 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
             if key not in mapped_weights:
                 missing.append((key, tuple(meta_t.shape), meta_t.dtype))
                 continue
-            weight = self._adapt_weight(key, mapped_weights[key], meta_t)
+            source_weight = mapped_weights[key]
+            if (
+                fix_fused_q_b_layout
+                and key.endswith(".self_attn.q_b_proj.weight")
+                and source_weight.dtype == torch.float8_e4m3fn
+                and source_weight.ndim == 2
+                and source_weight.shape[0] == source_weight.shape[1]
+                and tuple(source_weight.shape) == tuple(meta_t.shape)
+                and (
+                    key in sglang_postprocessed_weight_keys
+                    or (
+                        source_weight.stride(0) == 1
+                        and source_weight.stride(1) == source_weight.shape[0]
+                    )
+                )
+            ):
+                # A transpose view restores orientation without touching FP8
+                # payload bytes or adding per-forward work. Already-canonical
+                # MK [out,in] weights and non-square adaptation stay unchanged.
+                source_weight = source_weight.transpose(0, 1)
+                print(
+                    f"[MTP q_b TP square fix] restored SGLang [in,out] to "
+                    f"[out,in]: key={key} shape={tuple(source_weight.shape)}",
+                    flush=True,
+                )
+            weight = self._adapt_weight(key, source_weight, meta_t)
             if tuple(meta_t.shape) != tuple(weight.shape):
                 shape_mismatch.append(
                     (key, tuple(meta_t.shape), tuple(weight.shape))
@@ -1549,6 +1593,78 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
             next_batch_infos=next_batch_infos,
             return_step_logits=return_step_logits,
         )
+
+    sglang_fused_extend_abi = 2
+
+    def forward_mtp_fused_extend(
+        self, *, first_batch_info, input_ids, positions, target_hidden_states,
+        token_indices_to_sample, num_spec_steps, next_batch_infos,
+        return_step_logits=False,
+    ):
+        """Separate opt-in graph family; never changes the normal decode runner."""
+        import os
+
+        if os.environ.get("MK_FUSED_DRAFT", "0").lower() not in ("1", "true", "yes", "y"):
+            raise RuntimeError("MK_FUSED_DRAFT is disabled")
+        if num_spec_steps <= 1 or len(next_batch_infos) != num_spec_steps - 1:
+            raise ValueError("Fused MTP requires N>1 and exactly N-1 recurrent metadata objects")
+        if not self.model.mtp_model.index_share_for_mtp_iteration:
+            raise ValueError("Fused MTP requires MK-owned IndexShare=True")
+
+        # Graph replay binds addresses, not the newly passed Python objects.
+        # Fail before replay if a caller violates the stable-buffer contract.
+        def tensor_binding(tensor):
+            return (tensor.data_ptr(), tuple(tensor.shape), tensor.dtype,
+                    tensor.device, tuple(tensor.stride()))
+
+        infos = (first_batch_info, *next_batch_infos)
+        bindings = [tensor_binding(t) for t in (
+            input_ids, positions, target_hidden_states, token_indices_to_sample
+        )]
+        independent = ("block_tables", "slot_mapping", "kv_seq_len", "q_seq_len",
+                       "index_rope_positions", "mla_cos_cache", "mla_sin_cache")
+        from blockrt.opnode import _resolve_tensor_id
+
+        for field in independent:
+            tensors = [getattr(info, field) for info in infos]
+            if len({_resolve_tensor_id(t) for t in tensors}) != len(infos):
+                raise ValueError(f"Fused MTP {field} must have independent per-step storage")
+            if any(t.storage_offset() or not t.is_contiguous() for t in tensors):
+                raise ValueError(f"Fused MTP {field} requires zero-offset contiguous buffers")
+            bindings.extend(tensor_binding(t) for t in tensors)
+        for step, info in enumerate(infos):
+            expected_tokens = num_spec_steps + 1 if step == 0 else 1
+            if info.num_tokens != expected_tokens or info.index_rope_positions.shape != (expected_tokens,):
+                raise ValueError("Fused MTP metadata does not match the extend/one-token shapes")
+            if info.block_tables.shape != (1, 128):
+                raise ValueError("Fused MTP requires a [1,128] page table for every step")
+            bindings.append((info.num_tokens, info.num_blocks, info.mask_type))
+            for field in ("k_cache", "index_k_buffer", "index_k_scale_buffer"):
+                bindings.extend(tensor_binding(t) for t in getattr(info, field) if t is not None)
+            bindings.append(tensor_binding(info.index_cos_sin_cache))
+        bindings = tuple(bindings)
+        key = (num_spec_steps, bool(return_step_logits))
+        previous = getattr(self, "_fused_extend_bindings", {}).get(key)
+        if previous is not None and previous != bindings:
+            raise RuntimeError("Fused MTP replay inputs changed address/shape; rebuild the runtime")
+
+        runner = getattr(self, "_fused_extend_graph_runner", None)
+        if runner is None:
+            proposer = Glm52FusedMTPProposer(self.model.mtp_model, self.model.embed_tokens)
+            runner = Glm52MTPGraphRunner(
+                proposer, device_id=self.device_id,
+                num_experts=int(getattr(self.model_args, "n_routed_experts", 0)),
+            )
+            self._fused_extend_graph_runner = runner
+            self._fused_extend_bindings = {}
+        output = runner(
+            first_batch_info=first_batch_info, input_ids=input_ids, positions=positions,
+            target_hidden_states=target_hidden_states,
+            token_indices_to_sample=token_indices_to_sample, num_spec_steps=num_spec_steps,
+            next_batch_infos=next_batch_infos, return_step_logits=return_step_logits,
+        )
+        self._fused_extend_bindings[key] = bindings
+        return output
 
     def forward_mtp_sequence(
         self,
@@ -1655,6 +1771,11 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
 
     def clear_graph_cache(self) -> None:
         self._mtp_graph_runner.graph_cache.clear()
+        fused = getattr(self, "_fused_extend_graph_runner", None)
+        if fused is not None:
+            fused.graph_cache.clear()
+            self._fused_extend_graph_runner = None
+            self._fused_extend_bindings = {}
 
     def close(self) -> None:
         self.clear_graph_cache()

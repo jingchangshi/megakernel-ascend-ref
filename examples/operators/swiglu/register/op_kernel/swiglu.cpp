@@ -10,10 +10,11 @@
 
 #include "kernel_operator.h"
 #include "swiglu.h"
+#include "mk_sync.h"
 using namespace AscendC;
 
 extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args,
-                                                                         uint16_t tileI, uint16_t tileCnt)
+                                                                         uint16_t tileI, uint16_t tileCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t* ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t* args_ptr = (__gm__ uint64_t*)args;
@@ -41,10 +42,12 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ 
     if (tiling.dataType == TileOps::TENSOR_DTYPE_FLOAT16) {
         SwigluForward<half, half> op;
         op.Init(input_gm, output_gm, groupList_gm, tiling);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(tileI, tileCnt);
     } else if (tiling.dataType == TileOps::TENSOR_DTYPE_FLOAT) {
         SwigluForward<float, float> op;
         op.Init(input_gm, output_gm, groupList_gm, tiling);
+        MK_SYNC_WAIT(syncCtx);
         op.Process(tileI, tileCnt);
     } else if (tiling.dataType == TileOps::TENSOR_DTYPE_BF16) {
         // #if defined(__CCE_KT_TEST__) || (__CCE_AICORE__ == 220)
@@ -53,6 +56,7 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ 
         //AscendC::printf("Init\n");
         op.Init(input_gm, output_gm, groupList_gm, tiling);
         //AscendC::printf("Processfdfd\n");
+        MK_SYNC_WAIT(syncCtx);
         op.Process(tileI, tileCnt);
         //AscendC::printf("Process done\n");
         // #endif
@@ -61,5 +65,6 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_forward_impl(__gm__ 
 
 extern "C" __global__ __aicore__ void swiglu_forward()
 {
-    swiglu_forward_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    swiglu_forward_impl(nullptr, nullptr, 0, 0, noSync);
 }

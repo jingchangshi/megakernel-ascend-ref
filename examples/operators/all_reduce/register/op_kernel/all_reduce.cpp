@@ -10,8 +10,9 @@
 #endif
 #include "../op_host/allreduce_tiling.h"
 #include "allreduce.h"
+#include "mk_sync.h"
 
-extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt)
+extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t *)ios;
     GM_ADDR inData = (GM_ADDR)(ios_ptr[0]);
@@ -25,13 +26,16 @@ extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm_
     uint32_t rankSize = tiling_ptr->rankSize;
 
     if (tileI >= rankSize) {
+        MK_SYNC_WAIT(syncCtx);
         return;
     }
+    MK_SYNC_WAIT(syncCtx);
     all_reduce_shmem<bfloat16_t>(inData, outData, shmemBuf, len, rank, rankSize, tileI);
 }
 
 extern "C" __global__ __aicore__ void allreduce_kernel(){
-    allreduce_kernel_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    allreduce_kernel_impl(nullptr, nullptr, 0, 0, noSync);
 }
 
 #else
@@ -47,8 +51,9 @@ extern "C" __global__ __aicore__ void allreduce_kernel(){
 #endif
 #include "../op_host/allreduce_tiling.h"
 #include "allreduce.h"
+#include "mk_sync.h"
 
-extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt)
+extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tileI, uint16_t tileCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t *)ios;
     GM_ADDR inData = (GM_ADDR)(ios_ptr[0]);
@@ -66,16 +71,19 @@ extern "C" __attribute__((noinline)) __aicore__ void allreduce_kernel_impl(__gm_
     uint32_t rankSize = tiling_ptr->rankSize;
 
     if (tileI >= rankSize) {
+        MK_SYNC_WAIT(syncCtx);
         return;
     }
 
+    MK_SYNC_WAIT(syncCtx);
     allreduce_one<bfloat16_t>(
         inData, outData, stageShmem, syncShmem,
         len, rowSize, rank, rankSize, tileI);
 }
 
 extern "C" __global__ __aicore__ void allreduce_kernel(){
-    allreduce_kernel_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    allreduce_kernel_impl(nullptr, nullptr, 0, 0, noSync);
 }
 
 #endif

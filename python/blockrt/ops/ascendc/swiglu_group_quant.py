@@ -66,7 +66,7 @@ def _impl_swiglu_group_quant(x: Tensor, group_list: Tensor, expert_depend: Tenso
             outputs=[y, yScale, yOrigin, expert],
             kernel_bundle=_kernel_bundle,
             attrs={"expert_tile_count": expert_tile_count(
-                int(group_list.shape[0]), int(x.shape[0])
+                int(group_list.shape[0])
             )},
         )
         return ctx.record(opnode)

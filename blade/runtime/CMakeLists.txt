@@ -160,7 +160,12 @@ add_custom_command(
             -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
             ${AICPU_MANAGER_SRC}
             -o ${AICPU_MANAGER_LIB_PATH}
-    DEPENDS ${AICPU_MANAGER_SRC}
+    DEPENDS
+        ${AICPU_MANAGER_SRC}
+        ${MK_SOURCE_DIR}/blade/runtime/include/utils.h
+        ${MK_SOURCE_DIR}/blade/runtime/include/aicpu_prof.h
+        ${MK_SOURCE_DIR}/blade/runtime/include/aicpu_manager.h
+        ${MK_SOURCE_DIR}/blade/runtime/include/mix_core_selection.h
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
     VERBATIM
 )

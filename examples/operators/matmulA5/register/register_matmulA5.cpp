@@ -13,6 +13,7 @@ static mk::SchemaBuilder defineMatmulSchema() {
     auto op = schemaBuilder("MatmulA5").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
     op.coarse();
+    op.inlineSync();
     // todo, due to reshape
     // op.outputTile("C")
     //     .tileDims("m", "n")
@@ -36,6 +37,7 @@ static mk::SchemaBuilder defineMatmulF32Bf16Schema() {
         // output N; the kernel views the same storage as logical [K, N]
         // column-major.
         .reads("B", {axismap::dim("n"), axismap::all()});
+    op.inlineSync();
     return op;
 }
 
@@ -253,6 +255,7 @@ static mk::SchemaBuilder defineMatmulGateSchema() {
     auto op = schemaBuilder("matmul_gate").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).shape({dim("A", 0), dim("B", 1)});
     op.coarse();
+    op.inlineSync();
     // op.outputTile("C")
     //     .tileDims("m", "n")
     //     .reads("A", {axismap::dim("m"), axismap::all()})
@@ -265,6 +268,7 @@ static mk::SchemaBuilder defineMatmulLmHeadSchema() {
     auto op = schemaBuilder("matmul_lmhead").inputs("A", "B").outputs("C");
     op.output("C").like(op.input("A")).dtype(DType::BF16).shape({dim("A", 0), dim("B", 0)});
     op.coarse();
+    op.inlineSync();
     return op;
 }
 

@@ -9,10 +9,11 @@
  */
 
 #include "swiglu_mx_quant_perf.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 
-extern "C" __attribute__((noinline)) __aicore__ void swiglu_group_quant_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum)
+extern "C" __attribute__((noinline)) __aicore__ void swiglu_group_quant_impl(__gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum, MkSyncCtx syncCtx)
 {
     // ios: input/output tensor pointers
     // Input order: x, groupList, expert_depend
@@ -60,9 +61,11 @@ extern "C" __attribute__((noinline)) __aicore__ void swiglu_group_quant_impl(__g
     // GLM-5.2 accuracy alignment. Instantiate the path that writes it.
     SwigluGroupQuant::SwigluMxQuantPerf<bfloat16_t, FP8E4M3, FP8E8M0, true> op;
     op.Init(x, nullptr, groupList, y, yScale, yOrigin, &tiling, &tPipe, tileIdx, tileNum);
+    MK_SYNC_WAIT(syncCtx);
     op.Process(tileIdx, tileNum);
 }
 
 extern "C" __global__ __aicore__ void swiglu_group_quant(){
-    swiglu_group_quant_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    swiglu_group_quant_impl(nullptr, nullptr, 0, 0, noSync);
 }

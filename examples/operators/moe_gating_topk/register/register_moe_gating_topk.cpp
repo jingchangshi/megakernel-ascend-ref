@@ -15,6 +15,7 @@ mk::SchemaBuilder defineMoeGatingTopKSchema() {
     op.output("expertIdx").shape({dim("x", 0), cst(topk)}).dtype(DType::I32).poolHint(MemoryPool::Recyclable);
     op.output("out").like(op.input("x")).shape({dim("x", 0), dim("x", 1)}).poolHint(MemoryPool::Recyclable);
     op.coarse();
+    op.inlineSync();
     return op;
 }
 

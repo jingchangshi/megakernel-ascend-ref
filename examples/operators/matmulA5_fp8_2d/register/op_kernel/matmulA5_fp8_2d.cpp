@@ -11,6 +11,7 @@
 #include "tla/layout.hpp"
 #include "logger.h"
 #include "matmulA5_fp8_2d_tla.hpp"
+#include "mk_sync.h"
 
 using namespace Catlass;
 using namespace tla;
@@ -273,7 +274,7 @@ struct L1ConfigN384K256 {
 
 template<typename L1Config>
 __aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
     // __gm__ uint8_t*& ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
@@ -341,6 +342,7 @@ __aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
                 deviceC, layoutC};
 
         MatmulKernel matmulOp;
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     } else {
         using BlockScheduler = typename Gemm::Block::GemmIdentityBlockSwizzle<3, 1>;
@@ -357,14 +359,16 @@ __aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
                 deviceC, layoutC};
 
         MatmulKernel matmulOp;
+        MK_SYNC_WAIT(syncCtx);
         matmulOp(params);
     }
 }
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_matmul_impl(
-    __gm__ uint8_t* ios, 
-    __gm__ uint8_t* args, 
-    uint16_t tId, 
-    uint16_t tCnt
+    __gm__ uint8_t* ios,
+    __gm__ uint8_t* args,
+    uint16_t tId,
+    uint16_t tCnt,
+    MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t m = (uint32_t)(args_ptr[0]);
@@ -376,140 +380,140 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_m
     // 应该以实际tile大小选kernel进行分发
     if (tn == 16) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN16K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN16K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 2048 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K2048>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K2048>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K1024>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN16K1024>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 24) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN24K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN24K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 2048 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K2048>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K2048>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K1024>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN24K1024>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 32) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN32K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN32K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 2048 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K2048>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K2048>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K1024>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN32K1024>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 48) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN48K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN48K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 2048 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K2048>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K2048>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K1024>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN48K1024>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 64) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN64K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN64K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 2048 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K2048>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K2048>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K1024>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN64K1024>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 96) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN96K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN96K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 1024 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN96K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN96K1024>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN96K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN96K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN96K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN96K1024>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 128) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN128K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN128K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 1024 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN128K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN128K1024>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN128K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN128K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN128K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN128K512>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 192) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN192K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN192K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN192K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN192K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN192K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN192K512>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 256) {
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN256K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN256K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 512 == 0) {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt);
+                tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 384) {
         // tile_count=16 且 N=6144 的算子（wq_b / gate_up_proj）tiling 产生 tn=384。
         // TK=256 对 K=256/1536/2048 全部整除，无 partial-K。
         if (k <= 256) {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN384K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN384K256>(ios, args, tId, tCnt, syncCtx);
         } else {
-            tiled_matmulA5_fp8_2d_impl<L1ConfigN384K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_fp8_2d_impl<L1ConfigN384K256>(ios, args, tId, tCnt, syncCtx);
         }
     } else {
         ascendc_assert(tn!=tn, "[tiled_matmulA5_fp8_transB_matmul_impl]tile size tn:%d not support!", tn); // 不支持的规模直接断言退出
         // if (tn % 256 == 0){
-        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt);
+        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt, syncCtx);
         // } else if (tn % 192 == 0) {
-        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN192K512>(ios, args, tId, tCnt);
+        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN192K512>(ios, args, tId, tCnt, syncCtx);
         // } else if (tn % 128 == 0) {
-        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN128K512>(ios, args, tId, tCnt);
+        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN128K512>(ios, args, tId, tCnt, syncCtx);
         // } else if (tn % 64 == 0) {
-        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN64K512>(ios, args, tId, tCnt);
+        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN64K512>(ios, args, tId, tCnt, syncCtx);
         // } else if (tn % 16 == 0) {
-        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN16K512>(ios, args, tId, tCnt);
+        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN16K512>(ios, args, tId, tCnt, syncCtx);
         // } else {
-        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt);
+        //     tiled_matmulA5_fp8_2d_impl<L1ConfigN256K512>(ios, args, tId, tCnt, syncCtx);
         // }
     }
 }
@@ -517,6 +521,7 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_m
 
 extern "C" __global__ __aicore__ void tiled_matmulA5_fp8_transB_matmul(){
     __gm__ uint8_t* null_ptr = nullptr;
-   tiled_matmulA5_fp8_transB_matmul_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+   tiled_matmulA5_fp8_transB_matmul_impl(null_ptr, nullptr, 0, 0, noSync);
 }
 

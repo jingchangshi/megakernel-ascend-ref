@@ -33,6 +33,7 @@
 #include "tracer.h"
 #include "aicpu_manager.h"
 #include "aicpu_prof.h"
+#include "mix_core_selection.h"
 
 uint64_t rdtsc_resolution_hz = 0;
 void* g_profile_base = nullptr;
@@ -173,7 +174,7 @@ typedef int (*TileCallback)(void *cbCtx, int opCode, const std::vector<int> &til
 #define SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG 0xA0
 #define SOC_AIC_SC_REG_COND_SPR_0_REG 0x4C8
 #endif
- 
+
 #ifdef ENABLE_PLATFORM_A5
 #define SOC_AIC_SC_REG_DATA_MAIN_BASE_0_REG 0xD0
 #define SOC_AIC_SC_REG_COND_SPR_0_REG 0x5108
@@ -225,13 +226,7 @@ struct AicpuLocal {
         // [startBID,endBID) cores (see getCIDToLaunch / the work loop), so no
         // synchronization is needed — same access model as the device ring.
         TaskUnionSlot* hostRing;
-        uint64_t finishedIdx; // lastDMB;  //DATA_MAIN_BASE(lastDBM) >= COND >= finishedIdx;
-        // ringConsumedIdx 跟踪 AICore 实际从 ring 读取的 tile 数（对应 aicore.cpp 的 ringIdx）。
-        // 预通知模式下每个 tile 有 2 次 setCond，finishedIdx 跟踪 setCond 次数会达到 tile 数的 2 倍，
-        // 不能再直接用于索引 ring。ringConsumedIdx 只在真完成时推进，保证与 ring 写入位置同步。
         uint64_t ringConsumedIdx;
-        // preNotifyPending: 已收到预通知 setCond 但尚未收到真完成 setCond 的 tile 数。
-        // 用于 checkComplete 区分预通知和真完成：预通知 setCond 时 ++，真完成 setCond 时 --。
         uint64_t preNotifyPending;
         uint32_t preLoadFlag, lastDMB;
 #ifdef ENABLE_PLATFORM_A3
@@ -246,17 +241,25 @@ struct AicpuLocal {
         uint32_t unUsedAic, unUsedAiv;
         uint32_t runningAic, runningAiv;
         long threadTileLaunchCnt, threadTileFinishCnt;
+        uint32_t condSegBaseOff = 0;
+        uint32_t condSegSize = 0;
     };
     int32_t cpuDim, blockDim;
     // aivCnt divide by aicCnt
     int32_t vdc;
     struct OpCtx* opCtx;
+    int32_t* condBase = nullptr;  // cond region 基址, 每核独占 4 字节 int32 槽 (按核索引做指针运算)
     std::vector<CoreInfo> coreInfo;  // 0-blockDim:cube ;blockDim-blockDim*3:vec
     // Flat backing store for every CoreInfo::hostRing (totalHSCnt * TASK_RING_SIZE
     // TaskEle slots). Allocated in handShakeAic alongside coreInfo; each core's
     // hostRing points at its own TASK_RING_SIZE slice. Host-only, never flushed.
     std::vector<TaskUnionSlot> hostRingSlots;
     std::vector<uint16_t> fastCoreInfo_RunningTaskCnt; // increase cache hit rate
+    // finishedIdx split out of CoreInfo into a contiguous uint32_t array (mirrors
+    // fastCoreInfo_RunningTaskCnt): checkComplete reads/writes it every call, so
+    // keeping it dense improves cache density over the large CoreInfo struct.
+    // uint32_t 与 cond 区 int32 计数器的 delta 算术匹配 (A5 atomicAdd 单调累加, 实际不绕回)。
+    std::vector<uint32_t> fastCoreInfo_FinishedIdx8;
     std::vector<uint32_t> preloadFlags;
     std::vector<ThreadInfo> tInfo;
 
@@ -440,7 +443,7 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
     };
 
     std::string cat = "aic_op";
-    if (cid > g_lctx.blockDim) {
+    if (cid >= g_lctx.blockDim) {
         cat = "aiv_op";
     }
     for (int i = 0; i < metric->taskCount; ++i) {
@@ -510,6 +513,7 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
     const int totalCnt = ctx->aivCnt + ctx->aicCnt;
     g_lctx.coreInfo.resize(totalHSCnt);
     g_lctx.fastCoreInfo_RunningTaskCnt.resize(totalHSCnt);
+    g_lctx.fastCoreInfo_FinishedIdx8.resize(totalHSCnt);  // zero-init via value-init
     g_lctx.preloadFlags.resize(totalHSCnt);
     // One host-shadow ring per core mirroring ci.al->ring[TASK_RING_SIZE], so
     // checkComplete can scan completed tiles from host cache instead of device
@@ -527,6 +531,19 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
 #endif
 
     auto al = ctx->local;
+    // cond region 按 AICPU 线程分段布局: 每个线程独占一段 64B 对齐的 cacheline 区,
+    // 段内核的 cond 槽 (每核 4 字节 int32) 按 (AIC 先, 配对 AIV 后) 排布。这样 loadOwnedCondCachelines
+    // 刷 cacheline 时不会跨线程互相 invalidate。布局参数与 getThreadIDByBlockId / 线程划分一致:
+    //   perThreadCnt = ceil(totalDim / totalThread)
+    //   segCidCnt    = perThreadCnt * (1 + vdc)        (该线程 AIC + 配对 AIV 的 cid 数)
+    //   segSize      = alignUp(segCidCnt * 4, 64)      (每核 4 字节, 64B cacheline 对齐, 段间无共享)
+    //   线程 t 段基址字节偏移 = t * segSize
+    //   AIC cid 段内序号(核索引) = cid - tid*perThreadCnt
+    //   AIV cid 段内序号(核索引) = perThreadCnt + (cid - totalDim - tid*perThreadCnt*vdc)
+    //   condAddr = condBase + (t*segSize + 段内序号*4) / 4   (int32* 指针运算, 每槽 4 字节)
+    const uint32_t perThreadCnt = (static_cast<uint32_t>(totalDim) + totalThread - 1) / totalThread;
+    const uint32_t segCidCnt = perThreadCnt * (1 + vdc);
+    const uint32_t segSize = (segCidCnt * 4u + 63u) & ~63u;  // 每核 4 字节, 64B 对齐
     //handshake aic
     int HSCnt = 0;
     mk_info("start handshake, totalHSCnt %d, totalCnt %d", totalHSCnt, totalCnt);
@@ -541,12 +558,24 @@ void handShakeAic(AicCtx* ctx, int totalDim, int totalThread)
                        (int)x.globalBlockID, i);
                 auto& ci = g_lctx.coreInfo[x.globalBlockID];
                 ci.threadID = getThreadIDByBlockId(x.globalBlockID, totalDim, vdc, totalThread);
+                // 算该核在 cond region 中的 int32 槽位 (按线程分段), 写入 AicLocal 供 aicore 读取。
+                const uint16_t tid = ci.threadID;
+                uint32_t inSegOff;  // 段内核索引 (每核占 1 个 int32 槽)
+                if (x.globalBlockID < static_cast<uint16_t>(totalDim)) {
+                    // AIC: 段内前 perThreadCnt 个
+                    inSegOff = x.globalBlockID - tid * perThreadCnt;
+                } else {
+                    // AIV: 段内 perThreadCnt 之后, 按 (cid - totalDim - tid*perThreadCnt*vdc)
+                    inSegOff = perThreadCnt + (x.globalBlockID - static_cast<uint16_t>(totalDim) - tid * perThreadCnt * vdc);
+                }
+                // condBase 是 int32*, 每槽 4 字节; segSize 为字节偏移 (4 对齐), inSegOff 为核索引。
+                x.condAddr = g_lctx.condBase + (tid * (segSize / 4u) + inSegOff);
                 ci.blockID = x.blockID;
                 ci.coreID = x.coreID & 0xFF;
                 ci.subBlockID = x.subBlockID;
                 ci.globalBlockID = x.globalBlockID;
                 g_lctx.fastCoreInfo_RunningTaskCnt[x.globalBlockID] = 0;
-                ci.finishedIdx = 0;
+                g_lctx.fastCoreInfo_FinishedIdx8[x.globalBlockID] = 0;
                 ci.ringConsumedIdx = 0;
                 ci.preNotifyPending = 0;
                 ci.lastDMB = 0;
@@ -628,52 +657,12 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
     // 导致每次在 AIC/AIV 间切换时另一侧 round-robin 起点被错误回退到 startId。
     uint32_t& lastBID = (type == OP_TYPE_VEC) ? ti.lastAivBID : ti.lastAicBID;
     if (type == OP_TYPE_MIX) {
-        const int32_t startId = static_cast<int32_t>(ti.startBID);
-        const int32_t endId = static_cast<int32_t>(ti.endBID);
-        const int32_t range = endId - startId;
-        if (range <= 0) {
-            return startId;
+        const int cid = mk::selectMixCore(g_lctx.fastCoreInfo_RunningTaskCnt.data(),
+            g_lctx.blockDim, g_lctx.vdc, ti.startBID, ti.endBID, lastBID);
+        if (cid >= 0) {
+            lastBID = static_cast<uint32_t>(cid);
         }
-
-        // V9: MIX 路径固定 robinOffset=0（与 CUBE/VEC/batch 统一，完整复现旧 ctz 选核顺序）。
-        int32_t robinOffset = 0;
-
-        const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
-        const int32_t blockDim = g_lctx.blockDim;
-        const int32_t vdc = g_lctx.vdc;
-        int32_t bestId = startId + robinOffset;
-        uint32_t bestMaxLoad = UINT32_MAX;
-        uint32_t bestTotalLoad = UINT32_MAX;
-
-        for (int32_t i = 0; i < range; ++i) {
-            int32_t off = robinOffset + i;
-            if (off >= range) {
-                off -= range;
-            }
-            const int32_t cid = startId + off;
-            uint32_t maxLoad = fastCnt[cid];
-            uint32_t totalLoad = fastCnt[cid];
-            const int32_t vecBase = blockDim + cid * vdc;
-            for (int32_t j = 0; j < vdc; ++j) {
-                const uint32_t load = fastCnt[vecBase + j];
-                maxLoad = std::max(maxLoad, load);
-                totalLoad += load;
-            }
-
-            if (maxLoad == 0) {
-                lastBID = static_cast<uint32_t>(cid);
-                return cid;
-            }
-            if (maxLoad < bestMaxLoad ||
-                (maxLoad == bestMaxLoad && totalLoad < bestTotalLoad)) {
-                bestId = cid;
-                bestMaxLoad = maxLoad;
-                bestTotalLoad = totalLoad;
-            }
-        }
-
-        lastBID = static_cast<uint32_t>(bestId);
-        return bestId;
+        return cid;
     }
 
     int32_t startId = ti.startBID;
@@ -690,9 +679,13 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
 
     // Round-robin: 从上次选中的下一个核开始搜索。
     // robinOffset ∈ [1, range]，用一次比较-减法替代 % range（省去整数除法；range==0 时本分支不进入）。
-    // V9: CUBE/VEC 路径固定 robinOffset=0（V1 同款）。
     int32_t robinOffset = 0;
-    (void)lastBID;
+    if (lastBID >= startId && lastBID < endId) {
+        robinOffset = lastBID - startId + 1;
+        if (robinOffset >= range) {
+            robinOffset -= range;
+        }
+    }
 
     int32_t currId = startId + robinOffset;
     const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
@@ -721,6 +714,36 @@ int32_t getCIDToLaunch(int tid, uint32_t type)
 
     lastBID = currId;
     return currId;
+}
+
+// Per scheduler, per forward: ranges are disjoint, so no shared atomic mask
+// or all-core barrier is necessary. Do not clear on completion: a fast core
+// must not receive a second tile while a slower group has received none.
+static thread_local std::vector<uint64_t> fullWidthMixUsed;
+static thread_local bool fullWidthMixEnabled = false;
+
+static bool isFullWidthMix(const TaskEle &task)
+{
+    return fullWidthMixEnabled && task.opType == OP_TYPE_MIX &&
+           task.tileCnt == g_lctx.blockDim && g_lctx.blockDim <= 64;
+}
+
+static int32_t getTaskCIDToLaunch(int tid, const TaskEle &task)
+{
+    if (!isFullWidthMix(task)) {
+        return getCIDToLaunch(tid, task.opType);
+    }
+    auto &ti = g_lctx.tInfo[tid];
+    auto &used = fullWidthMixUsed[task.opId];
+    const int cid = mk::selectMixCore(g_lctx.fastCoreInfo_RunningTaskCnt.data(),
+        g_lctx.blockDim, g_lctx.vdc, ti.startBID, ti.endBID, ti.lastAicBID, used);
+    if (cid >= 0) {
+        used |= uint64_t{1} << cid;
+        ti.lastAicBID = static_cast<uint32_t>(cid);
+    }
+    // This scheduler has issued its share. Leave the remaining tiles for the
+    // scheduler owning the other core groups, rather than using a second wave.
+    return cid;
 }
 
 // getCIDBatchToLaunch: getCIDToLaunch 的批量版本，用于"已知总 tile 数"的调度场景。
@@ -787,16 +810,17 @@ int32_t getCIDBatchToLaunch(int tid, uint32_t type, int32_t batchCnt, uint32_t* 
     const auto* fastCnt = g_lctx.fastCoreInfo_RunningTaskCnt.data();
 
     // round-robin 起点：与 getCIDToLaunch 同一推导（lastBID 的下一个核，回绕）。
-    // V9: batch 路径固定初始 robinOffset=0（V1 同款；批内水填充前进保持不变）。
     int32_t robinOffset = 0;
-    (void)lastBID;
+    if (lastBID >= static_cast<uint32_t>(startId) && lastBID < static_cast<uint32_t>(endId)) {
+        robinOffset = static_cast<int32_t>(lastBID) - startId + 1;
+        if (robinOffset >= range) {
+            robinOffset -= range;
+        }
+    }
     uint32_t newLastBID = lastBID;  // 末尾一次性回写，减少对 tInfo 的访存
 
     int32_t emitted = 0;
     while (emitted < batchCnt) {
-        // 空闲核已耗尽，从 robinOffset 起扫描 [startId,endId)，
-        // 取 (fastCnt[id] + localExtra[off]) 最小者；命中后 localExtra++ 实现批次内水填充。
-        // 扫描与回绕减法（替代 % range）与 getCIDToLaunch 完全一致。
         int32_t currOff = robinOffset;
         uint64_t curMin = static_cast<uint64_t>(fastCnt[startId + currOff]) + localExtra[currOff];
         for (int32_t i = 1; i < range; ++i) {
@@ -855,9 +879,10 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     const bool isAic = (cid < g_lctx.blockDim);
     if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 1) {
         if (isAic) {
-            if (--tInfo.unUsedAic == 0) g_thread_has_ide_aic[ci.threadID].value = false;
+            // 用已缓存的 threadID (行 887) 而非重新加载 ci.threadID — 与行 886 注释意图一致
+            g_thread_has_ide_aic[ci.threadID].value = (--tInfo.unUsedAic == 0) ? false : true;
         } else {
-            if (--tInfo.unUsedAiv == 0) g_thread_has_ide_aiv[ci.threadID].value = false;
+            g_thread_has_ide_aiv[ci.threadID].value = (--tInfo.unUsedAiv == 0) ? false : true;
         }
     }
 
@@ -866,11 +891,7 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     } else {
         tInfo.runningAiv++;
     }
-#ifdef LOAD_BALANCE
     MK_ASSERT(ci.lastDMB - ci.ringConsumedIdx < TASK_RING_SIZE);
-#else
-    MK_ASSERT(ci.lastDMB - ci.finishedIdx < TASK_RING_SIZE);
-#endif
     const int idx = ci.lastDMB & (TASK_RING_SIZE - 1);
     TaskEle* const tgt = &ci.al->ring[idx];
     *tgt = ele;
@@ -986,7 +1007,13 @@ static void lazyEnqueAicTiles(uint16_t tid)
         // AIVs. Select and reserve each group immediately through doLaunch;
         // a cube-only batch can keep using the cheaper water-filling helper.
         for (int i = 0; i < doCnt; ++i) {
-            cids[i] = getCIDToLaunch(tid, lazy.indexAic[i]->opType);
+            const int32_t cid = getTaskCIDToLaunch(tid, *lazy.indexAic[i]);
+            if (cid < 0) {
+                MK_ASSERT(1 == rte_ring_enqueue_burst_elem(g_taskQueueAic,
+                    &lazy.indexAic[i], sizeof(uint64_t), 1, &freeSpace));
+                continue;
+            }
+            cids[i] = static_cast<uint32_t>(cid);
             doLaunch(cids[i], *lazy.indexAic[i]);
             if (lazy.indexAic[i]->opType == OP_TYPE_MIX) {
                 const uint32_t vecBase = blockDim + cids[i] * vdc;
@@ -997,17 +1024,10 @@ static void lazyEnqueAicTiles(uint16_t tid)
         }
     } else {
         cidCnt = getCIDBatchToLaunch(tid, OP_TYPE_CUBE, doCnt, cids);
-    }
-	//PROFILE_END_L(getCIDBatchToLaunch, LOG_LEVEL_0, curTid);
-
-	//PROFILE_BEGIN_L(mixLaunchLoop, LOG_LEVEL_0)
-    if (!hasMix) {
         for (int i = 0; i < cidCnt; ++i) {
             doLaunch(cids[i], *lazy.indexAic[i]);
         }
     }
-	//PROFILE_END_L(mixLaunchLoop, LOG_LEVEL_0, curTid);
-
     lazy.indexAic.clear();
     lazy.mixCnts = 0;
 }
@@ -1082,80 +1102,219 @@ void processTaskBatch(TileCallback cb, void* cbCtx, std::tuple<int, int, std::ve
     lastTileIds.push_back(task.tileId);
 }
 
-uint64_t checkComplete(int cid, TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb)
+static inline const volatile int32_t* invalidateOwnedCondCachelines(uint32_t segBaseOff,
+                                                                    uint32_t segSize)
 {
+    if (segSize == 0) {
+        return nullptr;
+    }
+    // segBaseOff/segSize 为字节偏移; condBase 为 int32*, 转字节地址做 cacheline 刷新。
+    uint8_t* const segByte = reinterpret_cast<uint8_t*>(g_lctx.condBase) + segBaseOff;
+
+#ifdef ENABLE_PLATFORM_A5
+    const uint64_t civacLo = reinterpret_cast<uint64_t>(segByte);
+    const uint64_t civacHi = civacLo + segSize;         // segSize 已 64 对齐
+    for (uint64_t cl = civacLo; cl < civacHi; cl += 64) {
+        asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
+    }
+    asm volatile("dsb ish" : : : "memory");
+#endif
+    return reinterpret_cast<const volatile int32_t*>(segByte);
+}
+
+// checkComplete 返回结果 (替代两个 out-param 指针 bool*/uint16_t*).
+// AArch64 ABI: ≤16B struct 走 r0/r1 寄存器返回, 消除早退路径上调用方/被调用方间的栈 store/load 往返,
+// 让 checkCompleteBatch 的 6 个累加器可常驻寄存器。内层体积大 (含 processTaskBatch/mk_err/ring walk),
+// -O2 下大概率 out-of-line, 此时 out-param 必走内存而 return-struct 走寄存器, 收益更明确。
+struct CheckCompleteResult {
+    uint16_t callbackTriggered;  // 触发回调的 pre-notify 次数 (折进外层 finishCnt)
+    uint16_t realCompleted;      // 真实完成 tile 数 (递减 runningAic/Aiv)
+    bool     becameIdle;         // 本次调用使该核 runCnt 归零 (用于 unUsedAic/Aiv + has_ide 标记)
+};
+
+// 契约: 调用方 (checkCompleteBatch) 已在 B1 粗粒度守卫 (runningAic/Aiv>0) 下进入, 但单核仍可能
+// runCnt==0 (该类有核在跑但本核空闲)。故保留入口 runCnt==0 早退: 与原版语义一致, 保证 inner
+// 自给自足, 不依赖调用方 per-core 过滤 (B-fine 已移除, 因高频完成场景下它纯增判断开销)。
+// B1 守卫对 "AIC 跑 / AIV 全空" 场景提供整段跳过收益; 对 "都在跑" 场景恒 true 近乎零成本。
+static inline CheckCompleteResult checkComplete(int cid,
+    uint16_t* const runCntBase, uint32_t* const finishedIdxBase, const volatile int32_t* condAddr,
+    TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb, int32_t mixDone)
+{
+    CheckCompleteResult res{0, 0, false};
+    uint16_t* const runCnt = &runCntBase[cid];
+    if (likely(*runCnt == 0)) {
+        return res;  // 本核空闲, 未变 idle (本就空闲)
+    }
     auto& ci = g_lctx.coreInfo[cid];
-    if (likely(g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 0)) {
-        return 0;
+#ifdef ENABLE_PLATFORM_A5
+    const uint32_t cond = static_cast<uint32_t>(*condAddr);
+#else
+    // Match A3 set_cond: use the original per-core COND register transport.
+    // The packed HBM slots are used only by A5 atomicAdd notifications.
+    const uint32_t cond = static_cast<uint32_t>(*reinterpret_cast<volatile uint64_t*>(
+        reinterpret_cast<char*>(ci.regBase) + SOC_AIC_SC_REG_COND_SPR_0_REG));
+#endif
+    const uint32_t delta = cond - finishedIdxBase[cid];
+    if (delta == 0) {
+        return res;  // running 但 cond 未推进, 核未变 idle (runCnt 仍 >0)
     }
 
-    PROFILE_BEGIN_L(readCond, LOG_LEVEL_2)
-    uint64_t cond = *reinterpret_cast<volatile uint64_t*>(reinterpret_cast<char*>(ci.regBase) + SOC_AIC_SC_REG_COND_SPR_0_REG);
-    PROFILE_END_L(readCond, LOG_LEVEL_2, curTid)
-    if (cond == ci.finishedIdx) {
-        return 0;
-    } else if (cond < ci.finishedIdx) {
-        mk_err("ERROR: checkComplete cond < ci.finishedIdx, cond=%d, curTid=%d cid=%d, cond=%d, ci.finishedIdx=%d\n", curTid, cid, cond, ci.finishedIdx);
-        return 0;
+#if defined(ENABLE_PRE_DISPATCH)
+    if (unlikely(delta > static_cast<uint32_t>(*runCnt) * 2u)) {
+#else
+    if (unlikely(delta > *runCnt)) {
+#endif
+        mk_err("ERROR: invalid cond delta, tid=%d cid=%d cond=%u previous=%u delta=%u runCnt=%u lastDMB=%u ringConsumed=%llu\n",
+               curTid, cid, static_cast<unsigned>(cond),
+               static_cast<unsigned>(finishedIdxBase[cid]), static_cast<unsigned>(delta),
+               static_cast<unsigned>(*runCnt), ci.lastDMB,
+               static_cast<unsigned long long>(ci.ringConsumedIdx));
+        return res;
     }
-    mk_debug("checkComplete: curTid=%d cid=%d cond=%d ci.finishedIdx=%d\n", curTid, cid, cond, ci.finishedIdx);
+    const uint16_t finishCnt = static_cast<uint16_t>(delta);
 
-    const int32_t blockDim = g_lctx.blockDim;
-    const int32_t mixDone = 1 + g_lctx.vdc;
-
-    auto& tInfo = g_lctx.tInfo[ci.threadID];
-    uint64_t finishCnt = cond - ci.finishedIdx;
-    g_lctx.fastCoreInfo_RunningTaskCnt[cid] -= static_cast<uint16_t>(finishCnt);
-    if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 0) {
-        if (cid < g_lctx.blockDim) {
-            if (tInfo.unUsedAic++ == 0) {
-                g_thread_has_ide_aic[ci.threadID].value = true;
-            }
-        } else {
-            if (tInfo.unUsedAiv++ == 0) {
-                g_thread_has_ide_aiv[ci.threadID].value = true;
-            }
+    uint16_t realCompletedTiles = 0;
+    uint16_t callbackTriggered = 0;
+    TaskUnionSlot* ring = ci.hostRing;
+    const size_t ringMask = TASK_RING_SIZE - 1;
+    size_t idx = static_cast<size_t>(ci.ringConsumedIdx) & ringMask;
+    for (uint16_t step = 0; step < finishCnt; ++step) {
+#if defined(ENABLE_PRE_DISPATCH)
+        if (ci.preNotifyPending == 1) {
+            ci.preNotifyPending = 0;
+            realCompletedTiles++;
+            continue;
         }
-    }
-    if (cid < g_lctx.blockDim) {
-        if (tInfo.runningAic >= finishCnt) {
-            tInfo.runningAic -= finishCnt;
-        } else {
-            mk_err("ERROR: checkComplete tInfo.runningAic < finishCnt, curTid=%d, cid=%d, tInfo.runningAic=%d, finishCnt=%d, cond=%d, ci.finishedIdx=%d\n",
-                curTid, cid, tInfo.runningAic, finishCnt, cond, ci.finishedIdx);
-        }
-    } else {
-        if (tInfo.runningAiv >= finishCnt) {
-            tInfo.runningAiv -= finishCnt;
-        } else {
-            mk_err("ERROR: checkComplete tInfo.runningAiv < finishCnt, curTid=%d, cid=%d, tInfo.runningAiv=%d, finishCnt=%d, cond=%d, ci.finishedIdx=%d\n",
-                curTid, cid, tInfo.runningAiv, finishCnt, cond, ci.finishedIdx);
-        }
-    }
+        ci.preNotifyPending = 1;
+#else
+        // Without pre-dispatch every notification is a real completion.
+        realCompletedTiles++;
+#endif
+        const auto& task = ring[idx];
+        ci.ringConsumedIdx++;
+        callbackTriggered++;
 
-    PROFILE_BEGIN_L(getTileTask, LOG_LEVEL_2)
-    for (uint64_t i = ci.finishedIdx; i < cond; ++i) {
-        size_t idx = static_cast<size_t>(i & (TASK_RING_SIZE - 1));
-        const auto& task = ci.hostRing[idx];
-        mk_info("checkComplete: curTid=%d cid=%d opId: %d, tileId: %d\n", curTid, cid, task.eleSlot.opId, task.eleSlot.tileId);
-        if (task.eleSlot.opType != OP_TYPE_MIX) {
+        const uint8_t opType = task.eleSlot.opType;
+        if (opType != OP_TYPE_MIX) {
             processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task.eleSlot);
         } else {
             uint32_t hindex = (static_cast<uint32_t>(task.eleSlot.opId) << OP_ID_SHIFT_BITS) + task.eleSlot.tileId;
-            g_mix_counter[hindex]++;
-            if (g_mix_counter[hindex] == 1 + g_lctx.vdc) {
+            if (++g_mix_counter[hindex] == mixDone) {
                 g_mix_counter[hindex] = 0;
                 processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task.eleSlot);
             }
         }
+        idx = (idx + 1) & ringMask;
     }
-    PROFILE_END_L(getTileTask, LOG_LEVEL_2, curTid)
+    *runCnt -= realCompletedTiles;
+    res.callbackTriggered = callbackTriggered;
+    res.realCompleted = realCompletedTiles;
+    res.becameIdle = (*runCnt == 0);
+    finishedIdxBase[cid] = cond;
+    return res;
+}
 
-    PROFILE_BEGIN_L(updateCheckCtx, LOG_LEVEL_2)
-    tInfo.threadTileFinishCnt += finishCnt;
-    ci.finishedIdx = cond;
-    PROFILE_END_L(updateCheckCtx, LOG_LEVEL_2, curTid)
-    return finishCnt;
+static uint64_t checkCompleteBatch(uint32_t startBID, uint32_t endBID,
+                                   uint32_t aivBase, uint32_t vdc,
+                                   const volatile int32_t* condSeg,
+                                   uint32_t aicCondOff0, uint32_t aivCondOff0,
+                                   TileCallback cb, void* cbCtx,
+                                   std::tuple<int, int, std::vector<int>>& lastCb,
+                                   AicpuLocal::ThreadInfo& tInfo,
+                                   uint16_t threadID, int32_t mixDone,
+                                   uint64_t* realFinishOut)
+{
+    if (realFinishOut != nullptr) {
+        *realFinishOut = 0;
+    }
+    if (endBID <= startBID) {
+        return 0;
+    }
+    uint16_t* const runCntBase = g_lctx.fastCoreInfo_RunningTaskCnt.data();
+    uint32_t* const finishedIdxBase = g_lctx.fastCoreInfo_FinishedIdx8.data();
+
+    uint32_t totalAicFinish = 0;
+    uint32_t totalAivFinish = 0;
+    uint32_t totalAicReal = 0;
+    uint32_t totalAivReal = 0;
+    uint32_t aicCoresBecameIdle = 0;
+    uint32_t aivCoresBecameIdle = 0;
+
+    // B1 粗粒度跳过: tInfo.runningAic==0 ⟺ 本线程所有 AIC 核 runCnt==0 (doLaunch 同时 ++两者,
+    // checkComplete 同时 --两者, 严格同步), 可整段跳过 AIC 扫描, 省掉 perThreadCnt 次内层调用 + cond 读;
+    // AIV 同理。外层 work loop 的 `if(runningAic|runningAiv)` 已保证至少一类在跑, 故两段不会同时被跳过。
+    // 典型场景 "AIC 跑长 tile / AIV 全空" 直接受益; "都在跑" 场景守卫恒 true, 仅多一次比较, 近乎零成本。
+    // 不做 per-core runCnt 预判 (B-fine): 高频完成场景下核大多在跑, 预判纯增分支且与 inner 入口早退重复;
+    // inner 自带 runCnt==0 早退处理单核空闲, B1 守卫处理整类空闲, 两者分工不重叠。
+    // 两段平铺后 cond 偏移推进与原嵌套循环一致 (AIC: 0..perThreadCnt-1; AIV: perThreadCnt..+perThreadCnt*vdc-1)。
+    if (tInfo.runningAic > 0) {
+        uint32_t aicCondOff = aicCondOff0;
+        for (uint32_t bid = startBID; bid < endBID; ++bid) {
+            const CheckCompleteResult r = checkComplete(static_cast<int>(bid),
+                                                         runCntBase, finishedIdxBase,
+                                                         condSeg + aicCondOff,
+                                                         cb, cbCtx, lastCb, mixDone);
+            totalAicFinish += r.callbackTriggered;
+            totalAicReal += r.realCompleted;
+            aicCoresBecameIdle += static_cast<uint32_t>(r.becameIdle);
+            ++aicCondOff;
+        }
+    }
+    if (tInfo.runningAiv > 0) {
+        uint32_t aivCondOff = aivCondOff0;
+        uint32_t vecBase = aivBase;
+        for (uint32_t bid = startBID; bid < endBID; ++bid) {
+            for (uint32_t sbid = 0; sbid < vdc; ++sbid) {
+                const CheckCompleteResult r = checkComplete(static_cast<int>(vecBase + sbid),
+                                                             runCntBase, finishedIdxBase,
+                                                             condSeg + aivCondOff,
+                                                             cb, cbCtx, lastCb, mixDone);
+                totalAivFinish += r.callbackTriggered;
+                totalAivReal += r.realCompleted;
+                aivCoresBecameIdle += static_cast<uint32_t>(r.becameIdle);
+                ++aivCondOff;
+            }
+            vecBase += vdc;
+        }
+    }
+
+    if (totalAicReal > 0) {
+        if (likely(tInfo.runningAic >= totalAicReal)) {
+            tInfo.runningAic -= totalAicReal;
+        } else {
+            mk_err("ERROR: checkCompleteBatch tInfo.runningAic < totalAicReal, curTid=%d runningAic=%u totalAicReal=%u\n",
+                   curTid, tInfo.runningAic, totalAicReal);
+        }
+    }
+    if (totalAivReal > 0) {
+        if (likely(tInfo.runningAiv >= totalAivReal)) {
+            tInfo.runningAiv -= totalAivReal;
+        } else {
+            mk_err("ERROR: checkCompleteBatch tInfo.runningAiv < totalAivReal, curTid=%d runningAiv=%u totalAivReal=%u\n",
+                   curTid, tInfo.runningAiv, totalAivReal);
+        }
+    }
+
+    if (aicCoresBecameIdle > 0) {
+        const uint32_t prevUnused = tInfo.unUsedAic;
+        tInfo.unUsedAic += aicCoresBecameIdle;
+        if (prevUnused == 0) {
+            g_thread_has_ide_aic[threadID].value = true;
+        }
+    }
+    if (aivCoresBecameIdle > 0) {
+        const uint32_t prevUnused = tInfo.unUsedAiv;
+        tInfo.unUsedAiv += aivCoresBecameIdle;
+        if (prevUnused == 0) {
+            g_thread_has_ide_aiv[threadID].value = true;
+        }
+    }
+    tInfo.threadTileFinishCnt += static_cast<long>(totalAicReal + totalAivReal);
+
+    if (realFinishOut != nullptr) {
+        *realFinishOut = static_cast<uint64_t>(totalAicReal) + totalAivReal;
+    }
+    return static_cast<uint64_t>(totalAicFinish) + totalAivFinish;
 }
 
 extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, void *dependInfo)
@@ -1208,6 +1367,12 @@ extern "C" int lazyTileLaunch(int opCode, int tileId, int tileCnt, void* data, v
 
 extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, void *dependInfo)
 {
+    // Keep queued task storage alive if this scheduler has already issued
+    // its share of a full-width MIX operator.
+    if (fullWidthMixEnabled && g_lctx.opCtx[opCode].type == OP_TYPE_MIX &&
+        tileCnt == g_lctx.blockDim && g_lctx.blockDim <= 64) {
+        return lazyTileLaunch(opCode, tileId, tileCnt, data, dependInfo);
+    }
     auto task = TaskEle();
 
     task.opId = opCode;
@@ -1389,6 +1554,9 @@ extern "C" int testFunc(void* _args)
             g_lctx.cpuDim = totalThread;
             g_lctx.vdc = ctx->aivCnt / ctx->aicCnt;
             g_lctx.opCtx = ctx->opCtx;
+            g_lctx.condBase = static_cast<int32_t*>(args->condRegion);
+            MK_ASSERT(g_lctx.condBase != nullptr);
+            MK_ASSERT((reinterpret_cast<uintptr_t>(g_lctx.condBase) & 63U) == 0);
 #ifdef ENABLE_PLATFORM_A3
             g_aicRegBase = reinterpret_cast<void *>(args->regBaseAddr);
 #endif
@@ -1413,6 +1581,11 @@ extern "C" int testFunc(void* _args)
             // thread info init
             {
                 uint32_t perThreadCnt = (g_lctx.blockDim + totalThread - 1) / totalThread;
+                const uint32_t segCidCnt = perThreadCnt * (1 + static_cast<uint32_t>(g_lctx.vdc));
+                const uint32_t segSize = (segCidCnt * 4u + 63u) & ~63u;  // 每核 4 字节 int32, 64B 对齐
+                // cond region 按线程分段, 每段 segSize 字节(64 对齐)。
+                // 校验总大小不超 cond region。
+                MK_ASSERT(static_cast<uint64_t>(totalThread) * segSize <= MEGA_COND_REGION_SIZE);
                 g_lctx.tInfo.resize(totalThread);
                 for (uint32_t i = 0; i < totalThread; i++) {
                     auto& x = g_lctx.tInfo[i];
@@ -1422,7 +1595,7 @@ extern "C" int testFunc(void* _args)
                     x.threadTileFinishCnt = 0;
                     x.threadTileLaunchCnt = 0;
                     x.unUsedAic = x.endBID - x.startBID;
-                    x.unUsedAiv = x.unUsedAic * 2;
+                    x.unUsedAiv = x.unUsedAic * static_cast<uint32_t>(g_lctx.vdc);
                     x.runningAic = 0;
                     x.runningAiv = 0;
                     // 初始游标置为各自核区间外哨兵，使首次 getCID*ToLaunch 的 robinOffset 归 0、
@@ -1433,6 +1606,11 @@ extern "C" int testFunc(void* _args)
                     x.lastAicBID = x.endBID;
                     x.lastAivBID = static_cast<uint32_t>(g_lctx.blockDim) +
                                    x.endBID * static_cast<uint32_t>(g_lctx.vdc);
+                    // cond 段布局(与 handShakeAic 同公式): 段大小 segSize 为字节偏移 (每核 4 字节, 64B 对齐,
+                    // 按 perThreadCnt 均匀划分, 即使末线程 cubeRange 较小, 段仍按 perThreadCnt 留位,
+                    // 与 handShakeAic 的 condAddr 一致)。
+                    x.condSegBaseOff = i * segSize;
+                    x.condSegSize = segSize;
                     mk_info("thread %u startBID %u endBID %u", i, x.startBID, x.endBID);
                 }
             }
@@ -1464,6 +1642,8 @@ extern "C" int testFunc(void* _args)
         }
     }
     pthread_barrier_wait(&g_barrier);
+    fullWidthMixEnabled = flags == MEGA_KERNEL_NORMAL_MODE;
+    fullWidthMixUsed.assign(ctx->opLen, 0);
     PROFILE_END_L(prepare, LOG_LEVEL_1, curTid)
     mk_info("barrier done");
 
@@ -1513,25 +1693,53 @@ extern "C" int testFunc(void* _args)
     // vector capacity across invocations to avoid allocator traffic on the
     // callback hot path.
     static thread_local std::tuple<int, int, std::vector<int>> lastCb;
+    // perThreadCnt 与 cond 段布局参数(handShakeAic / 线程划分同公式), 循环外算一次。
+    const uint32_t perThreadCnt = (static_cast<uint32_t>(g_lctx.blockDim) + g_lctx.cpuDim - 1) / g_lctx.cpuDim;
+    // Pass-invariants for checkComplete: constant across the per-core polling
+    // loop (this thread owns all polled cores, so tInfo == ci is fixed, and
+    // mixDone = 1+vdc is graph-global).
+    const int32_t mixDone = 1 + static_cast<int32_t>(vdc);
+
+    // 轮询退避: 累计连续"无完成"轮询次数。核心在跑长 tile (如 fp8 matmul 等 all_reduce 依赖)
+    // 时, 单次 civac/ivac+dsb 成本被高频空转放大 (活跃 decode 达 45 万次轮询)。连续 IDLE_POLL_BACKOFF
+    // 次无完成后插入 cpu_relax (ARM yield 提示, 非 sleep), 抑制空转自旋频率; 一旦有完成立即清零,
+    // 不影响热路径完成检测延迟 (yield 约等于 0 延迟, 下一次轮询即可探测到完成)。
+    constexpr uint32_t IDLE_POLL_BACKOFF_THRESHOLD = 32;
+    uint32_t consecutiveIdlePolls = 0;
 
     for (; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) || (checkFinish() == false);) {
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_2)
         finishCnt = 0;
-        // 关键优化: runningAic/runningAiv 是本线程所有核上正在运行的任务数。
-        // doLaunch 同时 ++runningTaskCnt 与 ++runningAic/Aiv; checkComplete 同时 --runningTaskCnt 与
-        // -=finish。因此 runningAic+runningAiv==0 ⟺ 本线程所有核 runningTaskCnt==0 ⟺ checkComplete 对
-        // 所有核都走 runningTaskCnt==0 早退路径返回 0。此时跳过整个 (endBID-startBID)*(1+vdc) 次轮询，
-        // finishCnt 必为 0，直接进入 dispatch/launch 阶段。空闲迭代由此省掉全部核心轮询的 cache miss。
+        // 关键优化: runningAic/runningAiv 是本线程所有核上"真实在运行"的任务数 (基于真实完成递减,
+        // 非 pre-notify 提前通知)。doLaunch 同时 ++runningTaskCnt 与 ++runningAic/Aiv; checkComplete 同时
+        // --runningTaskCnt(真实完成) 与 -=runningAic/Aiv(真实完成)。因此 runningAic+runningAiv==0 ⟺ 本线程
+        // 所有核 runningTaskCnt==0 (核确实空闲, 非仅被提前通知过) ⟺ checkComplete 对所有核都走
+        // runningTaskCnt==0 早退路径返回 0。此时跳过整个 (endBID-startBID)*(1+vdc) 次轮询, finishCnt(回调
+        // 计数) 必为 0, 直接进入 dispatch/launch 阶段。提前通知仅提前触发 callback (掩盖 aicpu 开销),
+        // 不递减 runningAic/Aiv -- 故调度器不会因提前通知误判核空闲而向繁忙 aicore 下发 (负载不均根因
+        // 已消除)。
         if (ci.runningAic | ci.runningAiv) {
             std::get<2>(lastCb).clear();
             std::get<0>(lastCb) = -10086;  // 为什么是-10086，防止被cb识别为opcode -1
-            for (uint32_t bid = ci.startBID; bid < ci.endBID; ++bid) {
-                finishCnt += checkComplete(static_cast<int>(bid), cb, cbData, lastCb);
-                const uint32_t vecBase = totalDim + bid * vdc;
-                for (uint32_t sbid = 0; sbid < vdc; ++sbid) {
-                    finishCnt += checkComplete(static_cast<int>(vecBase + sbid), cb, cbData, lastCb);
-                }
-            }
+            // Batched HBM cond read: invalidate the cachelines covering this
+            // thread's owned cores once, then read int32 slots directly from the segment.
+            // The first slot load fetches its whole 64B line, replacing one MMIO read
+            // per core while avoiding a second scatter/copy pass.
+            PROFILE_BEGIN_L(loadOwnedCondCachelines, LOG_LEVEL_2)
+                        const volatile int32_t* condSeg =
+                            invalidateOwnedCondCachelines(ci.condSegBaseOff, ci.condSegSize);
+            PROFILE_END_L(loadOwnedCondCachelines, LOG_LEVEL_2, curTid)
+            PROFILE_BEGIN_L(realCheckComplete, LOG_LEVEL_2)
+            uint64_t realFinishCnt = 0;
+            finishCnt += checkCompleteBatch(ci.startBID, ci.endBID,
+                                            totalDim + ci.startBID * vdc, vdc,
+                                            condSeg,
+                                            0, // aicCondOff0
+                                            perThreadCnt, // aivCondOff0
+                                            cb, cbData, lastCb, ci,
+                                            static_cast<uint16_t>(tid), mixDone,
+                                            &realFinishCnt);
+            PROFILE_END_L(realCheckComplete, LOG_LEVEL_2, curTid)
             if (finishCnt > 0) {
                 PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_2)
                 cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid,
@@ -1539,7 +1747,19 @@ extern "C" int testFunc(void* _args)
                 PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_2, curTid)
                 lazyTileEnque(tid, true);
                 lazyTileEnque(tid, false);
-                g_lctx.tileFinishedCnt.fetch_add(finishCnt, std::memory_order_release);
+            }
+            if (realFinishCnt > 0) {
+                g_lctx.tileFinishedCnt.fetch_add(realFinishCnt, std::memory_order_release);
+            }
+            // 轮询退避: 本轮 running 非零却无任何完成 (核仍在跑, cond 未推进), 累计连续空闲轮询;
+            // 达阈值后 cpu_relax (yield 提示) 抑制空转自旋, 降低无完成时的 ivac+dsb 频率。有完成
+            // (realFinishCnt>0 或 finishCnt>0 即 callback 触发过) 立即清零, 热路径不受影响。
+            if (realFinishCnt == 0 && finishCnt == 0) {
+                if (++consecutiveIdlePolls >= IDLE_POLL_BACKOFF_THRESHOLD) {
+                    cpu_relax();
+                }
+            } else {
+                consecutiveIdlePolls = 0;
             }
         }
 #ifdef ENABLE_DISPATCH_TASKS
@@ -1575,9 +1795,14 @@ extern "C" int testFunc(void* _args)
                 for (uint32_t j = 0; j < dequeueRet; j++) {
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
                         PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        uint32_t currId = getCIDToLaunch(tid, ele[j]->opType);
+                        int32_t currId = getTaskCIDToLaunch(tid, *ele[j]);
                         PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
-
+                        if (currId < 0) {
+                            uint32_t freeSpace;
+                            MK_ASSERT(1 == rte_ring_enqueue_burst_elem(g_taskQueueAic,
+                                &ele[j], sizeof(TaskEle*), 1, &freeSpace));
+                            continue;
+                        }
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
                         MK_ASSERT(0 == doLaunch(currId, *ele[j]));
 

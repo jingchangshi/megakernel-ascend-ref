@@ -11,11 +11,11 @@ Input files (produced by running matmul/examples with ENABLE_PROFILE):
 
 File format (text, one event per line):
   phase cat name pid tid ts dur
-  e.g: X aicpu_op readCond 1234 0 12345 678
+  e.g: X aicpu_op loadOwnedCondCachelines 1234 0 12345 678
   e.g: X aic_op 0_0 5678 0 14000 3000
 
 Test cases:
-  TC-S1: checkComplete latency decomposition (readCond / getTileTask / updateCheckCtx)
+  TC-S1: batched-cond polling decomposition
   TC-S2: doLaunch latency decomposition (writeTask / updateDMB)
   TC-S3: lazy batch efficiency (batch size histogram from lazyTileLaunch events)
   TC-A3: AICore execution latency baseline (P50/P95/P99 per op type)
@@ -131,15 +131,20 @@ def load_all_events(aicpu_dir: str, aicore_dir: str) -> tuple:
 
 # ============================================================================
 # TC-S1: checkComplete Latency Decomposition
-# Events: readCond, getTileTask, updateCheckCtx
+# Events: loadOwnedCondCachelines, realCheckComplete, checkComplete1/2/3,
+#         getTileTask
 # Metric: L10 decomposition (per-stage ns breakdown)
 # ============================================================================
 
 def tc_s1(aicpu_events: List[TraceEvent]) -> None:
     print("\n=== TC-S1: checkComplete Latency Decomposition ===")
-    print("  Design: decompose L10 into readCond / getTileTask / updateCheckCtx\n")
+    print("  Design: decompose batched HBM refresh and completion scanning\n")
 
-    target_names = {"readCond", "getTileTask", "updateCheckCtx"}
+    ordered_names = [
+        "loadOwnedCondCachelines", "realCheckComplete",
+        "checkComplete1", "checkComplete2", "checkComplete3", "getTileTask",
+    ]
+    target_names = set(ordered_names)
     stats: Dict[str, EventStats] = {}
 
     for ev in aicpu_events:
@@ -149,25 +154,25 @@ def tc_s1(aicpu_events: List[TraceEvent]) -> None:
             stats[ev.name].add(ev.dur)
 
     if not stats:
-        print("  [SKIP] No matching events found. Ensure PROFILE_FILTER_LEVEL >= 2")
+        print("  [SKIP] No matching events found. Ensure PROFILE_FILTER_LEVEL >= 1")
         return
 
     print(f"  {'Stage':<20} {'Count':>8} {'Mean(ns)':>10} {'P50(ns)':>10} "
           f"{'P95(ns)':>10} {'P99(ns)':>10} {'Min(ns)':>10} {'Max(ns)':>10}")
     print("  " + "-" * 90)
 
-    for name in ["readCond", "getTileTask", "updateCheckCtx"]:
+    for name in ordered_names:
         if name in stats:
             s = stats[name]
             print(f"  {name:<20} {s.count:>8} {int(s.mean()):>10} {s.p50():>10} "
                   f"{s.p95():>10} {s.p99():>10} {s.min_val():>10} {s.max_val():>10}")
 
-    if "readCond" in stats and "getTileTask" in stats and "updateCheckCtx" in stats:
-        total_mean = stats["readCond"].mean() + stats["getTileTask"].mean() + stats["updateCheckCtx"].mean()
-        print(f"\n  Total checkComplete mean: {int(total_mean)} ns")
-        print(f"  readCond:     {stats['readCond'].mean()/total_mean*100:.1f}%")
-        print(f"  getTileTask:  {stats['getTileTask'].mean()/total_mean*100:.1f}%")
-        print(f"  updateCheckCtx: {stats['updateCheckCtx'].mean()/total_mean*100:.1f}%")
+    if "loadOwnedCondCachelines" in stats and "realCheckComplete" in stats:
+        total_mean = (stats["loadOwnedCondCachelines"].mean() +
+                      stats["realCheckComplete"].mean())
+        print(f"\n  Total polling-pass mean: {int(total_mean)} ns")
+        print(f"  HBM refresh: {stats['loadOwnedCondCachelines'].mean()/total_mean*100:.1f}%")
+        print(f"  scan:        {stats['realCheckComplete'].mean()/total_mean*100:.1f}%")
 
     # Per-tid breakdown (core count scaling)
     per_tid: Dict[int, Dict[str, EventStats]] = defaultdict(
@@ -180,10 +185,12 @@ def tc_s1(aicpu_events: List[TraceEvent]) -> None:
 
     print(f"\n  Per-AICPU-thread breakdown ({len(per_tid)} threads):")
     for tid in sorted(per_tid.keys()):
-        readcond_mean = per_tid[tid].get("readCond")
-        if readcond_mean:
-            print(f"    tid={tid}: readCond mean={int(readcond_mean.mean())} ns "
-                  f"(count={readcond_mean.count})")
+        refresh = per_tid[tid].get("loadOwnedCondCachelines")
+        scan = per_tid[tid].get("realCheckComplete")
+        if refresh:
+            scan_text = f", scan mean={int(scan.mean())} ns" if scan else ""
+            print(f"    tid={tid}: HBM refresh mean={int(refresh.mean())} ns{scan_text} "
+                  f"(count={refresh.count})")
 
 
 # ============================================================================
@@ -194,7 +201,7 @@ def tc_s1(aicpu_events: List[TraceEvent]) -> None:
 
 def tc_s2(aicpu_events: List[TraceEvent]) -> None:
     print("\n=== TC-S2: doLaunch Latency Decomposition ===")
-    print("  Design: decompose L7 into writeTask (dc civac) / updateDMB (dsb sy + stnp)\n")
+    print("  Design: decompose L7 into writeTask (dc civac + dsb sy) / updateDMB (doorbell)\n")
 
     target_names = {"writeTask", "updateDMB", "computeCID", "enqueueAIC", "enqueueAIV"}
     stats: Dict[str, EventStats] = {}

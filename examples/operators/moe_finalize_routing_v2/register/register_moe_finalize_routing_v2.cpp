@@ -69,6 +69,7 @@ mk::SchemaBuilder defineMoeFinalizeRoutingV2Schema() {
         .reads("expert_idx", {axismap::all(), axismap::all()})
         .reads("userWS", {axismap::all()});
     op.skipPreDispatch();
+    op.inlineSync();
     return op;
 }
 

@@ -11,6 +11,7 @@
 #include "tla/layout.hpp"
 
 #include "matmulA5.h"
+#include "mk_sync.h"
 
 using namespace Catlass;
 using namespace tla;
@@ -217,10 +218,11 @@ struct RowMajorBlockScheduler {
 
 template<typename LayoutTagB, typename L1Config, class ElementA, class ElementB, class ElementC>
 __aicore__ inline void tiled_matmul_impl(
-    __gm__ uint8_t* ios, 
-    __gm__ uint8_t* args, 
-    uint16_t tId, 
-    uint16_t tCnt
+    __gm__ uint8_t* ios,
+    __gm__ uint8_t* args,
+    uint16_t tId,
+    uint16_t tCnt,
+    MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -277,39 +279,43 @@ __aicore__ inline void tiled_matmul_impl(
     using MatmulAdapter = Gemm::Device::DeviceGemm<MatmulKernel>;
 
     typename MatmulKernel::Params params{
-        problemShape, 
-        (uint32_t)tId, (uint32_t)tCnt, 
-        deviceA, layoutA, 
-        deviceB, layoutB, 
+        problemShape,
+        (uint32_t)tId, (uint32_t)tCnt,
+        deviceA, layoutA,
+        deviceB, layoutB,
         deviceC, layoutC
     };
 
     MatmulKernel matmulOp;
+    MK_SYNC_WAIT(syncCtx);
     matmulOp(params);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_impl(
-    __gm__ uint8_t* ios, 
-    __gm__ uint8_t* args, 
-    uint16_t tId, 
-    uint16_t tCnt
+    __gm__ uint8_t* ios,
+    __gm__ uint8_t* args,
+    uint16_t tId,
+    uint16_t tCnt,
+    MkSyncCtx syncCtx
 ){
-    tiled_matmul_impl<layout::RowMajor, L1ConfigBalanced<layout::RowMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+    tiled_matmul_impl<layout::RowMajor, L1ConfigBalanced<layout::RowMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
 }
 
 extern "C" __global__ __aicore__ void tiled_matmulA5(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmulA5_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmulA5_impl(null_ptr, nullptr, 0, 0, noSync);
 }
 
 
 //入口函数
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_impl(
-    __gm__ uint8_t* ios, 
-    __gm__ uint8_t* args, 
-    uint16_t tId, 
-    uint16_t tCnt
+    __gm__ uint8_t* ios,
+    __gm__ uint8_t* args,
+    uint16_t tId,
+    uint16_t tCnt,
+    MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t m = (uint32_t)(args_ptr[0]);
@@ -320,56 +326,56 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_
     
     if (tn == 16) {
         if (k <= 256) {
-            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 3072 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K3072<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K3072<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 2048 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K2048<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K2048<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 32) {
         if (k <= 256) {
-            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 2048 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K2048<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K2048<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 64) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN64<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN64<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 128) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 192) {
         if (k <= 256) {
-            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 512 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 256 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 256) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 320) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN320<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN320<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 608) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN608<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN608<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
     } else if (tn < 16) {
         // N < 16 (TN was clamped by N): every M-tile-16 config yields a single
         // N block, so the kernel grid still matches the host tile grid.
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, bfloat16_t>(ios, args, tId, tCnt, syncCtx);
     } else {
         // Divisibility-based fallbacks (tn % 608 == 0, tn % 320 == 0, ...)
         // silently selected a config whose TN != host tn. That desynchronized
@@ -382,11 +388,12 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_columnmajorA5_
 
 extern "C" __global__ __aicore__ void tiled_matmul_columnmajorA5(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmul_columnmajorA5_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmul_columnmajorA5_impl(null_ptr, nullptr, 0, 0, noSync);
 }
 
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t m = (uint32_t)(args_ptr[0]);
@@ -399,52 +406,52 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_imp
     // 应该以实际tile大小选kernel进行分发
     if (tn == 16) {
         if (k <= 256) {
-            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 3072 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K3072<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K3072<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN16K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 32) {
         if (k <= 256) {
-            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 2048 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K2048<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K2048<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN32K1024<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 64) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN64<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN64<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 128) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 192) {
         if (k <= 256) {
-            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+            tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 512 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 256 == 0) {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+                tiled_matmul_impl<layout::ColumnMajor, L1ConfigN192K512<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 256) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN256<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 320) {
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN320<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN320<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
     } else if (tn < 16) {
         // N < 16 (TN was clamped by N): every M-tile-16 config yields a single
         // N block, so the kernel grid still matches the host tile grid.
-        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt);
+        tiled_matmul_impl<layout::ColumnMajor, L1ConfigN128<layout::ColumnMajor>, bfloat16_t, bfloat16_t, float>(ios, args, tId, tCnt, syncCtx);
     } else {
         // Divisibility-based fallbacks (tn % 320 == 0, tn % 256 == 0, ...)
         // silently selected a config whose TN != host tn. That desynchronized
@@ -457,5 +464,6 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_f32_bf16_imp
  
 extern "C" __global__ __aicore__ void tiled_matmulA5_f32_bf16(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmulA5_f32_bf16_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmulA5_f32_bf16_impl(null_ptr, nullptr, 0, 0, noSync);
 }

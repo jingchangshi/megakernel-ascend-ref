@@ -11,6 +11,7 @@
 #include "tla/layout.hpp"
 
 #include "a8w4_mx_batched_matmul.hpp"
+#include "mk_sync.h"
 
 using namespace Catlass;
 using namespace tla;
@@ -59,7 +60,7 @@ struct W4A8ConfigN256 {
 
 template <typename L1Config>
 __aicore__ inline void tiled_matmulA5_w4a8_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
@@ -147,12 +148,13 @@ __aicore__ inline void tiled_matmulA5_w4a8_impl(
             deviceC, layoutC, strideC};
 
     MatmulKernel matmulOp;
+    MK_SYNC_WAIT(syncCtx);
     matmulOp(params);
 }
 
 // 根据 shape 选择配置
 extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
-    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt
+    __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
 ){
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     uint32_t m = (uint32_t)(args_ptr[0]);
@@ -165,36 +167,37 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_w4a8_impl(
     // 应该以实际tile大小选kernel进行分发
     if (tn == 16) {
         if (k <= 256) {
-            tiled_matmulA5_w4a8_impl<W4A8ConfigN16K256>(ios, args, tId, tCnt);
+            tiled_matmulA5_w4a8_impl<W4A8ConfigN16K256>(ios, args, tId, tCnt, syncCtx);
         } else {
             if (k % 3072 == 0) {
-                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K3072>(ios, args, tId, tCnt);
+                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K3072>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 2048 == 0) {
-                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K2048>(ios, args, tId, tCnt);
+                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K2048>(ios, args, tId, tCnt, syncCtx);
             } else if (k % 1024 == 0) {
-                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K1024>(ios, args, tId, tCnt, syncCtx);
             } else {
-                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K1024>(ios, args, tId, tCnt);
+                tiled_matmulA5_w4a8_impl<W4A8ConfigN16K1024>(ios, args, tId, tCnt, syncCtx);
             }
         }
     } else if (tn == 32) {
-        tiled_matmulA5_w4a8_impl<W4A8ConfigN32>(ios, args, tId, tCnt);
+        tiled_matmulA5_w4a8_impl<W4A8ConfigN32>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 64) {
-        tiled_matmulA5_w4a8_impl<W4A8ConfigN64>(ios, args, tId, tCnt);
+        tiled_matmulA5_w4a8_impl<W4A8ConfigN64>(ios, args, tId, tCnt, syncCtx);
     } else if (tn == 128) {
-        tiled_matmulA5_w4a8_impl<W4A8ConfigN128>(ios, args, tId, tCnt);
+        tiled_matmulA5_w4a8_impl<W4A8ConfigN128>(ios, args, tId, tCnt, syncCtx);
     } else {
         if (k % 256 == 0){
-            tiled_matmulA5_w4a8_impl<W4A8ConfigN256>(ios, args, tId, tCnt);
+            tiled_matmulA5_w4a8_impl<W4A8ConfigN256>(ios, args, tId, tCnt, syncCtx);
         } else if (k % 128 == 0) {
-            tiled_matmulA5_w4a8_impl<W4A8ConfigN128>(ios, args, tId, tCnt);
+            tiled_matmulA5_w4a8_impl<W4A8ConfigN128>(ios, args, tId, tCnt, syncCtx);
         } else {
-            tiled_matmulA5_w4a8_impl<W4A8ConfigN256>(ios, args, tId, tCnt);
+            tiled_matmulA5_w4a8_impl<W4A8ConfigN256>(ios, args, tId, tCnt, syncCtx);
         }
     }
 }
 
 extern "C" __global__ __aicore__ void tiled_matmulA5_w4a8(){
     __gm__ uint8_t* null_ptr = nullptr;
-    tiled_matmulA5_w4a8_impl(null_ptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    tiled_matmulA5_w4a8_impl(null_ptr, nullptr, 0, 0, noSync);
 }

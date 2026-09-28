@@ -1,0 +1,158 @@
+"""CPU regression of production completion accounting and serialized launch ABI.
+
+Run: python3 tests/unit/test_runtime_completion_protocol.py
+The harness compiles checkComplete verbatim, stubbing device/callback state only.
+"""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / 'blade/runtime/core/aicpu_manager.cpp'
+
+PREFIX = r'''
+#include "utils.h"
+#include "launch_plan/cb_ctx.h"
+#include <cassert>
+#include <tuple>
+#include <iostream>
+#undef mk_err
+#define mk_err(...) (++errors)
+static int errors = 0;
+using TileCallback = void*;
+constexpr unsigned OP_ID_SHIFT_BITS = 8;
+constexpr unsigned SOC_AIC_SC_REG_COND_SPR_0_REG = 0x4C8;
+struct Core {
+    uint64_t ringConsumedIdx = 0, preNotifyPending = 0;
+    uint32_t lastDMB = 0;
+    int threadID = 0;
+    TaskUnionSlot* hostRing = nullptr;
+    void* regBase = nullptr;
+};
+struct { std::vector<Core> coreInfo; } g_lctx;
+static int g_mix_counter[1 << 18]{};
+static int callbacks = 0;
+void processTaskBatch(TileCallback, void*, std::tuple<int, int, std::vector<int>>&,
+                      int, const TaskEleSlot&) { ++callbacks; }
+'''
+
+SUFFIX = r'''
+int main() {
+    static_assert(sizeof(mk::HostCounterSyncInfo) == sizeof(CounterSyncInfo));
+#define CHECK_FIELD(f) static_assert(offsetof(mk::HostCounterSyncInfo, f) == offsetof(CounterSyncInfo, f))
+    CHECK_FIELD(myCount); CHECK_FIELD(myCounter); CHECK_FIELD(depCount);
+    CHECK_FIELD(skipPreDispatch); CHECK_FIELD(inlineSync);
+    CHECK_FIELD(nextTileSkipPreDispatch); CHECK_FIELD(depListOffset);
+    // Serialize builder metadata, then consume it through the runtime layout.
+    for (unsigned abi : {0u, 1u}) for (unsigned next : {0u, 1u}) {
+        mk::HostCounterSyncInfo host{};
+        host.myCount = 3; host.depCount = 7; host.skipPreDispatch = 1;
+        host.inlineSync = abi; host.nextTileSkipPreDispatch = next;
+        CounterSyncInfo info{};
+        std::memcpy(&info, &host, sizeof(info));
+        auto meta = packSyncMeta(3, 7, 1, next, abi);
+        for (auto unified : {meta, SYNC_META_SENTINEL}) {
+            const auto packed = packLaunchMeta(static_cast<MK_KernelType>(0), &info, unified, 0);
+            const auto actual = static_cast<uint32_t>(packed >> 32);
+#ifdef ENABLE_PRE_DISPATCH
+            assert(actual == meta);
+#else
+            assert(actual == (abi << TASK_SYNC_INLINE_SYNC_SHIFT));
+#endif
+        }
+        auto packed = packLaunchMeta(static_cast<MK_KernelType>(0), nullptr, meta, 0);
+        assert(((packed >> (32 + TASK_SYNC_INLINE_SYNC_SHIFT)) & 1) == abi);
+    }
+    g_lctx.coreInfo.resize(1);
+    TaskUnionSlot ring[TASK_RING_SIZE]{};
+    for (auto& slot : ring) slot.eleSlot.opType = 0; // non-MIX
+    auto& ci = g_lctx.coreInfo[0];
+    ci.hostRing = ring;
+    uint64_t registers[256]{};
+    ci.regBase = registers;
+    uint16_t running[1]{};
+    uint32_t finished[1]{};
+    int32_t cond = 0;
+    uint32_t produced = 0;
+    std::tuple<int, int, std::vector<int>> last;
+    auto advance = [&](unsigned amount) {
+        produced += amount;
+#ifdef ENABLE_PLATFORM_A5
+        cond = produced;
+#else
+        registers[SOC_AIC_SC_REG_COND_SPR_0_REG / sizeof(uint64_t)] = produced;
+        cond = 0; // A3 must ignore stale HBM slots.
+#endif
+        return checkComplete(0, running, finished, &cond, nullptr, nullptr, last, 3);
+    };
+    for (int replay = 0; replay < 1000; ++replay) {
+        // Exercise single tiles and batched observations across many 256-count boundaries.
+        for (unsigned batch : {1u, 7u, 16u}) {
+            running[0] = batch;
+            ci.lastDMB += batch;
+            const auto before = callbacks;
+#ifdef ENABLE_PRE_DISPATCH
+            // Observe first pre-notify alone, then drain mixed notifications.
+            auto pre = advance(1);
+            assert(pre.callbackTriggered == 1 && pre.realCompleted == 0);
+            assert(running[0] == batch && ci.preNotifyPending == 1);
+            auto done = advance(2 * batch - 1);
+            assert(done.callbackTriggered == batch - 1);
+#else
+            auto done = advance(batch);
+            assert(done.callbackTriggered == batch);
+#endif
+            assert(done.realCompleted == batch && done.becameIdle);
+            assert(running[0] == 0 && ci.preNotifyPending == 0);
+            assert(callbacks == before + static_cast<int>(batch));
+            assert(ci.ringConsumedIdx == ci.lastDMB);
+            auto idle = advance(0);
+            assert(!idle.callbackTriggered && !idle.realCompleted);
+        }
+    }
+    // MIX callbacks are released only after Cube and both Vector lanes notify.
+    for (auto& slot : ring) slot.eleSlot.opType = OP_TYPE_MIX;
+    const auto beforeMix = callbacks;
+    for (unsigned lane = 0; lane < 3; ++lane) {
+        running[0] = 1;
+        ++ci.lastDMB;
+#ifdef ENABLE_PRE_DISPATCH
+        auto done = advance(2);  // batched pre-notify + completion
+#else
+        auto done = advance(1);
+#endif
+        assert(done.realCompleted == 1 && done.becameIdle);
+        assert(callbacks == beforeMix + (lane == 2));
+    }
+    assert(g_mix_counter[0] == 0);
+    assert(errors == 0);
+    std::cout << "PASS: layout, ABI flags, 24000 tiles, platform transports and split notifications\n";
+}
+'''
+
+
+class CompletionProtocolTest(unittest.TestCase):
+    def test_platform_and_predispatch_matrix(self):
+        source = SOURCE.read_text()
+        body = source[source.index('struct CheckCompleteResult {'):
+                      source.index('static uint64_t checkCompleteBatch(')]
+        with tempfile.TemporaryDirectory(prefix='mk_completion_') as tmp:
+            src = Path(tmp) / 'completion.cpp'
+            src.write_text(PREFIX + body + SUFFIX)
+            for platform in ('A3', 'A5'):
+                for predispatch in (False, True):
+                    with self.subTest(platform=platform, predispatch=predispatch):
+                        exe = Path(tmp) / f'{platform}_{predispatch}'
+                        cmd = ['g++', '-std=c++17', '-O2',
+                               '-I' + str(ROOT / 'blade/runtime/include'),
+                               '-I' + str(ROOT / 'blade/builder/include'),
+                               f'-DENABLE_PLATFORM_{platform}']
+                        if predispatch:
+                            cmd.append('-DENABLE_PRE_DISPATCH')
+                        subprocess.run(cmd + [str(src), '-o', str(exe)], check=True)
+                        subprocess.run([str(exe)], check=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

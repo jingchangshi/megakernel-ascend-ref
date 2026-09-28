@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import torch
 import torch.nn as nn
 import torch_npu
@@ -11,6 +13,7 @@ from blockrt.models.glm_5_2.communicator import AllReduce
 from blockrt.models.glm_5_2.linear import Linear
 
 ops = torch.ops.mk_ascendc
+triton_ops = torch.ops.mk_triton
 
 # ACL_FORMAT_FRACTAL_NZ = 29
 _NZ_FORMAT = 29
@@ -214,7 +217,19 @@ class DSAIndexer(nn.Module):
 
         # k_norm: layernorm over index_head_dim
         self.k_norm = LayerNorm(normalized_shape=self.index_head_dim, dtype=torch.float32)
+        self.fuse_rope_quant = os.getenv("MK_GLM52_FUSED_ROPE_QUANT", "1") == "1"
         self._alignment_tensors: dict[str, torch.Tensor] = {}
+
+    def _rope_quant(self, x, cache, positions):
+        if self.fuse_rope_quant:
+            return triton_ops.rope_dynamic_quant(
+                x, cache, positions, self.qk_rope_head_dim, False,
+            )
+        rotated = triton_ops.rope_siso(
+            x, cache, positions, self.qk_rope_head_dim, False,
+        )
+        quant, scale, _ = ops.dynamic_quant_v2(rotated.reshape(-1, self.index_head_dim))
+        return quant.reshape(x.shape), scale.reshape(x.shape[:-1])
 
     def forward(
             self,
@@ -233,22 +248,18 @@ class DSAIndexer(nn.Module):
         idx_q = self.wq_b(q_lora_output, q_scale)
         wk = self.wk(hidden_state) #14
         idx_k = self.k_norm(wk, self.epsilon)
-        idx_q, idx_k = ops.indexer_rope(
-            index_rope_positions,
-            idx_q,
-            idx_k,
+        idx_k_shape = idx_k.shape
+        idx_q, idx_q_scale = self._rope_quant(
+            idx_q.reshape(-1, self.index_n_heads, self.index_head_dim),
             index_cos_sin_cache,
+            index_rope_positions,
         )
-        idx_q_for_alignment = idx_q.reshape(
-            -1, self.index_n_heads, self.index_head_dim
+        idx_k, idx_k_scale = self._rope_quant(
+            idx_k.reshape(-1, 1, self.index_head_dim),
+            index_cos_sin_cache,
+            index_rope_positions,
         )
-        idx_k_for_alignment = idx_k
-
-        idx_q, idx_q_scale, _ = ops.dynamic_quant_v2(
-            idx_q.reshape(-1, self.index_head_dim)
-        )
-
-        idx_k, idx_k_scale, _ = ops.dynamic_quant_v2(idx_k)
+        idx_k = idx_k.reshape(idx_k_shape)
 
         index_k_buffer = ops.scatter_update(index_k_buffer[self.layer_id], slot_mapping, idx_k)
         index_k_scale_buffer = ops.scatter_update(index_k_scale_buffer[self.layer_id], slot_mapping, idx_k_scale.reshape(-1, 1))
@@ -273,8 +284,6 @@ class DSAIndexer(nn.Module):
             3,
         )
         self._alignment_tensors = {
-            "attention_indexer_query": idx_q_for_alignment,
-            "attention_indexer_key": idx_k_for_alignment,
             "attention_indexer_weights": weights_for_alignment,
             "attention_indexer_q_seq_len": forward_batch_info.q_seq_len,
             "attention_indexer_kv_seq_len": forward_batch_info.kv_seq_len,

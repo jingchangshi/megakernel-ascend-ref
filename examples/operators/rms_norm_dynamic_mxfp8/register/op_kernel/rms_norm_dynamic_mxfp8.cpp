@@ -1,10 +1,11 @@
 #include "rms_norm_dynamic_mxfp8.h"
 #include "../op_host/rms_norm_dynamic_mxfp8_tiling.h"
+#include "mk_sync.h"
 
 using namespace rmsNormDynamicMxQuant;
 
 extern "C" __attribute__((noinline)) __aicore__ void rms_norm_dynamic_mxfp8_impl(
-    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt) {
+    __gm__ uint8_t *ios, __gm__ uint8_t *args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx) {
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     __gm__ uint64_t *args_ptr = (__gm__ uint64_t*)args;
     __gm__ uint8_t *X = (__gm__ uint8_t*)(ios_ptr[0]);
@@ -42,9 +43,11 @@ extern "C" __attribute__((noinline)) __aicore__ void rms_norm_dynamic_mxfp8_impl
     TPipe pipe;
     RmsNormDynamicMxfp8 rmsNormDynamicMxfp8(&pipe);
     rmsNormDynamicMxfp8.Init(tilePtrOut, tilePtrOutScale, tilePtrX, Gamma, numRows, col);
+    MK_SYNC_WAIT(syncCtx);
     rmsNormDynamicMxfp8.Process(rmsNormParam);
 }
 
 extern "C" __global__ __aicore__ void rms_norm_dynamic_mxfp8() {
-    rms_norm_dynamic_mxfp8_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    rms_norm_dynamic_mxfp8_impl(nullptr, nullptr, 0, 0, noSync);
 }

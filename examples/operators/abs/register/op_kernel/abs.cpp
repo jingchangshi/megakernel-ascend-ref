@@ -4,6 +4,7 @@
  */
 
 #include "abs.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 using namespace mk::operators;
@@ -13,7 +14,7 @@ template class KernelAbs<float>;
 
 extern "C" __attribute__((noinline)) __aicore__ void abs_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args,
-    uint16_t tId, uint16_t tCnt)
+    uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx)
 {
     __gm__ uint64_t* args_ptr = (__gm__ uint64_t*)((__gm__ char*)ios);
     GM_ADDR x = (GM_ADDR)(args_ptr[0]);
@@ -24,10 +25,12 @@ extern "C" __attribute__((noinline)) __aicore__ void abs_impl(
     if (tiling->dtypeKey == 1) {
         KernelAbs<int32_t> op;
         op.Init(x, y, tiling, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     } else {
         KernelAbs<float> op;
         op.Init(x, y, tiling, tId, tCnt);
+        MK_SYNC_WAIT(syncCtx);
         op.Process();
     }
 }
@@ -35,5 +38,6 @@ extern "C" __attribute__((noinline)) __aicore__ void abs_impl(
 extern "C" __global__ __aicore__ void abs(
     __gm__ uint8_t* ios, __gm__ uint8_t* args)
 {
-    abs_impl(ios, args, 0, 0);
+    MkSyncCtx noSync{};
+    abs_impl(ios, args, 0, 0, noSync);
 }

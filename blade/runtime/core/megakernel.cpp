@@ -67,6 +67,10 @@ struct DevEnv {
     DevPtr aicCtx = nullptr;
     DevPtr aicLocal = nullptr;
     DevPtr cbData = nullptr;
+    // Per-core cond region (MEGA_COND_REGION_SIZE bytes). Allocated once and reset
+    // on the AICore stream before every kernel launch. Holds one int32 completion
+    // counter per globalBlockID (4 bytes/core; A5 atomicAdd; unused on A3).
+    DevPtr condRegion = nullptr;
     uint64_t cbDependScoreBoardOffset = 0;
     uint64_t cbDependScoreBoardSize = 0;
 
@@ -220,6 +224,13 @@ int mega_init_device(uint32_t devId)
     MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
+    // Persistent A5 cond region: one int32 counter per core.
+    // cond region: 每核独占 4 字节 int32 槽 (4B/core), 故总核数 * 4 必须 ≤ region 大小。
+    // Allocated & zeroed ONCE here (survives all graph switches; re-zeroed per launch on aicStream)。
+    // A5 atomicAdd 整字累加; A3 使用 COND 寄存器，此区域仅保留统一的分配布局。
+    MK_ASSERT(static_cast<uint64_t>(env.aicDim + env.aivDim) * 4UL <= MEGA_COND_REGION_SIZE);
+    MK_ASSERT(0 == aclrtMalloc(&env.condRegion, MEGA_COND_REGION_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtMemsetAsync(env.condRegion, MEGA_COND_REGION_SIZE, 0, MEGA_COND_REGION_SIZE, env.aicStream));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.doneEv, ACL_EVENT_SYNC));
     env.inited = true;
@@ -326,13 +337,14 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
     int ret = 0;
     MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
-    AicpuCtxArgs args;
+    AicpuCtxArgs args{};
     strcpy_s(args.kernelName, sizeof(args.kernelName), "testFunc");
     strcpy_s(args.soName, sizeof(args.soName), "libaicpu_manager.so");
     args.cbData = env.cbData;
     args.ctx = (AicCtx *)env.aicCtx;
     args.aicpuDim = aicpuBlockDim;
     args.flags = flags;
+    args.condRegion = env.condRegion;
 #ifdef ENABLE_PLATFORM_A3
     args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
 #endif
@@ -521,6 +533,22 @@ int load_op_binary(const OpHandle &handle, void *&buf, long &size)
     return 0;
 }
 
+std::string get_op_cache_key(const OpHandle &handle)
+{
+    return std::string(handle.kernelName) + "\n" + handle.objectPath;
+}
+
+std::string get_op_registration_name(const OpHandle &handle)
+{
+    // Triton constexpr configurations keep the same ELF symbol name while
+    // living in different object files.  The runtime stub registry therefore
+    // needs an object-qualified key; kernelInfoExt below remains the real ELF
+    // symbol used to resolve the function inside that object.
+    std::ostringstream name;
+    name << "mk_op_" << std::hex << std::hash<std::string>{}(get_op_cache_key(handle));
+    return name.str();
+}
+
 int register_op_kernel(const OpHandle &handle, void *buf, long size)
 {
     uint32_t magic = RT_DEV_BINARY_MAGIC_ELF;
@@ -542,13 +570,17 @@ int register_op_kernel(const OpHandle &handle, void *buf, long size)
         return rtRet;
     }
     static int64_t kernelStub = 1;
-    auto ret = rtFunctionRegister(binHdl, reinterpret_cast<void*>(kernelStub++), handle.kernelName, handle.kernelName, 0);
+    const std::string registrationName = get_op_registration_name(handle);
+    auto ret = rtFunctionRegister(binHdl, reinterpret_cast<void*>(kernelStub++),
+        registrationName.c_str(), handle.kernelName, 0);
     if (ret != ACL_ERROR_NONE) {
         if (ret != ACL_ERROR_RT_KERNEL_DUPLICATE) {
-            mk_err("[ERROR] Register kernel %s failed with ret %d.\n", handle.kernelName, ret);
+            mk_err("[ERROR] Register kernel %s as %s failed with ret %d.\n",
+                handle.kernelName, registrationName.c_str(), ret);
             return ret;
         }
-        mk_debug("[WARN] kernel %s has registered before.\n", handle.kernelName);
+        mk_debug("[WARN] kernel %s has registered before as %s.\n",
+            handle.kernelName, registrationName.c_str());
     }
     return 0;
 }
@@ -556,9 +588,11 @@ int register_op_kernel(const OpHandle &handle, void *buf, long size)
 int get_stub_base_addr(const OpHandle &handle, void *&baseAddr)
 {
     void *stubFunc;
-    aclError rtRet = rtGetFunctionByName(handle.kernelName, &stubFunc);
+    const std::string registrationName = get_op_registration_name(handle);
+    aclError rtRet = rtGetFunctionByName(registrationName.c_str(), &stubFunc);
     if (rtRet != ACL_ERROR_NONE) {
         std::cerr << "MEGA Error: rtGetFunctionByName failed for " << handle.kernelName
+                  << " registered as " << registrationName
                   << " ret=" << rtRet << std::endl;
         return rtRet;
     }
@@ -610,7 +644,10 @@ int get_op_addr(const OpHandle &handle, void *&addr, int64_t &mixAivoffset)
 int get_or_cache_op_addr(const OpHandle& x, DevEnv& env, void*& addr,
                          int64_t& mix_aiv_offset, size_t op_idx)
 {
-    auto it = env.opMap.find(x.kernelName);
+    // A kernel symbol alone does not identify a particular Triton constexpr
+    // specialization; include the compiled object path in the address cache.
+    const std::string cacheKey = get_op_cache_key(x);
+    auto it = env.opMap.find(cacheKey);
     if (it != env.opMap.end()) {
         addr = it->second.addr;
         mix_aiv_offset = it->second.mix_aiv_offset;
@@ -624,7 +661,7 @@ int get_or_cache_op_addr(const OpHandle& x, DevEnv& env, void*& addr,
         return ret;
     }
 
-    env.opMap.insert({x.kernelName, {addr, mix_aiv_offset}});
+    env.opMap.insert({cacheKey, {addr, mix_aiv_offset}});
     return 0;
 }
 
@@ -867,6 +904,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
         size_t clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
         MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
     }
+    MK_ASSERT(0 == aclrtMemsetAsync(env.condRegion, MEGA_COND_REGION_SIZE, 0, MEGA_COND_REGION_SIZE, env.aicStream));
     HOST_PROF_BEGIN_L(mega_init_ctx_load_and_launch_callback, 2)
     MK_ASSERT(0 == aclrtRecordEvent(env.ev, env.aicStream));
     if (env.cbMap.find(cb) == env.cbMap.end()) {
@@ -1008,13 +1046,14 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data)
 
     DevEnv &env = g_devEnv[devId];
 
-    AicpuCtxArgs args;
+    AicpuCtxArgs args{};
     strcpy_s(args.kernelName, sizeof(args.kernelName), "aicpu_mq_agent");
     strcpy_s(args.soName, sizeof(args.soName), "libaicpu_manager.so");
     args.cbData = data;
     args.ctx = static_cast<AicCtx *>(env.aicCtx);
     uint32_t aicpuBlockDim = 1; // 每个req stream只启动一个apicpu_agent
     args.aicpuDim = aicpuBlockDim;
+    args.condRegion = env.condRegion;
     rtAicpuArgsEx_t rtArgs;
     memset_s(&rtArgs, sizeof(rtArgs), 0, sizeof(rtArgs));
     rtArgs.args = &args;

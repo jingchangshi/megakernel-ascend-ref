@@ -73,6 +73,7 @@ ascendc_lib.define("kv_quant_sparse_flash_attention(Tensor query, Tensor key, Te
 ascendc_lib.define("dynamic_mx_quant(Tensor x) -> (Tensor, Tensor)")
 ascendc_lib.define("grouped_matmul_w4a8(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b, Tensor active_experts, Tensor expert_depend, int num_experts, int tile_n, bool gate_up = False) -> (Tensor, Tensor)")
 ascendc_lib.define("grouped_matmul_w4a8_swiglu_quant(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b, Tensor active_experts, Tensor expert_depend, int num_experts, int tile_n) -> (Tensor, Tensor, Tensor, Tensor, Tensor)")
+ascendc_lib.define("grouped_matmul_w4a8_finalize(Tensor x, Tensor w, Tensor group_list, Tensor scale_a, Tensor scale_b, Tensor active_experts, Tensor expert_depend, Tensor row_map, Tensor expert_ids, Tensor routing_weights, Tensor? skip, int num_experts, float routed_scale) -> (Tensor, Tensor)")
 ascendc_lib.define("batchmatmul(Tensor x, Tensor w, Tensor x_scale, Tensor w_scale, int total_tiles=-1) -> Tensor")
 ascendc_lib.define("add(Tensor x1, Tensor x2) -> Tensor")
 ascendc_lib.define("moe_gating_topk(Tensor x, Tensor bias, Tensor workspace) -> (Tensor, Tensor, Tensor)")
@@ -125,6 +126,7 @@ from .quant_lightning_indexer import _impl_quant_lightning_indexer # noqa: E402
 from .kv_quant_sparse_flash_attention import _impl_kv_quant_sparse_flash_attention  # noqa: E402
 from .grouped_matmul_w4a8 import _impl_grouped_matmul_w4a8  # noqa: E402
 from .grouped_matmul_w4a8_swiglu_quant import _impl_grouped_matmul_w4a8_swiglu_quant  # noqa: E402
+from .grouped_matmul_w4a8_finalize import _impl_grouped_matmul_w4a8_finalize  # noqa: E402
 from .dynamic_mx_quant import _impl_dynamic_mx_quant  # noqa: E402
 from .add import _impl_add
 from .moe_gating_topk import _impl_moe_gating_topk  # noqa: E402
@@ -177,6 +179,7 @@ ascendc_lib.impl("kv_quant_sparse_flash_attention", _impl_kv_quant_sparse_flash_
 ascendc_lib.impl("dynamic_mx_quant", _impl_dynamic_mx_quant, "PrivateUse1")
 ascendc_lib.impl("grouped_matmul_w4a8", _impl_grouped_matmul_w4a8, "PrivateUse1")
 ascendc_lib.impl("grouped_matmul_w4a8_swiglu_quant", _impl_grouped_matmul_w4a8_swiglu_quant, "PrivateUse1")
+ascendc_lib.impl("grouped_matmul_w4a8_finalize", _impl_grouped_matmul_w4a8_finalize, "PrivateUse1")
 ascendc_lib.impl("add", _impl_add, "PrivateUse1")
 ascendc_lib.impl("moe_gating_topk", _impl_moe_gating_topk, "PrivateUse1")
 ascendc_lib.impl("swiglu_group_quant", _impl_swiglu_group_quant, "PrivateUse1")
@@ -230,6 +233,7 @@ __all__ = [
     "kv_quant_sparse_flash_attention",
     "grouped_matmul_w4a8",
     "grouped_matmul_w4a8_swiglu_quant",
+    "grouped_matmul_w4a8_finalize",
     "dynamic_mx_quant",
     "add",
     "moe_gating_topk",

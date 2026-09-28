@@ -2,6 +2,7 @@
 #include "lib/matmul_intf.h"
 
 #include "quant_lightning_indexer.h"
+#include "mk_sync.h"
 
 using namespace AscendC;
 using namespace QLICommon;
@@ -76,7 +77,8 @@ extern "C" __attribute__((noinline)) __aicore__ void quant_lightning_indexer_imp
     __gm__ uint8_t *ios,
     __gm__ uint8_t *args,
     uint16_t tId,
-    uint16_t tCnt)
+    uint16_t tCnt,
+    MkSyncCtx syncCtx)
 {
     Mega::QuantLightningIndexerMkParams params = ParseIos(ios);
     __gm__ QLITilingData *tiling = (__gm__ QLITilingData *)args;
@@ -85,19 +87,23 @@ extern "C" __attribute__((noinline)) __aicore__ void quant_lightning_indexer_imp
 
     if (tiling->queryDtype == Mega::QLI_DTYPE_FLOAT8_E4M3FN) {
         if (tiling->weightsDtype == Mega::QLI_DTYPE_FLOAT16) {
+            MK_SYNC_WAIT(syncCtx);
             RunTypedByKeyLayout<fp8_e4m3fn_t, fp8_e4m3fn_t,
                                 half, half, float32_t, uint16_t>(
                 params, tiling, tileId, tileNum);
         } else {
+            MK_SYNC_WAIT(syncCtx);
             RunTypedByKeyLayout<fp8_e4m3fn_t, fp8_e4m3fn_t,
                                 bfloat16_t, float32_t, float32_t, uint16_t>(
                 params, tiling, tileId, tileNum);
         }
     } else if (tiling->queryDtype == Mega::QLI_DTYPE_HIFLOAT8) {
+        MK_SYNC_WAIT(syncCtx);
         RunTypedByKeyLayout<hifloat8, hifloat8,
                             bfloat16_t, float32_t, float32_t, uint16_t>(
             params, tiling, tileId, tileNum);
     } else {
+        MK_SYNC_WAIT(syncCtx);
         RunTypedByKeyLayout<int8_t, int8_t,
                             half, half, int32_t, uint32_t>(
             params, tiling, tileId, tileNum);
@@ -107,5 +113,6 @@ extern "C" __attribute__((noinline)) __aicore__ void quant_lightning_indexer_imp
 extern "C" __global__ __aicore__ void quant_lightning_indexer()
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_MIX_AIC_1_2);
-    quant_lightning_indexer_impl(nullptr, nullptr, 0, 0);
+    MkSyncCtx noSync{};
+    quant_lightning_indexer_impl(nullptr, nullptr, 0, 0, noSync);
 }
