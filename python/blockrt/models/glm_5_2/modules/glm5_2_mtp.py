@@ -406,3 +406,152 @@ class Glm52MTPProposer(nn.Module):
             first_topk_indices=first_topk_indices,
             step_logits=tuple(step_logits) if return_step_logits else None,
         )
+
+
+@dataclass
+class Glm52FusedMTPDraftOutput(Glm52MTPDraftOutput):
+    # The original SGLang seed relay pairs this hidden with token_ids[:, 0].
+    first_hidden_states: torch.Tensor | None = None
+
+
+class Glm52FusedMTPProposer(Glm52MTPProposer):
+    """Opt-in BS=1 extend + recurrence; the original proposer stays untouched."""
+
+    # Raw positions are supplied by SGLang, not produced by this DAG. In
+    # particular, IndexShare skips the raw-position consumer after decode #1.
+    positions_are_metadata = True
+
+    def __init__(self, mtp_model, token_embedder):
+        super().__init__(mtp_model, token_embedder)
+        import os
+
+        # This changes DAG topology, not replay-time inputs. Freeze the flag
+        # per fused proposer; changing the environment requires a restart.
+        # The original decode proposer never reads or uses this switch.
+        enabled_values = ("1", "true", "yes", "y", "on")
+        self._fused_draft_step_opt = (
+            os.environ.get("MK_FUSED_DRAFT", "0").strip().lower() in enabled_values
+            and os.environ.get("MK_FUSED_DRAFT_STEP_OPT", "0").strip().lower()
+            in enabled_values
+        )
+
+    @staticmethod
+    def _select_extend_hidden(tensor, indices):
+        if tensor.ndim != 2 or tensor.dtype != torch.bfloat16:
+            raise TypeError("MK fused extend requires 2D BF16 hidden states")
+        # BF16 index writes output 0 only; output 1 is valid only for INT32.
+        selected, _ = ops.index(tensor, indices)
+        return selected
+
+    def forward(
+        self,
+        first_batch_info: ForwardBatchInfo,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        target_hidden_states: torch.Tensor,
+        token_indices_to_sample: torch.Tensor,
+        num_spec_steps: int,
+        *,
+        next_batch_infos: Sequence[ForwardBatchInfo] | None = None,
+        draft_token_ids_tensor: torch.Tensor | None = None,
+        later_sample_indices: torch.Tensor | None = None,
+        position_zero: torch.Tensor | None = None,
+        return_step_logits: bool = False,
+    ) -> Glm52FusedMTPDraftOutput:
+        if (
+            num_spec_steps <= 1
+            or input_ids.shape != (num_spec_steps + 1,)
+            or positions.shape != input_ids.shape
+            or token_indices_to_sample.shape != (1,)
+            or target_hidden_states.ndim != 2
+            or target_hidden_states.shape[0] != input_ids.numel()
+            or next_batch_infos is None
+            or len(next_batch_infos) != num_spec_steps - 1
+            or draft_token_ids_tensor is None
+            or draft_token_ids_tensor.shape != (num_spec_steps, 1)
+            or later_sample_indices is None
+            or later_sample_indices.shape != (1,)
+        ):
+            raise ValueError("Invalid BS=1 fixed-width fused MTP inputs")
+        if self.mtp_model.num_mtp_layers != 1 or not self.mtp_model.index_share_for_mtp_iteration:
+            raise ValueError("Fused MTP requires one NextN layer and MK-owned IndexShare=True")
+
+        capture = _get_capture_context()
+        current_ids, current_hidden = input_ids, target_hidden_states
+        current_positions, current_info = positions, first_batch_info
+        first_hidden = first_topk = None
+        recurrent_topk = None
+        step_logits = []
+        for step in range(num_spec_steps):
+            raw_hidden, recycle_hidden, topk = self.mtp_model(
+                current_info, current_positions, self.token_embedder(current_ids),
+                current_hidden, position_zero=position_zero, spec_step_idx=step,
+                # Keep the split-path sharing boundary inside this one DAG:
+                # extend computes its own indices, then decode #1 starts a
+                # fresh IndexShare group for the recurrent suffix.
+                prev_topk_indices=recurrent_topk, force_reuse_topk=step > 1,
+                # Only steady-state extend is admitted; SGLang checks L > 0.
+                mask_position_zero=False,
+            )
+            if step == 0:
+                if not self._fused_draft_step_opt:
+                    sampled_hidden = self._select_extend_hidden(raw_hidden, token_indices_to_sample)
+                current_hidden = self._select_extend_hidden(recycle_hidden, token_indices_to_sample)
+                first_hidden = current_hidden
+                if capture is not None:
+                    # Retain BEFORE recurrence consumes the selected hidden.
+                    capture.retain_output(first_hidden)
+                if topk is None or topk.dtype != torch.int32:
+                    raise RuntimeError("Fused extend must produce INT32 indexer top-k")
+                first_topk = self._select_topk_rows(topk, token_indices_to_sample)
+                if capture is not None:
+                    capture.retain_output(first_topk)
+            else:
+                sampled_hidden, current_hidden = raw_hidden, recycle_hidden
+                if step == 1:
+                    if topk is None or topk.dtype != torch.int32:
+                        raise RuntimeError("First fused decode must produce INT32 indexer top-k")
+                    # Match the original suffix's INT32 row selection. The
+                    # indexer's raw output has already been consumed by
+                    # attention and may have released eager storage; select
+                    # into a new output before retaining the shared seed.
+                    # Keep first_topk as the extend output for ABI compatibility.
+                    recurrent_topk = self._select_topk_rows(topk, later_sample_indices)
+                    if capture is not None:
+                        # Later decode steps consume this same tensor more
+                        # than once; retain before the first such consumer.
+                        capture.retain_output(recurrent_topk)
+
+            if self._fused_draft_step_opt:
+                # Decoder already applied this exact layer's shared final
+                # norm to recycle_hidden. RMSNorm is row-local, so selecting
+                # its A-1 row is equivalent to normalizing the selected raw
+                # row. Keep the same ParallelLinear (and TP collectives).
+                if capture is not None and step + 1 == num_spec_steps:
+                    # The final hidden is a public output AND now an LM-head
+                    # input. Retain before that consumer can release storage.
+                    capture.retain_output(current_hidden)
+                logits = self.mtp_model.layers[0].shared_head.head(current_hidden)
+            else:
+                # Exact pre-STEP_OPT path: selected raw hidden -> norm -> head.
+                logits = self.mtp_model.compute_logits(sampled_hidden, step)
+            if return_step_logits:
+                step_logits.append(logits)
+                if capture is not None:
+                    capture.retain_output(logits)
+            current_ids = ops.argmax_v2(logits)
+            draft_token_ids_tensor = ops.scatter_update_scalar(
+                draft_token_ids_tensor, step, current_ids.reshape(1, -1)
+            )
+            if step + 1 < num_spec_steps:
+                current_info = next_batch_infos[step]
+                current_positions = current_info.index_rope_positions
+
+        return Glm52FusedMTPDraftOutput(
+            token_ids=draft_token_ids_tensor.swapaxes(0, 1),
+            final_hidden_states=current_hidden,
+            final_positions=current_positions,
+            first_topk_indices=first_topk,
+            step_logits=tuple(step_logits) if return_step_logits else None,
+            first_hidden_states=first_hidden,
+        )

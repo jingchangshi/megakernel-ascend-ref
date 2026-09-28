@@ -132,7 +132,7 @@ def _impl_grouped_matmul_w4a8(
             attrs={"num_experts": num_experts, "tile_n": tile_n,
                    "expert_tile_count": (
                        min(int(w.shape[0]), 32) if split_down_n
-                       else expert_tile_count(int(w.shape[0]), int(x.shape[0]))
+                       else expert_tile_count(int(w.shape[0]))
                    )},
             input_shape_overrides={1: logical_w_shape},
         )
