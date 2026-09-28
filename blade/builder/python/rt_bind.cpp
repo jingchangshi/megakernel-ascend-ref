@@ -268,6 +268,7 @@ PYBIND11_MODULE(ascendmk_rt, m) {
     py::enum_<mk::DType>(m, "DType")
         .value("FP16", mk::DType::FP16)
         .value("BF16", mk::DType::BF16)
+        .value("FP8_E4M3", mk::DType::FP8_E4M3)
         .value("F32", mk::DType::F32)
         .value("I32", mk::DType::I32)
         .value("I64", mk::DType::I64)
