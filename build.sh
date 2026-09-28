@@ -118,6 +118,10 @@ log_info "  Parallel jobs        = ${JOBS}"
 
 cd "${SCRIPT_DIR}"
 
+# Rebuilding can change the Triton device ABI; discard stale JIT binaries.
+log_info "Clearing Triton and MegaKernel kernel caches"
+rm -rf -- "${HOME:?}/.triton/cache/" ./kernel_cache/*
+
 if [ "${CLEAN}" -eq 1 ]; then
     log_info "Cleaning build directory: ${BUILD_DIR}"
     rm -rf "${BUILD_DIR}"
