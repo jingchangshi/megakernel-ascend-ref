@@ -289,6 +289,23 @@ class Glm52MegaKernel:
         self._last_graph = None
         self._runtime_weights_prepared = False
         self._last_forward_batch_info = None
+        # ── Prewarm support (see blockrt.models.glm_5_2.prewarm) ──────────
+        # Attached Glm52GraphPrewarmer, or None. When set, every cache HIT in
+        # forward() goes through prewarmer.sync_inputs(): the prewarmed graph
+        # is bound to the prewarmer's staging buffers, so the caller's fresh
+        # per-step tensors must be copied into them before replay.
+        self._prewarmer = None
+        # Key hashes whose "use existing graph" hit log was already printed —
+        # hit logging is once-per-key to avoid per-decode-step spam.
+        self._hit_logged_keys = set()
+        # One-shot lazy-prewarm trigger flag (driven by the
+        # MK_PREWARM_BATCH_SIZES env var, see _maybe_lazy_prewarm). Set after
+        # the first forward miss; clear_graph_cache() re-arms it.
+        self._lazy_prewarm_done = False
+        # Keep _graph_outputs / prewarm entries in sync with ModelCache
+        # eviction (both dicts are otherwise insert-only and would retain
+        # output buffers of evicted graphs forever).
+        self.model_cache.set_evict_callback(self._on_graph_evicted)
         if weight_dict is not None:
             self._configure_mlp_quantization_plan(
                 model_args,
@@ -389,6 +406,116 @@ class Glm52MegaKernel:
         self._last_graph = graph
         return graph
 
+    def _on_graph_evicted(self, key_hash: int) -> None:
+        """ModelCache eviction callback — drop per-key side state.
+        ``_graph_outputs`` retains the graph-bound logits/hidden tensors; if
+        it is not cleaned on eviction those buffers stay alive forever. The
+        prewarmer likewise releases its staging buffers and unpins the key.
+        """
+        self._graph_outputs.pop(key_hash, None)
+        self._hit_logged_keys.discard(key_hash)
+        if self._prewarmer is not None:
+            self._prewarmer.discard_entry(key_hash)
+
+    def attach_prewarmer(self, prewarmer) -> None:
+        """Attach a ``Glm52GraphPrewarmer`` (see prewarm.py).
+        Once attached, forward() cache hits consult the prewarmer: managed
+        keys get their staging buffers refreshed from the caller's tensors
+        (sync_inputs) before replay; unmanaged keys behave exactly as before.
+        """
+        self._prewarmer = prewarmer
+
+    def build_graph_for(self, forward_batch_info: ForwardBatchInfo, input_ids,
+                        positions, intermediate_tensors=None, inputs_embeds=None):
+        """Capture + compile + cache the graph for one batch shape.
+
+        Shared by forward()'s miss path and the prewarmer so that prewarmed
+        graphs and on-demand graphs are produced by *exactly* the same code
+        path (bit-identical build semantics). Returns ``(graph, key)``.
+
+        Side effects (identical to the old inline miss path):
+        * inserts the graph into ``model_cache`` under the computed key;
+        * records ``(logits, hidden_states)`` in ``_graph_outputs`` — the
+          retained output buffers every replay of this graph writes into;
+        * leaves ``self.outs`` / ``self.last_hidden_states`` pointing at this
+          graph's outputs (set inside ``__capture``);
+        * synchronizes the device (matches the historical miss-path
+          behavior).
+        """
+        graph = self.__capture(forward_batch_info, input_ids, positions,
+                               intermediate_tensors, inputs_embeds)
+        key = compute_graph_cache_key(forward_batch_info, input_ids)
+        self.model_cache.insert_graph(key, graph)
+        self._graph_outputs[key.hash()] = (
+            self.outs,
+            self.last_hidden_states,
+        )
+        torch.npu.synchronize()
+        return graph, key
+
+    def _maybe_lazy_prewarm(self, forward_batch_info, input_ids) -> None:
+        """Lazy prewarm: after the first real forward builds its graph,
+        batch-build the remaining shapes listed in MK_PREWARM_BATCH_SIZES.
+
+        Enabled by the env var (e.g. "8,16,...,128" — the verify num_tokens
+        space under speculative decoding; sizes not divisible by
+        tokens_per_request are skipped automatically). When unset this
+        short-circuits immediately with zero impact on existing behavior.
+        Designed for integration paths whose caller cannot be modified
+        (SGLang): the first real request provides a perfect template (real
+        KV pool references, real num_blocks/mask_type), and the build window
+        lands inside the server's warmup phase.
+
+        Safety constraints:
+        * one-shot per instance (_lazy_prewarm_done; clear_graph_cache
+          re-arms it);
+        * skipped when an explicit prewarmer is already attached (never
+          overwrite it, or its managed entries would go stale);
+        * warm_run is forced off: the replay is collective (TP lockstep
+          cannot be guaranteed for a lazily triggered build) and writes
+          garbage into KV slots;
+        * the whole body is try/except: a prewarm failure is logged and
+          never affects this forward — serving availability first; unbuilt
+          shapes fall back to on-demand construction.
+        """
+        if self._lazy_prewarm_done:
+            return
+        self._lazy_prewarm_done = True
+        if self._prewarmer is not None:
+            return
+        import os
+        spec = os.getenv("MK_PREWARM_BATCH_SIZES", "").strip()
+        if not spec:
+            return
+        try:
+            from blockrt.models.glm_5_2.prewarm import (
+                Glm52GraphPrewarmer,
+                parse_batch_size_spec,
+            )
+            n0 = int(input_ids.shape[0])
+            sizes = [n for n in parse_batch_size_spec(spec) if n != n0]
+            if not sizes:
+                return
+            try:
+                min_free_mb = int(os.getenv("MK_PREWARM_MIN_FREE_MB", "4096"))
+            except ValueError:
+                min_free_mb = 4096
+            trigger_key = compute_graph_cache_key(forward_batch_info, input_ids)
+            prewarmer = Glm52GraphPrewarmer(
+                self, forward_batch_info, template_num_tokens=n0)
+            print(f"[PREWARM-LAZY] triggered by first forward "
+                  f"(N0={n0}, trigger key hash={trigger_key.hash()}, "
+                  f"tokens_per_request={prewarmer.tokens_per_request}), "
+                  f"building {sizes} ...", flush=True)
+            # 先 attach：随后建成的每个 shape 立即进入托管（hit 时 sync_inputs）。
+            self.attach_prewarmer(prewarmer)
+            report = prewarmer.prewarm(
+                sizes, warm_run=False, min_free_mb=min_free_mb)
+            print(f"[PREWARM-LAZY] {report.summary()}", flush=True)
+        except Exception as exc:
+            print(f"[PREWARM-LAZY][ERROR] lazy prewarm failed: {exc!r}",
+                  flush=True)
+
     def forward(self, forward_batch_info:ForwardBatchInfo, input_ids, positions, intermediate_tensors, inputs_embeds=None):
         self._last_forward_batch_info = forward_batch_info
         graph_cache_key = compute_graph_cache_key(forward_batch_info, input_ids)
@@ -398,18 +525,33 @@ class Glm52MegaKernel:
         )
         graph = self.model_cache.get_graph(graph_cache_key)
         if graph is None:
+            # ── MISS: full capture + compile for this batch shape ──
             print("[forward]rebuild graph", flush = True)
-            graph = self.__capture(forward_batch_info, input_ids, positions, intermediate_tensors, inputs_embeds)
-            self.model_cache.insert_graph(graph_cache_key, graph)
-            self._graph_outputs[graph_output_key] = (
-                self.outs,
-                self.last_hidden_states,
+            graph, _ = self.build_graph_for(
+                forward_batch_info, input_ids, positions,
+                intermediate_tensors, inputs_embeds,
             )
-            torch.npu.synchronize()
             print("[forward]cached graph", flush=True)
+            # Lazy-prewarm hook: when MK_PREWARM_BATCH_SIZES is set, use this
+            # real request as the template to batch-build the remaining
+            # shapes (one-shot; zero-cost short-circuit when unset).
+            self._maybe_lazy_prewarm(forward_batch_info, input_ids)
         else:
-            pass
-            #print("[forward]use exist graph", flush=True)
+            # ── HIT: replay the cached graph ──
+            # If this key is prewarm-managed, the graph is bound to the
+            # prewarmer's staging buffers (NOT the caller's tensors): verify
+            # persistent addresses (KV pools etc.) and copy this step's
+            # dynamic inputs into staging before replay. For on-demand-built
+            # graphs sync_inputs returns False immediately — the caller's
+            # tensors are already the bound ones, preserving the historical
+            # zero-copy in-place-update contract.
+            if self._prewarmer is not None:
+                self._prewarmer.sync_inputs(
+                    graph_output_key, forward_batch_info, input_ids, positions,
+                )
+            if graph_output_key not in self._hit_logged_keys:
+                self._hit_logged_keys.add(graph_output_key)
+                print("[forward]use existing graph", flush=True)
         # dump_layer_outputs() must inspect the graph that executed for this
         # invocation.  __capture() alone cannot maintain this invariant when
         # ModelCache returns an older graph for a different shape/cache key.
@@ -1207,6 +1349,10 @@ class Glm52MegaKernel:
     def clear_graph_cache(self) -> None:
         self.model_cache.clear()
         self._graph_outputs.clear()
+        self._hit_logged_keys.clear()
+        if self._prewarmer is not None:
+            self._prewarmer.clear_entries()
+        self._lazy_prewarm_done = False
         self.outs = None
         self.last_hidden_states = None
 
