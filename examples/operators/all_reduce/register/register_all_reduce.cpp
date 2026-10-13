@@ -88,7 +88,7 @@ mk::SchemaBuilder defineAllReduceSchema() {
     op.workspace("sync_shmem")
         .shape({cst(2 * kMaxRank * kFlagStride)})
         .dtype(DType::I32)
-        .poolHint(MemoryPool::ShmemRecyclable);
+        .poolHint(MemoryPool::ShmemPersistent);
 
     // oneshot: 按 token 行切分到各 rank 做细粒度 tile
     op.outputTile("y")

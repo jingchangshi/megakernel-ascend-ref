@@ -10,8 +10,9 @@ void TensorMemoryState::reset() {
     // }
     managedBasePtrs.clear();
     externalPtrByTensor.clear();
-    // shmemBasePtr = nullptr; 不重置shmemBasePtr!!!
+    // shmemBasePtr / shmemSize 不重置：setShmemMemory 的结果需跨 allocate() 保留。
     shmemPtrByTensor.clear();
+    shmemRecyclableBaseOffset = 0;
 }
 
 } // namespace mk

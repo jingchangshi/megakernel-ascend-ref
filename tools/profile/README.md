@@ -26,9 +26,9 @@ AICore 首轮截断旧文件、后续逐轮追加，因此最终 JSON 会完整�
     - 调用宏 INIT_PROFILE，使用 AICPU 数量以及由 host 下发的运行时开关和过滤层级进行初始化
     - 在需要打点分析的代码段开头调用宏PROFILE_BEGIN(XXX)，其中XXX为用户对程序段定义的名字
     - 在需要打点分析的代码段结尾调用宏PROFILE_END(XXX, curTid)，其中XXX与PROFILE_BEGIN中的名字对应，curTid代表当前aicpu的编号
-    - 在程序结束时，调用PROFILE_DUMP(curTid)，curTid代表当前aicpu的编号。这个宏定义将当前aicpu收集的数据打印到 device 侧 `/var/log/npu/hisi_logs/raw_profile_{curTid}.data`
+    - 在程序结束时，调用PROFILE_DUMP(curTid)，curTid代表当前aicpu的编号。这个宏定义将当前aicpu收集的数据打印到 device 侧 `/var/log/npu/slog/debug/raw_profile_{curTid}.data`
 - 执行完上述代码修改后，编译运行测试代码。执行成功后执行脚本mega_profile.sh生成json文件，通过mindstudio可以查看泳道图。mega_profile.sh的工作流程如下：
-    - 从 device 侧拷贝原始数据 `/var/log/npu/hisi_logs/raw_profile_*.data` 到 host 侧目录 `tools/profile/data`
+    - 从 device 侧拷贝原始数据 `/var/log/npu/slog/debug/raw_profile_*.data` 到 host 侧目录 `tools/profile/data`
     - 调用to_json.py脚本，将原始数据中的每一行解析成一个json对象，最终所有json对象写入json文件mk_profile_{timestamp}.json
     - 将mk_profile_{timestamp}.json导入MindStudio即可查看打点数据的泳道图
 

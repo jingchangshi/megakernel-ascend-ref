@@ -257,7 +257,7 @@ static inline void host_prof_dump(void)
 
     char filename[256];
     (void)snprintf_s(filename, sizeof(filename), sizeof(filename), "/tmp/raw_host_profile_%d.data", (int)getpid());
-    FILE *fp = fopen(filename, "a");
+    FILE *fp = fopen(filename, "w");
     if (!fp) {
         return;
     }
