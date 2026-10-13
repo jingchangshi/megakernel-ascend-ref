@@ -965,11 +965,9 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                                       flags, refreshCtx, 0);
 }
 
-int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
-                               uint32_t blockDim, uint32_t aicpuBlockDim,
-                               aclrtStream aicpuStream, const std::string &cb,
-                               void *cbData, size_t cbDataSize, uint32_t flags,
-                               bool refreshCtx, uint64_t graphId)
+int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen, uint32_t blockDim, uint32_t aicpuBlockDim,
+                               aclrtStream aicpuStream, const std::string &cb, void *cbData, size_t cbDataSize,
+                               uint32_t flags, bool refreshCtx, uint64_t graphId)
 {
     HOST_PROF_INIT(1000000);
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
@@ -1019,16 +1017,13 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
         return ret;
     }
     env.activeGraphId = graphId;
-    env.activeOpLen = opLen;
-    env.activeCbDataSize = cbDataSize;
-    env.activeBlockDim = blockDim;
+    env.activeOpLen = opLen, env.activeCbDataSize = cbDataSize, env.activeBlockDim = blockDim;
     save_active_graph_context(env);
     HOST_PROF_END_L(mega_init_ctx, 1)
     ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
     HOST_PROF_END_L(aclrtLaunchMega, 0)
     return ret;
 }
-
 
 /**
  * launch aicpu agent

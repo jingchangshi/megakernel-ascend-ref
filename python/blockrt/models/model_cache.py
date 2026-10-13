@@ -326,10 +326,34 @@ class ModelCache:
         self._update_external_addrs = update_external_addrs
         # key hash (int) -> built graph (MegakernelRuntime)
         self._cache: "OrderedDict[int, Any]" = OrderedDict()
+        # Key hashes exempt from FIFO eviction (see pin()). Prewarmed graphs
+        # are expensive to rebuild, so the prewarmer pins them to guarantee
+        # later unrelated shapes can never push them out.
+        self._pinned: set = set()
+        # Optional callback invoked with the evicted key hash right after an
+        # entry leaves the cache. Owners of per-key side state (e.g.
+        # Glm52MegaKernel._graph_outputs, prewarm staging entries) use it to
+        # stay in sync — without it those dicts would retain buffers of
+        # evicted graphs forever.
+        self._on_evict: Optional[Callable[[int], None]] = None
         # Per-entry bookkeeping for diagnostics.
         self._hits = 0
         self._misses = 0
         self._evictions = 0
+
+    # ── 容量 / pin / 淘汰回调 ─────────────────────────────────────────────
+
+    def set_capacity(self, capacity: int) -> None:
+        self.capacity = max(0, int(capacity))
+
+    def pin(self, key_hash: int) -> None:
+        self._pinned.add(int(key_hash))
+
+    def unpin(self, key_hash: int) -> None:
+        self._pinned.discard(int(key_hash))
+
+    def set_evict_callback(self, fn: Optional[Callable[[int], None]]) -> None:
+        self._on_evict = fn
 
     # ── direct get / put (thin wrappers, kept for API parity with the
     #    original stub's get_graph / insert_graph) ─────────────────────────
@@ -478,19 +502,43 @@ class ModelCache:
     # ── internals ────────────────────────────────────────────────────────
 
     def _evict_if_full(self) -> None:
-        """Evict the oldest inserted entry (FIFO) while at capacity.
+        """Evict the oldest inserted *unpinned* entry (FIFO) while at capacity.
 
         Matches the ``while (g_modelCache.size() >= MODEL_CACHE_CAPACITY)``
-        loop in ``service.cpp``; uses ``popitem(last=False)`` for
-        deterministic FIFO order instead of the C++ arbitrary
-        ``unordered_map::begin()``.
+        loop in ``service.cpp``; iterates oldest-first for deterministic FIFO
+        order instead of the C++ arbitrary ``unordered_map::begin()``.
+
+        Pinned entries (see :meth:`pin`) are skipped. If every entry is
+        pinned the cache is allowed to overflow (with a warning) — silently
+        evicting a pinned prewarmed graph or failing the insert would both be
+        worse than temporarily exceeding capacity.
         """
         while len(self._cache) >= self.capacity:
-            evicted_h, _ = self._cache.popitem(last=False)
+            victim = None
+            for h in self._cache:  # OrderedDict 按最老优先遍历
+                if h not in self._pinned:
+                    victim = h
+                    break
+            if victim is None:
+                logger.warning(
+                    "ModelCache at capacity %d but all entries are pinned; "
+                    "allowing overflow (size=%d)",
+                    self.capacity, len(self._cache),
+                )
+                return
+            self._cache.pop(victim)
             self._evictions += 1
             logger.debug(
-                "ModelCache full, evicted entry (key hash=%d)", evicted_h
+                "ModelCache full, evicted entry (key hash=%d)", victim
             )
+            if self._on_evict is not None:
+                try:
+                    self._on_evict(victim)
+                except Exception:  # noqa: BLE001 —— 淘汰簿记绝不允许
+                    logger.exception(   # 破坏插入路径
+                        "ModelCache evict callback failed for key hash=%d",
+                        victim,
+                    )
 
     # ── introspection ────────────────────────────────────────────────────
 
@@ -512,6 +560,18 @@ class ModelCache:
         }
 
     def clear(self) -> None:
+        """Drop every entry. The eviction callback fires for each key so
+        owners can release per-key side state (graph outputs, staging).
+        Pins are kept: re-inserting a previously pinned key stays pinned."""
+        for h in list(self._cache):
+            if self._on_evict is not None:
+                try:
+                    self._on_evict(h)
+                except Exception:  # noqa: BLE001
+                    logger.exception(
+                        "ModelCache evict callback failed during clear() "
+                        "for key hash=%d", h,
+                    )
         self._cache.clear()
 
     def set_update_external_addrs(self, fn: Optional[UpdateExternalAddrsFn]) -> None:

@@ -50,3 +50,4 @@ CLAUDE.md
 
 tools/profile/data/*
 *.bin
+.cac/settings.local.json

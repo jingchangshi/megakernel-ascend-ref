@@ -136,7 +136,10 @@ def main():
         for _ in range(num_layers)
     ]
 
-    for num_tokens in batch_sizes:
+    def build_request(num_tokens):
+        """为单个 batch size 创建请求级张量，并发布到 ForwardBatchInfo 类
+        命名空间上。
+        """
         input_ids = torch.full((num_tokens,), 1, dtype=torch.int32).npu()
         positions = torch.arange(num_tokens, dtype=torch.int64).npu()
         forward_batch_info = ForwardBatchInfo
@@ -165,6 +168,10 @@ def main():
         forward_batch_info.block_tables = torch.from_numpy(block_table).npu()
         forward_batch_info.index_k_buffer = shared_index_k_buffer
         forward_batch_info.index_k_scale_buffer = shared_index_k_scale_buffer
+        return forward_batch_info, input_ids, positions
+
+    for num_tokens in batch_sizes:
+        forward_batch_info, input_ids, positions = build_request(num_tokens)
 
         print(f"[rank {rank}] batch_size={num_tokens} {input_ids.shape=}", flush=True)
         if args.report_memory:
