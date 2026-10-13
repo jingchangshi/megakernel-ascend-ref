@@ -3,7 +3,11 @@
 #include "megakernel.h"
 #include "detail/static_runtime.h"
 #include "register_add_rms_norm.h"
+#ifdef ENABLE_PLATFORM_A5
+#include "register_matmulA5.h"
+#else
 #include "register_matmul.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -17,20 +21,25 @@ static void check(int result) {
         throw std::runtime_error("ACL/runtime error " + std::to_string(result));
 }
 
-static void run(bool cube, aclrtStream stream, bool versioned = false, bool weighted = false) {
+static void run(bool cube, aclrtStream stream, uint32_t coreCount,
+    bool versioned = false, bool weighted = false) {
     using namespace mk;
     const int64_t m = cube ? 128 : 1025, n = 6144, k = 256;
     GraphBuilder gb;
     auto a = gb.tensor("a", {m, cube ? k : n}, DType::BF16).pool(MemoryPool::Persistent);
     auto b = gb.tensor("b", {cube ? k : m, n}, DType::BF16).pool(MemoryPool::Persistent);
     auto gamma = gb.tensor("gamma", {n}, DType::BF16).pool(MemoryPool::Persistent);
+#ifdef ENABLE_PLATFORM_A5
+    GraphTensor intermediate = cube ? GraphTensor(ops::matmulA5(a, b))
+#else
     GraphTensor intermediate = cube ? GraphTensor(ops::Matmul(a, b))
+#endif
                                     : GraphTensor(ops::add_rms_norm(a, b, gamma).outputs[0]);
     auto residual = gb.tensor("residual", {m, n}, DType::BF16).pool(MemoryPool::Persistent);
     auto output = ops::add_rms_norm(intermediate, residual, gamma).outputs[0];
     if (!cube)
         output = ops::add_rms_norm(output, residual, gamma).outputs[0];
-    const uint32_t blockDim = cube ? 24 : 1;
+    const uint32_t blockDim = cube ? coreCount : 1;
     CompileOptions options;
     options.mega_kernel_home = std::getenv("MEGA_KERNEL_HOME");
     options.staticScheduling = true;
@@ -126,13 +135,17 @@ int main() {
         const int device = std::getenv("DEVICE_ID") ? std::atoi(std::getenv("DEVICE_ID")) : 14;
         check(aclInit(nullptr));
         check(aclrtSetDevice(device));
+        int64_t coreCount = 0;
+        check(aclrtGetDeviceInfo(device, ACL_DEV_ATTR_AICORE_CORE_NUM, &coreCount));
+        if (coreCount <= 0 || coreCount > 64)
+            throw std::runtime_error("Unsupported resident core count");
         aclrtStream stream = nullptr;
         check(aclrtCreateStream(&stream));
         for (bool weighted : {false, true}) {
-            run(false, stream, false, weighted);
-            run(true, stream, false, weighted);
-            run(false, stream, true, weighted);
-            run(true, stream, true, weighted);
+            run(false, stream, coreCount, false, weighted);
+            run(true, stream, coreCount, false, weighted);
+            run(false, stream, coreCount, true, weighted);
+            run(true, stream, coreCount, true, weighted);
         }
         check(aclrtDestroyStream(stream));
         check(aclrtResetDevice(device));

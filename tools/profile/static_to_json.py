@@ -1,4 +1,4 @@
-"""Convert host-exported static A3 tile metrics to Chrome/Perfetto traces."""
+"""Convert host-exported static A3/A5 tile metrics to Chrome/Perfetto traces."""
 
 import argparse
 from collections import Counter
@@ -11,6 +11,11 @@ def convert(raw_path):
         ".data"
     )
     names = raw_path.with_name(f"static_ops_{suffix}.txt").read_text().splitlines()
+    clock_path = raw_path.with_name(f"static_clock_{suffix}.txt")
+    # Old captures predate clock metadata and were emitted only on A3.
+    clock_mhz = float(clock_path.read_text()) if clock_path.exists() else 50.0
+    if clock_mhz not in (50.0, 1000.0):
+        raise ValueError(f"Unsupported static counter frequency: {clock_mhz}")
     events, counts = [], Counter()
     phases = {7777: "dispatch", 8888: "wait", 9999: "notify"}
     for line in raw_path.read_text().splitlines():
@@ -26,8 +31,8 @@ def convert(raw_path):
                 name=f"{op_id}:{op_name}:{phase}",
                 pid=int(pid),
                 tid=int(tid),
-                ts=int(start) / 50,
-                dur=int(duration) / 50,
+                ts=int(start) / clock_mhz,
+                dur=int(duration) / clock_mhz,
                 args=dict(op_id=op_id, tile_id=tile_id, core_type=category),
             )
         )
@@ -58,7 +63,7 @@ def convert(raw_path):
         displayTimeUnit="ms",
         metadata=dict(
             source=str(raw_path),
-            clock_mhz=50,
+            clock_mhz=clock_mhz,
             elapsed_us=end - origin,
             phase_counts=dict(counts),
             inline_sync_wait=(

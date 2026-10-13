@@ -1126,8 +1126,11 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
             state.profileMetrics = allocate(state.profileBytes);
             ctx->profSts = static_cast<Metrics *>(state.profileMetrics);
         }
+#ifdef ENABLE_PLATFORM_A3
         uint32_t fftsLen = 0;
         require(rtGetC2cCtrlAddr(&ctx->fftsAddr, &fftsLen));
+#endif
+        // A5 uses local MIX flags and the regbase Triton ABI, without FFTS.
         char *io = reinterpret_cast<char *>(&ctx->opCtx[count]);
         char *args = io + count * ioBytes;
         require(fill_op_ctx_table(state.kernels, ops, count, ctx, io, args, ioBytes));
@@ -1205,8 +1208,8 @@ int mk::detail::launchStatic(OpHandle ops[], size_t count, const StaticSchedule 
     const uint64_t revision = options.revision;
     const auto profileMode = options.profileMode;
     auto *costs = options.costs;
-#ifndef ENABLE_PLATFORM_A3
-    mk_err("Static scheduling currently supports A3 only\n");
+#if !defined(ENABLE_PLATFORM_A3) && !defined(ENABLE_PLATFORM_A5)
+    mk_err("Static scheduling requires an A3 or A5 runtime build\n");
     return ACL_ERROR_INVALID_PARAM;
 #else
     HOST_PROF_INIT(1000000);

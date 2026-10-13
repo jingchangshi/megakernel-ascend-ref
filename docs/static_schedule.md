@@ -1,4 +1,4 @@
-# A3 Host 静态调度
+# A3/A5 Host 静态调度
 
 动态接口和默认行为保持。新增路径在 host 对原 TileGraph 做确定性拓扑排序，按 CUBE/VEC/MIX 类型分配每核 CSR 队列。虚拟节点只参与排序；设备沿用原 counters/CounterSyncInfo 等待和通知。静态入口不启动本工程的 AICPU 调度器或 callback。
 
@@ -63,9 +63,9 @@ c++ -std=c++17 -Iblade/builder/include -Iblade/runtime/include \
 
 ## 当前边界
 
-支持 A3、固定 tile 集合与参数。启动 group 数不能超过硬件常驻能力；A3 配对比为 1 AIC : 2 AIV。拒绝 opPrepare/tileReady、SkipInactive 和语义性自定义 callback，静态元数据保留完整依赖，不采用动态 skipPreDispatch 优化。
+支持 A3/A5、固定 tile 集合与参数。启动 group 数不能超过硬件常驻能力；当前两平台配对比为 1 AIC : 2 AIV。拒绝 opPrepare/tileReady、SkipInactive 和语义性自定义 callback，静态元数据保留完整依赖，不采用动态 skipPreDispatch 优化。
 
-MIX 编排已经实现并有 host 测试；A3 MIX 算子、SHMEM 多卡通信、Triton 和性能收益仍需专门设备验证。A5 静态接口明确返回不支持。算子主体、动态 AICPU manager 和 callback ABI 未改动。
+MIX 编排已经实现并有 host 测试；A3 MIX 算子、SHMEM 多卡通信、Triton 和性能收益仍需专门设备验证。A5 静态入口已接通，C310 编译/链接通过；实机步骤见 [a5_glm52_static_schedule.md](a5_glm52_static_schedule.md)。算子主体、动态 AICPU manager 和 callback ABI 未改动。
 
 Python 精度用例采用 CPU 参考并在启动前完成输入写入。额外试验中，动态 Python 与 NPU eager 参考计算混用曾出现等待超时，原因尚未定位；当前静态/动态精度对照和原动态独立用例已通过，异步 eager 混合流水仍需进一步验证。
 

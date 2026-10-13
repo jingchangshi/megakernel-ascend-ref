@@ -135,5 +135,30 @@ int main() {
     // Root 1 has less work but unlocks the critical VEC path; issue it first.
     assert(priority.tiles[priority.offsets[0]] == 1);
     assert(priority.tiles[priority.offsets[0] + 1] == 0);
+    // A5 devices may expose different resident core counts. Full-width MIX
+    // keeps its physical tile/group ownership under measured cost priorities.
+    for (unsigned groups : {32u, 36u}) {
+        Fixture fullMix;
+        fullMix.ops.resize(1);
+        fullMix.ops[0].kernel_type = MK_KernelType::MIX;
+        fullMix.ranges = {{0, groups}};
+        fullMix.sync.resize(groups);
+        std::vector<double> mixCosts;
+        for (unsigned id = 0; id < groups; ++id) {
+            // Graph node order need not match tile ID (fused MIX metadata).
+            fullMix.nodes.push_back({0, groups - id - 1, 0, 0});
+            mixCosts.push_back(groups - id);
+        }
+        fullMix.bind();
+        for (const auto &hints : {std::vector<double>{}, mixCosts}) {
+            auto full = mk::buildStaticSchedule(fullMix.ctx, fullMix.ops, groups, 2, hints);
+            assert(full.offsets.size() == groups * 3 + 1);
+            for (unsigned group = 0; group < groups; ++group)
+                for (unsigned lane : {group, groups + group * 2, groups + group * 2 + 1}) {
+                    assert(full.offsets[lane + 1] - full.offsets[lane] == 1);
+                    assert(fullMix.nodes[full.tiles[full.offsets[lane]]].tileId == group);
+                }
+        }
+    }
     std::cout << "PASS: topology, virtual nodes, MIX pairing, rejection and queues beyond ring size\n";
 }

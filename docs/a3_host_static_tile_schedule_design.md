@@ -40,6 +40,6 @@ Session 重建前等待并释放旧资源。调用方必须在所属 ACL context
 
 ## 支持边界
 
-当前静态接口支持 A3，拒绝 opPrepare/tileReady、SkipInactive 和语义性自定义 callback；A5 静态接口返回不支持。MIX 配对有 host 校验，完整通信/SHMEM 多卡、Triton 和 GLM 真实权重场景仍需专门回归。完整 Qwen 48 层精度排查按当前任务安排暂缓，性能测试不代表完整精度已通过。
+当前静态接口支持 A3/A5，拒绝 opPrepare/tileReady、SkipInactive 和语义性自定义 callback；A5 已完成 C310 编译/链接适配，实机验证见 [a5_glm52_static_schedule.md](a5_glm52_static_schedule.md)。MIX 配对有 host 校验，完整通信/SHMEM 多卡、Triton 和 GLM 真实权重场景仍需专门回归。完整 Qwen 48 层精度排查按当前任务安排暂缓，性能测试不代表完整精度已通过。
 
 动态与静态入口分别编译，不再使用 `MK_STATIC_KERNEL` 隔离。二者调用同一组 ExecuteTile/PublishTile 函数；metadata/profiling 模板仅用于专门化执行细节，不互斥调度模式。将来混合入口可复用这些函数，再设计队列仲裁、同步和退出协议；当前尚未实现同一 kernel 内的混合派发。

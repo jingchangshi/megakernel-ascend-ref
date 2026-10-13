@@ -262,7 +262,7 @@ class MegakernelRuntime(BaseRuntime):
             }
             for node in self._nodes
         )
-        if independent_moe_tiles:
+        if independent_moe_tiles and not self._static_scheduling:
             # SkipInactive propagates completion across matching expert lanes.
             # N-split down lanes have different ownership (even if counts match),
             # so use ordinary graph dependencies and dispatch all tiles.

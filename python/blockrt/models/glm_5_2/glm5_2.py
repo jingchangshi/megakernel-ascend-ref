@@ -1,4 +1,4 @@
-from blockrt.scheduling import SCHEDULING_MODE
+from blockrt.scheduling import moe_callback_options
 from dataclasses import dataclass
 
 import torch
@@ -280,7 +280,6 @@ class Glm52MegaKernel:
         SCHEDULING_MODE is captured once at entry. Static graph-cache warm
         replay calibrates its queue; build-only prewarm never executes it.
         """
-        self._scheduling_mode = SCHEDULING_MODE
         self.weight_dict = weight_dict
         self.outs = None
         self.last_hidden_states = None
@@ -402,11 +401,8 @@ class Glm52MegaKernel:
 
         print("===== END MTP DAG NODES =====\n", flush=True)
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
-        skip_steps = 2 if num_experts else 0  # up_gate → swiglu → down_proj: skip 2 on inactive
         graph = cap.build(device_id=self.device_id,
-                          callback=None if self._scheduling_mode == "static" else "libskip_inactive_callback.so",
-                          num_experts=0 if self._scheduling_mode == "static" else num_experts,
-                          skip_steps=0 if self._scheduling_mode == "static" else skip_steps,
+                          **moe_callback_options(num_experts),
                           enable_static_fusion=True)
         self._last_graph = graph
         return graph

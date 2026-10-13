@@ -824,12 +824,18 @@ if(BUILD_BLOCKRT AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/registration.cpp")
         "}\n")
 endif()
 
-if("$ENV{ENABLE_PLATFORM_A3}" STREQUAL "ON")
+if("$ENV{ENABLE_PLATFORM_A3}" STREQUAL "ON" OR "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON")
+    if("$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON")
+        set(STATIC_SMOKE_MATMUL matmulA5)
+    else()
+        set(STATIC_SMOKE_MATMUL matmul)
+    endif()
     add_executable(static_schedule_smoke ${MK_SOURCE_DIR}/tests/integration/test_static_schedule.cpp)
+    target_compile_options(static_schedule_smoke PRIVATE ${LIBMEGA_EXTRA_FLAGS})
     target_include_directories(static_schedule_smoke PRIVATE
         ${MK_SOURCE_DIR}/blade/builder/include ${MK_SOURCE_DIR}/blade/runtime/include
         ${CMAKE_CURRENT_SOURCE_DIR}/add_rms_norm/register
-        ${CMAKE_CURRENT_SOURCE_DIR}/matmul/register
+        ${CMAKE_CURRENT_SOURCE_DIR}/${STATIC_SMOKE_MATMUL}/register
         ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
         ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn
         ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev)
@@ -837,5 +843,5 @@ if("$ENV{ENABLE_PLATFORM_A3}" STREQUAL "ON")
     target_link_libraries(static_schedule_smoke PRIVATE
         -Wl,--whole-archive mk_operators -Wl,--no-whole-archive mk_system_builder
         ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so ascendcl runtime)
-    add_dependencies(static_schedule_smoke build_libmega build_add_rms_norm_kernel build_matmul_kernel)
+    add_dependencies(static_schedule_smoke build_libmega build_add_rms_norm_kernel build_${STATIC_SMOKE_MATMUL}_kernel)
 endif()

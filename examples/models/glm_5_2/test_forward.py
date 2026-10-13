@@ -17,6 +17,7 @@ from blockrt.models.glm_5_2.glm5_2 import Glm52MegaKernel
 from blockrt.models.glm_5_2.weight_loader import load_glm5_2_weights
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
+from blockrt.scheduling import SCHEDULING_MODE
 import numpy as np
 import time
 import json
@@ -30,6 +31,7 @@ BLOCK_DTILE = 656
 
 def main():
     parser = argparse.ArgumentParser(description="GLM5.2 forward test")
+    parser.add_argument("--model-path", default=MODEL_PATH, help="GLM5.2 checkpoint directory")
     parser.add_argument("--tp_size", type=int, default=1, help="Tensor parallelism degree")
     parser.add_argument("--rank", type=int, default=0, help="Rank within TP group")
     parser.add_argument("--device_id", type=int, default=3,
@@ -91,9 +93,9 @@ def main():
     )
 
     if args.weights == "real":
-        print(f"[rank {rank}] loading real weights from {MODEL_PATH}", flush=True)
+        print(f"[rank {rank}] loading real weights from {args.model_path}", flush=True)
         glm52_weight = load_glm5_2_weights(
-            MODEL_PATH,
+            args.model_path,
             model_args=modle_args,
             device=str(device),
             tp_size=tp_size,
@@ -172,6 +174,15 @@ def main():
 
     for num_tokens in batch_sizes:
         forward_batch_info, input_ids, positions = build_request(num_tokens)
+
+        if SCHEDULING_MODE == "static":
+            # All TP ranks replay the same graph sequence during calibration.
+            # Valid test inputs are bound before sampling; serving uses prewarm.
+            graph, _ = glm5_mega.build_graph_for(forward_batch_info, input_ids, positions)
+            dist.barrier()
+            tuning = graph._warmup_static()
+            dist.barrier()
+            print(f"[rank {rank}] BS {num_tokens} static warmup: {tuning}", flush=True)
 
         print(f"[rank {rank}] batch_size={num_tokens} {input_ids.shape=}", flush=True)
         if args.report_memory:

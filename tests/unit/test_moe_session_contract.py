@@ -25,14 +25,14 @@ def node(name, lanes):
 
 
 class TestMoeSessionContract(unittest.TestCase):
-    def assemble(self, nodes):
+    def assemble(self, nodes, static=False):
         runtime = SimpleNamespace(
             _nodes=nodes, _tensor_map={}, _retained_outputs={},
             _released_tensor_ids=set(), _mega_home="unused",
-            _lib_so_path="libskip_inactive_callback.so", device_id=0,
-            _num_experts=256, _skip_steps=2, _enable_static_fusion=False,
-            _static_scheduling=False,
-            _find_so=lambda name: name,
+            _lib_so_path="" if static else "libskip_inactive_callback.so", device_id=0,
+            _num_experts=0 if static else 256, _skip_steps=0 if static else 2,
+            _enable_static_fusion=False, _static_scheduling=static,
+            _find_so=lambda name: self.fail("Static graph must not resolve a callback") if static else name,
         )
         factory = lambda: SimpleNamespace(retainedOutputIndices=[], moeExpertsPerTile=1)
         with patch.dict(sys.modules, {"ascendmk_rt": SimpleNamespace(SessionDesc=factory)}):
@@ -79,6 +79,17 @@ class TestMoeSessionContract(unittest.TestCase):
                 node("tiled_grouped_matmul_gateup_w4a8", 8),
                 node("tiled_grouped_matmul_down_w4a8", 32),
             ])
+
+    def test_static_independent_moe_tiles_keep_callback_free_session(self):
+        for name in ("tiled_grouped_matmul_down_nsplit_w4a8",
+                     "tiled_grouped_matmul_gateup_swiglu_ub_w4a8",
+                     "tiled_grouped_matmul_finalize_ub_w4a8"):
+            with self.subTest(name=name):
+                desc = self.assemble([node(name, 32)], static=True)
+                self.assertEqual(desc.callbackLibPath, "")
+                self.assertEqual(desc.numExperts, 0)
+                self.assertEqual(desc.skipSteps, 0)
+                self.assertTrue(desc.staticScheduling)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,9 @@ inline[aicore] void RunStaticTaskLoop(__gm__ AicCtx *ctx, __gm__ StaticAicCtx *f
     TileExecutionState state{};
     state.countersBase = ctx->countersBase;
     state.bypassSync = true;
+#ifdef ENABLE_PLATFORM_A3
     AscendC::SetSyncBaseAddr(ctx->fftsAddr);
+#endif
     set_atomic_none();
     while (position < end) {
         uint64_t start = 0;

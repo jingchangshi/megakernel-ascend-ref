@@ -1,4 +1,4 @@
-"""A3 Session/Python binding accuracy test; run inside the configured container."""
+"""A3/A5 Session accuracy test; run inside the configured container."""
 
 import ctypes
 import gc
@@ -15,6 +15,7 @@ import torch_npu  # noqa: F401
 home = Path(os.environ["MEGA_KERNEL_HOME"])
 ctypes.CDLL(str(home / "lib/blockrt_ops.so"), mode=ctypes.RTLD_GLOBAL)
 import ascendmk_rt as rt
+from blockrt.runtime import _get_aicore_count
 
 device = int(os.environ.get("DEVICE_ID", "14"))
 torch.npu.set_device(device)
@@ -84,7 +85,7 @@ for static in (True, False):
     desc.ops = ops
     desc.megaKernelHome = str(home)
     desc.callbackLibPath = "" if static else str(home / "libdefault_callback.so")
-    desc.aicoreBlockDim = 24
+    desc.aicoreBlockDim = _get_aicore_count(device)
     desc.aicpuBlockDim = 1
     desc.staticScheduling = static
     session = rt.create_session(desc)

@@ -28,7 +28,7 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
     const std::vector<double> &tileCosts = {}) {
     if (!blockDim || vdc != 2 || blockDim > 64 || ops.size() != ctx.opCount ||
         ops.size() >= UINT16_MAX) {
-        throw std::invalid_argument("Invalid static schedule geometry (A3 requires two vector lanes)");
+        throw std::invalid_argument("Invalid static schedule geometry (A3/A5 require two vector lanes)");
     }
     const uint32_t count = ctx.totalTileCount;
     const bool weighted = !tileCosts.empty();
@@ -97,7 +97,6 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
         if (!indegree[i])
             ready.push(i);
     std::vector<std::vector<uint32_t>> queues(blockDim * (1 + vdc));
-    std::vector<uint32_t> ordinal(ops.size(), 0);
     std::vector<double> available(queues.size(), 0);
     uint32_t visited = 0, cube = 0, vec = 0, mix = 0;
     while (!ready.empty()) {
@@ -142,8 +141,10 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
                 cid = weighted ? leastLoaded(blockDim, queues.size()) : blockDim + vec++ % (blockDim * vdc);
                 queues[cid].push_back(id);
             } else if (type == static_cast<uint32_t>(MK_KernelType::MIX)) {
+                // Full-width MIX may use physical group IDs for local barriers.
+                // Preserve tile/group ownership even when ready nodes reorder.
                 const uint32_t group = ctx.ops[tile.opId].totalTiles == blockDim
-                                           ? (weighted ? tile.tileId : ordinal[tile.opId]++)
+                                           ? tile.tileId
                                            : (weighted ? leastLoaded(0, blockDim) : mix++ % blockDim);
                 if (group >= blockDim)
                     throw std::invalid_argument("Invalid full-width MIX tile count");
