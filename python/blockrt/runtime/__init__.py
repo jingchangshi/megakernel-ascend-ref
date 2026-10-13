@@ -11,6 +11,7 @@ import os
 import torch
 import torch.distributed as dist
 
+from blockrt.scheduling import SCHEDULING_MODE
 from blockrt.constants import PROJECT_ROOT
 from blockrt.opnode import OpNode, _resolve_tensor_id
 
@@ -75,6 +76,10 @@ class MegakernelRuntime(BaseRuntime):
         skip_steps: int = 0,
         enable_static_fusion: bool = False,
     ) -> None:
+        self._static_scheduling = SCHEDULING_MODE == "static"
+        if self._static_scheduling and (num_experts or callback not in
+                (None, "libdefault_callback.so", "libprint_callback.so")):
+            raise ValueError("Static scheduling requires fixed tiles without custom callbacks")
         from blockrt.runtime.compiler.cache import GlobalKernelCache
 
         self._cache_root = Path(cache_root) if cache_root else Path("./kernel_cache")
@@ -84,7 +89,7 @@ class MegakernelRuntime(BaseRuntime):
         self._mega_home = os.environ.get("MEGA_KERNEL_HOME", str(PROJECT_ROOT / "output"))
         self._compiled = False
         self._nodes: list[OpNode] = []
-        self._lib_so_path = self._find_so(callback)
+        self._lib_so_path = "" if self._static_scheduling else self._find_so(callback)
         self._registered_schemas: set[str] = set()
         self._tensor_name_map: dict[int, str] = {}
         self._session = None
@@ -279,6 +284,7 @@ class MegakernelRuntime(BaseRuntime):
                 )
             desc.moeExpertsPerTile = next(iter(routed_tile_counts), 1)
         desc.enableStaticFusion = self._enable_static_fusion
+        desc.staticScheduling = self._static_scheduling
         return desc
 
     # ── build / run ───────────────────────────────────────────────────────
@@ -330,6 +336,16 @@ class MegakernelRuntime(BaseRuntime):
         if self._session is None:
             raise RuntimeError("Session not built. Call build() first.")
         self._session.run(self._get_current_stream())
+
+    def _warmup_static(self):
+        """Explicit synchronous calibration; inputs must be valid for replay.
+
+        Results live in this graph's Session, so a model-cache hit reuses them
+        and graph eviction/rebuild drops them. No external cost file is needed.
+        """
+        if not self._static_scheduling or self._session is None:
+            raise RuntimeError("Build a static graph before static warmup")
+        return self._session._warmup_static(self._get_current_stream())
 
     def get_output_ptr(self, tensor_name: str) -> int:
         if self._session is None:

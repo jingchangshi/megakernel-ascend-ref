@@ -1,9 +1,11 @@
 #include "qwen3_model.h"
 #include "common.h"
-#include "helper_funcs.hpp"
-#include "megakernel.h"
-#include "logger.h"
 #include "error_code.h"
+#include "helper_funcs.hpp"
+#include "logger.h"
+#include "megakernel.h"
+#include "detail/static_runtime.h"
+#include <cstdlib>
 
 // Operator registrations are auto-registered via MK_DEFINE_OP macros.
 #include "skip_inactive_callback/skip_inactive_callback.h"
@@ -37,6 +39,12 @@ namespace Mega {
 
 using namespace mk;
 
+static OpAttributes qwenNormAttrs() {
+    OpAttributes attrs;
+    attrs.items["epsilon"] = 1e-6; // Qwen3 config.rms_norm_eps
+    return attrs;
+}
+
 // ============================================================================
 // Constructor
 // ============================================================================
@@ -45,7 +53,7 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
                         int32_t deviceId, aclrtStream stream, const std::string& libcbPath,
                         const std::string& megaHome, int32_t tpSize, int32_t rankId,
                         int32_t numBlocks, int32_t maskType, std::vector<uint64_t> &layers_to_capture,
-                        mk::GraphCache *planCache)
+                        mk::GraphCache *planCache, bool staticScheduling)
     : deviceId_(deviceId),
       stream_(stream),
       libcbPath_(libcbPath),
@@ -58,6 +66,7 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
       maskType_(maskType),
       layers_to_capture_(layers_to_capture)
 {
+    staticScheduling_ = staticScheduling;
     opsArgs_ = {.batch_size = modelArgs.at("batch_size"),
                 .max_position_embeddings = modelArgs.at("max_position_embeddings"),
                 .topk = modelArgs.at("topk"),
@@ -130,6 +139,11 @@ Qwen3Model::Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t 
 // Graph building: Embedding → returns output GraphTensor
 // ============================================================================
 
+Qwen3Model::~Qwen3Model() {
+    if (staticScheduling_)
+        mk::detail::releaseStatic(reinterpret_cast<uint64_t>(this));
+}
+
 GraphTensor Qwen3Model::buildEmbedding()
 {
     GraphTensor inputIds = gb_->tensor("input_ids", {numTokens_}, DType::I32)
@@ -169,7 +183,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
     GraphTensor normOutput;
     if (layerId == 0) {
         // rms_norm: inputs("x", "gamma")
-        normOutput = ops::rms_norm(inputTensor, layernormWeight);
+        normOutput = ops::rms_norm(qwenNormAttrs(), inputTensor, layernormWeight);
         // Layer 0 has no prior residual — save inputTensor as the residual
         // so post-attention add_rms_norm can use layerResidual_ uniformly.
         // NOTE: layerResidual_ shares the same tensor ID as inputTensor (embedding output).
@@ -181,7 +195,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         layerResidual_ = inputTensor;
     } else {
         // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3> (y, x, rstd)
-        auto addRmsResult = ops::add_rms_norm(inputTensor, layerResidual_, layernormWeight);
+        auto addRmsResult = ops::add_rms_norm(qwenNormAttrs(), inputTensor, layerResidual_, layernormWeight);
         attnOps_.addRmsNormId = addRmsResult.opId;
         normOutput = addRmsResult.outputs[0];  // y
         layerResidual_ = addRmsResult.outputs[1];  // x (residual)
@@ -203,7 +217,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .pool(MemoryPool::External)
         .addr((void*)weightCache_[attnWeightPrefix + ".q_norm.weight"]);
 
-    OpAttributes qNormAttrs;
+    OpAttributes qNormAttrs = qwenNormAttrs();
     qNormAttrs.items["head_dim"] = static_cast<int64_t>(headDim_);
     qNormAttrs.items["num_heads"] = static_cast<int64_t>(numHeads_);
     // stride: row stride of the input QKV tensor ([numTokens, qkvSize_]).
@@ -228,7 +242,7 @@ GraphTensor Qwen3Model::buildSelfAttention(int32_t layerId, const GraphTensor& i
         .pool(MemoryPool::External)
         .addr((void*)weightCache_[attnWeightPrefix + ".k_norm.weight"]);
 
-    OpAttributes kNormAttrs;
+    OpAttributes kNormAttrs = qwenNormAttrs();
     // offset: K starts after Q in every qkvOutput row.
     kNormAttrs.items["offset"] = static_cast<int64_t>(qSize_);
     kNormAttrs.items["head_dim"] = static_cast<int64_t>(headDim_);
@@ -498,6 +512,8 @@ mk_debug("[tiled_fai debug] layerId=%d numHeads=%ld numKvHeads=%ld headDim=%ld n
     faiOutput_ = ops::tiled_fai(faiAttrs,
         qRopeOutput, faiK, faiV, faiMask, faiBlockTables, faiQSeq, faiKvSeq,
         faiWorkspace_s, faiWorkspace_p, faiWorkspace_o, faiWorkspace_oUpdate, faiWorkspace_tilingDevice);
+    if (layerId == numHiddenLayers_ - 1 && extAddrs_.debugFai)
+        faiOutput_.pool(MemoryPool::External).addr(reinterpret_cast<void *>(extAddrs_.debugFai));
 
     attnOps_.faiId = faiOutput_.producerOpId();
 
@@ -568,7 +584,7 @@ GraphTensor Qwen3Model::buildDecoderLayer(int32_t layerId, const GraphTensor& hi
 
     // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3>
     // x1=attnOutput, x2=layerResidual_ (pre-attention residual, possibly External if captured)
-    auto addRmsNormResult = ops::add_rms_norm(attnOutput, layerResidual_, postAttnNormWeight);
+    auto addRmsNormResult = ops::add_rms_norm(qwenNormAttrs(), attnOutput, layerResidual_, postAttnNormWeight);
     attnOps_.addRmsNormId = addRmsNormResult.opId;
     GraphTensor mlpInput = addRmsNormResult.outputs[0];  // y
     mlpInputs_[layerId] = mlpInput;
@@ -600,6 +616,8 @@ GraphTensor Qwen3Model::buildMoeMLP(int32_t layerId, const GraphTensor& mlpInput
 
     // matmul_gate: inputs("A", "B")
     gateOutput_ = ops::matmul_gate(mlpInput, gateWeight);
+    if (layerId == numHiddenLayers_ - 1 && extAddrs_.debugGate)
+        gateOutput_.pool(MemoryPool::External).addr(reinterpret_cast<void *>(extAddrs_.debugGate));
     moeOps_.gateId = gateOutput_.producerOpId();
     gateOutputs_[layerId] = gateOutput_;
 
@@ -627,8 +645,12 @@ GraphTensor Qwen3Model::buildMoeSparseMoeBlock(int32_t layerId, const GraphTenso
     auto topkResult = ops::moe_gating_topk_softmax(topkAttrs, gateOutput);
     moeOps_.topkId = topkResult.opId;
     topkOutput_ = topkResult.outputs[0];       // topk weights [num_tokens*topK] bf16
+    if (layerId == numHiddenLayers_ - 1 && extAddrs_.debugTopk)
+        topkOutput_.pool(MemoryPool::External).addr(reinterpret_cast<void *>(extAddrs_.debugTopk));
     topkOutputs_[layerId] = topkOutput_;
     GraphTensor topkIndices = topkResult.outputs[1];    // expert indices
+    if (layerId == numHiddenLayers_ - 1 && extAddrs_.debugTopkIndices)
+        topkIndices.pool(MemoryPool::External).addr(reinterpret_cast<void *>(extAddrs_.debugTopkIndices));
     topkIndicesOutputs_[layerId] = topkIndices;
     GraphTensor topkSourceRows = topkResult.outputs[2]; // source row indices
 
@@ -787,7 +809,7 @@ GraphTensor Qwen3Model::buildLMHead(const GraphTensor& mlpOutput, const GraphTen
         .addr((void*)weightCache_["model.norm.weight"]);
 
     // add_rms_norm: inputs("x1", "x2", "gamma") → StaticOpResult<3>
-    auto normResult = ops::add_rms_norm(mlpOutput, residual, layernormWeight);
+    auto normResult = ops::add_rms_norm(qwenNormAttrs(), mlpOutput, residual, layernormWeight);
     GraphTensor normOutput = normResult.outputs[0];
     finalNormOutput_ = normOutput;
 
@@ -897,6 +919,7 @@ mk::MErrorCode Qwen3Model::compilePlan()
         mk::LaunchPlanner compiler;
         mk::CompileOptions compileOpts;
         compileOpts.mega_kernel_home = megaHome_;
+        compileOpts.staticScheduling = staticScheduling_;
         plan_ = std::make_shared<mk::LaunchPlan<mk::callbacks::SkipInactiveCtx>>(compiler.buildLaunchPlan<mk::callbacks::SkipInactiveCtx>(graph, compileOpts));
         plan_->ctx.numExperts = numExperts_;
         plan_->ctx.skipSteps = 2;
@@ -998,6 +1021,15 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
     // syncSerializedCbCtx() auto-extracts per-op groupList device addresses
     // from opHandles io[2] of tiled_grouped_matmul_up_gate ops.
     plan_->syncSerializedCbCtx();
+    if (staticScheduling_) {
+        // Execute the fixed expert upper bound; empty experts return in their
+        // kernels, and the common runtime still publishes completion.
+        staticSchedule_ = mk::buildStaticSchedule(plan_->ctx, plan_->opHandles, 24);
+        staticTuned_ = false;
+        staticTuning_ = {};
+        staticCbCtx_ = static_cast<const mk::CbCtxBase &>(plan_->ctx).serialize();
+        ++staticRevision_;
+    }
 
     // Mark as built and cache the tiling key for reuse detection
     isBuilt_ = true;
@@ -1010,12 +1042,28 @@ mk::MErrorCode Qwen3Model::build(const std::map<std::string, int64_t>& weights, 
 // Forward: Per-inference execution
 // ============================================================================
 
+mk::StaticTuningResult Qwen3Model::warmupStatic() {
+    if (!staticScheduling_ || !isBuilt_)
+        throw std::invalid_argument("Build a static model before warmup");
+    if (staticTuned_)
+        return staticTuning_;
+    auto launch = [&](const mk::StaticSchedule &schedule, std::vector<double> *costs) {
+        int ret = mk::detail::launchStatic(plan_->opHandles.data(), plan_->opHandles.size(), schedule,
+            stream_, staticCbCtx_.data(), staticCbCtx_.size(), reinterpret_cast<uint64_t>(this), false, mk::detail::StaticLaunchOptions::sample(costs));
+        return ret ? ret : aclrtSynchronizeStream(stream_);
+    };
+    staticTuning_ = mk::tuneStaticSchedule(plan_->ctx, plan_->opHandles, staticSchedule_,
+        launch);
+    staticTuned_ = true;
+    ++staticRevision_;
+    mk_info("Static warmup: baseline=%.3f ms candidate=%.3f ms selected=%d\n",
+        staticTuning_.baselineMs, staticTuning_.candidateMs, staticTuning_.selected);
+    return staticTuning_;
+}
+
 mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 {
-    // bindOpHandles() is already called by build() or updateExternalAddrs()
-    // before forward() in all code paths (service.cpp megaForward), so the
-    // per-step rebind here was redundant — ~720 ops × 3-5 tensors of
-    // resolveDevicePtr() calls every forward.
+    // build() and updateExternalAddrs() own IO binding and revision updates.
     aclrtStream launchStream = stream_;
 
 #ifdef ENABLE_PLATFORM_A3
@@ -1023,8 +1071,18 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
 #else
     uint32_t aiCoreCount = 20;
 #endif
-    MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
-        libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0, args.refreshCtx));
+    if (staticScheduling_) {
+        // The startup replay calibrates once; graph-cache hits reuse the queue.
+        warmupStatic();
+        mk::detail::StaticLaunchOptions options;
+        options.revision = staticRevision_;
+        MK_ASSERT(ACL_ERROR_NONE == mk::detail::launchStatic(plan_->opHandles.data(), plan_->opHandles.size(),
+                                        staticSchedule_, launchStream, staticCbCtx_.data(), staticCbCtx_.size(),
+                                        reinterpret_cast<uint64_t>(this), args.refreshCtx, options));
+    } else {
+        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMega(plan_->opHandles.data(), plan_->opHandles.size(), aiCoreCount, aicpuDim_, launchStream,
+                                        libcbPath_, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), 0, args.refreshCtx));
+    }
     if(groupList_g_ != 0) {
         aclrtMemsetAsync(groupList_g_, numExperts_ * sizeof(uint32_t) * numLayersBuilt_, 0,
             numExperts_ * sizeof(uint32_t) * numLayersBuilt_, launchStream);
@@ -1062,7 +1120,7 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
         } catch (const std::exception& e) {
             mk_err("devicePtr failed for faiOutput_ id=%d: %s", faiId, e.what());
         }
-        if (faiDevicePtr) {
+        if (faiDevicePtr && faiDevicePtr != reinterpret_cast<void *>(dump.faiOutput)) {
             size_t faiBytes = numTokens_ * qSize_ * sizeof(uint16_t);
             MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.faiOutput, faiBytes, faiDevicePtr, faiBytes,
                                        ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
@@ -1078,7 +1136,7 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
         } catch (const std::exception& e) {
             mk_err("devicePtr failed for gateOutput_ id=%d: %s", gateId, e.what());
         }
-        if (gateDevicePtr) {
+        if (gateDevicePtr && gateDevicePtr != reinterpret_cast<void *>(dump.gateOutputPtr)) {
             size_t gateBytes = numTokens_ * numExperts_ * sizeof(uint16_t);
             MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.gateOutputPtr, gateBytes, gateDevicePtr, gateBytes,
                                        ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
@@ -1094,7 +1152,7 @@ mk::MErrorCode Qwen3Model::forward(const ForwardArgs& args)
         } catch (const std::exception& e) {
             mk_err("devicePtr failed for topkOutput_ id=%d: %s", topkId, e.what());
         }
-        if (topkDevicePtr) {
+        if (topkDevicePtr && topkDevicePtr != reinterpret_cast<void *>(dump.topkOutputPtr)) {
             size_t topkBytes = numTokens_ * topK_ * sizeof(uint16_t);
             MK_ASSERT(ACL_ERROR_NONE == aclrtMemcpyAsync((void*)dump.topkOutputPtr, topkBytes, topkDevicePtr, topkBytes,
                                        ACL_MEMCPY_DEVICE_TO_DEVICE, launchStream));
@@ -1612,6 +1670,9 @@ TilingCacheKey Qwen3Model::computeTilingCacheKey() const
     key.vocabSize = static_cast<int32_t>(vocabSize_);
     key.maxPositionEmbeddings = static_cast<int32_t>(opsArgs_.max_position_embeddings);
     key.tpSize = tpSize_;
+    key.staticScheduling = staticScheduling_;
+    key.debugOutputMask = (extAddrs_.debugFai ? 1 : 0) | (extAddrs_.debugGate ? 2 : 0) |
+                          (extAddrs_.debugTopk ? 4 : 0) | (extAddrs_.debugTopkIndices ? 8 : 0);
     // Hash layers_to_capture_ into the cache key so that models with different
     // capture configurations are not incorrectly reused from the model cache.
     {
@@ -1641,8 +1702,9 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
         return mk::MErrorCode::ERR_INVALID_HANDLE;
     }
 
-    // Store the updated external addresses
-    extAddrs_ = extAddrs;
+    // Buffer contents may change in place without changing the IO binding.
+    if (extAddrs_ == extAddrs)
+        return mk::MErrorCode::SUCCESS;
 
     try {
         // ── Dynamic tensors (address changes every decode step) ──
@@ -1651,59 +1713,43 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
         // (from out_cache_loc, allocator-issued each step), blockTables (new
         // indexed slice [:, ::page_size] // page_size each step).
         if (!inputIdsName_.empty()) {
-            bufferMgr_->updateTensorAddress(inputIdsName_, (void*)extAddrs_.inputIdsPtr);
+            bufferMgr_->updateTensorAddress(inputIdsName_, (void *)extAddrs.inputIdsPtr);
         }
 
         for (int32_t i = 0; i < numHiddenLayers_; i++) {
             if (i < static_cast<int32_t>(positionNames_.size())) {
-                bufferMgr_->updateTensorAddress(positionNames_[i], (void*)extAddrs_.positionPtr);
+                bufferMgr_->updateTensorAddress(positionNames_[i], (void *)extAddrs.positionPtr);
             }
-            // 组图后不变，无需更新
-            // if (i < static_cast<int32_t>(sinCosNames_.size())) {
-            //     bufferMgr_->updateTensorAddress(sinCosNames_[i], (void*)extAddrs_.sinCosPtr);
-            // }
             if (i < static_cast<int32_t>(slotMappingNames_.size())) {
-                bufferMgr_->updateTensorAddress(slotMappingNames_[i], (void*)extAddrs_.slotMapping);
+                bufferMgr_->updateTensorAddress(slotMappingNames_[i], (void *)extAddrs.slotMapping);
             }
             if (i < static_cast<int32_t>(blockTablesNames_.size())) {
-                bufferMgr_->updateTensorAddress(blockTablesNames_[i], (void*)extAddrs_.blockTables);
+                bufferMgr_->updateTensorAddress(blockTablesNames_[i], (void *)extAddrs.blockTables);
             }
-
-            // cached per batch_size
-            // if (i < static_cast<int32_t>(qSeqLenNames_.size())) {
-            //     bufferMgr_->updateTensorAddress(qSeqLenNames_[i], (void*)extAddrs_.qSeqLen);
-            // }
-            // if (i < static_cast<int32_t>(kvSeqLenNames_.size())) {
-            //     bufferMgr_->updateTensorAddress(kvSeqLenNames_[i], (void*)extAddrs_.kvSeqLen);
-            // }
-        
-            // 组图后不变，无需更新
-            // if (i < static_cast<int32_t>(maskNames_.size())) {
-            //     bufferMgr_->updateTensorAddress(maskNames_[i], (void*)extAddrs_.mask);
-            // }
 
             if (i < static_cast<int32_t>(kCacheNames_.size())) {
-                bufferMgr_->updateTensorAddress(kCacheNames_[i], (void*)extAddrs_.kCache[i]);
+                bufferMgr_->updateTensorAddress(kCacheNames_[i], (void *)extAddrs.kCache[i]);
             }
             if (i < static_cast<int32_t>(vCacheNames_.size())) {
-                bufferMgr_->updateTensorAddress(vCacheNames_[i], (void*)extAddrs_.vCache[i]);
+                bufferMgr_->updateTensorAddress(vCacheNames_[i], (void *)extAddrs.vCache[i]);
             }
             // kCacheOut and vCacheOut point to the same buffer as kCache/vCache (in-place write)
             if (i < static_cast<int32_t>(kCacheOutNames_.size())) {
-                bufferMgr_->updateTensorAddress(kCacheOutNames_[i], (void*)extAddrs_.kCache[i]);
+                bufferMgr_->updateTensorAddress(kCacheOutNames_[i], (void *)extAddrs.kCache[i]);
             }
             if (i < static_cast<int32_t>(vCacheOutNames_.size())) {
-                bufferMgr_->updateTensorAddress(vCacheOutNames_[i], (void*)extAddrs_.vCache[i]);
+                bufferMgr_->updateTensorAddress(vCacheOutNames_[i], (void *)extAddrs.vCache[i]);
             }
         }
-        // 只在切BatchSize时改变，不需要每次更新
-        // // ── Captured layer residual outputs (auxHiddenStates) ──
-        // for (size_t i = 0; i < capturedLayerTensorNames_.size(); i++) {
-        //     if (i < extAddrs_.auxHiddenStates.size()) {
-        //         bufferMgr_->updateTensorAddress(capturedLayerTensorNames_[i], (void*)extAddrs_.auxHiddenStates[i]);
-        //     }
-        // }
 
+        if (extAddrs.debugFai)
+            bufferMgr_->updateTensorAddress(faiOutput_.id(), reinterpret_cast<void *>(extAddrs.debugFai));
+        if (extAddrs.debugGate)
+            bufferMgr_->updateTensorAddress(gateOutput_.id(), reinterpret_cast<void *>(extAddrs.debugGate));
+        if (extAddrs.debugTopk)
+            bufferMgr_->updateTensorAddress(topkOutput_.id(), reinterpret_cast<void *>(extAddrs.debugTopk));
+        if (extAddrs.debugTopkIndices)
+            bufferMgr_->updateTensorAddress(topkIndicesOutputs_.back().id(), reinterpret_cast<void *>(extAddrs.debugTopkIndices));
         // Re-bind all OpHandle IO pointers with the updated addresses
         bufferMgr_->bindOpHandles();
 
@@ -1711,6 +1757,8 @@ mk::MErrorCode Qwen3Model::updateExternalAddrs(const ExternalAddrs& extAddrs)
         mk_err("updateExternalAddrs exception: %s", e.what());
         return mk::MErrorCode::ERR_MEM_INVALID_PTR;
     }
+    ++staticRevision_;
+    extAddrs_ = extAddrs;
     mk_debug("[updateExternalAddrs] Updated dynamic tensor addresses for %d layers + input_ids, re-bound OpHandles", numHiddenLayers_);
     return mk::MErrorCode::SUCCESS;
 }

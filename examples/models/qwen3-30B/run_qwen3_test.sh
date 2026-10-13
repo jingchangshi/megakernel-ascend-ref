@@ -1,17 +1,30 @@
 #!/bin/bash
 # Usage: ./run_qwen3_test.sh [tp_size] [device_ids]
-#   tp_size:     number of TP ranks (default: 2)
-#   device_ids:  comma-separated device IDs (default: "10,12")
+#   tp_size:     number of TP ranks (default: 1)
+#   device_ids:  comma-separated device IDs (default: "14")
 set -euo pipefail
 
-TP_SIZE=${1:-2}
-DEVICE_IDS=${2:-"10,12"}
+TP_SIZE=${1:-1}
+DEVICE_IDS=${2:-"14"}
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 cd "${SCRIPT_DIR}/../../.."
 
-source set_env.sh
-source /home/l00586294/shmem/install/set_env.sh
+if [[ -n ${MK_DEV_ENV:-} ]]; then
+    set +u
+    source "$MK_DEV_ENV" >/dev/null
+    set -euo pipefail
+elif [[ -z ${ASCEND_TOOLKIT_HOME:-} ]]; then
+    set +u
+    source set_env.sh >/dev/null
+    set -euo pipefail
+fi
+: "${SHMEM_HOME_PATH:?Source the development environment or set MK_DEV_ENV}"
+set +u
+source "$SHMEM_HOME_PATH/set_env.sh" >/dev/null
+set -euo pipefail
+IFS=',' read -r -a devices <<< "$DEVICE_IDS"
+[[ ${#devices[@]} -eq $TP_SIZE ]] || { echo 'device_ids must contain one device per rank' >&2; exit 2; }
 
 export MEGA_KERNEL_HOME="${MEGA_KERNEL_HOME:-$(pwd)/output}"
 
@@ -19,10 +32,10 @@ echo "=== Launching Qwen3 test: TP_SIZE=${TP_SIZE} DEVICE_IDS=${DEVICE_IDS} ==="
 
 PIDS=()
 for rank in $(seq 0 $((TP_SIZE - 1))); do
-    dev=$(echo $DEVICE_IDS | cut -d',' -f$((rank + 1)))
+    dev=${devices[$rank]}
     echo "  Starting rank ${rank} on device ${dev}"
     DEVICE_ID=$dev TP_SIZE=$TP_SIZE RANK_ID=$rank \
-        python3 examples/models/qwen3-30B/test_forward.py &
+        python3 -u examples/models/qwen3-30B/test_forward.py &
     PIDS+=($!)
 done
 

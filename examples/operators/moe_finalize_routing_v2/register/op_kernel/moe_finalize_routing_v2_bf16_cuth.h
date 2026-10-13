@@ -620,7 +620,9 @@ __aicore__ inline void MoeFinalizeRoutingV2Bf16Cuth<T, ScaleT, ISBIASEXIST>::Com
         }
         Cast(outLocal, skip1CastUb, RoundMode::CAST_RINT, dataLen);
     } else {
-        Cast(outLocal, skip1CastUb, RoundMode::CAST_ROUND, dataLen);
+        // BF16 activations use nearest-even rounding. Halfway weighted sums
+        // must not be rounded away from zero on every decoder layer.
+        Cast(outLocal, skip1CastUb, RoundMode::CAST_RINT, dataLen);
     }
     set_flag(PIPE_V, PIPE_MTE3, EVENT_ID0);
     outQueue_.EnQue(outLocal);

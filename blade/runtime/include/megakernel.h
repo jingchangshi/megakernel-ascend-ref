@@ -7,6 +7,7 @@
 
 
 #include "launch_plan/launch_plan.h"
+#include "launch_plan/static_schedule.h"
 using OpHandle = mk::OpHandle;
 
 typedef int (*TileCallback)(void *cbCtx, int opCode, const std::vector<int> &tileIds, int tileCnt);
@@ -43,6 +44,14 @@ __attribute__((visibility("default"))) int aclrtLaunchMegaWithGraphId(
     uint64_t graphId);
 
 __attribute__((visibility("default"))) int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data);
+
+// Fixed queues and complete sync metadata (CompileOptions::staticScheduling).
+// graphId != 0 caches immutable topology; refreshCtx rebuilds it. IO/tiling are
+// refreshed when changed. Calls sharing a graphId are serialized across streams.
+__attribute__((visibility("default"))) int aclrtLaunchMegaStatic(
+    OpHandle oh[], size_t opLen, const mk::StaticSchedule &schedule,
+    aclrtStream stream, const void *cbCtx, size_t cbCtxSize,
+    uint64_t graphId = 0, bool refreshCtx = false);
 
 #ifdef __cplusplus
 };

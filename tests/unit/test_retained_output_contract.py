@@ -37,7 +37,7 @@ class TestRetainedOutputContract(unittest.TestCase):
             _retained_outputs={100: SimpleNamespace(data_ptr=lambda: 0x1230)},
             _released_tensor_ids=set(), _mega_home="unused",
             _lib_so_path="unused", device_id=0, _num_experts=0,
-            _skip_steps=0, _enable_static_fusion=False,
+            _skip_steps=0, _enable_static_fusion=False, _static_scheduling=False,
         )
 
     def assemble(self, addresses=(0x1000, 0x1230), supported=True):

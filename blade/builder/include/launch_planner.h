@@ -13,6 +13,7 @@ struct CompileOptions {
     bool enableCache{true};
     bool enableOpOpt{true};
     bool enableTileOpt{true};
+    bool staticScheduling{false};  // Complete AICore wait/notify metadata; no AICPU ready gate.
     std::string mega_kernel_home;  // Output directory for operator .o files (e.g. /path/to/megakernel/output)
 };
 

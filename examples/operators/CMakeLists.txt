@@ -823,3 +823,19 @@ if(BUILD_BLOCKRT AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/registration.cpp")
         "    register_all_pybind(m);\n"
         "}\n")
 endif()
+
+if("$ENV{ENABLE_PLATFORM_A3}" STREQUAL "ON")
+    add_executable(static_schedule_smoke ${MK_SOURCE_DIR}/tests/integration/test_static_schedule.cpp)
+    target_include_directories(static_schedule_smoke PRIVATE
+        ${MK_SOURCE_DIR}/blade/builder/include ${MK_SOURCE_DIR}/blade/runtime/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/add_rms_norm/register
+        ${CMAKE_CURRENT_SOURCE_DIR}/matmul/register
+        ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
+        ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn
+        ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include/aclnn/opdev)
+    target_link_directories(static_schedule_smoke PRIVATE ${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/lib64)
+    target_link_libraries(static_schedule_smoke PRIVATE
+        -Wl,--whole-archive mk_operators -Wl,--no-whole-archive mk_system_builder
+        ${CMAKE_BINARY_DIR}/blade/runtime/libmega.so ascendcl runtime)
+    add_dependencies(static_schedule_smoke build_libmega build_add_rms_norm_kernel build_matmul_kernel)
+endif()

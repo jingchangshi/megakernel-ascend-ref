@@ -67,6 +67,7 @@ elseif(AICORE_ARCH STREQUAL "c310")
 endif()
 
 set(AICORE_KERNEL_SRC ${MK_SOURCE_DIR}/blade/runtime/core/aicore.cpp)
+set(STATIC_AICORE_KERNEL_SRC ${MK_SOURCE_DIR}/blade/runtime/core/static_aicore.cpp)
 set(MEGA_KERNEL_BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR})
 
 add_custom_target(build_kernel_host ALL
@@ -74,6 +75,10 @@ add_custom_target(build_kernel_host ALL
     COMMAND ${CCEC} ${AICORE_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${AICORE_INCLUDE_DIR} ${AICORE_AIV_FLAGS} -DTILING_KEY_VAR -o kernel_aiv.o ${AICORE_KERNEL_SRC}
     COMMAND ${ASCEND_LD} -m aicorelinux -Ttext=0 -static -o kernel.o kernel_aic.o kernel_aiv.o
     COMMAND ld -r -b binary -o kernel_host.o kernel.o
+    COMMAND ${CCEC} ${AICORE_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${AICORE_INCLUDE_DIR} ${AICORE_AIC_FLAGS} -o static_aic.o ${STATIC_AICORE_KERNEL_SRC}
+    COMMAND ${CCEC} ${AICORE_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${AICORE_INCLUDE_DIR} ${AICORE_AIV_FLAGS} -DTILING_KEY_VAR -o static_aiv.o ${STATIC_AICORE_KERNEL_SRC}
+    COMMAND ${ASCEND_LD} -m aicorelinux -Ttext=0 -static -o static_kernel.o static_aic.o static_aiv.o
+    COMMAND ld -r -b binary -o static_kernel_host.o static_kernel.o
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
 )
 
@@ -106,7 +111,7 @@ set(LIBMEGA_PATH ${MEGA_KERNEL_BUILD_DIR}/libmega.so)
 
 add_custom_target(build_libmega ALL
     COMMAND g++ ${LIBMEGA_FLAGS} ${LIBMEGA_EXTRA_FLAGS} ${LIBMEGA_INCLUDE_DIR} -o libmega_cpu.o -c ${LIBMEGA_SRC}
-    COMMAND g++ -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime -lasrtc -lascendalog -lacl_rtc -lascend_dump -lascendc_runtime -lc -lgcc_s -lc_sec
+    COMMAND g++ -shared -o ${LIBMEGA_PATH} libmega_cpu.o kernel_host.o static_kernel_host.o ${LIBMEGA_LINK_DIR} -lascendcl -lruntime -lasrtc -lascendalog -lacl_rtc -lascend_dump -lascendc_runtime -lc -lgcc_s -lc_sec
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
 )
 

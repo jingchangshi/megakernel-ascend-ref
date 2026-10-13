@@ -84,6 +84,7 @@ static void     *g_host_prof_base        = NULL;
 static uint64_t  g_host_prof_cur_idx     = 0;        /* atomic write index */
 static uint64_t  g_host_prof_capacity    = 0;        /* max events */
 static int       g_host_prof_initialized = 0;
+static int       g_host_prof_configured = 0;
 static int       g_host_prof_enabled     = 0;
 static int       g_host_prof_filter_level = 0;
 
@@ -129,8 +130,10 @@ static inline int host_prof_env_enabled(const char *name)
          !strcasecmp(value, "yes") || !strcmp(value, "1"));
 }
 
-static inline int host_prof_init(int max_events)
+/* Capture existing profiler settings once, even when profiling is disabled. */
+static inline void host_prof_configure(void)
 {
+    if (g_host_prof_configured) return;
     g_host_prof_enabled = host_prof_env_enabled("ENABLE_PROFILE");
     const char *filter_level = getenv("PROFILE_FILTER_LEVEL");
     g_host_prof_filter_level = filter_level != NULL ? atoi(filter_level) : 0;
@@ -139,6 +142,12 @@ static inline int host_prof_init(int max_events)
     } else if (g_host_prof_filter_level > 5) {
         g_host_prof_filter_level = 5;
     }
+    g_host_prof_configured = 1;
+}
+
+static inline int host_prof_init(int max_events)
+{
+    host_prof_configure();
     if (!g_host_prof_enabled) {
         return 0;
     }

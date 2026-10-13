@@ -1,3 +1,5 @@
+#include <cstdlib>
+#include <stdexcept>
 #include <sys/socket.h>
 #include <netdb.h>
 #include <unistd.h>
@@ -34,6 +36,7 @@ std::string libcbPath_;
 std::string megaHome_;  // output directory for operator .o files
 
 static std::unique_ptr<Qwen3Model> g_model;
+static bool g_staticScheduling = false;
 
 mk::GraphCache g_planCache(64);
 
@@ -127,6 +130,13 @@ std::string GetAvailableIPPort(int rankId, int tpSize)
 void megaInit(std::string libCbPath, std::string megaKernelDir,
               int32_t deviceID, int32_t tpSize, int32_t rankId)
 {
+    // Capture the only scheduling setting at initialization. Cache lookup and
+    // model construction consume this value, never the process environment.
+    const char *configured = std::getenv("SCHEDULING_MODE");
+    const std::string mode = configured ? configured : "dynamic";
+    if (mode != "dynamic" && mode != "static")
+        throw std::invalid_argument("SCHEDULING_MODE must be dynamic or static");
+    g_staticScheduling = mode == "static";
     deviceId_ = deviceID;
 
     // Validate callback library exists
@@ -186,6 +196,10 @@ try {
     extAddrs.kCache = kCache;
     extAddrs.vCache = vCache;
     extAddrs.auxHiddenStates = auxHiddenStates;
+    extAddrs.debugFai = dumpOutput["faiOutput"];
+    extAddrs.debugGate = dumpOutput["gateOutputPtr"];
+    extAddrs.debugTopk = dumpOutput["topkOutputPtr"];
+    extAddrs.debugTopkIndices = dumpOutput["lastTopkIndicesPtr"];
 
     // ── Tiling cache: decide whether to rebuild or reuse ──
     // newKey is hoisted out so it is usable as the model-cache lookup key in the
@@ -213,6 +227,9 @@ try {
         newKey.maskType = maskType;
         newKey.seqLen = qSeqLens;
         newKey.numTokens = newKey.batchSize * qSeqLens;
+        newKey.staticScheduling = g_staticScheduling;
+        newKey.debugOutputMask = (extAddrs.debugFai ? 1 : 0) | (extAddrs.debugGate ? 2 : 0) |
+                                 (extAddrs.debugTopk ? 4 : 0) | (extAddrs.debugTopkIndices ? 8 : 0);
         haveNewKey = true;
 
         if (g_model->needsRebuild(newKey)) {
@@ -274,7 +291,7 @@ try {
             }
             // Full build: create model, build graph, compile plan, allocate buffers
             g_model = std::make_unique<Qwen3Model>(modelArgs, aicpuDim, qSeqLens, deviceId_, stm_, libcbPath_, megaHome_,
-                                                   tpSize, rankId, numBlocks, maskType, layersToCapture, &g_planCache);
+                                                   tpSize, rankId, numBlocks, maskType, layersToCapture, &g_planCache, g_staticScheduling);
             mk::MErrorCode buildErr = g_model->build(weights, extAddrs);
             if (buildErr != mk::MErrorCode::SUCCESS) {
                 mk_err("Qwen3Model::build() failed with error: %d", static_cast<int32_t>(buildErr));
@@ -431,6 +448,7 @@ void megaFinalize()
 {
     std::cout << "MK Finalize" << std::endl;
     g_model.reset();
+    g_modelCache.clear();
     ShmemUninit();
 }
 
@@ -488,6 +506,18 @@ PYBIND11_MODULE(mega_pybind, m)
           py::arg("check_accuracy"), py::arg("dumpOutput"));
 
     m.def("finalize", &megaFinalize, "finalize shmem");
+    m.def("scheduling_mode", [] { return g_staticScheduling ? "static" : "dynamic"; });
+    m.def("static_tuning_status", [] {
+        py::dict status;
+        if (!g_model)
+            return status;
+        const auto r = g_model->staticTuningResult();
+        status["selected"] = r.selected;
+        status["baseline_ms"] = r.baselineMs;
+        status["candidate_ms"] = r.candidateMs;
+        status["samples"] = r.samples;
+        return status;
+    });
 
     m.def("dumpTensorPath", &megaDumpTensorPath, "dump tensor path set for megakernel or sglang", py::arg("is_mk"),
           py::arg("layer_id"), py::arg("tp_size"), py::arg("rank_id"));

@@ -1,0 +1,139 @@
+#include "launch_plan/static_schedule.h"
+#include <cassert>
+#include <iostream>
+
+struct Fixture {
+    std::vector<mk::OpHandle> ops;
+    std::vector<mk::Op> ranges;
+    std::vector<mk::Tile> nodes;
+    std::vector<mk::HostCounterSyncInfo> sync;
+    std::vector<uint32_t> edges;
+    mk::CbCtxBase ctx{};
+    void bind() {
+        ctx.ops = ranges.data();
+        ctx.opCount = ops.size();
+        ctx.tiles = nodes.data();
+        ctx.totalTileCount = nodes.size();
+        ctx.counterSyncInfo = sync.data();
+        ctx.edges = edges.data();
+        ctx.edgeCount = edges.size();
+    }
+};
+
+int main() {
+    Fixture f;
+    f.ops.resize(3);
+    f.ranges = {{0, 2}, {2, 4}, {6, 2}};
+    f.ops[0].kernel_type = MK_KernelType::CUBE;
+    f.ops[1].kernel_type = MK_KernelType::VEC;
+    f.ops[2].kernel_type = MK_KernelType::MIX;
+    f.nodes = {{0, 0, 0, 1}, {0, 1, 1, 1}, {1, 0, 2, 1}, {1, 1, 3, 1},
+        {1, 2, 4, 1}, {1, 3, 5, 1}, {2, 0, 0, 0}, {2, 1, 0, 0}, {UINT16_MAX, 0, 6, 2}};
+    f.edges = {8, 8, 6, 7, 6, 7, 2, 3};
+    f.sync.resize(9);
+    f.bind();
+    auto plan = mk::buildStaticSchedule(f.ctx, f.ops, 2);
+    assert(plan.offsets.size() == 7 && plan.tiles.size() == 12);
+    std::vector<unsigned> coverage(9, 0);
+    for (auto id : plan.tiles)
+        ++coverage[id];
+    for (unsigned id = 0; id < 6; ++id)
+        assert(coverage[id] == 1);
+    assert(coverage[6] == 3 && coverage[7] == 3 && coverage[8] == 0);
+    assert(plan.tiles[plan.offsets[1] - 1] == 6);
+    assert(plan.tiles[plan.offsets[2] - 1] == 7);
+    for (unsigned lane = 2; lane < 6; ++lane)
+        assert(plan.tiles[plan.offsets[lane + 1] - 1] == 6 + (lane - 2) / 2);
+    // Reverse the full-width MIX priority: physical group must still match
+    // tileId, and all three lanes must participate exactly once.
+    std::vector<double> costs(9, 1);
+    costs[7] = 100;
+    costs[8] = 0;
+    auto weighted = mk::buildStaticSchedule(f.ctx, f.ops, 2, 2, costs);
+    assert(weighted.tileCosts == costs);
+    for (unsigned group = 0; group < 2; ++group) {
+        for (unsigned cid : {group, 2 + group * 2, 3 + group * 2}) {
+            auto begin = weighted.tiles.begin() + weighted.offsets[cid];
+            auto end = weighted.tiles.begin() + weighted.offsets[cid + 1];
+            assert(std::count(begin, end, 6 + group) == 1);
+            assert(std::count(begin, end, 7 - group) == 0);
+        }
+    }
+    auto mustReject = [&](auto fn) {
+        bool rejected = false;
+        try {
+            fn();
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        assert(rejected);
+    };
+    costs[0] = -1;
+    mustReject([&] { mk::buildStaticSchedule(f.ctx, f.ops, 2, 2, costs); });
+    costs[0] = std::numeric_limits<double>::infinity();
+    mustReject([&] { mk::buildStaticSchedule(f.ctx, f.ops, 2, 2, costs); });
+    costs.pop_back();
+    mustReject([&] { mk::buildStaticSchedule(f.ctx, f.ops, 2, 2, costs); });
+    f.sync[2].skipPreDispatch = 1;
+    mustReject([&] { mk::buildStaticSchedule(f.ctx, f.ops, 2); });
+    f.sync[2].skipPreDispatch = 0;
+    f.nodes[6].offset = 8;
+    f.nodes[6].count = 1;
+    f.edges.push_back(0);
+    f.bind();
+    mustReject([&] { mk::buildStaticSchedule(f.ctx, f.ops, 2); });
+    mustReject([&] { mk::buildStaticSchedule(f.ctx, f.ops, 0); });
+    Fixture longQueue;
+    longQueue.ops.resize(1);
+    longQueue.ops[0].kernel_type = MK_KernelType::VEC;
+    longQueue.ranges = {{0, 40}};
+    longQueue.sync.resize(40);
+    for (unsigned i = 0; i < 40; ++i)
+        longQueue.nodes.push_back({0, i, 0, 0});
+    longQueue.bind();
+    auto large = mk::buildStaticSchedule(longQueue.ctx, longQueue.ops, 1);
+    assert(large.offsets[2] - large.offsets[1] == 20);
+    assert(large.offsets[3] - large.offsets[2] == 20);
+    longQueue.nodes[1].tileId = 0;
+    mustReject([&] { mk::buildStaticSchedule(longQueue.ctx, longQueue.ops, 1); });
+    longQueue.nodes[1].tileId = 1;
+    longQueue.sync[1].myCount = MY_COUNTER_MAX_NUM + 1;
+    mustReject([&] { mk::buildStaticSchedule(longQueue.ctx, longQueue.ops, 1); });
+    longQueue.sync[1].myCount = 0;
+    longQueue.nodes[1].tileReadyImplIndex = 0;
+    mustReject([&] { mk::buildStaticSchedule(longQueue.ctx, longQueue.ops, 1); });
+    Fixture balance;
+    balance.ops.resize(1);
+    balance.ranges = {{0, 4}};
+    balance.sync.resize(4);
+    for (unsigned i = 0; i < 4; ++i)
+        balance.nodes.push_back({0, i, 0, 0});
+    balance.bind();
+    const std::vector<double> uneven{8, 1, 8, 1};
+    auto rr = mk::buildStaticSchedule(balance.ctx, balance.ops, 2);
+    auto balanced = mk::buildStaticSchedule(balance.ctx, balance.ops, 2, 2, uneven);
+    auto makespan = [&](const auto &p) {
+        double maximum = 0;
+        for (unsigned cid = 0; cid < 2; ++cid) {
+            double load = 0;
+            for (unsigned j = p.offsets[cid]; j < p.offsets[cid + 1]; ++j)
+                load += uneven[p.tiles[j]];
+            maximum = std::max(maximum, load);
+        }
+        return maximum;
+    };
+    assert(makespan(rr) == 16 && makespan(balanced) == 9);
+    Fixture critical;
+    critical.ops.resize(2);
+    critical.ops[1].kernel_type = MK_KernelType::VEC;
+    critical.ranges = {{0, 2}, {2, 1}};
+    critical.nodes = {{0, 0, 0, 0}, {0, 1, 0, 1}, {1, 0, 0, 0}};
+    critical.edges = {2};
+    critical.sync.resize(3);
+    critical.bind();
+    auto priority = mk::buildStaticSchedule(critical.ctx, critical.ops, 1, 2, {50, 1, 100});
+    // Root 1 has less work but unlocks the critical VEC path; issue it first.
+    assert(priority.tiles[priority.offsets[0]] == 1);
+    assert(priority.tiles[priority.offsets[0] + 1] == 0);
+    std::cout << "PASS: topology, virtual nodes, MIX pairing, rejection and queues beyond ring size\n";
+}

@@ -31,6 +31,7 @@ class TestMoeSessionContract(unittest.TestCase):
             _released_tensor_ids=set(), _mega_home="unused",
             _lib_so_path="libskip_inactive_callback.so", device_id=0,
             _num_experts=256, _skip_steps=2, _enable_static_fusion=False,
+            _static_scheduling=False,
             _find_so=lambda name: name,
         )
         factory = lambda: SimpleNamespace(retainedOutputIndices=[], moeExpertsPerTile=1)

@@ -8,8 +8,9 @@
 #include <unordered_set>
 #include <vector>
 
-#include "graph/graph.h"
 #include "buffer/buffer_manager.h"
+#include "graph/graph.h"
+#include "launch_plan/static_tuning.h"
 #include "launch_planner.h"
 #include "megakernel.h"
 
@@ -46,6 +47,7 @@ struct SessionDesc {
     // Enables graph-driven static fusion for operators that opt in through
     // their registration metadata. Disabled by default for compatibility.
     bool enableStaticFusion{false};
+    bool staticScheduling{false};
 };
 
 class Session {
@@ -55,6 +57,7 @@ public:
 
     void build();
     void run(uint64_t streamAddr);
+    StaticTuningResult warmupStatic(uint64_t streamAddr);
     void* getDevicePtr(const std::string& tensorName);
     void* getDevicePtrByDescIndex(int descIndex);
     void setShmemMemory(void* shmemBase, size_t shmemSize);
@@ -83,6 +86,9 @@ private:
     // active AIC/CB context per device, so it must refresh that context whenever
     // execution switches between target, draft, or shape-specialized sessions.
     uint64_t graphId_{0};
+    StaticSchedule staticSchedule_;
+    bool staticTuned_{false};
+    StaticTuningResult staticTuning_;
 
     std::vector<int> descIdxToGraphId_;
     std::unordered_map<int, std::vector<size_t>> tensorIdToOpIndices_;

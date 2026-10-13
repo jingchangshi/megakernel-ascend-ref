@@ -1,19 +1,22 @@
 #pragma once
 
-#include <map>
-#include <string>
-#include <memory>
-#include <vector>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <vector>
 
 #include <acl/acl.h>
 
 #include "blade.h"
-#include "error_code.h"
-#include "common/model_args.h"
-#include "common/data_type.h"
 #include "common/communication.h"
+#include "common/data_type.h"
+#include "common/model_args.h"
+#include "error_code.h"
+#include "launch_plan/static_schedule.h"
+#include "launch_plan/static_tuning.h"
 
 namespace mk::callbacks {
 struct SkipInactiveCtx;
@@ -45,6 +48,8 @@ struct TilingCacheKey {
     int32_t maxPositionEmbeddings{0};
     int32_t tpSize{0};
     size_t layersToCaptureHash{0};  // distinguishes models with different capture configs
+    bool staticScheduling{false};
+    uint32_t debugOutputMask{0};
 
     bool operator==(const TilingCacheKey& o) const {
         return batchSize == o.batchSize && seqLen == o.seqLen &&
@@ -58,7 +63,8 @@ struct TilingCacheKey {
                vocabSize == o.vocabSize &&
                maxPositionEmbeddings == o.maxPositionEmbeddings &&
                tpSize == o.tpSize &&
-               layersToCaptureHash == o.layersToCaptureHash;
+               layersToCaptureHash == o.layersToCaptureHash && staticScheduling == o.staticScheduling &&
+               debugOutputMask == o.debugOutputMask;
     }
     bool operator!=(const TilingCacheKey& o) const { return !(*this == o); }
 
@@ -73,6 +79,9 @@ struct TilingCacheKey {
         mix(intermediateSize); mix(expertWeightDim); mix(vocabSize);
         mix(maxPositionEmbeddings); mix(tpSize);
         mixU64(layersToCaptureHash);
+        const uint32_t executionFlags = (staticScheduling ? 16U : 0U) | debugOutputMask;
+        if (executionFlags)
+            mix(executionFlags);
         return h;
     }
 };
@@ -92,6 +101,16 @@ public:
         std::vector<uint64_t> kCache;
         std::vector<uint64_t> vCache;
         std::vector<uint64_t> auxHiddenStates;
+        uint64_t debugFai{0}, debugGate{0}, debugTopk{0}, debugTopkIndices{0};
+
+        bool operator==(const ExternalAddrs &o) const {
+            return std::tie(inputIdsPtr, positionPtr, sinCosPtr, slotMapping, blockTables,
+                       qSeqLen, kvSeqLen, mask, kCache, vCache, auxHiddenStates,
+                       debugFai, debugGate, debugTopk, debugTopkIndices) ==
+                   std::tie(o.inputIdsPtr, o.positionPtr, o.sinCosPtr, o.slotMapping, o.blockTables,
+                       o.qSeqLen, o.kvSeqLen, o.mask, o.kCache, o.vCache, o.auxHiddenStates,
+                       o.debugFai, o.debugGate, o.debugTopk, o.debugTopkIndices);
+        }
     };
 
     struct DumpInfo {
@@ -148,10 +167,13 @@ public:
 
     Qwen3Model(const std::map<std::string, int32_t>& modelArgs, int32_t aicpuDim, int32_t qSeqLens, int32_t deviceId,
                aclrtStream stream, const std::string& libcbPath, const std::string& megaHome,
-               int32_t tpSize, int32_t rankId, int32_t numBlocks, int32_t maskType, std::vector<uint64_t> &layers_to_capture, mk::GraphCache *planCache);
+               int32_t tpSize, int32_t rankId, int32_t numBlocks, int32_t maskType, std::vector<uint64_t> &layers_to_capture, mk::GraphCache *planCache, bool staticScheduling);
+    ~Qwen3Model();
 
     mk::MErrorCode build(const std::map<std::string, int64_t>& weights, const ExternalAddrs& extAddrs);
     mk::MErrorCode forward(const ForwardArgs& args);
+    mk::StaticTuningResult warmupStatic();
+    mk::StaticTuningResult staticTuningResult() const { return staticTuning_; }
 
     /// Update only the per-decode-step external tensor addresses (inputIds,
     /// position, slotMapping, blockTables, qSeqLen, kvSeqLen, mask, kCache,
@@ -248,6 +270,12 @@ private:
     std::shared_ptr<mk::GraphBuilder> gb_;
     std::shared_ptr<mk::LaunchPlan<mk::callbacks::SkipInactiveCtx>> plan_;
     std::shared_ptr<mk::BufferManager<mk::callbacks::SkipInactiveCtx>> bufferMgr_;
+    bool staticScheduling_{false};
+    uint64_t staticRevision_{0};
+    mk::StaticSchedule staticSchedule_;
+    bool staticTuned_{false};
+    mk::StaticTuningResult staticTuning_;
+    std::vector<uint8_t> staticCbCtx_;
 
     // GraphTensors needed across build functions
     mk::GraphTensor outputTensor_;
