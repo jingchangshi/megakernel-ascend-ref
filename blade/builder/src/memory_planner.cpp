@@ -27,18 +27,21 @@ static inline size_t alignUp(size_t size, size_t align) {
     return (size + align - 1) & ~(align - 1);
 }
 
-// Cached Sessions share one symmetric-heap base but plan recyclable offsets
-// independently. Keep one stable slot for the one-shot allreduce generation
-// state so a larger target/MTP graph cannot cover it with a stage workspace.
-// GLM allreduces are ordered by graph dependencies and therefore safely reuse
-// this single slot.
-constexpr size_t kAllReduceSyncReserve = 2 * 8 * 16 * sizeof(int32_t);
-
-static bool isAllReduceSyncTensor(const Tensor &tensor) {
-    constexpr std::string_view suffix = ".sync_shmem";
-    return tensor.name.size() >= suffix.size() &&
-        tensor.name.compare(tensor.name.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
+// Shmem layout (see BufferManager::allocate):
+//   [0, kShmemPersistentReserve)  ShmemPersistent — per-op sync/flag slots.
+//       Each allreduce keeps its own slot (no flag aliasing). The PREFIX SIZE
+//       is fixed so cached/MTP sessions that share one symmetric heap always
+//       place the stage region at the same absolute offset; a variable
+//       prefix made one graph's stage cover another graph's ready flags and
+//       hang in shmem_signal_wait_until.
+//   [kShmemPersistentReserve, ...) ShmemRecyclable — all stage workspaces
+//       share one max-sized slot (cross-layer reuse). Coarse lifetime
+//       matching cannot see op.workspaces / non-coarse allreduce.
+//
+// Reserve mirrors the pre-split kAllReduceSyncReserve (256x one sync tensor)
+// so ~156 layer-AR syncs still fit: 2*8*16*4*256 = 256KiB.
+constexpr size_t kShmemPersistentReserve =
+    2 * 8 * 16 * sizeof(int32_t) * 256;
 
 enum class CoarseNodeType : uint8_t {
     Producer,
@@ -493,7 +496,9 @@ static void greedyMatch(CoarseNode *consumerCoarseNode, const std::unordered_set
 static std::unordered_map<int, MemoryBlockPtr> walkCoarseNodes(const OpGraph &g, CoarseNodePtr coarseNodeTree) {
     std::unordered_map<int, MemoryBlockPtr> tensorMemoryInfos;
     for (const auto &t : g.tensors) {
-        if (t.desc.poolHint != MemoryPool::Recyclable && t.desc.poolHint != MemoryPool::ShmemRecyclable) {
+        // Only GM Recyclable participates in coarse lifetime matching.
+        // ShmemRecyclable stages are pooled separately (single shared slot).
+        if (t.desc.poolHint != MemoryPool::Recyclable) {
             continue;
         }
         tensorMemoryInfos.insert(std::make_pair(t.id, std::make_shared<MemoryBlock>(t.desc.bytes(), t.id)));
@@ -547,7 +552,8 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
     plan.addrByTensor.resize(g.tensors.size());
     size_t curPersistent = 0;
     size_t curRecyclable = 0;
-    size_t curShmem = alignUp(kAllReduceSyncReserve, defaultMemAlign);
+    size_t curShmemRecyclable = 0;
+    size_t curShmemPersistent = 0;
 #if MEMORY_REUSE_ENABLE == 0
     tensorMemoryInfos.clear();
 #else
@@ -595,29 +601,16 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
                 curRecyclable += bytes;
             }
         } else if (addr.pool == MemoryPool::ShmemRecyclable) {
-            if (isAllReduceSyncTensor(t)) {
-                if (addr.bytes > kAllReduceSyncReserve) {
-                    throw std::runtime_error("allreduce sync workspace exceeds reserved shmem slot");
-                }
-                addr.offset = 0;
-                plan.addrByTensor[static_cast<size_t>(t.id)] = addr;
-                continue;
-            }
-            if (tensorMemoryInfos.count(t.id)) {
-                if (tensorMemoryInfos[t.id]->hasOffset) {
-                    addr.offset = tensorMemoryInfos[t.id]->offset;
-                } else {
-                    addr.offset = curShmem;
-                    tensorMemoryInfos[t.id]->offset = curShmem;
-                    tensorMemoryInfos[t.id]->hasOffset = true;
-                    auto bytes = alignUp(tensorMemoryInfos[t.id]->size, defaultMemAlign);
-                    curShmem += bytes;
-                }
-            } else {
-                addr.offset = curShmem;
-                auto bytes = alignUp(addr.bytes, defaultMemAlign); // BLOCK_MB_SIZE
-                curShmem += bytes;
-            }
+            // All stages alias to one slot sized to the largest demand.
+            // Absolute address = shmemBase + kShmemPersistentReserve + 0.
+            addr.offset = 0;
+            curShmemRecyclable = std::max(curShmemRecyclable, alignUp(addr.bytes, defaultMemAlign));
+        } else if (addr.pool == MemoryPool::ShmemPersistent) {
+            // sync/flag tensors must not alias: each layer keeps its own
+            // generation counters and ready flags, packed into the fixed prefix.
+            addr.offset = curShmemPersistent;
+            auto bytes = alignUp(addr.bytes, defaultMemAlign);
+            curShmemPersistent += bytes;
         } else {
             addr.offset = curPersistent;
             auto bytes = alignUp(addr.bytes, defaultMemAlign);
@@ -626,9 +619,19 @@ MemoryPlan planMemory(const OpGraph &g, const std::vector<std::pair<int, int>> &
         plan.addrByTensor[static_cast<size_t>(t.id)] = addr;
     }
 
+    if (curShmemPersistent > kShmemPersistentReserve) {
+        throw std::runtime_error(
+            "ShmemPersistent sync demand exceeds kShmemPersistentReserve; "
+            "increase the reserve or reduce allreduce count");
+    }
+
     plan.poolBytesPersistent = curPersistent;
     plan.poolBytesRecyclable = curRecyclable;
-    plan.poolBytesShmem = curShmem;
+    // Always report the full fixed prefix so BufferManager places the stage
+    // region at a stable absolute offset across cached sessions.
+    plan.poolBytesShmemPersistent =
+        (curShmemPersistent > 0 || curShmemRecyclable > 0) ? kShmemPersistentReserve : 0;
+    plan.poolBytesShmemRecyclable = curShmemRecyclable;
     return plan;
 }
 } // namespace mk

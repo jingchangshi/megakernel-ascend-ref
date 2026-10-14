@@ -34,11 +34,11 @@ inline uint64_t matmulDispatchTiles(uint64_t originalTiles, const char *op,
                                     uint64_t m, uint64_t n, uint64_t k) {
     const uint64_t limit = matmulDispatchTileLimit();
     const uint64_t tiles = limit == 0 ? originalTiles : std::min(originalTiles, limit);
-    if (tiles != originalTiles) {
-        std::clog << "[mk][matmul-dispatch] " << op << " M=" << m
-                  << " N=" << n << " K=" << k << " tiles=" << originalTiles
-                  << "->" << tiles << '\n';
-    }
+    // if (tiles != originalTiles) {
+    //     std::clog << "[mk][matmul-dispatch] " << op << " M=" << m
+    //               << " N=" << n << " K=" << k << " tiles=" << originalTiles
+    //               << "->" << tiles << '\n';
+    // }
     return tiles;
 }
 

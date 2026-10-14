@@ -214,12 +214,19 @@ class HostProfConverter:
                     if not line:
                         continue
                     parts = line.split()
-                    if len(parts) != len(HEADERS):
+                    # Accept 7-field (legacy) and 8-field (with graph_id)
+                    if len(parts) < 7:
                         continue
-                    kvs = dict(zip(HEADERS, parts))
+                    kvs = dict(zip(HEADERS, parts[:7]))
                     kvs["ts"]  = int(kvs["ts"])  / NS_TO_US
                     kvs["dur"] = int(kvs["dur"]) / NS_TO_US
                     kvs["tid"] = int(kvs["tid"])
+                    # Attach graph_id if present (8th field, Plan C)
+                    if len(parts) >= 8:
+                        try:
+                            kvs["graph_id"] = int(parts[7])
+                        except ValueError:
+                            pass
                     cpu_ids.add(kvs["tid"])
                     events.append(kvs)
 

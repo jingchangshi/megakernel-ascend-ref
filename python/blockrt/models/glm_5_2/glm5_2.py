@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 import torch_npu
+from blockrt.constants import MEGA_KERNEL_DIR
 from blockrt.runtime.tracer import DAGCapture
 
 from blockrt.models.glm_5_2.glm5_2_model import Embedding, Glm52MegaModel
@@ -363,6 +364,84 @@ class Glm52MegaKernel:
         self.param_dict = dict(self.model.named_parameters())
         self._runtime_weights_prepared = True
 
+    @staticmethod
+    def _dump_dag_nodes_to_file(nodes, *, model_label: str, filename: str, tp_rank: int = 0, graph_id: int = 0) -> None:
+        """Write captured DAG nodes to a fixed file under ``tools/profile/``.
+
+        The file is consumed by ``tools/profile/get_opname.py`` to build
+        opId→op_name mappings for the profiling pipeline.  The ``# GRAPH_ID``
+        header line records the C++ graph identity assigned at session
+        construction so the parser can correlate AICore/AICPU events (which
+        carry ``graph_id``) to this model.  Format::
+
+            # MODEL=<model_label>
+            # GRAPH_ID=<graph_id>
+            # TIMESTAMP=<iso8601>
+            # TP_RANK=<rank>
+            # NODE_COUNT=<n>
+            opId=0<TAB>op=matmul<TAB>layer_id=layer0<TAB>inputs=...<TAB>outputs=...
+
+        ``nodes`` may be either:
+        * a list of ``OpNode`` objects (pre-fusion capture, has ``op_name``,
+          ``layer_id``, ``inputs``, ``outputs``), or
+        * a list of ``str`` op names (post-fusion, from C++ ``Session`` —
+          the authoritative source that matches profile opIds).
+
+        The target directory is ``$MK_PROFILE_DIR`` or
+        ``$MEGA_KERNEL_DIR/tools/profile`` (resolved from the ``MEGA_KERNEL_DIR``
+        environment variable set by ``set_env.sh``, with a package-location
+        fallback).  Independent of the process working directory.
+        Failures are logged to stderr and never raise — profiling is best-effort.
+        """
+        import datetime
+        import os
+
+        profile_dir = os.environ.get(
+            "MK_PROFILE_DIR",
+            str(MEGA_KERNEL_DIR / "tools" / "profile"),
+        )
+        try:
+            os.makedirs(profile_dir, exist_ok=True)
+            dag_file = os.path.join(profile_dir, filename)
+            with open(dag_file, "w", encoding="utf-8") as f:
+                f.write(f"# MODEL={model_label}\n")
+                f.write(f"# GRAPH_ID={int(graph_id)}\n")
+                f.write(f"# TIMESTAMP={datetime.datetime.now().isoformat()}\n")
+                f.write(f"# TP_RANK={tp_rank}\n")
+                f.write(f"# NODE_COUNT={len(nodes)}\n")
+                for op_id, node in enumerate(nodes):
+                    # Accept both OpNode objects (pre-fusion) and plain strings
+                    # (post-fusion from C++ Session.getOpNames()).
+                    if isinstance(node, str):
+                        op_name = node
+                        layer_id = ""
+                        inputs_desc = ""
+                        outputs_desc = ""
+                    else:
+                        op_name = node.op_name
+                        layer_id = node.layer_id
+                        inputs_desc = str([(tuple(t.shape), str(t.dtype)) for t in node.inputs])
+                        outputs_desc = str([(tuple(t.shape), str(t.dtype)) for t in node.outputs])
+                    f.write(
+                        f"opId={op_id}\t"
+                        f"op={op_name}\t"
+                        f"layer_id={layer_id}\t"
+                        f"inputs={inputs_desc}\t"
+                        f"outputs={outputs_desc}\n"
+                    )
+            print(
+                f"[DAG dump] {model_label} DAG nodes ({len(nodes)} ops, "
+                f"graph_id={int(graph_id)}) written to {dag_file}",
+                flush=True,
+            )
+        except OSError as e:
+            import sys
+            print(
+                f"[DAG dump] WARNING: failed to write {model_label} DAG nodes "
+                f"file: {type(e).__name__}: {e}",
+                file=sys.stderr, flush=True,
+            )
+
     def __capture(self, forward_batch_info:ForwardBatchInfo, input_ids:torch.Tensor, positions, intermediate_tensors, inputs_embeds = None):
         # Finalize derived attention weights and bind every MoE layer to one
         # shared routing workspace before capture.  Without this call each
@@ -389,21 +468,27 @@ class Glm52MegaKernel:
             # Retain the final-normalized target hidden tensor produced by this
             # same graph.  SGLang consumes it only for TARGET_VERIFY/MTP.
             self.last_hidden_states = hidden_states
-        print("\n===== TARGET DAG NODES =====", flush=True)
-        for op_id, node in enumerate(cap._nodes):
-            print(
-                f"opId={op_id:<4} "
-                f"op={node.op_name:<40} "
-                f"inputs={[(tuple(t.shape), t.dtype) for t in node.inputs]} "
-                f"outputs={[(tuple(t.shape),t.dtype) for t in node.outputs]}",
-                flush=True,
-            )
-
-        print("===== END MTP DAG NODES =====\n", flush=True)
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
         graph = cap.build(device_id=self.device_id,
                           **moe_callback_options(num_experts),
                           enable_static_fusion=True)
+        if self.model.tp_rank == 0:
+            # Use post-fusion op names from C++ Session (authoritative — matches
+            # the opIds in profile events).  Fall back to pre-fusion cap._nodes
+            # if the C++ binding is unavailable (older build).
+            fused_names = graph.op_names
+            dump_nodes = fused_names if fused_names else cap._nodes
+            print("\n===== TARGET DAG NODES (post-fusion) =====", flush=True)
+            for op_id, item in enumerate(dump_nodes):
+                op_name = item if isinstance(item, str) else item.op_name
+                print(f"opId={op_id:<4} op={op_name:<40}", flush=True)
+            print("===== END TARGET DAG NODES =====\n", flush=True)
+            self._dump_dag_nodes_to_file(
+                dump_nodes, model_label="TARGET",
+                filename="dag_nodes_target.txt",
+                tp_rank=self.model.tp_rank,
+                graph_id=graph.graph_id,
+            )
         self._last_graph = graph
         return graph
 

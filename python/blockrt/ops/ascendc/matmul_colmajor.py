@@ -58,10 +58,10 @@ def _impl_matmul_colmajor(A: torch.Tensor, B: torch.Tensor, rankSize: int, total
         N = B.shape[0]
         out = torch.empty((M, B.shape[0]), dtype=A.dtype, device=A.device)
         if K!=  B.shape:
-            print(f"{A.shape=} {B.shape=}", flush=True)
+            # print(f"{A.shape=} {B.shape=}", flush=True)
             assert(K == B.shape[1])
         A_2d = A.view(M, K)
-        print(f"[_impl_matmul_colmajor]  {A_2d.size()=} {B.size()=} {out.size()=} {A_2d.data_ptr()=} {B.data_ptr()=} {out.data_ptr()=}")
+        # print(f"[_impl_matmul_colmajor]  {A_2d.size()=} {B.size()=} {out.size()=} {A_2d.data_ptr()=} {B.data_ptr()=} {out.data_ptr()=}")
         attrs = {"tile_count": total_tiles} if total_tiles >= 0 else {}
         opnode = OpNode.from_capture(
             #! note: 这个opName与MK DEFINE OP 对齐, _KERNEL_NAME与实现对齐.

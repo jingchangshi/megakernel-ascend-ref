@@ -347,6 +347,34 @@ class MegakernelRuntime(BaseRuntime):
             raise RuntimeError("Build a static graph before static warmup")
         return self._session._warmup_static(self._get_current_stream())
 
+    @property
+    def graph_id(self) -> int:
+        """C++ graph identity assigned at session construction.
+
+        Every AICPU/AICore profile event stamped by this session's launches
+        carries this value in its ``graph_id`` field.  Python profiling code
+        records the mapping ``graph_id → model_tag`` (target/draft) so the
+        parser can resolve operator names per-model.
+        """
+        if self._session is None:
+            return 0
+        return int(self._session.get_graph_id())
+
+    @property
+    def op_names(self) -> list[str]:
+        """Post-fusion op names in final opId order.
+
+        Returns the op names after C++ static fusion has merged op groups.
+        The opId in every AICore/AICPU profile event corresponds to an index
+        in this list.  Empty before ``build()`` has been called or if the
+        C++ binding does not expose ``get_op_names`` (older build).
+        """
+        if self._session is None:
+            return []
+        if not hasattr(self._session, "get_op_names"):
+            return []
+        return list(self._session.get_op_names())
+
     def get_output_ptr(self, tensor_name: str) -> int:
         if self._session is None:
             raise RuntimeError("Session not built. Call build() first.")

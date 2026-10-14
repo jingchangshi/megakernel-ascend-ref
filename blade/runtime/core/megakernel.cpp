@@ -354,7 +354,7 @@ int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
     return 0;
 }
 
-int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags)
+int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags, uint64_t graphId)
 {
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
     int ret = 0;
@@ -367,6 +367,7 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
     args.aicpuDim = aicpuBlockDim;
     args.flags = flags;
     args.condRegion = env.condRegion;
+    args.graphId = graphId;
 #ifdef ENABLE_PLATFORM_A3
     args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
 #endif
@@ -880,7 +881,7 @@ int setup_cb_data(DevEnv &env, void *cbData, size_t cbDataSize)
 }
 
 int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, const std::string &cb, void* cbData,
-                  size_t cbDataSize, aclrtStream aicpuStream, bool refreshCtx)
+                  size_t cbDataSize, aclrtStream aicpuStream, bool refreshCtx, uint64_t graphId)
 {
     int ret;
     const auto &profile = runtimeProfileOptions();
@@ -943,7 +944,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 
 int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
                               uint32_t aicpuBlockDim, aclrtStream aicpuStream,
-                              void *cbData, uint32_t flags)
+                              void *cbData, uint32_t flags, uint64_t graphId)
 {
     HOST_PROF_BEGIN_L(mega_launch_aicore, 1)
     int ret;
@@ -955,7 +956,7 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
     HOST_PROF_END_L(mega_launch_aicore, 1)
     HOST_PROF_BEGIN_L(mega_launch_aicpu, 1)
     // launch aicpu
-    if ((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags))) {
+    if ((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags, graphId))) {
         mk_err("mega launch aicpu error\n");
         return ret;
     }
@@ -1220,7 +1221,7 @@ int mk::detail::launchStatic(OpHandle ops[], size_t count, const StaticSchedule 
     mk_err("Static scheduling requires an A3 or A5 runtime build\n");
     return ACL_ERROR_INVALID_PARAM;
 #else
-    HOST_PROF_INIT(1000000);
+    HOST_PROF_INIT(1000000, graphId);
     HOST_PROF_BEGIN_L(aclrtLaunchMegaStatic, 0)
     if (!blob || bytes < 36 || !stream || (count && !ops) || count >= UINT16_MAX)
         return ACL_ERROR_INVALID_PARAM;
@@ -1330,11 +1331,11 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                                       flags, refreshCtx, 0);
 }
 
-int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen, uint32_t blockDim, uint32_t aicpuBlockDim,
-                               aclrtStream aicpuStream, const std::string &cb, void *cbData, size_t cbDataSize,
-                               uint32_t flags, bool refreshCtx, uint64_t graphId)
+int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
+    uint32_t blockDim, uint32_t aicpuBlockDim, aclrtStream aicpuStream, const std::string &cb,
+    void *cbData, size_t cbDataSize, uint32_t flags, bool refreshCtx, uint64_t graphId)
 {
-    HOST_PROF_INIT(1000000);
+    HOST_PROF_INIT(1000000, graphId);
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
     int ret;
     int32_t devId;
@@ -1377,7 +1378,7 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen, uint32_t blockDim, u
 
     // init ctx
     if ((ret = mega_init_ctx(env, oh, opLen, blockDim, cb, cbData, cbDataSize,
-        aicpuStream, effectiveRefreshCtx))) {
+        aicpuStream, effectiveRefreshCtx, graphId))) {
         mk_err("mega init ctx wrong\n");
         return ret;
     }
@@ -1385,7 +1386,7 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen, uint32_t blockDim, u
     env.activeOpLen = opLen, env.activeCbDataSize = cbDataSize, env.activeBlockDim = blockDim;
     save_active_graph_context(env);
     HOST_PROF_END_L(mega_init_ctx, 1)
-    ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags);
+    ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags, graphId);
     HOST_PROF_END_L(aclrtLaunchMega, 0)
     return ret;
 }

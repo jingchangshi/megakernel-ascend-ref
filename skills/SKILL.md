@@ -58,7 +58,7 @@ Verify rather than trusting a successful command alone:
 
 For the current profiling design, preserve these invariants:
 
-- AICPU logger and profile files use `/var/log/npu/hisi_logs` inside the selected device context. `msnpureport -d N` performs physical-device selection; do not append the host device ID as a Device OS subdirectory.
+- AICPU logger and profile files use `/var/log/npu/slog/debug` inside the selected device context. `msnpureport -d N` performs physical-device selection; do not append the host device ID as a Device OS subdirectory.
 - Initialize the global `device_id_path` in `testFunc` after C++ global initialization, not only from an `__attribute__((constructor))` function.
 - A profiling-specific SO name prevents collision with a previously loaded non-profiling manager. Keep the host launch name and packaged filename identical.
 

@@ -425,6 +425,11 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
     // Direct pass-through avoids encoding a runtime device pointer in the
     // serialized callback blob and keeps that blob's layout device-independent.
     void *condRegion = nullptr;
+    /* Graph identity stamped into every AICPU/AICore profile event.
+     * Set by mega_launch_aicpu from aclrtLaunchMegaWithGraphId's graphId
+     * parameter; read by testFunc to initialize g_lctx.graphId.
+     * 0 = legacy/unset; 1 = target; 2 = draft (convention). */
+    uint64_t graphId = 0;
 };
 
 struct set_aic_id_arg {

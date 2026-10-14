@@ -351,6 +351,12 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         })
         .def("get_device_ptr_by_desc_index", [](mk::Session& s, int descIndex) -> uint64_t {
             return reinterpret_cast<uint64_t>(s.getDevicePtrByDescIndex(descIndex));
+        })
+        .def("get_graph_id", [](mk::Session& s) -> uint64_t {
+            return s.graphId();
+        })
+        .def("get_op_names", [](mk::Session& s) -> std::vector<std::string> {
+            return s.getOpNames();
         });
 
     m.def("create_session", [](const mk::SessionDesc& desc) -> std::unique_ptr<mk::Session> {

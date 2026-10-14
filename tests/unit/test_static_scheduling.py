@@ -223,7 +223,7 @@ class SchedulingModeTests(unittest.TestCase):
 
                     def build(self, **kwargs):
                         calls.append(kwargs)
-                        return object()
+                        return types.SimpleNamespace(op_names=[], graph_id=1)
 
                 source = ast.parse((ROOT / path).read_text())
                 cls = next(n for n in source.body if isinstance(n, ast.ClassDef) and n.name == class_name)
@@ -234,6 +234,7 @@ class SchedulingModeTests(unittest.TestCase):
                     "torch": types.SimpleNamespace(tensor=lambda *a, **k: object()),
                     "_set_layer_id": lambda _: None,
                     "_reset_layer_id": lambda _: None,
+                    "_dump_dag_nodes_to_file": lambda *a, **k: None,
                 }
                 exec(compile(ast.Module(body=[method], type_ignores=[]), path, "exec",
                              flags=__future__.annotations.compiler_flag), namespace)
@@ -241,10 +242,13 @@ class SchedulingModeTests(unittest.TestCase):
                 owner = types.SimpleNamespace(
                     device_id=0, num_experts=256, skip_steps=2,
                     _prepare_runtime_weights=lambda: None,
+                    _dump_dag_nodes_to_file=lambda *a, **k: None,
                     model=types.SimpleNamespace(model=lambda *args: 0, lm_head=lambda x: x,
+                                                tp_rank=0,
                                                 model_args=types.SimpleNamespace(n_routed_experts=256)),
                     proposer=lambda **kwargs: output,
                 )
+                owner.proposer.mtp_model = types.SimpleNamespace(tp_rank=0)
                 position = types.SimpleNamespace(dtype=0, device=0)
                 with self.subTest(mode=mode, capture=class_name):
                     if method_name == "__capture":

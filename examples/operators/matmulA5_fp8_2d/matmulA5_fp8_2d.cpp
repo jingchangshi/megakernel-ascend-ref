@@ -438,7 +438,7 @@ int main(int argc, char* argv[]) {
     BufferManager bufferManager(plan);
 #ifdef ENABLE_PLATFORM_A5
     if (useAllReduce && g_shmemPtr) {
-        // AR workspaces (stage_shmem/sync_shmem) live in ShmemRecyclable.
+        // AR workspaces: stage_shmem in ShmemRecyclable, sync_shmem in ShmemPersistent.
         constexpr size_t kBlockMbSize = 100UL * 1024UL * 1024UL;
         bufferManager.setShmemMemory(g_shmemPtr, static_cast<int>(1024UL * 1024UL * 1024UL / kBlockMbSize * kBlockMbSize));
     }
