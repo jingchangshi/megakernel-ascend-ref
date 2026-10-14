@@ -470,8 +470,7 @@ class Glm52MegaKernel:
             self.last_hidden_states = hidden_states
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
         graph = cap.build(device_id=self.device_id,
-                          **moe_callback_options(num_experts),
-                          enable_static_fusion=True)
+                          **moe_callback_options(num_experts))
         if self.model.tp_rank == 0:
             # Use post-fusion op names from C++ Session (authoritative — matches
             # the opIds in profile events).  Fall back to pre-fusion cap._nodes

@@ -38,7 +38,14 @@ runtime.build(dag)
 runtime.run()
 ```
 
-入口一次性读取 `SCHEDULING_MODE`，默认 `dynamic`，与已有 `enable_static_fusion` 独立。更新 Python 源码后同时重编译 `ascendmk_rt` 和 `libbuildGraph.so`。
+BlockRT 入口一次性读取 `SCHEDULING_MODE`，默认 `dynamic`。调度和跨算子 fusion 统一由此变量选择，不再提供 `enable_static_fusion` Python 参数；切换模式需要重新启动进程。
+
+| 模式 | 调度 | 跨算子静态 fusion |
+| --- | --- | --- |
+| `dynamic` | AICPU 动态调度 | 开启 |
+| `static` | 固定 CSR 静态调度 | 关闭 |
+
+GLM target 与 MTP 使用同一配置。底层 Session 在静态调度时也禁止 fusion，避免同时启用两条路径。这里的 fusion 指图构建时融合多个算子；算子自身已有的融合实现不受此开关影响。原生 Qwen 入口仍支持 `dynamic|static`。更新 Python 源码后同时重编译 `ascendmk_rt` 和 `libbuildGraph.so`。
 
 ## 测试
 

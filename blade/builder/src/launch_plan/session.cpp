@@ -129,7 +129,7 @@ void Session::buildOpGraph() {
     // capability metadata. Session does not encode knowledge of particular
     // operator pairs: any connected component of opted-in operators with the
     // same AICore type is eligible.
-    if (desc_.enableStaticFusion) {
+    if (desc_.enableStaticFusion && !desc_.staticScheduling) {
         const size_t opCount = desc_.ops.size();
         std::vector<OpStaticFusionInfo> fusionInfo(opCount);
         for (size_t opIdx = 0; opIdx < opCount; ++opIdx) {

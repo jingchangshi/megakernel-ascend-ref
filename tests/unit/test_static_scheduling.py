@@ -260,12 +260,37 @@ class SchedulingModeTests(unittest.TestCase):
                     expected = policy.moe_callback_options(256)
                     for key, value in expected.items():
                         self.assertEqual(calls[0][key], value)
-                    self.assertTrue(calls[0]["enable_static_fusion"])
+                    self.assertNotIn("enable_static_fusion", calls[0])
             self.assertEqual(environment.reads, ["SCHEDULING_MODE"])
 
     def test_invalid_mode_rejected(self):
-        with self.assertRaisesRegex(ValueError, "SCHEDULING_MODE"):
-            self.load_policy(EntryEnvironment({"SCHEDULING_MODE": "invalid"}))
+        for mode in ("invalid", "static_fusion"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "SCHEDULING_MODE"):
+                self.load_policy(EntryEnvironment({"SCHEDULING_MODE": mode}))
+
+    def test_runtime_modes_select_mutually_exclusive_transports(self):
+        path = ROOT / "python/blockrt/runtime/__init__.py"
+        tree = ast.parse(path.read_text())
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MegakernelRuntime")
+        init = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__")
+        for mode, static, fusion in [("dynamic", False, True),
+                                    ("static", True, False)]:
+            environment = EntryEnvironment({"SCHEDULING_MODE": mode})
+            policy = self.load_policy(environment)
+            namespace = {"Path": Path, "os": os, "PROJECT_ROOT": ROOT,
+                         "SCHEDULING_MODE": policy.SCHEDULING_MODE}
+            exec(compile(ast.Module(body=[init], type_ignores=[]), str(path), "exec",
+                         flags=__future__.annotations.compiler_flag), namespace)
+            owner = types.SimpleNamespace(_find_so=lambda name: name)
+            cache = types.SimpleNamespace(GlobalKernelCache=lambda path: object())
+            environment["SCHEDULING_MODE"] = "changed-after-startup"
+            with self.subTest(mode=mode), patch.object(os, "environ", environment), \
+                    patch.dict(sys.modules, {"blockrt.runtime.compiler.cache": cache}):
+                namespace["__init__"](owner)
+                self.assertEqual(owner._static_scheduling, static)
+                self.assertEqual(owner._enable_static_fusion, fusion)
+                self.assertEqual(owner._lib_so_path, "" if static else "libdefault_callback.so")
+                self.assertEqual(environment.reads.count("SCHEDULING_MODE"), 1)
 
     def test_model_and_runtime_expose_no_duplicate_mode_or_tuning_knobs(self):
         for path, class_name in [
@@ -284,7 +309,7 @@ class SchedulingModeTests(unittest.TestCase):
                 if isinstance(node, ast.FunctionDef) and node.name == "__init__"
             )
             parameters = {arg.arg for arg in init.args.args + init.args.kwonlyargs}
-            self.assertFalse(parameters & {"scheduling_mode", "static_tuning"})
+            self.assertFalse(parameters & {"scheduling_mode", "static_tuning", "enable_static_fusion"})
 
 
 class StaticProfileTests(unittest.TestCase):

@@ -74,7 +74,6 @@ class MegakernelRuntime(BaseRuntime):
         callback: str | None = "libdefault_callback.so",
         num_experts: int = 0,
         skip_steps: int = 0,
-        enable_static_fusion: bool = False,
     ) -> None:
         self._static_scheduling = SCHEDULING_MODE == "static"
         if self._static_scheduling and (num_experts or callback not in
@@ -101,7 +100,7 @@ class MegakernelRuntime(BaseRuntime):
         # of inactive experts.  0 = use default CbCtxBase (no skipping).
         self._num_experts = num_experts
         self._skip_steps = skip_steps
-        self._enable_static_fusion = enable_static_fusion
+        self._enable_static_fusion = not self._static_scheduling
 
     # ── callback .so resolution ───────────────────────────────────────────
 

@@ -4,7 +4,7 @@
 
 ## 目标与当前状态
 
-修复 GLM5.2 静态 warmup 的 AICore 执行异常，完成环境侧复现、定位和必要回归，提交并推送到 `codex/a3-static-scheduling`。保持动态模式可用。真实权重 GLM TP1 的单层/4 层、BS1/2/4/8/16 静态 warmup/replay 已实机通过；4 层动态与静态 logits 对照通过，Release 已回归。TP2 融合路径仍超时，完整 78 层及 MTP 尚未验证。
+修复 GLM5.2 静态 warmup 的 AICore 执行异常，完成环境侧复现、定位和必要回归。用户最新要求：只保留 `SCHEDULING_MODE=dynamic|static`，默认 dynamic 开启跨算子 fusion，static 关闭 fusion，先打通静态模型；动态 fusion 原来稳定，不引入无必要的融合修改。真实权重 GLM 完整 78 层 TP8、BS1/2/4/8/16 静态 warmup/replay 与有限值检查已通过，八个 rank 正常退出；真实 NextN 权重 MTP TP1 三步图也通过 warmup/replay。原动态 fusion 实现已恢复，4 层 TP1 对照通过。模型静态执行已打通；完整框架精度验收、多卡 MTP 和正式服务请求验证不在本次已通过范围。提交至 `codex/a3-static-scheduling`，推送仍受凭据/DNS 限制。
 
 以下旧故障证据来自用户日志；现场续测结果单独列出。CPU 检查和编译通过不代表设备执行通过。
 
@@ -40,7 +40,36 @@
 
 正式入口新增 `--check-output`、`--output-dir DIR`、`--reference-dir DIR`，文件名为 `layersN-bsB-rankR.pt`，验证在计时循环外进行。相同 fixture 下先静态保存输出，再动态读参考；不要把不同层数、TP、checkpoint 或请求状态的输出当作同一参考。
 
-下一步：空闲设备上运行关闭 fusion 的 TP2 对照及融合最小用例，读回实际 scoreboard/CSR 确认原因；通过后验证 TP2、多层/完整 78 层 TP8 与 MTP 的边界，提交已验证的后续修复并完成推送。
+以上“保留生产 fusion 配置”的记录是历史状态，已由下面的用户新要求取代。
+
+## 配置收敛与静态 TP2 验证（2026-10-15）
+
+- 仅保留 `dynamic|static`，环境变量仍在入口读取一次。`dynamic` 使用 AICPU 动态调度并默认开启跨算子静态 fusion；`static` 使用 CSR 静态调度、关闭跨算子 fusion 和 SkipInactive。Target/MTP 不再硬编码 fusion，Python runtime 不再提供独立 `enable_static_fusion` 参数。底层 Session 同样禁止静态调度与 fusion 同时启用。用户明确取消了讨论过的 `static_fusion` 第三种配置。
+- 最初独立关闭 fusion 的 Release TP2、4 层、BS1/2/4/8/16 全部完成 warmup、3 次 replay 和有限值验证，两 rank 正常退出。日志 `glm4-release-tp2-nofusion/`；动态无 fusion 同 fixture 的 logits 对照全部通过，日志 `glm4-release-tp2-nofusion-dynamic/`。这两个临时 nofusion 脚本仍传旧 Python 参数，现在不可重新使用。
+- 生产配置接通后，无 monkeypatch 的静态 TP2 同范围再次通过，日志 `/tmp/a5-static-debug/glm4-three-mode-static/`（目录名仅为历史测试标签）。当时的 dynamic 无 fusion 对照也通过，日志 `glm4-three-mode-dynamic/`；该结果不能代表当前默认开启 fusion 的 dynamic。
+- 融合 producer 探针有效读回：两 rank 的 rowPtr 均为零，scoreboard 为 `[0,0,64]`，日志 `collective-three-mode-notify-probe/`。发现 `GraphBuilder::buildOpGraph()` 节点压缩丢失 `tensorInitData`；LaunchPlan 的复制、移动、跨 callback 类型转换及 typed planner 转换也遗漏此字段。试验修复通过 host 所有权/缓存测试、单卡融合 norm 链 20 次 CPU 精度、TP2 `all_reduce→norm` 5 次 CPU 精度及 4 层 TP2 五种 BS 的动态/静态 logits 对照，日志 `collective-dynamic-fusion-init-fixed/`、`glm4-release-tp2-dynamic-fusion-fixed/`。这些试验不代表恢复原实现后的动态验收。
+- 用户要求审查 fusion 修改必要性后，已恢复原 `kernel_fusion.cpp`、`static_fusion_cache.cpp`、GraphBuilder 和 LaunchPlan 的实现，撤回试验专用集成测试改动。本次静态无 fusion 路径不依赖这些修改；原动态融合路径保持。初始化问题仅在使用 scoreboard 的融合形状上相关，lane-local pipeline 不读取这些依赖缓冲区。候选修复单独保存为 `/tmp/a5-static-debug/fusion-init-fix.patch`，生成器试验备份为 `kernel_fusion.cpp.trials` / `static_fusion_cache.cpp.trials`，均不纳入本次提交。
+- 当前 28 项 Python CPU 回归通过。Release 重编译完成；user 原有 `set_env.sh` 和未跟踪资料保持不动。
+
+## 完整静态 GLM 验证（2026-10-15）
+
+真实 checkpoint `/mnt/share/weights/GLM-5.2-W4A8C8-A5-0731/`，完整 78 层 TP8，设备 0～7，BS1/2/4/8/16。每个 batch 的静态图实际完成 HBM warmup 和 3 次 replay，八个 rank 的最终 logits 都是有限值；父进程返回 `[0,0,0,0,0,0,0,0]`。日志目录 `/tmp/a5-static-debug/glm78-release-tp8-static-nofusion/`，输出参考目录 `tp8-static-outputs/`。确定性 fixture 使用 identity RoPE 与零 KV prefix，不能替代完整框架精度验收。
+
+rank 0 两次稳态 replay 的平均耗时依次为 14.76 / 16.42 / 17.43 / 19.69 / 24.31 ms；样本仅 2 次，不作为稳定性能统计或动态收益结论。
+
+完整动态 TP8 对照期间，另一个 SGLang TP8 服务（PID 63386 / workers 66743～66750）和 device 0 的 grouped-matmul-fusion 测试 PID 1016625 新启动。rank 0 权重加载停滞、其他 rank 等待通信；已终止我方 PID 1016779～1016786 并确认退出，未终止外部任务。这次运行未完成，不作为 fusion 回归失败证据。
+
+恢复原融合实现后，4 层真实权重动态 TP1、BS1/2/4/8/16、每 BS 3 次 replay 与既有静态 logits 对照全部通过，进程正常退出。日志 `/tmp/a5-static-debug/glm4-dynamic-original-fusion.log`。未将试验融合生成器的结果当作最终代码验证。
+
+追加 C++ smoke 时另一个 TP8 SGLang 服务已新启动（workers 84034～84041，每卡约 68.9 GB、利用率 100%）。本次附加运行仅输出算子注册记录，120 秒超时退出，没有获得用例 PASS；日志 `/tmp/a5-static-debug/cpp-static-final-mode.log`。不将其算作新增验证通过，也不据此推断代码故障；前述空闲设备上 Release 160 次回归的通过记录保留。
+
+## MTP 验证边界（2026-10-15）
+
+设备 4、TP1、BS1、3 个 speculative steps，使用同一 checkpoint 的真实 NextN layer 78 和共享 embedding。临时驱动 `/tmp/a5-static-debug/test_mtp_real.py` 仅读取 layer 78，临时重编号为 layer 0 复用生产 MoE/NZ 权重转换，再恢复 checkpoint 名称；`Glm52MTPMegaKernel` 严格绑定 39/39 权重，未使用未初始化 synthetic 参数。TP1 测试 embedding 复用已加载的真实权重地址。
+
+静态图 133 个算子，完成实际 HBM warmup（3 个采样，保留基线）及 3 次 replay；final hidden states 和 3 步 logits 都是有限值，token IDs 在词表范围内，进程正常退出。日志 `/tmp/a5-static-debug/mtp-real-static-tp1.log`。fixture 为固定 target hidden states、identity RoPE 和零 KV prefix；只验证执行及有限值，未与完整框架参考比较，也未验证多卡 MTP 或 SGLang 服务路径。正式 MTP forward 未增加自动 warmup，临时驱动显式调用已有图校准接口。
+
+后续若需要，分别开展完整模型框架精度、多卡 MTP 和正式服务验收；不要把执行通过扩写为这些范围都已通过。补充推送需要可用的 GitCode 凭据/网络。
 
 ## 分支与环境
 

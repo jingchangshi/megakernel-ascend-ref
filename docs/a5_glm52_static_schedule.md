@@ -2,7 +2,14 @@
 
 环境侧 Codex 故障接手请先阅读 [a5_glm52_debug_handoff.md](a5_glm52_debug_handoff.md)。
 
-分支：`codex/a3-static-scheduling`。运行配置仍只新增 `SCHEDULING_MODE=dynamic|static`，默认 dynamic，在 Python 入口导入时读取一次；切换模式需要重新启动进程。
+分支：`codex/a3-static-scheduling`。运行配置统一为 `SCHEDULING_MODE=dynamic|static`，默认 dynamic，在 Python 入口导入时读取一次；切换模式需要重新启动进程。
+
+| 模式 | 调度 | 跨算子静态 fusion |
+| --- | --- | --- |
+| `dynamic` | 动态 | 开启 |
+| `static` | 静态 | 关闭 |
+
+Target、MTP 和 BlockRT runtime 共用此配置，不再单独传 `enable_static_fusion`。
 
 ## 实现
 
@@ -45,7 +52,7 @@ SCHEDULING_MODE=static python3 examples/models/glm_5_2/test_forward.py \
   --weights real --batch-sizes 1,2,4,8,16 --iterations 5
 ```
 
-同样命令以 `SCHEDULING_MODE=dynamic` 单独启动进程做对照。日志中的 `static warmup` 给出候选是否采用及基线/候选耗时；SUMMARY 的稳态平均值跳过第一轮。`--weights synthetic` 使用未初始化权重，只适合执行 smoke，不能判断模型精度。当前 forward 驱动也不提供完整 GLM reference 精度判定。
+同样命令以 `SCHEDULING_MODE=dynamic` 单独启动进程做对照。静态运行可加 `--check-output --output-dir DIR` 检查有限值并保存 logits，其他模式加 `--check-output --reference-dir DIR` 比较同一 fixture 的输出。参考文件必须使用相同 checkpoint、层数、TP 和请求数据；模式对照不能替代完整模型的框架精度验收。日志中的 `static warmup` 给出候选是否采用及基线/候选耗时；SUMMARY 的稳态平均值跳过第一轮。`--weights synthetic` 使用未初始化权重，只适合执行 smoke，不能判断模型精度。
 
 TP 测试在每个 rank 启动相同模式、层数、batch 列表和迭代数，设置不同 `--rank`/`--device_id`、相同 `--tp_size`。沿用已有 HCCL/SHMEM 初始化；多卡首次验证建议使用超时，并先验证 4 层 BS8。
 
@@ -69,7 +76,7 @@ python3 tools/profile/static_to_json.py static_profile
 
 CPU 模式/缓存、真实 target/MTP capture 方法与 trace 频率回归 11 项、MoE Session 回归 5 项、retained-output 回归 8 项、动静态完成协议回归 1 项通过。Host 编排测试通过，新增 32/36 核满宽 MIX 的乱序节点和加权/轮转配对覆盖。
 
-A5 实机 GLM target/MTP、真实权重精度、SHMEM 多卡和性能待测试。上述编译与 CPU 回归不能替代设备验证。
+A5 实机后续结果（2026-10-15）：Release 真实权重完整 78 层 target TP8，BS1/2/4/8/16 均完成实际静态 warmup、3 次 replay 和 logits 有限值检查，八个 rank 正常退出。保留原动态 fusion 实现，4 层 TP1 五种 BS 的动态/静态 logits 对照通过。真实 NextN 权重 MTP TP1、BS1、三步图也完成 warmup 和 3 次有限值 replay。完整框架精度、多卡 MTP 与正式服务请求仍未验收；详细 fixture、日志及边界见交接文档。
 
 ## AICore 故障 PC 定位
 

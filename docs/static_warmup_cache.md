@@ -1,6 +1,6 @@
 # 静态调度、图缓存与 HBM warmup
 
-对外只新增 `SCHEDULING_MODE`，默认 `dynamic`，可设置为 `static`。在启动入口读取并校验一次，后续构图、图缓存预热和 launch 使用保存的模式，不再次读取环境变量。Python model/runtime 共用 `blockrt.scheduling` 的启动快照；Qwen 在 `megaInit` 保存模式，并提供只读查询。
+对外只新增 `SCHEDULING_MODE`，默认 `dynamic`。BlockRT/GLM 支持 `dynamic`（动态调度、开启跨算子静态 fusion）、`static`（静态调度、关闭跨算子 fusion）。在启动入口读取并校验一次，后续构图、图缓存预热和 launch 使用保存的模式，不再次读取环境变量。Python model/runtime 共用 `blockrt.scheduling` 的启动快照；原生 Qwen 在 `megaInit` 保存 `dynamic|static` 模式，并提供只读查询。
 
 ```bash
 export SCHEDULING_MODE=static
@@ -8,7 +8,7 @@ export SCHEDULING_MODE=static
 
 ## 固定执行策略
 
-动态模式保留原 AICPU 调度。静态模式采用固定队列，自动使用重复通知合并和 bypass counter 轮询。实际图预热时自动做 HBM tune，不需要独立的 tune、notify、bypass 开关。
+`dynamic` 保留原 AICPU 调度，不执行静态队列校准。`static` 采用固定队列，自动使用重复通知合并和 bypass counter 轮询。实际图预热时自动做 HBM tune，不需要独立的 tune、notify、bypass 开关。
 
 内部校准流程：基线稳定运行 2 次 → HBM 采样 3 次 → host 按 tile 求中位数 → 构造加权候选 → 关闭采样交替对照两轮，每轮每策略测量 6 次 → 候选收益超过 1% 时采用，否则保留基线。这些是内部策略常量。
 
@@ -49,4 +49,4 @@ bash examples/models/qwen3-30B/run_qwen3_benchmark.sh bench
 
 合并配置前，A3 卡 4、真实 Qwen BF16、TP1、完整 48 层，BS1/2/4/8/16 各模式 60 次对照，自动编排稳态收益为 16.69% / 15.97% / 20.66% / 18.67% / 19.06%。原始 JSON 的旧模式标签仅用于历史记录；当前 static 自动采用同一套校准与通知策略。详见 [static_warmup_batch_sweep.md](static_warmup_batch_sweep.md)。
 
-完整 48 层精度仍按当前安排暂缓；GLM 真实权重/SHMEM 多卡尚未做本次实机回归。
+完整 48 层 Qwen 精度仍按当前安排暂缓。2026-10-15，A5 GLM 真实权重完整 78 层 TP8 的静态 warmup/replay 和有限值检查已通过，覆盖 BS1/2/4/8/16；MTP TP1 三步图执行也通过。模型框架精度与服务验收边界见 [a5_glm52_debug_handoff.md](a5_glm52_debug_handoff.md)。

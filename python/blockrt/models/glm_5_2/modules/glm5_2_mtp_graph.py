@@ -183,7 +183,6 @@ class Glm52MTPGraphRunner(nn.Module):
         graph = capture.build(
             device_id=self.device_id,
             **moe_callback_options(self.num_experts, self.skip_steps),
-            enable_static_fusion=True,
         )
         if self.proposer.mtp_model.tp_rank == 0:
             # Use post-fusion op names from C++ Session (authoritative — matches
