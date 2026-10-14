@@ -1,5 +1,7 @@
 # A5 GLM5.2 静态调度测试
 
+环境侧 Codex 故障接手请先阅读 [a5_glm52_debug_handoff.md](a5_glm52_debug_handoff.md)。
+
 分支：`codex/a3-static-scheduling`。运行配置仍只新增 `SCHEDULING_MODE=dynamic|static`，默认 dynamic，在 Python 入口导入时读取一次；切换模式需要重新启动进程。
 
 ## 实现
