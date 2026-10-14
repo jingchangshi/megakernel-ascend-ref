@@ -659,6 +659,14 @@ int get_op_addr(const OpHandle &handle, void *&addr, int64_t &mixAivoffset)
         std::cerr << "MEGA Error: get_addr_offset failed for " << handle.kernelName << std::endl;
         return -1;
     }
+    // Correlate device fault PCs with separately registered operator binaries.
+    // entry is the registered global symbol, not the ELF image base. Debug only.
+    mk_debug("[mega_op_address] kernel=%s object=%s entry=%p impl=%p vector=%p",
+        handle.kernelName, handle.objectPath, addr,
+        reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(addr) + addrOffset),
+        is_mix_op_type(handle.kernel_type)
+            ? reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(addr) + addrOffset + mixAivoffset)
+            : nullptr);
     addr = reinterpret_cast<void *>(reinterpret_cast<uintptr_t>(addr) + addrOffset);
     return 0;
 }

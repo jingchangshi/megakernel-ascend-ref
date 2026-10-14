@@ -68,3 +68,26 @@ python3 tools/profile/static_to_json.py static_profile
 CPU 模式/缓存、真实 target/MTP capture 方法与 trace 频率回归 11 项、MoE Session 回归 5 项、retained-output 回归 8 项、动静态完成协议回归 1 项通过。Host 编排测试通过，新增 32/36 核满宽 MIX 的乱序节点和加权/轮转配对覆盖。
 
 A5 实机 GLM target/MTP、真实权重精度、SHMEM 多卡和性能待测试。上述编译与 CPU 回归不能替代设备验证。
+
+## AICore 故障 PC 定位
+
+若设备日志报告 scalar GM 地址非法或 timeout/trap，先保留同一 PID 的完整启动命令与首个故障记录。Cube 等待超时和 Vector 非法地址可能出现在同一任务中；仅靠超时不能确定根因。
+
+Debug runtime 在算子地址首次解析时输出 `[mega_op_address]`，包含 object 路径、注册 entry、Cube/单核 impl、MIX Vector impl。地址不代表 ELF image base；结合对应 object 的 `nm -n -C` 与故障 PC 定位函数。重新启动进程后加载地址可能变化，必须匹配同一次运行。Release 没有这条日志。
+
+无需重编译全部算子，仅构建 Debug runtime（此前已经按 A5 完整编译）：
+
+```bash
+ENABLE_PLATFORM_A5=ON ENABLE_PLATFORM_A3=OFF ENABLE_PRE_DISPATCH=ON \
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DAICORE_ARCH:STRING=c310
+cmake --build build --target build_libmega -j8
+cp build/blade/runtime/libmega.so output/lib/libmega.so
+```
+
+在设备已恢复可执行的状态下，使用原命令的最小层数/BS/TP 复现并保留 stdout/stderr，例如 `原启动命令 2>&1 | tee a5-static-debug.log`。提取本次运行的加载地址：
+
+```bash
+grep '\[mega_op_address\]' a5-static-debug.log
+```
+
+与同一 PID 的新 plog 中 `current:`、`errcode:`、`kernel_name` 一起提供，旧进程的 PC 不能直接套用新进程加载地址。定位完成后恢复 `CMAKE_BUILD_TYPE=Release` 并重新构建 runtime。
