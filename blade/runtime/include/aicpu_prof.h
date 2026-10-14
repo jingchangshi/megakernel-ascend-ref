@@ -24,6 +24,7 @@ struct trace_event {
     int32_t tid;
     uint64_t ts;
     uint64_t dur;
+    uint64_t graph_id;  /* 0 = legacy/unset; >0 = graph identity from aclrtLaunchMegaWithGraphId */
 };
 
 #define PROFILE_EVENTS_PER_CPU (PROFILE_SPACE / sizeof(struct trace_event))
@@ -56,12 +57,18 @@ extern unsigned long int g_cur_event_id[MAX_CPU_DIM * LONG_STRIPE];
 extern int g_cpu_dim;
 extern bool g_profile_enabled;
 extern int g_profile_filter_level;
+/* Per-thread current graph identity. Set by SET_PROFILE_GRAPH_ID() before
+ * PROFILE_BEGIN/END within a launch scope so every recorded event carries the
+ * graph that produced it. 0 = legacy/unset (target model by convention).
+ * Thread-local because each AICPU scheduler thread services one launch at a
+ * time and draft/target may run on different threads in future. */
+extern thread_local uint64_t g_current_graph_id;
 
 int profile_init(int cpu_dim, bool enabled, int filter_level);
-STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur);
+STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur, uint64_t graph_id);
 void profile_dump(int cpuid);
 
-STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur)
+STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char *cat, const char *name, int32_t pid, int32_t tid, uint64_t ts, uint64_t dur, uint64_t graph_id)
 {
     if (offset >= PROFILE_SPACE * g_cpu_dim) {
         return;
@@ -76,27 +83,41 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
     te->tid = tid;
     te->ts = ts;
     te->dur = dur;
+    te->graph_id = graph_id;
 }
 
 #define INIT_PROFILE(cpudim, enabled, filter_level) \
     MK_ASSERT(0 == profile_init(cpudim, enabled, filter_level));
 
+/* Set the current graph identity for all subsequent PROFILE_BEGIN/END events
+ * on this thread. Call this once per launch scope, before any PROFILE_BEGIN.
+ *   graphId  graph identity from aclrtLaunchMegaWithGraphId (0 = legacy/unset)
+ * Convention: target model uses graphId=1, draft/MTP uses graphId=2.
+ * Pass 0 to reset (legacy behavior — events tagged graph_id=0). */
+#define SET_PROFILE_GRAPH_ID(graphId) \
+    g_current_graph_id = (graphId);
+
 #define PROFILE_BEGIN_L(EVENT_ID, LEVEL) \
     uint64_t tpBegin##EVENT_ID = 0; \
-    if (g_profile_enabled && LEVEL <= g_profile_filter_level) { \
-        TRACE_BEGIN(EVENT_ID) \
+    if (unlikely(g_profile_enabled)) { \
+        if (LEVEL <= g_profile_filter_level) { \
+            TRACE_BEGIN(EVENT_ID) \
+        } \
     }
 
 #define PROFILE_END_L(EVENT_ID, LEVEL, cpuid) \
     uint64_t tpEnd##EVENT_ID = 0; \
-    if (g_profile_enabled && LEVEL <= g_profile_filter_level) { \
-        TRACE_END(EVENT_ID) \
-        unsigned long int *eventId = &g_cur_event_id[(cpuid) * LONG_STRIPE]; \
-        if (*eventId < PROFILE_EVENTS_PER_CPU) { \
-            profile_record((PROFILE_SPACE * (cpuid)) + (*eventId * sizeof(struct trace_event)), \
-                'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
-                rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID)); \
-            ++(*eventId); \
+    if (unlikely(g_profile_enabled)) { \
+        if (LEVEL <= g_profile_filter_level) { \
+            TRACE_END(EVENT_ID) \
+            unsigned long int *eventId = &g_cur_event_id[(cpuid) * LONG_STRIPE]; \
+            if (*eventId < PROFILE_EVENTS_PER_CPU) { \
+                profile_record((PROFILE_SPACE * (cpuid)) + (*eventId * sizeof(struct trace_event)), \
+                    'X', "aicpu_op", #EVENT_ID, 1234, cpuid, \
+                    rdtsc_elapsed_ns(0, tpBegin##EVENT_ID), rdtsc_elapsed_ns(tpBegin##EVENT_ID, tpEnd##EVENT_ID), \
+                    g_current_graph_id); \
+                ++(*eventId); \
+            } \
         } \
     }
 
@@ -104,7 +125,7 @@ STATIC_INLINE void profile_record(uint64_t offset, const char phase, const char 
 #define PROFILE_END(EVENT_ID, cpuid) PROFILE_END_L(EVENT_ID, LOG_LEVEL_0, cpuid)
 
 #define PROFILE_DUMP(cpuid) \
-if (g_profile_enabled) { profile_dump(cpuid); }
+if (unlikely(g_profile_enabled)) { profile_dump(cpuid); }
 
 #ifdef __cplusplus
 };

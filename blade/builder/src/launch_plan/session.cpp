@@ -217,6 +217,16 @@ void Session::build() {
     buildOpGraph();
     OpGraph graph = gb_->buildOpGraph();
 
+    // Cache post-fusion op names in final opId order.  Static fusion (if
+    // enabled in buildOpGraph) has already merged op groups and remapped IDs
+    // at this point, so graph.ops[i].name matches the opId the C++ runtime
+    // uses in profile events.  Python profiling reads this via getOpNames().
+    fusedOpNames_.clear();
+    fusedOpNames_.reserve(graph.ops.size());
+    for (const auto &op : graph.ops) {
+        fusedOpNames_.push_back(op.name.empty() ? op.type : op.name);
+    }
+
     LaunchPlanner compiler;
     CompileOptions opts;
     opts.mega_kernel_home = desc_.megaKernelHome;

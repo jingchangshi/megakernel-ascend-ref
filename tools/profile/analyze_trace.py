@@ -21,10 +21,15 @@ def parse_json_file(file_path: str) -> List[Dict]:
 
 
 def find_work_entries(data: List[Dict]) -> List[Dict]:
-    """找到所有cat为aicpu_op且name为work的条目"""
+    """找到所有cat为aicpu_op且name为work的条目
+
+    支持Plan C的graph_id区分：当to_json.py检测到graph_id→model_tag映射时，
+    会将work重命名为target_work/draft_work。此函数同时匹配这三种名称。
+    """
     work_entries = []
+    work_names = {"work", "target_work", "draft_work"}
     for entry in data:
-        if entry.get('cat') in ['aicpu_op', 'aicpu_o'] and entry.get('name') == 'work':
+        if entry.get('cat') in ['aicpu_op', 'aicpu_o'] and entry.get('name') in work_names:
             work_entries.append(entry)
     return work_entries
 

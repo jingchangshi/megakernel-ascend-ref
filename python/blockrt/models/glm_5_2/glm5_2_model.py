@@ -216,6 +216,7 @@ class Glm52MegaModel(nn.Module):
         tp_rank: int = 0,
     ):
         super().__init__()
+        self.tp_rank = tp_rank
         self.model_args = model_args
 
         # Transformer body — produces the ``model.`` prefix in param names.

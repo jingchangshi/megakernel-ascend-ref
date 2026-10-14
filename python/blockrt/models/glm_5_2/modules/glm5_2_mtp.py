@@ -170,7 +170,7 @@ class Glm52MTPModel(nn.Module):
         )
         if self.num_mtp_layers <= 0:
             raise ValueError("num_nextn_predict_layers must be greater than zero")
-
+        self.tp_rank = tp_rank
         self.layers = nn.ModuleList([
             Glm52MTPDecoderLayer(
                 model_args,

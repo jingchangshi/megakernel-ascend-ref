@@ -46,6 +46,7 @@ class TraceEvent:
     tid: int
     ts: int      # nanoseconds (relative to rdtsc start)
     dur: int     # nanoseconds
+    graph_id: int = 0  # 0 = legacy/unset; 1 = target; 2 = draft (convention)
 
 
 @dataclass
@@ -92,10 +93,14 @@ def parse_trace_file(filepath: str) -> List[TraceEvent]:
                 continue
             if line.startswith("#"):
                 continue
-            parts = line.split(None, 6)
+            parts = line.split()
+            # Accept 7-field (legacy) and 8-field (with graph_id) formats:
+            #   7-field:  ph cat name pid tid ts dur
+            #   8-field:  ph cat name pid tid ts dur graph_id
             if len(parts) < 7:
                 continue
             try:
+                graph_id = int(parts[7]) if len(parts) >= 8 else 0
                 ev = TraceEvent(
                     phase=parts[0],
                     cat=parts[1],
@@ -104,6 +109,7 @@ def parse_trace_file(filepath: str) -> List[TraceEvent]:
                     tid=int(parts[4]),
                     ts=int(parts[5]),
                     dur=int(parts[6]),
+                    graph_id=graph_id,
                 )
                 events.append(ev)
             except (ValueError, IndexError):
