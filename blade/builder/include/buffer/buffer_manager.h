@@ -12,7 +12,7 @@
 #include "buffer/tensor_bindings.h"
 #include "memory_planner.h"
 #include "launch_plan/launch_plan.h"
-#include "error_code.h"
+#include "logger.h"
 
 namespace mk {
 
@@ -31,8 +31,13 @@ public:
 
         const size_t persistentBytes = poolSize(plan_.memoryPlan, MemoryPool::Persistent);
         const size_t recyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::Recyclable);
-        const size_t shmemBytes = poolSize(plan_.memoryPlan, MemoryPool::ShmemRecyclable);
-        constexpr size_t kAllReduceSyncReserve = 2 * 8 * 16 * sizeof(int32_t);
+        const size_t shmemPersistentBytes = poolSize(plan_.memoryPlan, MemoryPool::ShmemPersistent);
+        const size_t shmemRecyclableBytes = poolSize(plan_.memoryPlan, MemoryPool::ShmemRecyclable);
+        // Layout: [0, persistentReserve) per-op sync/flags;
+        //         [persistentReserve, ...) shared stage workspace.
+        // persistentBytes is the fixed reserve (see kShmemPersistentReserve),
+        // not the sum of live sync tensors ¡ª keeps stage base stable for MTP.
+        const size_t totalShmemBytes = shmemPersistentBytes + shmemRecyclableBytes;
         void *Pptr = nullptr, *Rptr = nullptr;
         if (persistentBytes) {
             MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Pptr, persistentBytes, ACL_MEM_MALLOC_HUGE_FIRST));
@@ -40,10 +45,18 @@ public:
         if (recyclableBytes) {
             MK_ASSERT(ACL_ERROR_NONE == aclrtMalloc(&Rptr, recyclableBytes, ACL_MEM_MALLOC_HUGE_FIRST));
         }
-        if (shmemBytes > kAllReduceSyncReserve) {
-            MK_ASSERT(memoryState_.shmemBasePtr != nullptr );
-            MK_ASSERT(shmemBytes < memoryState_.shmemSize);
+        if (totalShmemBytes) {
+            MK_ASSERT(memoryState_.shmemBasePtr != nullptr);
+            if (totalShmemBytes > memoryState_.shmemSize) {
+                mk_err(
+                    "[allocate]Total SHMEM bytes %d exceeds available size %d", totalShmemBytes, memoryState_.shmemSize
+                );
+            }
+            MK_ASSERT(totalShmemBytes <= memoryState_.shmemSize);
         }
+
+        memoryState_.shmemRecyclableBaseOffset = shmemPersistentBytes;
+
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Persistent)] = Pptr;
         memoryState_.managedBasePtrs[static_cast<size_t>(MemoryPool::Recyclable)] = Rptr;
 
@@ -168,6 +181,8 @@ public:
             return resolveManagedPtr(tensorId);
         } else if (addr.pool == MemoryPool::ShmemRecyclable) {
             return resolveShmemRecyclablePtr(tensorId);
+        } else if (addr.pool == MemoryPool::ShmemPersistent) {
+            return resolveShmemPersistentPtr(tensorId);
         }
         return nullptr;
     }
@@ -181,7 +196,9 @@ private:
         case MemoryPool::Recyclable:
             return plan.poolBytesRecyclable;
         case MemoryPool::ShmemRecyclable:
-            return plan.poolBytesShmem;
+            return plan.poolBytesShmemRecyclable;
+        case MemoryPool::ShmemPersistent:
+            return plan.poolBytesShmemPersistent;
         default:
             return 0;
         }
@@ -211,7 +228,15 @@ private:
     void *resolveShmemRecyclablePtr(int tensorId) const {
         const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
         auto *base = static_cast<uint8_t *>(memoryState_.shmemBasePtr);
-        //    static_cast<uint8_t *>(memoryState_.managedBasePtrs.at(static_cast<size_t>(addr.pool)));
+        if (!base) {
+            return nullptr;
+        }
+        return base + memoryState_.shmemRecyclableBaseOffset + addr.offset;
+    }
+
+    void *resolveShmemPersistentPtr(int tensorId) const {
+        const auto &addr = plan_.memoryPlan.addrByTensor.at(static_cast<size_t>(tensorId));
+        auto *base = static_cast<uint8_t *>(memoryState_.shmemBasePtr);
         if (!base) {
             return nullptr;
         }

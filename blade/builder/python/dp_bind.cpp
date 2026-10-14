@@ -30,6 +30,7 @@ PYBIND11_MODULE(ascendmk_dp, m) {
         .value("Recyclable", mk::MemoryPool::Recyclable)
         .value("External", mk::MemoryPool::External)
         .value("ShmemRecyclable", mk::MemoryPool::ShmemRecyclable)
+        .value("ShmemPersistent", mk::MemoryPool::ShmemPersistent)
         .export_values();
 
     py::class_<OutputTileBuilderBind>(m, "OutputTileBuilder").def(py::init<mk::OutputTileBuilder>())

@@ -25,6 +25,7 @@ enum class MemoryPool : uint8_t {
     Recyclable = 1,
     External = 2,
     ShmemRecyclable = 3,
+    ShmemPersistent = 4,
 };
 
 inline size_t dtype_size(DType dt) {

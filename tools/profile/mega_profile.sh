@@ -95,7 +95,7 @@ fi
 declare -a SOURCES=()
 for dump_dir in "${DUMP_DIRS[@]}"; do
     [[ -d "$dump_dir" ]] || { echo "ERROR: dump directory not found: $dump_dir" >&2; exit 2; }
-    # aicpu_manager.cpp writes profiling data below /var/log/npu/hisi_logs.
+    # aicpu_manager.cpp writes profiling data below /var/log/npu/slog/debug.
     # Keep recursive discovery for dumps produced by older device-<id> layouts.
     while IFS= read -r d; do SOURCES+=("$d"); done < <(
         find "$dump_dir" -type f \

@@ -120,7 +120,7 @@ void profile_dump(int cpuid)
 {
     MK_ASSERT(cpuid < g_cpu_dim);
     char filename[256];
-    sprintf_s(filename, sizeof(filename), "/var/log/npu/hisi_logs/raw_profile_%d.data", cpuid);
+    sprintf_s(filename, sizeof(filename), "/var/log/npu/slog/debug/raw_profile_%d.data", cpuid);
 
     // Each AICPU thread owns a distinct file. Truncate it for this dump so a
     // new workload can never append events to stale profiling data.
@@ -153,7 +153,7 @@ extern "C" __attribute__((constructor)) void preload(int32_t argc, char** argv)
 {
     int cpu = sched_getcpu();
 
-    std::string device_log_path = "/var/log/npu/hisi_logs/mega_pk_log.log";
+    std::string device_log_path = "/var/log/npu/slog/debug/mega_pk_log.log";
     mk_logger_init_with_path(device_log_path.c_str());
     mk_info("\n\n\n");
     mk_info("preload start %s", argv[0]);
@@ -458,7 +458,7 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
 int DumpAicoreProf(AicCtx* ctx, int tid)
 {
     char filename[256];
-    sprintf(filename, "/var/log/npu/hisi_logs/raw_profile_aicore_%d.data", tid);
+    sprintf(filename, "/var/log/npu/slog/debug/raw_profile_aicore_%d.data", tid);
     // AICore metric buffers are reset before every forward. Truncate stale
     // data on the first dump in this process, then append each forward once so
     // the final trace retains the original multi-iteration layout without
