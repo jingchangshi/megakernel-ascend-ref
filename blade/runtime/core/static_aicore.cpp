@@ -26,7 +26,12 @@ inline[aicore] void RunStaticTaskLoop(__gm__ AicCtx *ctx, __gm__ StaticAicCtx *f
         if constexpr (PROFILE_AICORE || SAMPLE_COSTS)
             start = get_sys_cnt();
         auto *task = &tasks[tiles[position++]];
-        if (!ExecuteTile<PROFILE_AICORE, true, SAMPLE_COSTS, PROFILE_AICORE>(
+#ifdef ENABLE_PLATFORM_A5
+        constexpr bool separateInlineWait = true;
+#else
+        constexpr bool separateInlineWait = PROFILE_AICORE;
+#endif
+        if (!ExecuteTile<PROFILE_AICORE, true, SAMPLE_COSTS, separateInlineWait>(
                 ctx, task, metrics, state, start))
             break;
         PublishTile<PROFILE_AICORE, SAMPLE_COSTS>(ctx, state, metrics, position - 1);

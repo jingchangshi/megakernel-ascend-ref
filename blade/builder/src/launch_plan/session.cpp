@@ -300,10 +300,22 @@ StaticTuningResult Session::warmupStatic(uint64_t streamAddr) {
     if (staticTuned_)
         return staticTuning_;
     auto stream = reinterpret_cast<aclrtStream>(streamAddr);
+#ifdef DEBUG_ENABLE
+    uint32_t warmupLaunch = 0;
+#endif
     auto launch = [&](const StaticSchedule &schedule, std::vector<double> *costs) {
+#ifdef DEBUG_ENABLE
+        std::cerr << "[static_warmup] graph=" << graphId_ << " launch=" << ++warmupLaunch
+                  << " sample=" << (costs != nullptr) << " begin" << std::endl;
+#endif
         int ret = detail::launchStatic(plan_->opHandles.data(), plan_->opHandles.size(), schedule,
             stream, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), graphId_, false, detail::StaticLaunchOptions::sample(costs));
-        return ret ? ret : aclrtSynchronizeStream(stream);
+        if (!ret)
+            ret = aclrtSynchronizeStream(stream);
+#ifdef DEBUG_ENABLE
+        std::cerr << "[static_warmup] launch=" << warmupLaunch << " end ret=" << ret << std::endl;
+#endif
+        return ret;
     };
     staticTuning_ = tuneStaticSchedule(plan_->ctx, plan_->opHandles, staticSchedule_, launch);
     staticTuned_ = true;

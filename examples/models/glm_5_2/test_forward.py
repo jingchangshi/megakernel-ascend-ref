@@ -122,19 +122,19 @@ def main():
     # Persistent model state is shared by every cached BS graph, matching the
     # service path. Only request-shaped tensors are recreated per batch size.
     shared_k_cache = [
-        torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+        torch.zeros((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
     shared_v_cache = [
-        torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+        torch.zeros((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
     shared_index_k_buffer = [
-        torch.empty(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
+        torch.zeros(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
     shared_index_k_scale_buffer = [
-        torch.empty(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
+        torch.ones(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
         for _ in range(num_layers)
     ]
 
@@ -149,16 +149,19 @@ def main():
         forward_batch_info.mlp_input_overrides = None
         forward_batch_info.gate_up_output_overrides = None
         forward_batch_info.swiglu_output_overrides = None
-        forward_batch_info.mla_cos_cache = torch.empty(
+        # Deterministic execution fixture: identity RoPE and a zero KV prefix.
+        forward_batch_info.mla_cos_cache = torch.ones(
             (num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
-        forward_batch_info.mla_sin_cache = torch.empty(
+        forward_batch_info.mla_sin_cache = torch.zeros(
             (num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
         forward_batch_info.k_cache = shared_k_cache
         forward_batch_info.v_cache = shared_v_cache
         forward_batch_info.slot_mapping = torch.arange(
             4, 4 + num_tokens, dtype=torch.int64).reshape(num_tokens, 1).npu()
-        forward_batch_info.index_cos_sin_cache = torch.empty(
-            (num_tokens, 64), dtype=torch.bfloat16).npu()
+        forward_batch_info.index_cos_sin_cache = torch.cat((
+            torch.ones((num_tokens, 32), dtype=torch.bfloat16),
+            torch.zeros((num_tokens, 32), dtype=torch.bfloat16),
+        ), dim=-1).npu()
         forward_batch_info.index_rope_positions = torch.arange(
             num_tokens, dtype=torch.int64).npu()
         forward_batch_info.q_seq_len = torch.tensor(

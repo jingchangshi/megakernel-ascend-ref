@@ -133,6 +133,65 @@ int main() {
 
 
 class CompletionProtocolTest(unittest.TestCase):
+    def test_downstream_notification_keeps_signed_atomic_value(self):
+        source = (ROOT / 'blade/runtime/core/aicore_task.h').read_text()
+        start = source.index('inline[aicore] void notifyDownstream(')
+        body = source[start:source.index('\n}\n', start) + 3]
+        body = body.replace('inline[aicore]', 'inline')
+        harness = r'''
+#include "utils.h"
+#include <cassert>
+#include <cstring>
+constexpr int SINGLE_CACHE_LINE = 0, CACHELINE_OUT = 0;
+void set_atomic_none() {}
+void set_atomic_add() {}
+void set_atomic_s32() {}
+void dcci(void*, int, int) {}
+// CANN st_atomic performs the conversion to its destination's pointee type
+// before the configured s32 atomic add writes four bytes to the counter.
+template <class T> void st_atomic(int64_t value, T* dst) {
+    int32_t current;
+    std::memcpy(&current, dst, sizeof(current));
+    current += static_cast<T>(value);
+    std::memcpy(dst, &current, sizeof(current));
+}
+namespace AscendC {
+template <class T> T AtomicAdd(T* dst, T value) {
+    static_assert(std::is_same_v<T, int32_t>);
+    T previous = *dst;
+    *dst += value;
+    return previous;
+}
+}
+'''
+        harness += body + r'''
+int main() {
+    struct Storage { int32_t counts[4]; uint32_t deps[3]; } storage{
+        {1, 3, 257, 77}, {0, 4, 8}};
+    CounterSyncInfo info{};
+    info.depListOffset = offsetof(Storage, deps);
+    auto* base = reinterpret_cast<uint8_t*>(&storage);
+    notifyDownstream(&info, 3, base);
+    assert(storage.counts[0] == 0);
+    assert(storage.counts[1] == 2 && storage.counts[2] == 256);
+    info.depListOffset += sizeof(uint32_t);
+    notifyDownstream(&info, 1, base);
+    notifyDownstream(&info, 1, base);
+    assert(storage.counts[1] == 0);
+    assert(storage.counts[2] == 256 && storage.counts[3] == 77);
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='mk_atomic_') as tmp:
+            src, exe = Path(tmp) / 'notify.cpp', Path(tmp) / 'notify'
+            src.write_text(harness)
+            for platform in ('A3', 'A5'):
+                subprocess.run(['g++', '-std=c++17', '-O2',
+                                '-I' + str(ROOT / 'blade/runtime/include'),
+                                '-I' + str(ROOT / 'blade/builder/include'),
+                                f'-DENABLE_PLATFORM_{platform}',
+                                str(src), '-o', str(exe)], check=True)
+                subprocess.run([str(exe)], check=True)
+
     def test_platform_and_predispatch_matrix(self):
         source = SOURCE.read_text()
         body = source[source.index('struct CheckCompleteResult {'):

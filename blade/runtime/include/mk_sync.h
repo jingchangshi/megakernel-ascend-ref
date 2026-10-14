@@ -53,18 +53,26 @@ constexpr uint16_t MK_SYNC_BYPASS_FLAG = 1U << 8;
 
 #if defined(__CCE_AICORE__)
 
-// Scalar atomic add without the general atomicAdd helper's pipeline setup.
-// Keep it a macro so fused kernels only compile these intrinsics when used.
+// Keep it a macro so fused kernels compile the intrinsics only when used.
+#ifdef ENABLE_PLATFORM_A5
+#define MK_ATOMIC_ADD_S32(dst, value)                                                        \
+    do {                                                                                    \
+        __gm__ int32_t *mkAtomicDst = (dst);                                                  \
+        AscendC::AtomicAdd(mkAtomicDst, static_cast<int32_t>(value));                          \
+        dcci(mkAtomicDst, SINGLE_CACHE_LINE, CACHELINE_OUT);                                  \
+    } while (0)
+#else
 #define MK_ATOMIC_ADD_S32(dst, value)                                                            \
     do {                                                                                         \
         __gm__ int32_t *mkAtomicDst = (dst);                                                     \
         set_atomic_none();                                                                       \
         set_atomic_add();                                                                        \
         set_atomic_s32();                                                                        \
-        st_atomic(static_cast<int32_t>(value), reinterpret_cast<__gm__ uint8_t *>(mkAtomicDst)); \
+        st_atomic(static_cast<int32_t>(value), mkAtomicDst);                                  \
         dcci(mkAtomicDst, SINGLE_CACHE_LINE, CACHELINE_OUT);                                     \
         set_atomic_none();                                                                       \
     } while (0)
+#endif
 
 inline __aicore__ void mkSyncWait(MkSyncCtx sc)
 {

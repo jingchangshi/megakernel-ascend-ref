@@ -51,11 +51,19 @@ inline[aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint16
     __gm__ uint8_t *countersBase) {
     __gm__ uint32_t *depList = reinterpret_cast<__gm__ uint32_t *>(countersBase + info->depListOffset);
     set_atomic_none();
+#ifndef ENABLE_PLATFORM_A5
     set_atomic_add();
     set_atomic_s32();
+#endif
     for (int i = 0; i < depCount; ++i) {
         __gm__ uint8_t *dst = countersBase + depList[i];
-        st_atomic(-1, dst);
+#ifdef ENABLE_PLATFORM_A5
+        // C310 has a typed scalar atomic instruction. Legacy st_atomic uses
+        // ambient atomic configuration and can narrow/convert the decrement.
+        AscendC::AtomicAdd(reinterpret_cast<__gm__ int32_t *>(dst), int32_t{-1});
+#else
+        st_atomic(-1, reinterpret_cast<__gm__ int32_t *>(dst));
+#endif
         dcci((__gm__ int32_t *)dst, SINGLE_CACHE_LINE, CACHELINE_OUT);
         __asm__ __volatile__("");
     }
@@ -178,8 +186,30 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
         pipe_barrier(PIPE_ALL);
         AddMetricStatistic(metrics, ele.opId, 7777, t9);
     }
+#ifdef ENABLE_PLATFORM_A5
+    constexpr bool waitFromGm = SEPARATE_INLINE_WAIT;
+#else
+    constexpr bool waitFromGm = false;
+#endif
+    uint64_t waitTicks = 0;
+    if constexpr (waitFromGm) {
+        // Keep static dependency pointers in GM instead of a local MkSyncCtx
+        // whose storage crosses separately compiled C310 operator calls.
+        uint64_t waitStart = 0;
+        if constexpr (PROFILE_AICORE || SAMPLE_COSTS)
+            waitStart = get_sys_cnt();
+        for (uint16_t i = 0; i < myCount; ++i) {
+            auto *counter = reinterpret_cast<__gm__ int32_t *>(
+                countersBase + localSyncInfo->myCounter[i]);
+            while (AscendC::ReadGmByPassDCache(counter) != 0) {}
+        }
+        if constexpr (PROFILE_AICORE)
+            AddMetricStatistic(metrics, ele.opId, 8888, waitStart);
+        if constexpr (SAMPLE_COSTS)
+            waitTicks = get_sys_cnt() - waitStart;
+    }
     MkSyncCtx syncCtx{};
-    if constexpr (SYNC_METADATA) {
+    if constexpr (SYNC_METADATA && !waitFromGm) {
         if (hasSyncInfo) {
             syncCtx.myCount = (skipPreDispatch == 0) ? myCount : 0;
             for (uint16_t i = 0; i < syncCtx.myCount; i++) {
@@ -200,18 +230,21 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
     uint64_t t1 = 0;
     uint64_t dispatchTicks = 0;
     if constexpr (SAMPLE_COSTS)
-        dispatchTicks = get_sys_cnt() - t9;
+        dispatchTicks = get_sys_cnt() - t9 - waitTicks;
 
     if (static_cast<uint32_t>(kernelType) & TRITON_FLAG) {
         TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(func);
         GM_ADDR usrWorkspace = (GM_ADDR)(ctx->workspace);
         if constexpr (PROFILE_AICORE) {
             uint64_t t0 = get_sys_cnt();
-            MK_SYNC_WAIT(syncCtx);
-            AddMetricStatistic(metrics, ele.opId, 8888, t0);
+            if constexpr (!waitFromGm)
+                MK_SYNC_WAIT(syncCtx);
+            if constexpr (!waitFromGm)
+                AddMetricStatistic(metrics, ele.opId, 8888, t0);
             t1 = get_sys_cnt();
         } else {
-            MK_SYNC_WAIT(syncCtx);
+            if constexpr (!waitFromGm)
+                MK_SYNC_WAIT(syncCtx);
             if constexpr (SAMPLE_COSTS)
                 t1 = get_sys_cnt();
         }
@@ -239,23 +272,34 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
                 // Traces and cost sampling exclude dependency wait from operator work;
                 // ordinary inline kernels keep their Init/wait order.
                 uint64_t t0 = get_sys_cnt();
-                MK_SYNC_WAIT(syncCtx);
-                if constexpr (PROFILE_AICORE)
+                if constexpr (!waitFromGm)
+                    MK_SYNC_WAIT(syncCtx);
+                if constexpr (PROFILE_AICORE && !waitFromGm)
                     AddMetricStatistic(metrics, ele.opId, 8888, t0);
                 syncCtx.myCount = 0;
             }
             t1 = get_sys_cnt();
             AscendCFuncSync ascendCFunc = reinterpret_cast<AscendCFuncSync>(func);
-            ascendCFunc(ios, args, tileId, tileCnt, syncCtx);
+            if constexpr (SEPARATE_INLINE_WAIT) {
+                // The wrapper has already completed the wait. Materializing
+                // and reloading that context across C310 indirect calls can
+                // fault on a later tile; the operator needs only an empty one.
+                ascendCFunc(ios, args, tileId, tileCnt, MkSyncCtx{});
+            } else {
+                ascendCFunc(ios, args, tileId, tileCnt, syncCtx);
+            }
         } else {
             AscendCFunc ascendCFunc = reinterpret_cast<AscendCFunc>(func);
             if constexpr (PROFILE_AICORE) {
                 uint64_t t0 = get_sys_cnt();
-                MK_SYNC_WAIT(syncCtx);
-                AddMetricStatistic(metrics, ele.opId, 8888, t0);
+                if constexpr (!waitFromGm)
+                    MK_SYNC_WAIT(syncCtx);
+                if constexpr (!waitFromGm)
+                    AddMetricStatistic(metrics, ele.opId, 8888, t0);
                 t1 = get_sys_cnt();
             } else {
-                MK_SYNC_WAIT(syncCtx);
+                if constexpr (!waitFromGm)
+                    MK_SYNC_WAIT(syncCtx);
                 if constexpr (SAMPLE_COSTS)
                     t1 = get_sys_cnt();
             }

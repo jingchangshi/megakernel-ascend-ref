@@ -4,9 +4,27 @@
 
 ## 目标与当前状态
 
-修复 GLM5.2 静态 warmup 的 AICore 执行异常，完成环境侧复现、定位和必要回归，提交并推送到 `codex/a3-static-scheduling`。保持动态模式可用。当前故障尚未修复，最近提交只增加了 Debug 地址定位日志。
+修复 GLM5.2 静态 warmup 的 AICore 执行异常，完成环境侧复现、定位和必要回归，提交并推送到 `codex/a3-static-scheduling`。保持动态模式可用。单层真实权重 GLM 的静态 warmup/replay 已实机通过，修复仍在回归中；4 层、动态模式、Release 和完整模型验证尚未完成。
 
-本地助手无法访问这台 A5 主机，以下实机证据来自用户粘贴。之前的编译和 CPU 检查不能视为 A5 实机通过。
+以下旧故障证据来自用户日志；现场续测结果单独列出。CPU 检查和编译通过不代表设备执行通过。
+
+## 现场续测进展（2026-10-14 22:30）
+
+已在本机 A5 device 0 继续开发，用户明确授权环境测试无需再次询问。远程 `mega_rebuild` 已 fetch，并将 `66a2d93f` 合入开发分支，合并提交 `e6b6805e`。以下实机结果更新此前“本地助手无法访问主机”的描述；单层已通过执行回归，完整 GLM 模型尚未验证。
+
+- 发现静态下游计数递减问题：`st_atomic(-1, uint8_t*)` 实机把初值 1 变成 256；仅改为 `int32_t*` 仍得到异常值 `0x7fff7fff`。改用 C310 原生 `AscendC::AtomicAdd<int32_t>` 后，Vector 依赖链完成 warmup 和 20 次变更输入 replay，CPU 精度通过。日志 `/tmp/a5-single-op/native-atomic-static-session.log`。
+- 静态 wrapper 的重复 inline 调用也有异常：1025 行 add_rms_norm、单 group、多 tile 曾在第二次调用附近失败；wrapper 先等待并传字面量空 `MkSyncCtx{}` 后，该用例普通执行、warmup、5 次 replay 精度通过。确切编译器/指令原因仍待定位。
+- 单个 BF16 `matmulA5`、Cube→Vector 和 Vector→Cube 依赖链都通过普通执行 CPU 精度、34 次 warmup launch、5 次 replay。日志 `/tmp/a5-single-op/matmul-timeout.log`、`matmul-cube-vec.log`、`matmul-vec-cube.log`。这些是小形状验证，不代表 GLM 中的量化/MIX 算子已验证。
+- CPU completion/static scheduling 当前 13 项测试通过；A3/A5 四种 runtime device object 可编译。A3 没有实机验证。
+- 单层真实权重 GLM BS8、确定性 RoPE/KV fixture 仍在第一次 baseline warmup 失败。PID 1201018 的 Cube PC `static_entry + 0x42c/0x5d0/0x5e4`，匹配完全相同 `.text` 的 DWARF 定位到 `mk_sync.h:85/93/90` 等待循环。日志 `/tmp/a5-static-debug/glm1-native-recheck.log`。原始与加 `-g` 版本 `.text` SHA256 均为 `87b3ddcd6bdc6bc64d268afcdf8ed15c226e1f7a202f7326055d78fc53cdf252`。
+- `/tmp/a5-glm-wait-probe` 的临时诊断运行首轮返回，未发现未归零计数；该版本有额外等待/日志，主动返回 100000 中止后续校准，不能算模型通过。无日志的简单等待改写 `/tmp/a5-inline-poll` 能完成两次 baseline，但在第一次 HBM sampling 失败（PID 1202029）。日志 `/tmp/a5-static-debug/glm1-inline-poll.log`。继续检查局部 `MkSyncCtx` 与间接调用之间的代码生成差异，所有试验变体留在 `/tmp`。
+- 真实单层权重加载的 `n_dense` 越过已加载层数问题已修正；请求 fixture 的未初始化 KV/RoPE 张量已改为确定性数据。动态模式、完整模型和 Release 回归仍待完成。
+
+最新正式修复：A5 静态 wrapper 直接从 GM 的 `CounterSyncInfo.myCounter[]` 轮询，不再构造带依赖指针的局部 `MkSyncCtx`；已有 inline 算子继续接收字面量空上下文。采样计时扣除 wrapper 等待时间。正式 Debug 构建在真实权重单层 BS1/2/4/8/16 中分别完成 34 次 warmup 和 3 次 replay（日志 `/tmp/a5-static-debug/glm1-production-bs.log`）。该入口只报告执行与 shape，尚无模型级数值参考，不能据此宣称模型精度通过。
+
+4 层数值检查运行在权重加载时 OOM（日志 `/tmp/a5-static-debug/glm4-static-checked.log`）。此时另一个 TP8 SGLang 服务 PID 1201799、worker PID 1202309～1202316 占用全部 8 张卡，每卡约 81.5 GB；没有终止服务或重置设备。空闲后需继续 4 层、多 BS、输出有限值及静态/动态输出对照。当前四种 A3 runtime device object 可编译，26 项 CPU 回归通过。独立 Release runtime 已在 `/tmp/a5-release-build` 编译成功，尚未执行 Release 设备回归。
+
+环境注册的 AICPU manager 包已备份至 `/tmp/a5-static-debug/manager-package/`，并用当前编译产物更新 CANN compat/opp 两处包；注册配置、安全配置未改。用户原有 `set_env.sh` 修改和未跟踪资料均保留。
 
 ## 分支与环境
 
