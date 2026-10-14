@@ -12,10 +12,46 @@ from pathlib import Path
 
 class ToJSONConverter:
     def __init__(self, data_dir, op_names="", platform="A3", output="",
-                 source_label="", pid_offset=0):
+                 source_label="", pid_offset=0,
+                 op_names_target="", op_names_draft="", op_names_json=""):
         self._data_dir = data_dir
-        op_names = op_names.strip()
-        self._op_names = op_names.split(',') if op_names else []
+
+        # Parse model-distinguished op names (target vs draft/MTP).
+        #
+        # graph_id_map: {graph_id: model_tag} — maps C++ graph identities
+        # (stamped in every profile event) to "target"/"draft" tags.  When
+        # present, op names are resolved per-graph_id, not by opId offset.
+        #
+        # target_count: fallback when graph_id_map is empty — combined list
+        # [target_ops + draft_ops] with target_count as the split point.
+        self._target_count = 0
+        self._model_aware = False
+        self._graph_id_map: dict[int, str] = {}
+        self._target_names: list[str] = []
+        self._draft_names: list[str] = []
+        self._op_names: list[str] = []  # flat fallback for legacy --op_names
+
+        if op_names_json:
+            data = json.loads(op_names_json)
+            self._target_names = [s for s in data.get("target", []) if s]
+            self._draft_names = [s for s in data.get("draft", []) if s]
+            self._target_count = data.get("target_count", len(self._target_names))
+            # graph_id_map from get_opname.py (maps graph_id → "target"/"draft")
+            raw_map = data.get("graph_id_map", {})
+            if raw_map:
+                self._graph_id_map = {int(k): v for k, v in raw_map.items()}
+            self._op_names = self._target_names + self._draft_names
+            self._model_aware = bool(self._target_names or self._draft_names)
+        elif op_names_target or op_names_draft:
+            self._target_names = [s.strip() for s in op_names_target.split(',') if s.strip()] if op_names_target else []
+            self._draft_names = [s.strip() for s in op_names_draft.split(',') if s.strip()] if op_names_draft else []
+            self._target_count = len(self._target_names)
+            self._op_names = self._target_names + self._draft_names
+            self._model_aware = True
+        else:
+            op_names = op_names.strip()
+            self._op_names = op_names.split(',') if op_names else []
+
         now = datetime.now().strftime("%Y%m%d_%H%M%S")
         self._json_filename = output or os.path.join(data_dir, f"mk_profile_{now}.json")
         self._source_label = source_label
@@ -27,9 +63,41 @@ class ToJSONConverter:
         # host_to_json --merge only shifts the timeline, it does NOT convert units.
         self._aicore_time_factor = 1000 if platform.upper() == "A5" else 50
 
+    def _resolve_aicore_name(self, op_id: int, graph_id: int, original_name: str) -> str:
+        """Resolve an AICore event name to a human-readable op name.
+
+        Resolution priority:
+          1. graph_id_map (Plan C): if graph_id maps to "target"/"draft",
+             use that model's op_names[op_id] with T_/D_ prefix.
+          2. target_count heuristic (Plan B fallback): op_id < target_count
+             → target, else → draft.
+          3. Flat op_names (legacy): single list, no prefix.
+          4. No op_names: return original numeric name unchanged.
+        """
+        if self._graph_id_map and graph_id:
+            tag = self._graph_id_map.get(graph_id, "")
+            if tag == "target" and op_id < len(self._target_names):
+                return f"T_{self._target_names[op_id]}_{original_name}"
+            if tag == "draft" and op_id < len(self._draft_names):
+                return f"D_{self._draft_names[op_id]}_{original_name}"
+            # graph_id present but unmapped — fall through to heuristic
+        if self._model_aware:
+            if op_id < self._target_count and op_id < len(self._target_names):
+                return f"T_{self._target_names[op_id]}_{original_name}"
+            draft_idx = op_id - self._target_count
+            if 0 <= draft_idx < len(self._draft_names):
+                return f"D_{self._draft_names[draft_idx]}_{original_name}"
+        if self._op_names and op_id < len(self._op_names):
+            return f"{self._op_names[op_id]}_{original_name}"
+        return original_name
+
     def convert_to_json(self):
         """
         将输入megakernel原始profile数据转换为JSON格式
+
+        支持两种行格式:
+          7字段 (legacy):  ph cat name pid tid ts dur
+          8字段 (新):       ph cat name pid tid ts dur graph_id
         """
         # 获取原始数据文件列表
         path = Path(self._data_dir)
@@ -38,36 +106,54 @@ class ToJSONConverter:
             print("No raw data file found with name as raw_profile_*.data")
             return
 
+        # Build graph_id → model_tag mapping from the model-aware op names.
+        # When op_names_json carries explicit graph_ids, use them directly.
+        # Otherwise fall back to the combined-list + target_count heuristic.
+        graph_id_to_tag: dict[int, str] = {}
+        if self._graph_id_map:
+            graph_id_to_tag = dict(self._graph_id_map)
+
         # 解析数据
         data = []
         aicore_ids = set()
         for filename in data_file_list:
+            is_aicore = "aicore" in str(filename.absolute())
             with open(filename.absolute(), 'r', encoding='utf-8') as f:
                 for line in f:
                     line = line.strip()
                     if not line:
                         continue
                     split_line = line.split()
-                    if len(split_line) != len(self._heads):
+                    # Accept both 7-field (legacy) and 8-field (with graph_id)
+                    if len(split_line) < 7:
                         continue
-                    kvs = dict(zip(self._heads, split_line))
+                    kvs = dict(zip(self._heads, split_line[:7]))
+                    graph_id = int(split_line[7]) if len(split_line) >= 8 else 0
                     # pid/tid 统一转 int, 与 metadata 事件 (pid: 1234/5678) 类型一致,
                     # 否则 trace viewer 无法匹配 "AICPU"/"AICore" swimlane 标签
                     kvs["pid"] = int(kvs["pid"]) + self._pid_offset
                     kvs["tid"] = int(kvs["tid"])
-                    if "aicore" in str(filename.absolute()):
+                    if is_aicore:
                         pos = kvs["name"].find("_")
                         if pos != -1:
                             op_id = int(kvs["name"][:pos])
-                            if len(self._op_names) > op_id:
-                                kvs["name"] = self._op_names[op_id] + "_" + kvs["name"]
+                            kvs["name"] = self._resolve_aicore_name(
+                                op_id, graph_id, kvs["name"])
                         kvs["ts"] = int(kvs["ts"]) / self._aicore_time_factor
                         kvs["dur"] = int(kvs["dur"]) / self._aicore_time_factor
                         aicore_ids.add(kvs["tid"])
                     else:
+                        # AICPU work events: rename to target_work/draft_work
+                        # when graph_id is available and mapped to a model tag.
+                        if (graph_id and graph_id in graph_id_to_tag
+                                and kvs["name"] == "work"):
+                            tag = graph_id_to_tag[graph_id]
+                            kvs["name"] = f"{tag}_work"
                         kvs["ts"] = int(kvs["ts"]) / self._ns_to_us
                         kvs["dur"] = int(kvs["dur"]) / self._ns_to_us
-                    # print(kvs)
+                    # Attach graph_id as a custom field for downstream tools
+                    if graph_id:
+                        kvs["graph_id"] = graph_id
                     data.append(kvs)
         
         # 添加标签
@@ -107,6 +193,17 @@ class ToJSONConverter:
             json.dump(data, json_file, ensure_ascii=False, indent=2)
 
         print(f"  aicore_time_factor = {self._aicore_time_factor} MHz")
+        if self._graph_id_map:
+            print(f"  op_names: graph_id-aware ({len(self._graph_id_map)} mapping(s): "
+                  f"{self._graph_id_map})")
+        elif self._model_aware:
+            print(f"  op_names: model-aware (target={self._target_count}, "
+                  f"draft={len(self._draft_names)}, "
+                  f"total={len(self._op_names)})")
+        elif self._op_names:
+            print(f"  op_names: {len(self._op_names)} entries (flat list)")
+        else:
+            print(f"  op_names: none (numeric IDs)")
         print(f"  output = {self._json_filename}")
 
 
@@ -114,6 +211,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--data_path', default='./', type=str, help="Directory path of raw profile data")
     parser.add_argument('--op_names', default="", type=str, help="operator names joint with comma, e.g. matmul,topk,norm")
+    parser.add_argument('--op_names_target', default="", type=str,
+                        help="Comma-separated target model op names (from dag_nodes_target.txt)")
+    parser.add_argument('--op_names_draft', default="", type=str,
+                        help="Comma-separated draft/MTP model op names (from dag_nodes_draft.txt)")
+    parser.add_argument('--op_names_json', default="", type=str,
+                        help='JSON string: {"target": [...], "draft": [...], "target_count": N} '
+                             'from get_opname.py directory mode')
     parser.add_argument('--platform', default="A3", choices=["A3", "A5", "a3", "a5"],
                         help="Platform: A3 (sys_cnt=50MHz, default) or A5 (sys_cnt=1000MHz)")
     parser.add_argument('--output', default="", help="Explicit output JSON path")
@@ -126,8 +230,13 @@ def main():
         print(f"Directory {args.data_path} not exist.")
         return
 
-    converter = ToJSONConverter(args.data_path, args.op_names, args.platform, args.output,
-                                args.source_label, args.pid_offset)
+    converter = ToJSONConverter(
+        args.data_path, args.op_names, args.platform, args.output,
+        args.source_label, args.pid_offset,
+        op_names_target=args.op_names_target,
+        op_names_draft=args.op_names_draft,
+        op_names_json=args.op_names_json,
+    )
     converter.convert_to_json()
 
 

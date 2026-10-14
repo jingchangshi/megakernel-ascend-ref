@@ -59,6 +59,18 @@ public:
     void* getDevicePtrByDescIndex(int descIndex);
     void setShmemMemory(void* shmemBase, size_t shmemSize);
 
+    /** Read-only accessor for the graph identity assigned at construction.
+     * Python profiling code uses this to map model tags (target/draft) to the
+     * graphId stamped in every C++ profile event. */
+    uint64_t graphId() const { return graphId_; }
+
+    /** Post-fusion op names in final opId order.
+     * Populated by build() after static fusion has merged ops.
+     * Python profiling uses this to dump the exact op list the C++ runtime
+     * profiles, so opIds in the trace match names in the DAG dump.
+     * Empty before build() has been called. */
+    std::vector<std::string> getOpNames() const { return fusedOpNames_; }
+
 private:
     void buildOpGraph();
     void buildReverseIndex();
@@ -83,6 +95,11 @@ private:
     // active AIC/CB context per device, so it must refresh that context whenever
     // execution switches between target, draft, or shape-specialized sessions.
     uint64_t graphId_{0};
+
+    // Post-fusion op names in final opId order.  Populated by build() from the
+    // OpGraph returned by gb_->buildOpGraph() (after fuseOps has merged groups).
+    // Used by Python profiling to dump ops that match the C++ profile's opIds.
+    std::vector<std::string> fusedOpNames_;
 
     std::vector<int> descIdxToGraphId_;
     std::unordered_map<int, std::vector<size_t>> tensorIdToOpIndices_;

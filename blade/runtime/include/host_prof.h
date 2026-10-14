@@ -61,6 +61,7 @@ struct host_trace_event {
     int32_t  tid;        /* sched_getcpu() result — displayed as swimlane */
     uint64_t ts;         /* absolute timestamp in nanoseconds from rdtsc epoch */
     uint64_t dur;        /* duration in nanoseconds */
+    uint64_t graph_id;   /* 0 = legacy/unset; >0 = graph identity from aclrtLaunchMegaWithGraphId */
 };
 
 /* ------------------------------------------------------------------------- */
@@ -86,6 +87,10 @@ static uint64_t  g_host_prof_capacity    = 0;        /* max events */
 static int       g_host_prof_initialized = 0;
 static int       g_host_prof_enabled     = 0;
 static int       g_host_prof_filter_level = 0;
+/* Per-thread current graph identity for host profiling events.
+ * Set by HOST_PROF_SET_GRAPH_ID() before a launch scope.
+ * 0 = legacy/unset; 1 = target; 2 = draft (convention). */
+static __thread uint64_t g_host_prof_graph_id = 0;
 
 /* ------------------------------------------------------------------------- */
 /* Inline implementation                                                       */
@@ -239,6 +244,7 @@ static inline void host_prof_record(const char *name, int32_t tid, uint64_t ts, 
     te->tid = tid;
     te->ts  = ts;
     te->dur = dur;
+    te->graph_id = g_host_prof_graph_id;
 }
 
 /*
@@ -270,11 +276,12 @@ static inline void host_prof_dump(void)
     struct host_trace_event *te =
         (struct host_trace_event *)g_host_prof_base;
     for (uint64_t i = 0; i < count; i++) {
-        fprintf(fp, "%c %s %s %d %d %llu %llu\n",
+        fprintf(fp, "%c %s %s %d %d %llu %llu %llu\n",
                 te[i].phase, te[i].cat, te[i].name,
                 te[i].pid, te[i].tid,
                 (unsigned long long)te[i].ts,
-                (unsigned long long)te[i].dur);
+                (unsigned long long)te[i].dur,
+                (unsigned long long)te[i].graph_id);
     }
     fclose(fp);
 }
@@ -283,12 +290,20 @@ static inline void host_prof_dump(void)
 /* Macro API                                                                   */
 /* ------------------------------------------------------------------------- */
 
+/* Set the current graph identity for all subsequent host profiling events
+ * on this thread. Call before HOST_PROF_BEGIN(aclrtLaunchMega).
+ *   graphId  graph identity from aclrtLaunchMegaWithGraphId (0 = legacy/unset)
+ * Convention: target=1, draft=2. */
+#define HOST_PROF_SET_GRAPH_ID(graphId) \
+    g_host_prof_graph_id = (graphId);
+
 /*
  * Initialize host profiling. Call once before any HOST_PROF_BEGIN/END.
  *   max_events  buffer capacity in events (0 uses default 1M ~ 88MB)
  */
-#define HOST_PROF_INIT(max_events) \
-    MK_ASSERT(0 == host_prof_init(max_events));
+#define HOST_PROF_INIT(max_events, graphId) \
+    MK_ASSERT(0 == host_prof_init(max_events)); \
+    HOST_PROF_SET_GRAPH_ID(graphId);
 
 /*
  * Begin a timed region. Always declares the begin-timestamp variable

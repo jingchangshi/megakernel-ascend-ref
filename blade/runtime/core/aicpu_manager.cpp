@@ -42,6 +42,7 @@ int g_cpu_dim = 0;
 bool g_aicore_profile_file_initialized[MAX_CPU_DIM] = {false};
 bool g_profile_enabled = false;
 int g_profile_filter_level = LOG_LEVEL_0;
+thread_local uint64_t g_current_graph_id = 0;
 #if MEGAKERNEL_KO_ENABLE
 const char *g_ko_filename = "/dev/aic-pt";
 #endif
@@ -134,7 +135,7 @@ void profile_dump(int cpuid)
                  static_cast<unsigned long int>(PROFILE_EVENTS_PER_CPU));
     for (unsigned long int i = 0; i < eventCount; ++i) {
         // mk_debug("========= trace_event %c %s %s %d %d %llu %llu", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
-        fprintf(fp, "%c %s %s %d %d %llu %llu\n", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur);
+        fprintf(fp, "%c %s %s %d %d %llu %llu %llu\n", te->phase, te->cat, te->name, te->pid, te->tid, te->ts, te->dur, static_cast<unsigned long long>(te->graph_id));
         te++;
     }
     fclose(fp);
@@ -265,6 +266,12 @@ struct AicpuLocal {
 
     std::atomic<long> tileLaunchedCnt __attribute__((aligned(128)));
     std::atomic<long> tileFinishedCnt __attribute__((aligned(128)));
+
+    /* Graph identity for the current launch scope. Set by mega_init_ctx from
+     * aclrtLaunchMegaWithGraphId's graphId parameter. Read by DumpTaskProf
+     * to stamp every AICore event with the graph that produced it.
+     * 0 = legacy/unset; 1 = target; 2 = draft (convention). */
+    uint64_t graphId = 0;
 } g_lctx;
 /*
  * 通路A：AICPU-(mmio r/w)-CHI总线？-(register)-AICore
@@ -449,8 +456,8 @@ int DumpTaskProf(AicCtx* ctx, int cid, FILE* fp)
     for (int i = 0; i < metric->taskCount; ++i) {
         volatile TaskStat* stat = &(metric->tasks[i]);
         std::string name = std::to_string(stat->opId) + "_" + std::to_string(stat->tileId);
-        fprintf(fp, "%c %s %s %d %d %llu %llu\n", 'X', cat.c_str(), name.c_str(), 5678, cid, stat->execStart,
-                stat->execEnd - stat->execStart);
+        fprintf(fp, "%c %s %s %d %d %llu %llu %llu\n", 'X', cat.c_str(), name.c_str(), 5678, cid, stat->execStart,
+                stat->execEnd - stat->execStart, static_cast<unsigned long long>(g_lctx.graphId));
     }
     return 0;
 }
@@ -1557,6 +1564,10 @@ extern "C" int testFunc(void* _args)
             g_lctx.condBase = static_cast<int32_t*>(args->condRegion);
             MK_ASSERT(g_lctx.condBase != nullptr);
             MK_ASSERT((reinterpret_cast<uintptr_t>(g_lctx.condBase) & 63U) == 0);
+            /* Graph identity from the launch scope; stamped into every AICPU
+             * and AICore profile event.  Set before the barrier so all worker
+             * threads see the same value.  0 = legacy/unset. */
+            g_lctx.graphId = args->graphId;
 #ifdef ENABLE_PLATFORM_A3
             g_aicRegBase = reinterpret_cast<void *>(args->regBaseAddr);
 #endif
@@ -1683,6 +1694,9 @@ extern "C" int testFunc(void* _args)
     pthread_barrier_wait(&g_barrier);
     PROFILE_END_L(firstCB, LOG_LEVEL_1, curTid)
 
+    /* Stamp all AICPU work-loop events with the current graph identity so
+     * target_work and draft_work can be distinguished in the trace. */
+    SET_PROFILE_GRAPH_ID(g_lctx.graphId)
     PROFILE_BEGIN_L(work, LOG_LEVEL_1)
     int cidTmp = -1;
     int vidTmp = -1;

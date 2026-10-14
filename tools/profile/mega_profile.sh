@@ -1,17 +1,45 @@
 #!/bin/bash
 # Collect and convert MegaKernel profile dumps without overwriting prior runs.
-# Capture:   mega_profile.sh --platform A5 --devices 0,1,2,3 [--run-id ID]
+# Capture:   mega_profile.sh --platform A5 [--devices 0,1,2,3] [--run-id ID]
 # Offline:   mega_profile.sh --platform A5 --dump-dir DIR [--dump-dir DIR ...]
-# Options:   [--output-dir DIR] [--op-log FILE | --op-names CSV]
+# Options:   [--output-dir DIR] [--op-log FILE|DIR | --op-names CSV]
+#
+# Defaults:  --devices 0, --run-id mk_<UTC_TIMESTAMP>
+# When --op-log is omitted, the script defaults to the tools/profile directory
+# and auto-detects dag_nodes_target.txt / dag_nodes_draft.txt written by the
+# Python runtime.  Directory mode produces model-aware JSON that distinguishes
+# TARGET and DRAFT (MTP) operators in the trace via T_/D_ name prefixes.
+#
 # Compatible: mega_profile.sh <A3|A5> <dump_dir> <op_log> [op_names]
 set -euo pipefail
 
 readonly CUR_DIR="$(cd "$(dirname "$0")" && pwd)"
 readonly PROJECT_DIR="$(cd "${CUR_DIR}/../.." && pwd)"
 PLATFORM=""; OUTPUT_ROOT="${CUR_DIR}/data"; RUN_ID=""; OP_LOG=""; OP_NAMES=""
-REPORT_TOOL="${MSNPUREPORT:-}"; REPORT_DOCKER="${MSNPUREPORT_DOCKER:-1}"
+# Default msnpureport path; overridden by $MSNPUREPORT env var or --msnpureport.
+DEFAULT_MSNPUREPORT="/usr/local/Ascend/driver/tools/msnpureport"
+REPORT_TOOL="${MSNPUREPORT:-$DEFAULT_MSNPUREPORT}"
+# Container detection: check /.dockerenv (Docker) or /run/.containerenv (Podman)
+# or cgroup markers.  Inside a container msnpureport needs --docker; outside it
+# does not.  Explicit --docker/--no-docker or $MSNPUREPORT_DOCKER overrides this.
+_is_container() {
+    [[ -f /.dockerenv ]] && return 0
+    [[ -f /run/.containerenv ]] && return 0
+    if [[ -r /proc/1/cgroup ]]; then
+        grep -qaE 'docker|containerd|lxc|kubepods' /proc/1/cgroup 2>/dev/null && return 0
+    fi
+    return 1
+}
+if _is_container; then
+    REPORT_DOCKER="${MSNPUREPORT_DOCKER:-1}"
+else
+    REPORT_DOCKER="${MSNPUREPORT_DOCKER:-0}"
+fi
 declare -a DUMP_DIRS=()
 declare -a DEVICES=()
+# Defaults: --platform A5, --devices 0, --run-id auto-generated from UTC timestamp.
+DEFAULT_DEVICE=0
+DEFAULT_PLATFORM="A5"
 
 usage() { sed -n '2,5p' "$0" | sed 's/^# *//'; }
 if [[ $# -gt 0 && "$1" != -* ]]; then
@@ -36,20 +64,37 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+PLATFORM="${PLATFORM:-$DEFAULT_PLATFORM}"
 PLATFORM="${PLATFORM^^}"
 [[ "$PLATFORM" == A3 || "$PLATFORM" == A5 ]] || { echo "ERROR: --platform must be A3 or A5" >&2; exit 2; }
-[[ ${#DUMP_DIRS[@]} -gt 0 || ${#DEVICES[@]} -gt 0 ]] || {
-    echo "ERROR: specify --devices for automatic capture or --dump-dir for offline parsing" >&2; exit 2;
-}
+# Default to device 0 when neither --devices nor --dump-dir was given.
+if [[ ${#DUMP_DIRS[@]} -eq 0 && ${#DEVICES[@]} -eq 0 ]]; then
+    echo "INFO: no --devices/--dump-dir specified; defaulting to --devices ${DEFAULT_DEVICE}"
+    DEVICES+=("$DEFAULT_DEVICE")
+fi
 if [[ -z "$OP_NAMES" ]]; then
+    # Default op-log to the tools/profile directory where DAG nodes dump
+    # files (dag_nodes_target.txt, dag_nodes_draft.txt) are written by the
+    # Python runtime (Glm52MegaKernel / Glm52MTPGraphRunner).
+    if [[ -z "$OP_LOG" ]]; then
+        if [[ -f "${CUR_DIR}/dag_nodes_target.txt" || -f "${CUR_DIR}/dag_nodes_draft.txt" ]]; then
+            OP_LOG="${CUR_DIR}"
+            echo "INFO: using default DAG nodes dump directory: ${OP_LOG}"
+        fi
+    fi
     if [[ -n "$OP_LOG" ]]; then
-        [[ -f "$OP_LOG" ]] || { echo "ERROR: op log not found: $OP_LOG" >&2; exit 2; }
-        OP_NAMES="$(python3 "${CUR_DIR}/get_opname.py" "$OP_LOG")"
+        if [[ -d "$OP_LOG" || -f "$OP_LOG" ]]; then
+            OP_NAMES="$(python3 "${CUR_DIR}/get_opname.py" "$OP_LOG")"
+        else
+            echo "ERROR: op log path not found: $OP_LOG" >&2; exit 2
+        fi
     else
         echo "WARN: no --op-log/--op-names; AICore operators will use numeric IDs" >&2
     fi
 fi
-RUN_ID="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)_$$}"
+# Auto-generate run-id from UTC timestamp when not specified by the user.
+# Example: mk_20260929T094014Z → data/mk_20260929T094014Z/
+RUN_ID="${RUN_ID:-mk_$(date -u +%Y%m%dT%H%M%SZ)}"
 [[ "$RUN_ID" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "ERROR: invalid --run-id" >&2; exit 2; }
 TRACE_TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 
@@ -135,7 +180,15 @@ for source_dir in "${SOURCES[@]}"; do
     trace_file="${RUN_DIR}/trace/mk_profile_${label}_${TRACE_TIMESTAMP}.json"
     args=(--data_path "$device_dir" --platform "$PLATFORM" --output "$trace_file"
           --source-label "$label" --pid-offset "$((device_count * 10000))")
-    [[ -n "$OP_NAMES" ]] && args+=(--op_names "$OP_NAMES")
+    if [[ -n "$OP_NAMES" ]]; then
+        if [[ "$OP_NAMES" == \{* ]]; then
+            # JSON output from get_opname.py directory mode (model-aware target/draft)
+            args+=(--op_names_json "$OP_NAMES")
+        else
+            # CSV output (backward compatible flat op-name list)
+            args+=(--op_names "$OP_NAMES")
+        fi
+    fi
     python3 "${CUR_DIR}/to_json.py" "${args[@]}"
     if compgen -G "${device_dir}/raw_host_profile*.data" >/dev/null; then
         python3 "${CUR_DIR}/host_to_json.py" --data_path "$device_dir" --analyze > "${RUN_DIR}/reports/host_${label}.txt"

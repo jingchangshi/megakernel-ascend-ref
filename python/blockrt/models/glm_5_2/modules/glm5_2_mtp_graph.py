@@ -9,6 +9,7 @@ from typing import Any
 import torch
 import torch.nn as nn
 
+from blockrt.constants import MEGA_KERNEL_DIR
 from blockrt.models.glm_5_2.model_args import ForwardBatchInfo
 from blockrt.models.glm_5_2.modules.glm5_2_mtp import (
     Glm52MTPDraftOutput,
@@ -19,6 +20,67 @@ from blockrt.runtime.tracer import DAGCapture
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF
 _GOLDEN = 0x9E3779B97F4A7C15
+
+
+def _dump_dag_nodes_to_file(nodes, *, model_label: str, filename: str, tp_rank: int = 0, graph_id: int = 0) -> None:
+    """Write captured DAG nodes to a fixed file under ``tools/profile/``.
+
+    Mirror of ``Glm52MegaKernel._dump_dag_nodes_to_file`` — kept as a
+    module-level function to avoid a circular import with ``glm5_2.py``.
+    The ``# GRAPH_ID`` header records the C++ graph identity so the profile
+    parser can correlate AICore/AICPU events to this model.
+
+    ``nodes`` may be either a list of ``OpNode`` objects (pre-fusion) or
+    a list of ``str`` op names (post-fusion from C++ ``Session.getOpNames()``).
+    """
+    import datetime
+    import os
+
+    profile_dir = os.environ.get(
+        "MK_PROFILE_DIR",
+        str(MEGA_KERNEL_DIR / "tools" / "profile"),
+    )
+    try:
+        os.makedirs(profile_dir, exist_ok=True)
+        dag_file = os.path.join(profile_dir, filename)
+        with open(dag_file, "w", encoding="utf-8") as f:
+            f.write(f"# MODEL={model_label}\n")
+            f.write(f"# GRAPH_ID={int(graph_id)}\n")
+            f.write(f"# TIMESTAMP={datetime.datetime.now().isoformat()}\n")
+            f.write(f"# TP_RANK={tp_rank}\n")
+            f.write(f"# NODE_COUNT={len(nodes)}\n")
+            for op_id, node in enumerate(nodes):
+                # Accept both OpNode objects (pre-fusion) and plain strings
+                # (post-fusion from C++ Session.getOpNames()).
+                if isinstance(node, str):
+                    op_name = node
+                    layer_id = ""
+                    inputs_desc = ""
+                    outputs_desc = ""
+                else:
+                    op_name = node.op_name
+                    layer_id = node.layer_id
+                    inputs_desc = str([(tuple(t.shape), str(t.dtype)) for t in node.inputs])
+                    outputs_desc = str([(tuple(t.shape), str(t.dtype)) for t in node.outputs])
+                f.write(
+                    f"opId={op_id}\t"
+                    f"op={op_name}\t"
+                    f"layer_id={layer_id}\t"
+                    f"inputs={inputs_desc}\t"
+                    f"outputs={outputs_desc}\n"
+                )
+        print(
+            f"[DAG dump] {model_label} DAG nodes ({len(nodes)} ops, "
+            f"graph_id={int(graph_id)}) written to {dag_file}",
+            flush=True,
+        )
+    except OSError as e:
+        import sys
+        print(
+            f"[DAG dump] WARNING: failed to write {model_label} DAG nodes "
+            f"file: {type(e).__name__}: {e}",
+            file=sys.stderr, flush=True,
+        )
 
 
 def _mix(value: int, item: int) -> int:
@@ -117,19 +179,6 @@ class Glm52MTPGraphRunner(nn.Module):
             # graph-external raw positions must NOT enter retainedOutputIndices.
         #=============
 
-        print("\n===== MTP DAG NODES =====", flush=True)
-        for op_id, node in enumerate(capture._nodes):
-            print(
-                f"opId={op_id:<4} "
-                f"op={node.op_name:<40} "
-                f"inputs={[(tuple(t.shape), t.dtype) for t in node.inputs]} "
-                f"outputs={[(tuple(t.shape),t.dtype) for t in node.outputs]}",
-                flush=True,
-            )
-
-        print("===== END MTP DAG NODES =====\n", flush=True)
-
-        #=============
         graph = capture.build(
             device_id=self.device_id,
             callback="libskip_inactive_callback.so",
@@ -137,6 +186,24 @@ class Glm52MTPGraphRunner(nn.Module):
             skip_steps=self.skip_steps,
             enable_static_fusion=True,
         )
+        if self.proposer.mtp_model.tp_rank == 0:
+            # Use post-fusion op names from C++ Session (authoritative — matches
+            # the opIds in profile events).  Fall back to pre-fusion capture._nodes
+            # if the C++ binding is unavailable (older build).
+            fused_names = graph.op_names
+            dump_nodes = fused_names if fused_names else capture._nodes
+            print("\n===== MTP DAG NODES (post-fusion) =====", flush=True)
+            for op_id, item in enumerate(dump_nodes):
+                op_name = item if isinstance(item, str) else item.op_name
+                print(f"opId={op_id:<4} op={op_name:<40}", flush=True)
+            print("===== END MTP DAG NODES =====\n", flush=True)
+            _dump_dag_nodes_to_file(
+                dump_nodes,
+                model_label="DRAFT",
+                filename="dag_nodes_draft.txt",
+                tp_rank=self.proposer.mtp_model.tp_rank,
+                graph_id=graph.graph_id,
+            )
         return graph, output
 
     def forward(
