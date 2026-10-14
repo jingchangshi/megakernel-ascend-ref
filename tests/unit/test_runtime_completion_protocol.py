@@ -133,6 +133,61 @@ int main() {
 
 
 class CompletionProtocolTest(unittest.TestCase):
+    def test_atomic_helper_reuses_fusion_scoreboard(self):
+        source = (ROOT / 'blade/runtime/include/mk_sync.h').read_text()
+        start = source.index('#ifdef ENABLE_PLATFORM_A5\n#define MK_ATOMIC_ADD_S32')
+        macro = source[start:source.index('\ninline __aicore__ void mkSyncWait', start)]
+        harness = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <type_traits>
+#define __gm__
+constexpr int SINGLE_CACHE_LINE = 0, CACHELINE_OUT = 0;
+void set_atomic_none() {}
+void set_atomic_add() {}
+void set_atomic_s32() {}
+void dcci(void*, int, int) {}
+template <class T> void st_atomic(int32_t value, T* dst) {
+    int32_t current;
+    std::memcpy(&current, dst, sizeof(current));
+    current += static_cast<T>(value);
+    std::memcpy(dst, &current, sizeof(current));
+}
+namespace AscendC {
+template <class T> T AtomicAdd(T* dst, T value) {
+    static_assert(std::is_same_v<T, int32_t>);
+    const T previous = *dst;
+    *dst += value;
+    return previous;
+}
+}
+'''
+        harness += macro + r'''
+int main() {
+    int32_t scoreboard[] = {77, 0, 99};
+    for (int epoch = 0; epoch < 1000; ++epoch) {
+        for (int32_t target : {1, 2, 257}) {
+            for (int producer = 0; producer < target; ++producer)
+                MK_ATOMIC_ADD_S32(scoreboard + 1, 1);
+            assert(scoreboard[1] == target);
+            MK_ATOMIC_ADD_S32(scoreboard + 1, -target);
+            assert(scoreboard[1] == 0);
+            assert(scoreboard[0] == 77 && scoreboard[2] == 99);
+        }
+    }
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='mk_scoreboard_') as tmp:
+            src, exe = Path(tmp) / 'scoreboard.cpp', Path(tmp) / 'scoreboard'
+            src.write_text(harness)
+            for platform in ('A3', 'A5'):
+                subprocess.run(['g++', '-std=c++17', '-O2',
+                                f'-DENABLE_PLATFORM_{platform}',
+                                str(src), '-o', str(exe)], check=True)
+                subprocess.run([str(exe)], check=True)
+
     def test_downstream_notification_keeps_signed_atomic_value(self):
         source = (ROOT / 'blade/runtime/core/aicore_task.h').read_text()
         start = source.index('inline[aicore] void notifyDownstream(')

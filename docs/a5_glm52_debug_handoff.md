@@ -1,10 +1,10 @@
 # A5 GLM5.2 静态调度故障交接
 
-更新：2026-10-14（Asia/Shanghai）。供在 A5 环境中启动的 Codex 直接接手。
+更新：2026-10-15（Asia/Shanghai）。供在 A5 环境中启动的 Codex 直接接手。
 
 ## 目标与当前状态
 
-修复 GLM5.2 静态 warmup 的 AICore 执行异常，完成环境侧复现、定位和必要回归，提交并推送到 `codex/a3-static-scheduling`。保持动态模式可用。单层真实权重 GLM 的静态 warmup/replay 已实机通过，修复仍在回归中；4 层、动态模式、Release 和完整模型验证尚未完成。
+修复 GLM5.2 静态 warmup 的 AICore 执行异常，完成环境侧复现、定位和必要回归，提交并推送到 `codex/a3-static-scheduling`。保持动态模式可用。真实权重 GLM TP1 的单层/4 层、BS1/2/4/8/16 静态 warmup/replay 已实机通过；4 层动态与静态 logits 对照通过，Release 已回归。TP2 融合路径仍超时，完整 78 层及 MTP 尚未验证。
 
 以下旧故障证据来自用户日志；现场续测结果单独列出。CPU 检查和编译通过不代表设备执行通过。
 
@@ -25,6 +25,22 @@
 4 层数值检查运行在权重加载时 OOM（日志 `/tmp/a5-static-debug/glm4-static-checked.log`）。此时另一个 TP8 SGLang 服务 PID 1201799、worker PID 1202309～1202316 占用全部 8 张卡，每卡约 81.5 GB；没有终止服务或重置设备。空闲后需继续 4 层、多 BS、输出有限值及静态/动态输出对照。当前四种 A3 runtime device object 可编译，26 项 CPU 回归通过。独立 Release runtime 已在 `/tmp/a5-release-build` 编译成功，尚未执行 Release 设备回归。
 
 环境注册的 AICPU manager 包已备份至 `/tmp/a5-static-debug/manager-package/`，并用当前编译产物更新 CANN compat/opp 两处包；注册配置、安全配置未改。用户原有 `set_env.sh` 修改和未跟踪资料均保留。
+
+## 续测进展（2026-10-15）
+
+- 已提交 runtime 修复 `63ae4103`。GitCode HTTPS 推送缺凭据，SSH 主机 DNS 解析失败，未推送。
+- 设备曾空闲，真实权重 4 层（前三层 dense、第四层 MoE）、BS1/2/4/8/16 都完成实际 warmup 和 3 次 replay，最终 logits 均为有限值。Debug 日志 `/tmp/a5-static-debug/glm4-static-checked-retry.log`；独立动态进程在同一 fixture 下全部通过 `rtol=0.02, atol=0.05` 静态 logits 对照，日志 `glm4-dynamic-checked.log`。这是调度模式对照，不是完整模型的框架精度验收。
+- 正式构建已切回 Release，并更新 runtime/builder Python 产物。Release 4 层上述多 BS 静态执行及有限值通过，日志 `glm4-release-static.log`；Release 动态 logits 对照全部通过，日志 `glm4-release-dynamic.log`。早期 `LD_PRELOAD` 混用 Debug/Release 库曾在退出时报 double free，统一正式 Release 构建后普通加载正常退出，日志 `/tmp/a5-single-op/static-dynamic-release-unified.log`。
+- Release C++ smoke 8 个场景、共 160 次变更输入 replay 通过，覆盖单 group 长队列、Cube→Vector、轮转/加权、换流及地址/版本缓存更新，并与动态输出逐元素对照。日志 `/tmp/a5-static-debug/cpp-static-smoke-release.log`。Python static/dynamic 各 20 次精度 replay、真实 static warmup、重建及缓存限制也通过。
+- 独立 TP2 `all_reduce` 和 `all_gather` 都通过 CPU 参考、warmup、5 次变更输入 replay，日志目录 `/tmp/a5-static-debug/collective-reduce-static/`、`collective-gather-static/`。
+- 4 层 TP2 静态模式首次 warmup 超时，图中启用了 `all_reduce + add_rms_norm (+ dynamic_mx_quant)` fusion。发现生成器仍有旧 `st_atomic` scoreboard 操作，工作树已改为 typed `MK_ATOMIC_ADD_S32`；poll 已改为 GM bypass。两卡 `all_reduce→norm` 融合小图仍在普通执行超时（PID 1347593/1365027），不能将该 fusion 修复判为通过。PID 1347593 的 PC `fused_impl + 0x254` 由 `.text` 哈希一致的 DWARF 定位到旧 wrapper 的 scoreboard 等待 `dcci` 行。准备 `/tmp/a5-fused-notify-probe` 只运行 producer 并读回 scoreboard，但有效读回尚未获得。
+- 当前另一个 TP8 SGLang 服务 PID 1365786 / workers 1366117～1366125 占用全部设备，每卡约 72.6 GB。本次通知探针遇到 HCCL port 16666 冲突，已结束我方测试进程，未终止服务。恢复空闲后继续；勿将端口冲突算作 scoreboard 诊断结果。
+- 用户询问静态调度是否关闭 fusion：目前没有，`glm5_2.py` 显式 `enable_static_fusion=True`。关闭 fusion 的独立对照脚本已准备在 `/tmp/a5-static-debug/run_tp_nofusion.sh`，保留生产默认配置。命令参数同 `run_tp_checked.sh`：层数、BS 列表、模式、设备列表、日志目录名。
+- 工作树额外改动：fusion 的字面量空上下文调用、`mk_sync.h` 内容纳入 fusion cache 签名、正式测试入口输出保存/参考比对选项、scoreboard 1000 epoch 的 CPU 回归。27 项 CPU 回归通过，新的 fusion 改动仍待实机验证；未替换为绕过 fusion 的验收目标。
+
+正式入口新增 `--check-output`、`--output-dir DIR`、`--reference-dir DIR`，文件名为 `layersN-bsB-rankR.pt`，验证在计时循环外进行。相同 fixture 下先静态保存输出，再动态读参考；不要把不同层数、TP、checkpoint 或请求状态的输出当作同一参考。
+
+下一步：空闲设备上运行关闭 fusion 的 TP2 对照及融合最小用例，读回实际 scoreboard/CSR 确认原因；通过后验证 TP2、多层/完整 78 层 TP8 与 MTP 的边界，提交已验证的后续修复并完成推送。
 
 ## 分支与环境
 

@@ -9,6 +9,7 @@ Multi-process TP2 (run in separate terminals):
 """
 
 import argparse
+from pathlib import Path
 import sys
 import torch
 import torch_npu
@@ -60,7 +61,21 @@ def main():
         "--report-memory", action="store_true",
         help="Report NPU allocated/reserved/peak memory and capture reuse stats",
     )
+    parser.add_argument(
+        "--check-output", action="store_true",
+        help="Check final logits for NaN/Inf outside the timed forward loop",
+    )
+    parser.add_argument(
+        "--output-dir", type=Path,
+        help="Save final CPU logits for each layer count, batch size and rank",
+    )
+    parser.add_argument(
+        "--reference-dir", type=Path,
+        help="Compare final logits with saved outputs (rtol=0.02, atol=0.05)",
+    )
     args = parser.parse_args()
+    if (args.check_output or args.output_dir or args.reference_dir) and args.iterations < 1:
+        parser.error("Output validation requires at least one forward iteration")
 
     dump_enable = args.dump
 
@@ -239,6 +254,20 @@ def main():
                 if graph is not None:
                     report.update(graph.capture_memory_stats)
                 print(f"[MEMORY_REUSE] {json.dumps(report, sort_keys=True)}", flush=True)
+
+        if args.check_output or args.output_dir or args.reference_dir:
+            checked = output.detach().cpu()
+            if not torch.isfinite(checked).all().item():
+                raise AssertionError(f"GLM output contains NaN/Inf: BS={num_tokens}, rank={rank}")
+            output_name = f"layers{num_layers}-bs{num_tokens}-rank{rank}.pt"
+            if args.reference_dir:
+                reference = torch.load(args.reference_dir / output_name, weights_only=True)
+                torch.testing.assert_close(checked, reference, rtol=0.02, atol=0.05)
+                print(f"[rank {rank}] BS {num_tokens} output matches reference", flush=True)
+            if args.output_dir:
+                args.output_dir.mkdir(parents=True, exist_ok=True)
+                torch.save(checked, args.output_dir / output_name)
+            print(f"[rank {rank}] BS {num_tokens} output validation passed", flush=True)
 
         if iteration_times:
             total_ms = sum(iteration_times)
