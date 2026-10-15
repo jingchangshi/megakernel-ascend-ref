@@ -50,24 +50,23 @@ inline[aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics) {
 inline[aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint16_t depCount,
     __gm__ uint8_t *countersBase) {
     __gm__ uint32_t *depList = reinterpret_cast<__gm__ uint32_t *>(countersBase + info->depListOffset);
+#ifdef ENABLE_PLATFORM_A5
+    // Typed scalar atomics publish directly to GM without per-counter flushes.
+    for (int i = 0; i < depCount; ++i) {
+        atomicAdd(reinterpret_cast<__gm__ int32_t *>(countersBase + depList[i]), int32_t{-1});
+    }
+#else
     set_atomic_none();
-#ifndef ENABLE_PLATFORM_A5
     set_atomic_add();
     set_atomic_s32();
-#endif
     for (int i = 0; i < depCount; ++i) {
         __gm__ uint8_t *dst = countersBase + depList[i];
-#ifdef ENABLE_PLATFORM_A5
-        // C310 has a typed scalar atomic instruction. Legacy st_atomic uses
-        // ambient atomic configuration and can narrow/convert the decrement.
-        AscendC::AtomicAdd(reinterpret_cast<__gm__ int32_t *>(dst), int32_t{-1});
-#else
         st_atomic(-1, reinterpret_cast<__gm__ int32_t *>(dst));
-#endif
         dcci((__gm__ int32_t *)dst, SINGLE_CACHE_LINE, CACHELINE_OUT);
         __asm__ __volatile__("");
     }
     set_atomic_none();
+#endif
 }
 
 #ifdef ENABLE_PLATFORM_A5
@@ -104,7 +103,7 @@ struct TileExecutionState {
 // Decode, wait and execute one tile using the existing operator ABI. Profiling
 // and metadata specializations are independent of the owning scheduler loop.
 template <bool PROFILE_AICORE, bool SYNC_METADATA, bool SAMPLE_COSTS = false,
-    bool SEPARATE_INLINE_WAIT = false>
+    bool SEPARATE_INLINE_WAIT = false, bool IMMUTABLE_TASK = false>
 inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
     __gm__ Metrics *metrics, TileExecutionState &state, uint64_t t9) {
     auto &ele = state.task;
@@ -117,7 +116,11 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
     const bool bypassSync = state.bypassSync;
     uint16_t myCount = 0;
     uint16_t skipPreDispatch = 0;
-    dcci((__gm__ void *)ringEle, SINGLE_CACHE_LINE, CACHELINE_OUT);
+    // Dynamic ring slots have an online writer and must be refreshed. A5
+    // static descriptors are immutable throughout a launch; that entry
+    // refreshes its data cache once before loading any context or task.
+    if constexpr (!IMMUTABLE_TASK)
+        dcci((__gm__ void *)ringEle, SINGLE_CACHE_LINE, CACHELINE_OUT);
     if constexpr (SYNC_METADATA) {
         ele.dependInfo = ringEle->dependInfo;
         // 预取 CounterSyncInfo: 此刻刚从 ring 取到 dependInfo 指针, 但要到后面的 syncCounter/
@@ -193,12 +196,12 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
 #endif
     uint64_t waitTicks = 0;
     if constexpr (waitFromGm) {
-        // Keep static dependency pointers in GM instead of a local MkSyncCtx
+        // Keep dependency pointers in GM instead of a local MkSyncCtx
         // whose storage crosses separately compiled C310 operator calls.
         uint64_t waitStart = 0;
         if constexpr (PROFILE_AICORE || SAMPLE_COSTS)
             waitStart = get_sys_cnt();
-        for (uint16_t i = 0; i < myCount; ++i) {
+        for (uint16_t i = 0; i < ((skipPreDispatch == 0) ? myCount : 0); ++i) {
             auto *counter = reinterpret_cast<__gm__ int32_t *>(
                 countersBase + localSyncInfo->myCounter[i]);
             while (AscendC::ReadGmByPassDCache(counter) != 0) {}
@@ -207,6 +210,16 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
             AddMetricStatistic(metrics, ele.opId, 8888, waitStart);
         if constexpr (SAMPLE_COSTS)
             waitTicks = get_sys_cnt() - waitStart;
+        // Dynamic profiling separates the wait just like static profiling,
+        // but must preserve the scheduler's pre-notify before calling the
+        // operator with an empty context. Static lanes have no COND pointer.
+        if constexpr (SYNC_METADATA) {
+            // Tasks without synchronization metadata publish only the final
+            // +2 in NotifyScheduler. Emitting +1 here as well would create a
+            // third completion signal and break the scheduler handshake.
+            if (hasSyncInfo && state.lastCondPtr != nullptr && nextTileSkipPreDispatch == 0)
+                MK_ATOMIC_ADD_S32(condAddr, 1);
+        }
     }
     MkSyncCtx syncCtx{};
     if constexpr (SYNC_METADATA && !waitFromGm) {

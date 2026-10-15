@@ -278,8 +278,8 @@ class Glm52MegaKernel:
         data.  The tensors intentionally contain unspecified values, so this
         mode validates graph construction and execution, not numerical output.
 
-        SCHEDULING_MODE is captured once at entry. Static graph-cache warm
-        replay calibrates its queue; build-only prewarm never executes it.
+        SCHEDULING_MODE is captured once at entry. The first actual static
+        forward calibrates its queue; build-only prewarm never executes it.
         """
         self.weight_dict = weight_dict
         self.outs = None
@@ -649,7 +649,7 @@ class Glm52MegaKernel:
             )
         self.outs, self.last_hidden_states = outputs
         # run内部直接获取并使用当前stream
-        graph.run()
+        graph._run_with_static_tuning()
         return self.outs
 
     def dump_layer_outputs(self, dump_dir: str) -> None:

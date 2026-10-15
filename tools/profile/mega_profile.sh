@@ -140,9 +140,19 @@ fi
 declare -a SOURCES=()
 for dump_dir in "${DUMP_DIRS[@]}"; do
     [[ -d "$dump_dir" ]] || { echo "ERROR: dump directory not found: $dump_dir" >&2; exit 2; }
+    # A structured host capture is collected as one worker tree so relative
+    # metadata links continue to point to raw/aicore and raw/aicpu files.
+    while IFS= read -r d; do
+        if [[ "$d" == */metadata ]]; then SOURCES+=("${d%/metadata}"); fi
+    done < <(find "$dump_dir" -type f \( -name 'profile_dynamic_*.json' -o -name 'profile_static_*.json' \) -printf '%h\n' | sort -u)
     # aicpu_manager.cpp writes profiling data below /var/log/npu/slog/debug.
     # Keep recursive discovery for dumps produced by older device-<id> layouts.
-    while IFS= read -r d; do SOURCES+=("$d"); done < <(
+    while IFS= read -r d; do
+        if [[ "$d" == */raw/aicore || "$d" == */raw/aicpu || "$d" == */raw/host ]]; then
+            [[ -d "${d%/raw/*}/metadata" ]] && continue
+        fi
+        SOURCES+=("$d")
+    done < <(
         find "$dump_dir" -type f \
             \( -name 'raw_profile_*.data' -o -name 'raw_profile_aicore_*.data' \
                -o -name 'raw_host_profile*.data' \) \
@@ -156,10 +166,13 @@ done
 
 declare -A USED_LABELS=()
 declare -A COLLECTED_LABELS=()
+declare -A SEEN_SOURCES=()
 device_count=0; raw_count=0
 for source_dir in "${SOURCES[@]}"; do
+    [[ -n "${SEEN_SOURCES[$source_dir]:-}" ]] && continue
+    SEEN_SOURCES[$source_dir]=1
     parent="$(basename "$(dirname "$source_dir")")"
-    if [[ "$source_dir" =~ /device-([0-9]+)(/|$) ]]; then
+    if [[ "$source_dir" =~ /device[_-]([0-9]+)(/|$) ]]; then
         label="device${BASH_REMATCH[1]}"
     elif [[ "$source_dir" =~ /(device[0-9]+)(/|$) ]]; then
         label="${BASH_REMATCH[1]}"
@@ -171,10 +184,17 @@ for source_dir in "${SOURCES[@]}"; do
     USED_LABELS[$label]=1
     device_dir="${RUN_DIR}/raw/${label}"; mkdir -p "$device_dir"
     copied=0
-    while IFS= read -r file; do
-        cp -p "$file" "$device_dir/"
-        copied=$((copied + 1)); raw_count=$((raw_count + 1))
-    done < <(find "$source_dir" -maxdepth 1 -type f \( -name 'raw_profile*.data' -o -name 'raw_host_profile*.data' -o -name 'op_name_map_*.txt' \) | sort)
+    if [[ -d "${source_dir}/metadata" ]]; then
+        cp -pR "${source_dir}/metadata" "$device_dir/"
+        if [[ -d "${source_dir}/raw" ]]; then cp -pR "${source_dir}/raw" "$device_dir/"; fi
+        copied=$(find "$device_dir" -type f | wc -l)
+        raw_count=$((raw_count + copied))
+    else
+        while IFS= read -r file; do
+            cp -p "$file" "$device_dir/"
+            copied=$((copied + 1)); raw_count=$((raw_count + 1))
+        done < <(find "$source_dir" -maxdepth 1 -type f \( -name 'raw_profile*.data' -o -name 'raw_host_profile*.data' -o -name 'op_name_map_*.txt' -o -name 'profile_dynamic_*.json' -o -name 'profile_static_*.json' -o -name 'dynamic_ops_*.txt' -o -name 'static_ops_*.txt' -o -name 'dynamic_clock_*.txt' -o -name 'static_clock_*.txt' \) | sort)
+    fi
     if [[ $copied -eq 0 ]]; then rmdir "$device_dir"; continue; fi
 
     trace_file="${RUN_DIR}/trace/mk_profile_${label}_${TRACE_TIMESTAMP}.json"

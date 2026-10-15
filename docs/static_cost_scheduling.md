@@ -14,6 +14,14 @@
 
 这是 host C++ 结构的扩展，相关 host 库和调用者需要重新编译；设备参数布局和 callback 序列化布局不变。
 
+## 队列候选与 TP 统一选优
+
+内部 tune 比较轮转 baseline 及四种加权候选：关键路径优先、较早依赖就绪优先（同起跑时间优先生产者物理组）、关键路径优先加空档回填、较早依赖就绪优先加空档回填。空档只在同一 lane 的最近 MIX 之后回填；MIX 仍作为 AIC/AIV 的共同边界，full-width MIX 物理组不变。runtime 验证按 policy 重建预期队列。
+
+所有 TP rank 固定候选数量和顺序，用已有分布式 Store 汇总每次回放的最大主机同步耗时。校准耗时中不包含 Store 通信；选中策略需要比 baseline 快超过 1%。结果包含 `policy`、`candidates_ms`。默认一次性校准共 76 次回放：2 次预热、3 次成本采样、两轮各五种队列的 1 次切换预热与 6 次计时，最后回放一次选中队列；后续正常 forward 不增加回放、计时或 Store 同步。
+
+保留现有 dynamic/static 两种环境配置，static 不开启 fusion。GLM TARGET/MTP 在第一次带真实输入的 forward 校准一次；build-only prewarm 和普通 `run()` 不自动校准。用户已完成服务侧运行与动静态 profiling，当前 TARGET 选中 `earliest_ready_gap_fill`。详见 [交接文档](a5_glm52_debug_handoff.md) 和 [性能分析](performance/a5_bs1_dynamic_static_20261016_0452.md)。
+
 ## 自动采样
 
 正式入口使用 [HBM warmup](static_warmup_cache.md) 自动采样并缓存逐 tile 成本，不需要耗时文件或完整 profiling。启动入口设置 `SCHEDULING_MODE=static`；实际图预热时自动校准。

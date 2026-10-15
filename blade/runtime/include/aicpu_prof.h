@@ -7,27 +7,13 @@
 
 #include "string.h"
 #include "tracer.h"
+#include "profile_data.h"
 #ifdef __cplusplus
 extern "C"{
 #endif
 
-#define PROFILE_SPACE (100UL<<20)     // 每个AICPU申请10M空间存储profile数据
 #define MAX_EVENT_NUMS 100000         // 每核最多纪录10000个profile数据
-#define MAX_CPU_DIM 6                // 最多配置6个aicpu
 #define LONG_STRIPE 8
-
-struct trace_event {
-    char phase;
-    char cat[31];
-    char name[32];
-    int32_t pid;
-    int32_t tid;
-    uint64_t ts;
-    uint64_t dur;
-    uint64_t graph_id;  /* 0 = legacy/unset; >0 = graph identity from aclrtLaunchMegaWithGraphId */
-};
-
-#define PROFILE_EVENTS_PER_CPU (PROFILE_SPACE / sizeof(struct trace_event))
 
 typedef enum{
     LOG_LEVEL_0 = 0, // reserved: AICPU detail disabled, AICore profiling remains independent

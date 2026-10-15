@@ -139,6 +139,7 @@ add_custom_command(
         ${MK_SOURCE_DIR}/blade/runtime/include/tracer.h
         ${MK_SOURCE_DIR}/blade/runtime/include/utils.h
         ${MK_SOURCE_DIR}/blade/runtime/include/aicpu_prof.h
+        ${MK_SOURCE_DIR}/blade/runtime/include/profile_data.h
         ${MK_SOURCE_DIR}/blade/runtime/include/aicpu_manager.h
         ${MK_SOURCE_DIR}/blade/runtime/include/mix_core_selection.h
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}

@@ -1,4 +1,5 @@
 #include "launch_plan/static_schedule.h"
+#include "launch_plan/static_tuning.h"
 #include <cassert>
 #include <iostream>
 
@@ -135,6 +136,88 @@ int main() {
     // Root 1 has less work but unlocks the critical VEC path; issue it first.
     assert(priority.tiles[priority.offsets[0]] == 1);
     assert(priority.tiles[priority.offsets[0] + 1] == 0);
+    // A critical VEC consumer reserves [10,11] on lane 1. Backfill the
+    // independent 8-unit tile into [0,8], rather than queueing all independent
+    // work on lane 2 behind its first 8-unit tile.
+    Fixture holes;
+    holes.ops.resize(3);
+    holes.ops[1].kernel_type = MK_KernelType::VEC;
+    holes.ranges = {{0, 1}, {1, 3}, {4, 1}};
+    holes.nodes = {{0, 0, 0, 1}, {1, 0, 1, 1}, {1, 1, 0, 0},
+                   {1, 2, 0, 0}, {2, 0, 0, 0}};
+    holes.edges = {1, 4};
+    holes.sync.resize(5);
+    holes.bind();
+    const std::vector<double> holeCosts{10, 1, 8, 8, 100};
+    auto append = mk::buildStaticSchedule(holes.ctx, holes.ops, 1, 2, holeCosts);
+    auto fill = mk::buildStaticSchedule(holes.ctx, holes.ops, 1, 2, holeCosts,
+                                      mk::StaticSchedulePolicy::GapFill);
+    assert(append.offsets[2] - append.offsets[1] == 1);
+    assert(fill.offsets[2] - fill.offsets[1] == 2);
+    assert(fill.tiles[fill.offsets[1]] == 3 && fill.tiles[fill.offsets[1] + 1] == 1);
+    // A MIX consumes all three lanes together. Even when an earlier hole is
+    // large enough, independent VEC work must stay after that rendezvous.
+    Fixture fence;
+    fence.ops.resize(4);
+    fence.ops[1].kernel_type = MK_KernelType::MIX;
+    fence.ops[3].kernel_type = MK_KernelType::VEC;
+    fence.ranges = {{0, 1}, {1, 1}, {2, 1}, {3, 2}};
+    fence.nodes = {{0, 0, 0, 1}, {1, 0, 1, 1}, {2, 0, 0, 0},
+                   {3, 0, 0, 0}, {3, 1, 0, 0}};
+    fence.edges = {1, 2};
+    fence.sync.resize(5);
+    fence.bind();
+    for (auto policy : {mk::StaticSchedulePolicy::GapFill, mk::StaticSchedulePolicy::EarliestReadyGapFill}) {
+        auto fenced = mk::buildStaticSchedule(fence.ctx, fence.ops, 1, 2, {10, 1, 100, 8, 8}, policy);
+        for (unsigned lane : {1u, 2u}) {
+            assert(fenced.offsets[lane + 1] - fenced.offsets[lane] == 2);
+            const bool early = policy == mk::StaticSchedulePolicy::EarliestReadyGapFill;
+            // earliest_ready issues both independent roots before the MIX;
+            // critical_path issues them after it. Backfill preserves the
+            // already established side of this boundary in either case.
+            assert(fenced.tiles[fenced.offsets[lane] + (early ? 1 : 0)] == 1);
+        }
+    }
+    // Affinity changes placement only when the dependency-constrained start
+    // time ties. A CUBE consumer can stay with its producer without delay.
+    Fixture affinity;
+    affinity.ops.resize(1);
+    affinity.ranges = {{0, 2}};
+    affinity.nodes = {{0, 0, 0, 1}, {0, 1, 0, 0}};
+    affinity.edges = {1};
+    affinity.sync.resize(2);
+    affinity.bind();
+    auto local = mk::buildStaticSchedule(affinity.ctx, affinity.ops, 2, 2, {8, 1},
+                                       mk::StaticSchedulePolicy::EarliestReady);
+    assert(local.offsets[1] == 2 && local.offsets[2] == 2);
+    mustReject([&] { mk::buildStaticSchedule(f.ctx, f.ops, 2, 2, {},
+                                           mk::StaticSchedulePolicy::GapFill); });
+    // Script the common TP scorer; every candidate is replayed in the same
+    // order on both rounds, including duplicate local queues.
+    for (unsigned winner : {0u, 2u, 4u}) {
+        const bool improve = winner != 0;
+        auto tuned = mk::buildStaticSchedule(holes.ctx, holes.ops, 1);
+        unsigned launches = 0, reductions = 0;
+        auto launch = [&](const auto &, std::vector<double> *measured) {
+            ++launches;
+            if (measured) *measured = holeCosts;
+            return 0;
+        };
+        auto scorer = [&](double elapsed) {
+            assert(elapsed > 0);
+            const unsigned order[]{0, 1, 2, 3, 4, 4, 3, 2, 1, 0};
+            auto candidate = order[reductions++];
+            return improve && candidate == winner ? 5.0 : 10.0;
+        };
+        auto result = mk::tuneStaticSchedule(holes.ctx, holes.ops, tuned, launch, 0, 1, 1, scorer);
+        assert(launches == 22 && reductions == 10);
+        assert(result.candidates.size() == 4 && result.selected == improve);
+        const auto expected = winner == 4 ? mk::StaticSchedulePolicy::EarliestReadyGapFill :
+                              winner == 2 ? mk::StaticSchedulePolicy::EarliestReady :
+                                            mk::StaticSchedulePolicy::CriticalPath;
+        assert(result.policy == (improve ? mk::staticSchedulePolicyName(expected) : "baseline"));
+        assert(tuned.policy == expected);
+    }
     // A5 devices may expose different resident core counts. Full-width MIX
     // keeps its physical tile/group ownership under measured cost priorities.
     for (unsigned groups : {32u, 36u}) {
@@ -150,8 +233,9 @@ int main() {
             mixCosts.push_back(groups - id);
         }
         fullMix.bind();
-        for (const auto &hints : {std::vector<double>{}, mixCosts}) {
-            auto full = mk::buildStaticSchedule(fullMix.ctx, fullMix.ops, groups, 2, hints);
+        for (auto policy : {mk::StaticSchedulePolicy::CriticalPath, mk::StaticSchedulePolicy::EarliestReady,
+                            mk::StaticSchedulePolicy::GapFill, mk::StaticSchedulePolicy::EarliestReadyGapFill}) {
+            auto full = mk::buildStaticSchedule(fullMix.ctx, fullMix.ops, groups, 2, mixCosts, policy);
             assert(full.offsets.size() == groups * 3 + 1);
             for (unsigned group = 0; group < groups; ++group)
                 for (unsigned lane : {group, groups + group * 2, groups + group * 2 + 1}) {

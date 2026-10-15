@@ -57,7 +57,8 @@ public:
 
     void build();
     void run(uint64_t streamAddr);
-    StaticTuningResult warmupStatic(uint64_t streamAddr);
+    StaticTuningResult warmupStatic(uint64_t streamAddr,
+        const std::function<double(double)> &reduceTiming = {});
     void* getDevicePtr(const std::string& tensorName);
     void* getDevicePtrByDescIndex(int descIndex);
     void setShmemMemory(void* shmemBase, size_t shmemSize);

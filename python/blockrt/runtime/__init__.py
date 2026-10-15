@@ -92,6 +92,7 @@ class MegakernelRuntime(BaseRuntime):
         self._registered_schemas: set[str] = set()
         self._tensor_name_map: dict[int, str] = {}
         self._session = None
+        self._static_tuning = None
         self._capture_memory_stats: dict[str, int | bool] = {}
         self._released_tensor_ids: set[int] = set()
         self._retained_outputs: dict[int, torch.Tensor] = {}
@@ -310,6 +311,7 @@ class MegakernelRuntime(BaseRuntime):
                 shmem.data_ptr(), shmem.numel() * shmem.element_size(),
             )
         self._session.build()
+        self._static_tuning = None
         self._validate_retained_output_addresses()
 
     def _validate_retained_output_addresses(self) -> None:
@@ -344,7 +346,27 @@ class MegakernelRuntime(BaseRuntime):
         """
         if not self._static_scheduling or self._session is None:
             raise RuntimeError("Build a static graph before static warmup")
-        return self._session._warmup_static(self._get_current_stream())
+        if self._static_tuning is None:
+            from blockrt.runtime.static_tuning import make_timing_reducer
+
+            reducer = make_timing_reducer(self.graph_id)
+            if reducer is None:
+                self._static_tuning = self._session._warmup_static(self._get_current_stream())
+            else:
+                self._static_tuning = self._session._warmup_static(self._get_current_stream(), reducer)
+        return self._static_tuning
+
+    def _run_with_static_tuning(self) -> None:
+        """Replay a GLM graph with valid inputs, tuning its static queue once.
+
+        TARGET/MTP callers stage real inputs and fixed KV write locations before
+        entering here. All TP ranks must enter for the same graph in lockstep.
+        Build-only prewarm and ordinary run() never perform these extra replays.
+        """
+        if self._static_scheduling and self._static_tuning is None:
+            tuning = self._warmup_static()
+            print(f"[static_tune] graph={self.graph_id} device={self.device_id} {tuning}", flush=True)
+        self.run()
 
     @property
     def graph_id(self) -> int:

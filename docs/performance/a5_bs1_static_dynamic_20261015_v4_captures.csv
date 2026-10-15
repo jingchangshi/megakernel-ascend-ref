@@ -1,0 +1,15 @@
+file,graph,span_ms,first_collective_ms,after_ms
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_1_246431664215990.json,1,4.548248,2.265595,2.099354
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_1_246432858065810.json,1,9.653099,7.373865,2.096646
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_2_246431791846320.json,2,20.955351,0.018056,20.80483
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_2_246432021635500.json,2,29.445464,7.90117,21.413529
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_2_246432250156520.json,2,21.130441,0.016593,20.988691
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_2_246432944579850.json,2,28.329633,7.376056,20.819718
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_2_246433159228580.json,2,21.90958,0.369305,21.412247
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_2_246433375792330.json,2,22.776881,1.710106,20.934415
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_3_246431929216650.json,3,9.570801,6.826812,2.548683
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_3_246432155472210.json,3,2.737301,0.017365,2.52827
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_3_246432380196080.json,3,3.462683,0.715073,2.553914
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_3_246433074088100.json,3,2.752409,0.016832,2.538915
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_3_246433284318690.json,3,2.755802,0.016707,2.545091
+/mnt/share/x00464572/sglang_npu/mega_profile/profile_20261015_192926_217266870/mk/device_0/worker_3336966/metadata/profile_static_3336966_0_3_246433503497310.json,3,4.970537,2.229633,2.547042

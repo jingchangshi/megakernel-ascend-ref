@@ -11,6 +11,18 @@
 
 namespace mk {
 
+enum class StaticSchedulePolicy { CriticalPath, EarliestReady, GapFill, EarliestReadyGapFill };
+
+inline const char *staticSchedulePolicyName(StaticSchedulePolicy policy) {
+    switch (policy) {
+        case StaticSchedulePolicy::CriticalPath: return "critical_path";
+        case StaticSchedulePolicy::EarliestReady: return "earliest_ready";
+        case StaticSchedulePolicy::GapFill: return "gap_fill";
+        case StaticSchedulePolicy::EarliestReadyGapFill: return "earliest_ready_gap_fill";
+    }
+    throw std::invalid_argument("Invalid static schedule policy");
+}
+
 // Immutable host plan: node indices refer to the existing serialized CbCtxBase.
 // MIX lanes share a node; virtual nodes participate in ordering, not execution.
 struct StaticSchedule {
@@ -21,17 +33,26 @@ struct StaticSchedule {
     // Host-only cost hints, retained so the runtime can reproduce validation.
     // Empty keeps the original round-robin policy and launch ABI.
     std::vector<double> tileCosts;
+    StaticSchedulePolicy policy{StaticSchedulePolicy::CriticalPath};
 };
 
 inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
     const std::vector<OpHandle> &ops, uint32_t blockDim, uint32_t vdc = 2,
-    const std::vector<double> &tileCosts = {}) {
+    const std::vector<double> &tileCosts = {},
+    StaticSchedulePolicy policy = StaticSchedulePolicy::CriticalPath) {
     if (!blockDim || vdc != 2 || blockDim > 64 || ops.size() != ctx.opCount ||
         ops.size() >= UINT16_MAX) {
         throw std::invalid_argument("Invalid static schedule geometry (A3/A5 require two vector lanes)");
     }
     const uint32_t count = ctx.totalTileCount;
     const bool weighted = !tileCosts.empty();
+    staticSchedulePolicyName(policy); // Reject unknown policies before constructing queues.
+    const bool earliestReady = policy == StaticSchedulePolicy::EarliestReady ||
+                               policy == StaticSchedulePolicy::EarliestReadyGapFill;
+    const bool gapFill = policy == StaticSchedulePolicy::GapFill ||
+                        policy == StaticSchedulePolicy::EarliestReadyGapFill;
+    if (!weighted && policy != StaticSchedulePolicy::CriticalPath)
+        throw std::invalid_argument("Static scheduling alternatives require measured tile costs");
     if (weighted && tileCosts.size() != count)
         throw std::invalid_argument("Static tile costs must cover the whole graph");
     if ((count && (!ctx.tiles || !ctx.counterSyncInfo)) ||
@@ -90,6 +111,9 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
         }
     }
     auto lowerPriority = [&](uint32_t a, uint32_t b) {
+        // release is final before a node enters ready (all its parents issued).
+        if (earliestReady && release[a] != release[b])
+            return release[a] > release[b];
         return rank[a] != rank[b] ? rank[a] < rank[b] : a > b;
     };
     std::priority_queue<uint32_t, std::vector<uint32_t>, decltype(lowerPriority)> ready(lowerPriority);
@@ -98,13 +122,20 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
             ready.push(i);
     std::vector<std::vector<uint32_t>> queues(blockDim * (1 + vdc));
     std::vector<double> available(queues.size(), 0);
+    std::vector<uint32_t> producerGroup(count, UINT32_MAX);
+    struct Reservation { double start, end; };
+    std::vector<std::vector<Reservation>> reservations(queues.size());
+    std::vector<double> mixFence(queues.size(), 0), starts(count, 0);
+    std::vector<uint32_t> issueOrder(count, 0);
     uint32_t visited = 0, cube = 0, vec = 0, mix = 0;
     while (!ready.empty()) {
         const uint32_t id = ready.top();
         ready.pop();
         ++visited;
+        issueOrder[id] = visited;
         const auto &tile = ctx.tiles[id];
         double finish = release[id];
+        uint32_t finishGroup = producerGroup[id];
         if (tile.opId != UINT16_MAX) {
             if (tile.opId >= ops.size() || tile.tileId >= ctx.ops[tile.opId].totalTiles ||
                 ctx.counterSyncInfo[id].skipPreDispatch ||
@@ -119,6 +150,20 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
             seen[tile.opId][tile.tileId] = true;
             const auto type = static_cast<uint32_t>(ops[tile.opId].kernel_type) & OP_TYPE_MASK;
             auto startAt = [&](uint32_t cid) {
+                if (gapFill &&
+                    type != static_cast<uint32_t>(MK_KernelType::MIX)) {
+                    // Fill holes only after this lane's last MIX. Do not move
+                    // independent work across an existing AIC/AIV rendezvous.
+                    double start = std::max(release[id], mixFence[cid]);
+                    for (const auto &slot : reservations[cid]) {
+                        if (slot.end <= start)
+                            continue;
+                        if (start + cost[id] <= slot.start)
+                            break;
+                        start = slot.end;
+                    }
+                    return start;
+                }
                 double start = std::max(release[id], available[cid]);
                 if (type == static_cast<uint32_t>(MK_KernelType::MIX))
                     for (uint32_t lane = 0; lane < vdc; ++lane)
@@ -126,10 +171,15 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
                 return start;
             };
             auto leastLoaded = [&](uint32_t begin, uint32_t end) {
+                auto affinity = [&](uint32_t lane) {
+                    const uint32_t group = lane < blockDim ? lane : (lane - blockDim) / vdc;
+                    return earliestReady && group == producerGroup[id];
+                };
                 uint32_t best = begin;
                 for (uint32_t cid = begin + 1; cid < end; ++cid)
                     if (startAt(cid) < startAt(best) ||
-                        (startAt(cid) == startAt(best) && available[cid] < available[best]))
+                        (startAt(cid) == startAt(best) &&
+                            (affinity(cid) != affinity(best) ? affinity(cid) : available[cid] < available[best])))
                         best = cid;
                 return best;
             };
@@ -156,17 +206,36 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
                 throw std::invalid_argument("Unsupported static kernel type");
             }
             if (weighted) {
-                finish = startAt(cid) + cost[id];
+                finishGroup = cid < blockDim ? cid : (cid - blockDim) / vdc;
+                const double start = startAt(cid);
+                starts[id] = start;
+                finish = start + cost[id];
                 if (!std::isfinite(finish))
                     throw std::invalid_argument("Static finish time overflow");
-                available[cid] = finish;
+                auto reserve = [&](uint32_t lane) {
+                    available[lane] = std::max(available[lane], finish);
+                    if (gapFill) {
+                        auto &slots = reservations[lane];
+                        auto it = std::lower_bound(slots.begin(), slots.end(), start,
+                            [](const Reservation &slot, double time) { return slot.start < time; });
+                        slots.insert(it, {start, finish});
+                        if (type == static_cast<uint32_t>(MK_KernelType::MIX)) {
+                            mixFence[lane] = finish;
+                            // Future backfill cannot cross this fence.
+                            slots.clear();
+                        }
+                    }
+                };
+                reserve(cid);
                 if (type == static_cast<uint32_t>(MK_KernelType::MIX))
                     for (uint32_t lane = 0; lane < vdc; ++lane)
-                        available[blockDim + cid * vdc + lane] = finish;
+                        reserve(blockDim + cid * vdc + lane);
             }
         }
         for (uint32_t j = 0; j < tile.count; ++j) {
             const uint32_t dst = ctx.edges[tile.offset + j];
+            if (finish > release[dst] || (finish == release[dst] && producerGroup[dst] == UINT32_MAX))
+                producerGroup[dst] = finishGroup;
             release[dst] = std::max(release[dst], finish);
             if (!--indegree[dst])
                 ready.push(dst);
@@ -181,8 +250,13 @@ inline StaticSchedule buildStaticSchedule(const CbCtxBase &ctx,
     result.blockDim = blockDim;
     result.vectorsPerGroup = vdc;
     result.tileCosts = tileCosts;
+    result.policy = policy;
     result.offsets.push_back(0);
-    for (const auto &queue : queues) {
+    for (auto &queue : queues) {
+        if (gapFill)
+            std::sort(queue.begin(), queue.end(), [&](uint32_t a, uint32_t b) {
+                return starts[a] != starts[b] ? starts[a] < starts[b] : issueOrder[a] < issueOrder[b];
+            });
         if (queue.size() > UINT32_MAX - result.tiles.size())
             throw std::overflow_error("Static queue exceeds uint32 capacity");
         result.tiles.insert(result.tiles.end(), queue.begin(), queue.end());

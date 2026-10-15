@@ -58,8 +58,7 @@ constexpr uint16_t MK_SYNC_BYPASS_FLAG = 1U << 8;
 #define MK_ATOMIC_ADD_S32(dst, value)                                                        \
     do {                                                                                    \
         __gm__ int32_t *mkAtomicDst = (dst);                                                  \
-        AscendC::AtomicAdd(mkAtomicDst, static_cast<int32_t>(value));                          \
-        dcci(mkAtomicDst, SINGLE_CACHE_LINE, CACHELINE_OUT);                                  \
+        atomicAdd(mkAtomicDst, static_cast<int32_t>(value));                                 \
     } while (0)
 #else
 #define MK_ATOMIC_ADD_S32(dst, value)                                                            \

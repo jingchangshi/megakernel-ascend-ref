@@ -294,7 +294,8 @@ void Session::build() {
     }
 }
 
-StaticTuningResult Session::warmupStatic(uint64_t streamAddr) {
+StaticTuningResult Session::warmupStatic(uint64_t streamAddr,
+    const std::function<double(double)> &reduceTiming) {
     if (!desc_.staticScheduling || !plan_)
         throw std::invalid_argument("Static warmup requires a built static Session");
     if (staticTuned_)
@@ -317,7 +318,8 @@ StaticTuningResult Session::warmupStatic(uint64_t streamAddr) {
 #endif
         return ret;
     };
-    staticTuning_ = tuneStaticSchedule(plan_->ctx, plan_->opHandles, staticSchedule_, launch);
+    staticTuning_ = tuneStaticSchedule(plan_->ctx, plan_->opHandles, staticSchedule_, launch,
+        2, 3, 6, reduceTiming);
     staticTuned_ = true;
     return staticTuning_;
 }
@@ -328,9 +330,16 @@ void Session::run(uint64_t streamAddr) {
     if (desc_.staticScheduling) {
         if (!plan_)
             throw std::runtime_error("Session has not been built");
-        MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMegaStatic(
+        // A built Session owns immutable topology, bindings and queues. build()
+        // releases this graph's runtime state before replacing them; warmup
+        // compares each trial schedule with revision zero. Normal replays can
+        // therefore reuse the private revision cache without scanning the full
+        // op table and serialized dependency blob on every forward.
+        const detail::StaticLaunchOptions cachedReplay{1};
+        MK_ASSERT(ACL_ERROR_NONE == detail::launchStatic(
                                         plan_->opHandles.data(), plan_->opHandles.size(), staticSchedule_, stream,
-                                        plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), graphId_));
+                                        plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), graphId_, false,
+                                        cachedReplay));
         return;
     }
     if (useSkipInactive_) {

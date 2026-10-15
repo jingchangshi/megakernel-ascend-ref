@@ -1,8 +1,13 @@
 #include "megakernel.h"
 #include "host_prof.h"
+#include "launch_plan/static_completion.h"
+#include "launch_plan/static_counter.h"
+#include "launch_plan/static_counter_layout.h"
 #include "launch_plan/static_notify.h"
+#include "launch_plan/static_wait.h"
 #include "securec.h"
 #include "static_profile.h"
+#include "profile_export.h"
 #include "detail/static_runtime.h"
 #include "tracer.h"
 #include "utils.h"
@@ -41,6 +46,12 @@ extern char _binary_static_kernel_o_start[], _binary_static_kernel_o_end[];
 
 std::mutex g_mutex;
 
+// SGLang flushes host records before converting a completed profile session.
+extern "C" __attribute__((visibility("default"))) void mkDumpHostProfile() {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    host_prof_dump();
+}
+
 namespace {
 struct RuntimeProfileOptions {
     bool enabled;
@@ -48,14 +59,13 @@ struct RuntimeProfileOptions {
     int32_t filterLevel;
 };
 
-const RuntimeProfileOptions &runtimeProfileOptions()
+RuntimeProfileOptions runtimeProfileOptions()
 {
-    static const auto options = [] {
-        host_prof_configure();
-        return RuntimeProfileOptions{bool(g_host_prof_enabled),
-            bool(host_prof_env_enabled("ENABLE_PROFILE_AICORE")), g_host_prof_filter_level};
-    }();
-    return options;
+    // SGLang changes these variables through start_profile/stop_profile after
+    // graph warmup. Refresh on every launch, including cached graph replays.
+    host_prof_configure();
+    return {bool(g_host_prof_enabled),
+        bool(host_prof_env_enabled("ENABLE_PROFILE_AICORE")), g_host_prof_filter_level};
 }
 } // namespace
 
@@ -84,6 +94,9 @@ struct DevEnv {
     // carries the AICPU completion to the private AICore stream; `doneEv`
     // then carries the joined completion back to the caller's stream.
     aclrtEvent doneEv;
+    // Caller-side producers must finish before the persistent AICore launch
+    // can occupy the device and wait for the caller-stream AICPU scheduler.
+    aclrtEvent inputReady = nullptr;
 
     void *aicHdl = nullptr;
     DevPtr aicCtx = nullptr;
@@ -107,6 +120,7 @@ struct DevEnv {
         // re-record an event that still belongs to the preceding graph.
         aclrtEvent ev = nullptr;
         aclrtEvent doneEv = nullptr;
+        aclrtEvent inputReady = nullptr;
         uint64_t cbDependScoreBoardOffset = 0;
         uint64_t cbDependScoreBoardSize = 0;
         bool ctxCopied = false;
@@ -128,6 +142,9 @@ struct DevEnv {
     uint32_t activeBlockDim = 0;
     uint32_t ioTableOffset = 0;
     DevPtr aicProfSts = nullptr;
+    DevPtr aicpuProfileEvents = nullptr;
+    DevPtr aicpuProfileCounts = nullptr;
+    uint32_t aicpuProfileDim = 0;
     uint32_t profileFlags = 0;
     int32_t profileFilterLevel = 0;
 
@@ -148,6 +165,7 @@ void save_active_graph_context(DevEnv &env)
     state.cbData = env.cbData;
     state.ev = env.ev;
     state.doneEv = env.doneEv;
+    state.inputReady = env.inputReady;
     state.cbDependScoreBoardOffset = env.cbDependScoreBoardOffset;
     state.cbDependScoreBoardSize = env.cbDependScoreBoardSize;
     state.ctxCopied = env.ctxCopied;
@@ -167,6 +185,7 @@ void load_graph_context(DevEnv &env, uint64_t graphId,
     env.cbData = state.cbData;
     env.ev = state.ev;
     env.doneEv = state.doneEv;
+    env.inputReady = state.inputReady;
     env.cbDependScoreBoardOffset = state.cbDependScoreBoardOffset;
     env.cbDependScoreBoardSize = state.cbDependScoreBoardSize;
     env.ctxCopied = state.ctxCopied;
@@ -200,6 +219,7 @@ int activate_graph_context(DevEnv &env, uint64_t graphId)
                                ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.ev, ACL_EVENT_SYNC));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.doneEv, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.inputReady, ACL_EVENT_SYNC));
     state.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     auto inserted = env.graphContexts.emplace(graphId, state);
     load_graph_context(env, graphId, inserted.first->second);
@@ -255,6 +275,7 @@ int mega_init_device(uint32_t devId)
     MK_ASSERT(0 == aclrtMemsetAsync(env.condRegion, MEGA_COND_REGION_SIZE, 0, MEGA_COND_REGION_SIZE, env.aicStream));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.doneEv, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.inputReady, ACL_EVENT_SYNC));
     env.inited = true;
     return 0;
 }
@@ -368,6 +389,25 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
     args.flags = flags;
     args.condRegion = env.condRegion;
     args.graphId = graphId;
+    if (env.profileFlags & MEGA_PROFILE_AICPU) {
+        if (aicpuBlockDim == 0 || aicpuBlockDim > MAX_CPU_DIM)
+            return ACL_ERROR_INVALID_PARAM;
+        if (env.aicpuProfileDim < aicpuBlockDim) {
+            if (env.aicpuProfileEvents) MK_ASSERT(0 == aclrtFree(env.aicpuProfileEvents));
+            if (env.aicpuProfileCounts) MK_ASSERT(0 == aclrtFree(env.aicpuProfileCounts));
+            MK_ASSERT(0 == aclrtMalloc(&env.aicpuProfileEvents,
+                static_cast<size_t>(aicpuBlockDim) * PROFILE_SPACE, ACL_MEM_MALLOC_HUGE_FIRST));
+            MK_ASSERT(0 == aclrtMalloc(&env.aicpuProfileCounts,
+                aicpuBlockDim * sizeof(uint64_t), ACL_MEM_MALLOC_HUGE_FIRST));
+            env.aicpuProfileDim = aicpuBlockDim;
+        }
+        args.profileEvents = env.aicpuProfileEvents;
+        args.profileCounts = static_cast<uint64_t *>(env.aicpuProfileCounts);
+        // A missing publication (for example an older manager package) must
+        // fail validation rather than silently drop the AICPU trace.
+        MK_ASSERT(0 == aclrtMemsetAsync(env.aicpuProfileCounts,
+            aicpuBlockDim * sizeof(uint64_t), 0xff, aicpuBlockDim * sizeof(uint64_t), aicpuStream));
+    }
 #ifdef ENABLE_PLATFORM_A3
     args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
 #endif
@@ -885,7 +925,8 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
 {
     int ret;
     const auto &profile = runtimeProfileOptions();
-    uint32_t profileFlags = profile.enabled ? MEGA_PROFILE_AICPU : 0;
+    uint32_t profileFlags = profile.enabled ? MEGA_PROFILE_HOST_EXPORT : 0;
+    if (profile.enabled && profile.filterLevel > 0) profileFlags |= MEGA_PROFILE_AICPU;
     if (profile.enabled && profile.aicore) profileFlags |= MEGA_PROFILE_AICORE;
     const int32_t profileFilterLevel = profile.filterLevel;
     if (env.profileFlags != profileFlags || env.profileFilterLevel != profileFilterLevel) {
@@ -999,6 +1040,9 @@ struct StaticRuntimeState {
     void *profileMetrics = nullptr;
     size_t profileBytes = 0;
     uint64_t revision = 0;
+    StaticSyncProfileStats syncStats;
+    std::vector<uint8_t> profileSyncBlob;
+    mk::StaticCounterLayout profileCounterLayout;
 };
 
 using mk::detail::StaticProfileMode;
@@ -1073,7 +1117,7 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
         state.ops.assign(ops, ops + count);
         // Validate the host plan, including topology, MIX pairing and ABI bounds.
         auto expected = mk::buildStaticSchedule(sync, state.ops,
-            schedule.blockDim, schedule.vectorsPerGroup, schedule.tileCosts);
+            schedule.blockDim, schedule.vectorsPerGroup, schedule.tileCosts, schedule.policy);
         if (expected.offsets != schedule.offsets || expected.tiles != schedule.tiles)
             throw std::invalid_argument("Static schedule does not match the graph");
         state.schedule = schedule;
@@ -1082,7 +1126,19 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
         std::vector<uint8_t> coalesced = state.syncBlob;
         const uint8_t *syncHostData = coalesced.data();
         sync.deserialize(syncHostData);
-        mk::coalesceStaticNotifications(sync, schedule);
+        const auto notifications = mk::coalesceStaticNotifications(sync, schedule);
+        const auto counters = mk::coalesceStaticCounters(sync, schedule);
+        const auto waits = mk::coalesceStaticWaits(sync, schedule);
+        const auto completion = mk::coalesceStaticCompletedDependencies(sync, schedule);
+        state.syncStats = {counters.waitChecksBefore,
+            counters.waitChecksRemoved + waits.removed + completion.waitChecksRemoved,
+            notifications.updates,
+            notifications.removed + counters.updatesRemoved + completion.updatesRemoved,
+            counters.groupsBefore, counters.groupsAfter, counters.updatesRemoved,
+            counters.waitChecksRemoved, waits.removed, completion.waitChecksRemoved,
+            completion.updatesRemoved, completion.unreadCounters};
+        if (state.profileFlags & MEGA_PROFILE_AICORE)
+            state.profileSyncBlob = coalesced;
         int32_t devId;
         require(aclrtGetDevice(&devId));
         state.kernels.devId = devId;
@@ -1102,6 +1158,19 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
             require(aclrtMemcpy(ptr, size, src, size, ACL_MEMCPY_HOST_TO_DEVICE));
             return ptr;
         };
+#ifdef ENABLE_PLATFORM_A5
+        // Remap only this static instance, after every logical graph rewrite.
+        // Distinct counters occupy separate lines; all lanes contributing to
+        // the SAME counter still share its single slot and atomicAdd path.
+        auto counterLayout = mk::buildStaticCounterLayout(sync, schedule);
+        state.counterBytes = counterLayout.counterBytes;
+        state.counters = upload(counterLayout.bank.data(), counterLayout.bank.size() * sizeof(uint32_t));
+        if (reinterpret_cast<uintptr_t>(state.counters) % mk::StaticCounterLayout::interval)
+            throw std::invalid_argument("Static counter bank is not cache-line aligned");
+        state.initialCounters = upload(counterLayout.bank.data(), state.counterBytes);
+        auto *deviceInfos = static_cast<CounterSyncInfo *>(upload(counterLayout.infos.data(),
+            counterLayout.infos.size() * sizeof(mk::HostCounterSyncInfo)));
+#else
         state.sync = upload(syncHostData, bytes);
         auto deviceSync = [&](const void *ptr) -> uint8_t * {
             return static_cast<uint8_t *>(state.sync) +
@@ -1110,6 +1179,8 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
         state.counters = deviceSync(sync.counters);
         state.initialCounters = deviceSync(sync.countersCopy);
         state.counterBytes = static_cast<size_t>(sync.totalTileCount) * COUNTER_INTERVAL;
+        auto *deviceInfos = reinterpret_cast<CounterSyncInfo *>(deviceSync(sync.counterSyncInfo));
+#endif
 
         const size_t ioBytes = sizeof(ops[0].io);
         size_t contextBytes = offsetof(AicCtx, opCtx) + count * sizeof(OpCtx) + count * ioBytes + 8;
@@ -1150,6 +1221,9 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
             if (tile.opId == UINT16_MAX)
                 continue;
             const auto &op = ctx->opCtx[tile.opId];
+#ifdef ENABLE_PLATFORM_A5
+            const auto &info = counterLayout.infos[id];
+#else
             const auto &info = sync.counterSyncInfo[id];
             const size_t depBegin = 2 * state.counterBytes;
             if (info.depListOffset < depBegin ||
@@ -1165,6 +1239,7 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
             for (uint16_t i = 0; i < info.depCount; ++i)
                 if (deps[i] % COUNTER_INTERVAL || deps[i] >= state.counterBytes)
                     throw std::invalid_argument("Invalid static notification counter");
+#endif
             TaskEle &task = tasks[id];
             task.dispatchHeader = packDispatchHeader(tile.opId, tile.tileId,
                 sync.ops[tile.opId].totalTiles, 0);
@@ -1175,16 +1250,27 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
             task.mix_aiv_offset = op.mix_aiv_offset;
             task.args_offset = op.args_offset;
             task.tiling_offset = op.tiling_offset;
-            task.dependInfo = reinterpret_cast<CounterSyncInfo *>(deviceSync(sync.counterSyncInfo) +
-                                                                  id * sizeof(CounterSyncInfo));
+            task.dependInfo = deviceInfos + id;
         }
+#ifdef ENABLE_PLATFORM_A5
+        if (state.profileFlags & MEGA_PROFILE_AICORE)
+            state.profileCounterLayout = std::move(counterLayout);
+#endif
+        // Keep the host schedule's global IDs for validation, cost sample
+        // aggregation and profile export. Device offsets instead index
+        // descriptors directly, avoiding a GM queue-ID load before TaskEle.
+        // MIX copies preserve the same tile/group metadata and dependInfo;
+        // their counters and synchronization lists are NOT duplicated.
+        std::vector<TaskEle> queuedTasks;
+        queuedTasks.reserve(schedule.tiles.size());
+        for (uint32_t id : schedule.tiles)
+            queuedTasks.push_back(tasks[id]);
         StaticAicCtx fixed{};
         state.context = upload(ctx, args - static_cast<char *>(hostCtx));
         aclrtFreeHost(hostCtx);
         hostCtx = nullptr;
-        fixed.tasks = static_cast<TaskEle *>(upload(tasks.data(), tasks.size() * sizeof(TaskEle)));
+        fixed.tasks = static_cast<TaskEle *>(upload(queuedTasks.data(), queuedTasks.size() * sizeof(TaskEle)));
         fixed.offsets = static_cast<uint32_t *>(upload(schedule.offsets.data(), schedule.offsets.size() * sizeof(uint32_t)));
-        fixed.tiles = static_cast<uint32_t *>(upload(schedule.tiles.data(), schedule.tiles.size() * sizeof(uint32_t)));
         state.entry = upload(&fixed, sizeof(fixed));
         rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF, .version = 0, .data = _binary_static_kernel_o_start, .length = static_cast<uint64_t>(_binary_static_kernel_o_end - _binary_static_kernel_o_start)};
         require(rtRegisterAllKernel(&binary, &state.handle));
@@ -1297,8 +1383,17 @@ int mk::detail::launchStatic(OpHandle ops[], size_t count, const StaticSchedule 
             sync.deserialize(state.syncBlob.data());
             return collectStaticTileCosts(state.profileMetrics, sync, schedule, *costs);
         }
-        return dumpStaticProfile(state.profileMetrics, schedule.blockDim * (1 + schedule.vectorsPerGroup),
-            schedule.blockDim, state.ops, graphId);
+        int32_t deviceId = 0;
+        if ((ret = aclrtGetDevice(&deviceId))) return ret;
+        if (state.profileSyncBlob.empty()) return ACL_ERROR_INVALID_PARAM;
+        mk::CbCtxBase before{}, after{};
+        before.deserialize(state.syncBlob.data());
+        after.deserialize(state.profileSyncBlob.data());
+        const StaticSyncProfileGraph syncGraph{before, after, schedule,
+            state.profileCounterLayout.counterBytes ? &state.profileCounterLayout : nullptr};
+        return dumpProfile(state.profileMetrics, schedule.blockDim * (1 + schedule.vectorsPerGroup),
+            schedule.blockDim, state.ops.data(), state.ops.size(), graphId, deviceId, "static",
+            nullptr, nullptr, 0, &state.syncStats, &syncGraph);
     }
     return 0;
 #endif
@@ -1364,6 +1459,18 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
         return ret;
     }
 
+    // The AICPU scheduler is queued on the caller stream AFTER its native
+    // producers. Without this edge, the private persistent AICore kernel can
+    // take all resident cores and spin in STAGE_START while those producers
+    // cannot run, so the AICPU handshake can never begin. Keep inputReady
+    // separate from ev/doneEv: those events carry the reverse completion edge.
+    if (aicpuStream != env.aicStream) {
+        if ((ret = aclrtRecordEvent(env.inputReady, aicpuStream)))
+            return ret;
+        if ((ret = aclrtStreamWaitEvent(env.aicStream, env.inputReady)))
+            return ret;
+    }
+
     // Topology metadata is graph-local. A cached graph switch reuses its full
     // context and callback data, while setup_or_update_ctx below still updates
     // the IO table with the current external tensor addresses.
@@ -1387,6 +1494,16 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     save_active_graph_context(env);
     HOST_PROF_END_L(mega_init_ctx, 1)
     ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags, graphId);
+    if (!ret && (env.profileFlags & MEGA_PROFILE_HOST_EXPORT)) {
+        // Profiling is synchronous in both modes. The normal asynchronous
+        // stream join above is unchanged when profiling is disabled.
+        ret = aclrtSynchronizeStream(env.aicStream);
+        if (!ret)
+            ret = dumpProfile((env.profileFlags & MEGA_PROFILE_AICORE) ? env.aicProfSts : nullptr,
+                blockDim * (1 + env.aivDim / env.aicDim), blockDim, oh, opLen,
+                graphId, devId, "dynamic", env.aicpuProfileEvents, env.aicpuProfileCounts,
+                (env.profileFlags & MEGA_PROFILE_AICPU) ? aicpuBlockDim : 0);
+    }
     HOST_PROF_END_L(aclrtLaunchMega, 0)
     return ret;
 }

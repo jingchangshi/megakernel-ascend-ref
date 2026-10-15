@@ -1,12 +1,198 @@
 # A5 GLM5.2 静态调度故障交接
 
-更新：2026-10-15（Asia/Shanghai）。供在 A5 环境中启动的 Codex 直接接手。
+更新：2026-10-16（Asia/Shanghai）。供在 A5 环境中启动的 Codex 直接接手。
 
 ## 目标与当前状态
 
 修复 GLM5.2 静态 warmup 的 AICore 执行异常，完成环境侧复现、定位和必要回归。用户最新要求：只保留 `SCHEDULING_MODE=dynamic|static`，默认 dynamic 开启跨算子 fusion，static 关闭 fusion，先打通静态模型；动态 fusion 原来稳定，不引入无必要的融合修改。真实权重 GLM 完整 78 层 TP8、BS1/2/4/8/16 静态 warmup/replay 与有限值检查已通过，八个 rank 正常退出；真实 NextN 权重 MTP TP1 三步图也通过 warmup/replay。原动态 fusion 实现已恢复，4 层 TP1 对照通过。模型静态执行已打通；完整框架精度验收、多卡 MTP 和正式服务请求验证不在本次已通过范围。提交至 `codex/a3-static-scheduling`，推送仍受凭据/DNS 限制。
 
 以下旧故障证据来自用户日志；现场续测结果单独列出。CPU 检查和编译通过不代表设备执行通过。
+
+## 本地提交前审查与清理（2026-10-16）
+
+已审查调度正确性、TP tune、profiling、封装及新增辅助代码，保留输入流依赖、同步精简、64 B布局、连续任务缓存和统一host导出。抽出四个静态同步模块共用校验，清理无用状态/依赖、规范旧导出分支，修正TP benchmark输出互相覆盖及文档中的tune次数（默认76次）。见[必要性、清理与验证记录](performance/a5_code_review_20261016.md)。
+
+隔离编译通过：A5设备/host、A3 host、关闭PRE_DISPATCH的host、Session/binding/manager、A5/A3六组C++测试源；Python/shell语法和diff检查通过。未执行测试程序、启动服务或替换SDK。动态/静态设备对象哈希均保持上一实测版，安装的libmega仍为e9ce8286。set_env.sh本机CANN绝对路径及无关临时文件保持未提交，当前功能修改准备本地提交，尚未推送。
+
+## 最新用户实测：动态恢复运行，同阶段静态已领先（2026-10-16，04:45/04:52）
+
+用户确认动态已跑通。动态`profile_20261016_044541_910598470`/log.10.15.21、静态`profile_20261016_045205_479677910`/log.10.15.22，各8卡112次capture。动态metadata为caller_event，静态64 B布局保留。此处记录运行恢复，不等同于长期稳定性或正式精度验收。
+
+剔除首通信的八卡部分窗口中位数：TARGET动态20.060514→静态18.604575 ms（缩短7.26%，逐卡7.24%–7.28%）；DRAFT1缩短5.05%、DRAFT3缩短3.82%。全部96次TARGET按DAG折叠后均匹配1892个语义算子；按完整首通信链边界，静态18.597882 ms，比动态缩短7.29%。首通信仍受快慢卡/采集影响，不以完整profile跨度判性能。
+
+device0语义对齐后，平均窗口20.051655→18.606602 ms：通信链覆盖少0.185717 ms、其他算子覆盖少0.959209 ms、空档少0.300127 ms。静态dispatch平均0.489 us，比动态0.626 us短；notify约0.215/0.218 us接近。静态wait平均并发61.92lane对动态14.59，仍高但墙钟更短，不据此直接加sleep。MoE三处交接空档合计0.607457 ms，占静态空档52.4%，应优先检查最后生产者/就绪后排队。动态matmul_rope/FP8启动展开仍大，是另一检查方向。
+
+两轮各70条排除首条后的decode日志token序列一致、accept len均6；吞吐中位数221.710→232.145 token/s，逐条改善中位数4.18%，仅作方向佐证，不替代正式ais_bench结果。动态host总marker包含同步导出，静态在其之前结束，不能直接比较总host marker。此次只离线分析与文档整理，未改runtime/SDK、执行测试、干预服务或改写原始profiling。见[分析报告](performance/a5_bs1_dynamic_static_20261016_0452.md)与[逐capture统计](performance/a5_bs1_dynamic_static_20261016_0452.csv)。
+
+## 当前版本：动态输入流依赖修复，已抓卡死现场（2026-10-16，后续用户已跑通）
+
+用户保留`.20`卡死服务，worker102152–102159。上一GM空context候选已能连续decode，但03:54:44后仍卡住，不能称已解决。八卡native栈都在TARGET提交前的元数据`status.item()`等待设备流，host最后选中的MK图均为graph1/DRAFT220ops、profile_flags=0。卡4寄存器位置映射显示96核处于MK启动握手等待；卡0/1/2/3/5有大量ring/依赖等待。调试对象与采集时对象的链接`.text`逐字节相同，保留地址映射材料。
+
+代码确认动态private AICore流缺少caller原生生产者→private启动的输入依赖，存在MK先占满核等待AICPU、caller的原生生产者无法执行从而阻止AICPU启动的资源环，与现场一致；是否消除全部卡死仍需复测。已新增每图独立inputReady事件：caller record→private wait，放在动态prepare/launch之前，原有完成join保留，不增加host同步。恢复动态非profiling原有算子内等待，撤回上一GM空context试探；保留hasSyncInfo pre-notify边界修正。fusion及静态64B路径不改。新A5动态metadata为dynamic_input_handoff=caller_event，旧dynamic_wait_mode标签不再输出。
+
+现场在`/tmp/a5-perf/live-stall-20261016_035606`。本次msnpureport -t2寄存器采集触发flush并提示“Need reboot after export register”，已告知用户，不再触发；它不是无扰动采集，没有执行重启或主动结束业务进程。外部45秒超时前仅导回device0–5当前寄存器，八卡host栈完整。用户问是否可退出，已告知关键材料保存完毕。不要把导出的历史OOM或采集后状态误当本次原始故障。
+
+A5动/静态编译、链接通过，A3 host编译通过；未执行设备回归。静态四个设备对象哈希不变。build/output最新libmega SHA256为`e9ce8286f2f269ba2707b11b34542ba3586e532bd4271969762146fa91d34ad2`，动态kernel_host.o为`e48d95f9b97383f0d8b5f805721848a2618083ead2f4e016f08063a0b99f7284`。备份`/tmp/a5-perf/dynamic-input-ready-sdk/backup_20261016_040615/manifest.json`。未提交/推送；用户恢复环境、重启SGLang后验证。见[现场证据、顺序修复与采集影响](performance/a5_dynamic_input_handoff_20261016.md)。
+
+## 历史候选：A5统一GM等待（2026-10-16，非profiling改动已撤回）
+
+用户确认`log.10.15.18`为本次动态卡死日志：fusion开启、TARGET1892个op与历史成功动态的名称序列一致；最后为首次TARGET的`use existing graph`，没有decode输出，后被关闭。不是依据现有日志就认定某个fusion或counter卡住；未采集到设备现场，具体根因未证实。实际CANN包中的manager与既有正确产物948454ad一致，未替换manager。
+
+已将A5动态非profiling路径也改为GM wrapper等待+空MkSyncCtx，采用静态既有的C310跨调用规避；保留dynamic fusion及pre-notify/final-notify传输。补充hasSyncInfo判断，保证无同步元数据任务没有额外提前+1（原最终+2保留）。这可能改变inline算子的初始化/等待重叠，功能和性能均待验证；不要宣称已解决本次卡死或将新动态视为原始实现的严格基线。
+
+A5动/静态AIC/AIV及链接、host编译通过，动态PRE_DISPATCH=OFF设备编译也通过；静态四个设备对象哈希完全不变。build/output新libmega SHA256为`171c1635d1389e4ad83fc110bfd4cfb9da65c85c54f001253787111b005e2011`，dynamic kernel_host.o为`7282a8f125a604448e6078280b6f93b9e82d5c196502b23c8346a03c544c4c7d`。profiling新增dynamic_wait_mode=gm_empty_context。备份`/tmp/a5-perf/dynamic-gm-wait-sdk/backup_20261016_031608/manifest.json`。未执行验证程序/设备测试或重启服务，用户自行重启验证；未提交、未推送。见[日志证据、候选修复与限制](performance/a5_dynamic_gm_wait_20261016.md)。
+
+## 最新用户实测：服务器重启后，64 B counter版明显变快（2026-10-16）
+
+用户新采集 `profile_20261016_010558_125652280`，服务 `log.10.15.16`、PID3011–3018；明确重启了服务器。112个capture全部带 compact_cacheline/64 B，24份同步图的贡献数、映射和bank/reset长度一致。前后拓扑一致，但重新tune后队列均有变化，TARGET策略名仍为earliest_ready_gap_fill。因此不能把跨轮改善全部归因于padding，需重启后的同环境对照。
+
+按此前剔除首通信的八卡部分窗口中位数：TARGET 20.449321→18.535243 ms（缩短9.36%，各卡9.35%–9.38%）；DRAFT graph1 2.081953→1.965847 ms（5.58%），graph3 2.491053→2.416364 ms（3.00%）。当前TARGET窗口低于历史动态19.871324 ms约6.72%，尚不是同环境动态/端到端性能结论。profiling关闭的tune TARGET选中策略20.900450→19.092930 ms，同向改善。
+
+device0按完整语义链对齐后，未被算子窗口覆盖的空档均值2.031512→1.139731 ms；生产者结束→消费者首kernel的AllReduce交接3.153→1.463 us，transpose 2.338→0.875 us。dispatch均值0.797→0.471 us，notify累计没有下降。wait平均并发64.31→62.03lane，仍远大于历史动态记录的14.05，但动态fusion内部等待统计不全、该数也不是GM读次数；高wait并发本身不能直接当墙钟瓶颈。
+
+本轮只离线分析、更新报告与交接，没有改SDK/runtime、加sleep、启动测试或改写用户profiling。运行恢复并有完整capture不等于正式精度验收。建议保留当前布局，补重启后同环境动态及固定队列下布局对照，再独立评估有上限的短退避。见 [本轮数据与归因边界](performance/a5_bs1_counter_layout_20261016.md) 和 [逐capture统计](performance/a5_bs1_counter_layout_20261016.csv)。
+
+## 上一次启动失败：首次 eager prefill 的 HCCL/UB 建链（2026-10-16，后续重启服务器后已运行）
+
+用户报告 `/mnt/share/x00464572/sglang_npu/log.10.15.13` 未拉起。日志中 00:31:28 HTTP 应用已启动，但首次 eager prefill 未完成；00:33:46 TP1–TP7 报 HcclAllreduce/EI0006，随后服务退出。不是仅凭 Python 的 attention `.to()` 栈定位，已检查底层 plog 和 TP0 native 栈：
+
+- TP0/PID3655062 的 native 栈停在 `RaGetDevEidInfoList → HrtRaUbCtxInit → InitCommResource → HcclCommInitRootInfoConfig → torch.distributed.all_reduce`。
+- `/root/ascend/log/run/plog/plog-3655062_20261016002827805.log`：00:32:03.858439 开始一次 `RaGetDevEidInfoList(phy_id=0)`，后续同线程的拓扑日志到 00:33:25.096494 才出现，间隔约 81.238 s；之后又执行同类 EID 查询。
+- 七个 rank 的 debug plog `ChannelStatus::INIT` 未完成项均为 `remoteRank=0`，连接超时为 120 s。`log.10.15.12` 也复现相同卡0 EID 查询停顿和 HCCL 超时。
+
+本次失败日志没有 static prepare/布局校验错误、静态 warmup 或 tune 记录；调用路径为 eager prefill，尚无这次 counter 重映射的设备执行验证。证据优先指向卡0 UB/EID/HCCP 初始化过慢，具体底层原因仍待环境侧排查，不能据此声明 counter 新版已经功能通过。npu-smi 只读查询能返回且未列出 NPU 业务进程；健康标记不等于 UB 通信初始化正常。
+
+本轮只读排查并更新交接记录，没有改 runtime、回退 SDK、启动测试、重启服务、重置设备或修改 HCCL 超时。当前 SDK 仍是下面的 `ecc1cb...`，静态 counter 隔离待环境恢复后由用户验证。
+
+## A5 静态活跃 counter 独占 64 B（2026-10-15，用户自行验证）
+
+最新用户要求开始实施、修改后由用户验证。已在所有同步精简后增加静态私有 counter 重映射：仅保留仍被引用的 counter（包括零值读者），按逻辑 ID 紧凑编号，每项独占 64 B；同步改写 wait 偏移、notify 目标和列表偏移。通知列表放在 counter bank 尾部、reset 范围之外，reset 源单独上传，按实际 padded 前缀执行原 D2D reset。初始化/贡献/队列/偏移校验及设备 bank 首地址 64 B 对齐检查已加入。所有同一 counter 的贡献者仍共享一个槽位，不分片，不修改 MIX 贡献、A5 atomicAdd、旁路等待、队列、fusion 或全局 COUNTER_INTERVAL。动态和 A3 保持原布局。此项用于验证不同 counter 的潜在伪共享，不能消除真实共享；收益未实测。
+
+新 metadata 带 `static_counter_layout=compact_cacheline`、`static_counter_interval_bytes=64`、`static_counter_count`、`static_counter_reset_bytes`；sync_graph 保留旧逻辑字段，新增 `physical_counter_layout.logical_to_physical_slot` 等物理映射信息，旧分析脚本可继续使用。A5/A3 host、A5 关闭 PRE_DISPATCH 的 host 及新增验证程序的 A5/A3 编译通过，验证程序未执行。build/output 两处 libmega.so 已更新，SHA256 `ecc1cb117d9e1764ffd4c16b4acb1deaee0e2064358a66e39b4516bb55fb6b7f`；动态和静态设备入口对象未变。未启动测试或干预服务，用户需重启加载；未提交、未推送。备份 `/tmp/a5-perf/static-counter-layout-sdk/backup_20261015_235823/manifest.json`。见 [布局、检查和验证状态](performance/a5_static_counter_layout_20261015.md)。
+
+## A5 静态 task 缓存修改：入口刷新、去掉逐 task dcci、预取下一任务（2026-10-15，用户自行测试）
+
+用户要求修改后自行测试。已在 A5 pk_static_main 入口读取任何 context/queue 元数据前，做一次 ENTIRE_DATA_CACHE/CACHELINE_OUT dcci，覆盖图切换、地址复用及物理核映射变化；ExecuteTile 新增默认 false 的 IMMUTABLE_TASK 模板参数，仅 A5 static 传 true 省掉逐 task 的 dcci。静态循环在执行当前 tile 前、队尾边界内 dc_preload 下一条连续 TaskEle。动态与 A3 的 per-task 刷新保持原样；共享 counter/原子/旁路读取、MIX、算子 ABI、当前同步信息预取及 fusion 均未变。
+
+新 metadata 带 static_task_cache=entry_flush_prefetch，layout 仍为 lane_contiguous；A3 为 per_task_flush。预取成本计入当前 dispatch；每 launch 的整缓存入口刷新发生在首个事件前，不能仅用 dispatch 下降宣称完整图收益。
+
+静态 AIC/AIV、嵌入对象及 host runtime 编译/链接通过，build/output 两处 libmega 已原子更新，SHA256 `75ba539a02aa83dca6c42eff67c609d19d64d6d160c700e1960174b6a8095b05`。动态 kernel_host.o 哈希不变，builder 模块、AICPU manager、独立算子未更新。未运行 CPU/NPU 测试或启动/重启服务；用户重启后测试。备份 `/tmp/a5-perf/static-task-cache-sdk/backup_20261015_231902/manifest.json`。未提交、未推送。见 [缓存与预取实现记录](performance/a5_static_task_cache_20261015.md)。
+
+## 第七轮用户实测：连续布局已生效，检查共享与对齐（2026-10-15）
+
+用户采集 `profile_20261015_230828_002955990`，日志 `log.10.15.10`。112 个设备图全部带 static_task_layout=lane_contiguous。TARGET 首通信后全卡窗口中位数 20.483433 ms，前轮 20.618883 ms，缩短约 0.66%，但 tune 由 earliest_ready 换为 earliest_ready_gap_fill、MoE 窗口也变化，不能唯一归因于布局。dispatch 均值仅从 0.904710 到 0.902660 us，未见清楚改善。
+
+对齐编译期检查通过：TaskEle/CounterSyncInfo/HostCounterSyncInfo 均 size=64、alignof=64；TaskStat=64，Metrics=640064 且记录从 offset64 开始，StaticTileCost size/align=64。CANN 本地3510分支 cacheline=64；aclrtMalloc 返回64对齐，序列化同步段也按64对齐。未新运行程序读取实际设备地址。任务描述已按lane独立，只读共享不是通常的写伪共享。
+
+A5 counter仍4 B间隔。本轮device0 TARGET有2041个活跃counter、421条line，其中212条line包含多个活跃counter及多个写入lane；1772个counter本身有多写入lane，150个各有96lane贡献。前者只是潜在伪共享布局，后者为真实共享，padding不能消除；计数器主要影响wait/notify。不要直接每核复制共享counter或全局改COUNTER_INTERVAL；先查静态dcci和预取，再受控验证只读同步描述私有化/活跃counter隔离。本轮未改SDK或运行时、未启动测试/服务。见 [数据、对齐与共享分析](performance/a5_bs1_dispatch_cachelines_20261015_v7.md)。
+
+## 静态 dispatch 第一项：连续任务描述（2026-10-15，实现时未启动测试）
+
+用户要求开始优化后，已实现 host 按 schedule.tiles 顺序物化连续 TaskEle，设备由 tasks[tiles[position++]] 改为 tasks[position++]。StaticAicCtx 不再上传设备 tiles 指针，offsets/队列顺序不变；MIX 描述按 lane 复制，但依赖信息和 counter 仍共享，tile/group/函数/参数元数据不变。host 全局 ID 映射保留，cost sample 仍按原 position-1 回填。正常缓存命中不新增 host 工作。未同时改变 dcci、预取、profiler barrier、ExecuteTile 调用或 fusion，以便隔离布局效果。
+
+按上一轮实际 TARGET 图估算，设备任务描述相关存储增加约 0.564 MiB。下次 metadata 带 `static_task_layout=lane_contiguous`。静态 AIC/AIV、嵌入对象及 host runtime 已重新编译/链接，并更新 build 对象及 build/output 两处 libmega.so，SHA256 `f798a4e44bd21e772e2812825ade82c591936bed866210a0ddbae4c6cb6f864b`。动态入口 kernel_host.o 哈希保持原值，buildGraph/ascendmk_rt/AICPU manager/独立算子未更新。
+
+编译、链接、嵌入符号与 diff 检查通过；没有执行 CPU/NPU 测试、推理或启动/重启用户服务。重启才生效，性能与设备正确性待实测。备份 `/tmp/a5-perf/static-contiguous-sdk/backup_20261015_230203/manifest.json`，清单 `/tmp/a5-perf/static-contiguous-install.json`。未提交、未推送。见 [连续布局实现记录](performance/a5_static_contiguous_dispatch_20261015.md)。
+
+## Trace 配色与 dispatch 方案（2026-10-15）
+
+用户要求同一个 op 的各阶段同色。已同步 SDK 两个转换器、SGLang 主目录与独立 worktree 的 profile_export.py：事件名称统一为 `<算子名>_<opId>`，Chrome cname 按 opId 固定选色；Perfetto 默认按名称取色。阶段与 tile 保留在 args.phase/tile_id，原始含阶段/tile 名称在 args.event_name，cat 保留 mode.phase。最新 `profile_20261015_224211_042109060` 的 8 卡已有 trace 已更新，另导出 `mk/trace/TP-0-target-sample.trace.json` 及 gzip 版。备份在 `/tmp/a5-perf/op-color-backup-*`。AST/diff 和导出数据检查完成，未启动测试、未更新 SDK 库或干预服务。新转换器未来生效需重启服务；已有 trace 重新导入即可。
+
+gzip level 3 为减少磁盘和转换阶段写入量；配色前本轮 TP0 普通 JSON 约 287 MiB、gzip 约 22 MiB，无损，不改变事件时长。新普通 JSON 示例约 61 MiB，可直接查看，不强制用户解压。
+
+已核对静态 dispatch 为 queue 索引→全局 TaskEle 间接读取→共享 ExecuteTile 的 dcci/同步信息预取/解码。profiling dispatch 含 barrier 和部分记账，动态还把 AICPU 到达等待排除在计时外，因此 0.905 vs 0.625 us 不能当完整调度成本。任务热字段和 launchMeta 已打包，不再把它们当新方案。建议先按 lane 连续物化任务，再单独评估静态 dcci 策略和下一任务预取；尚未实施设备 dispatch 修改。见 [当前实现、计时边界与优化顺序](performance/a5_static_dispatch_plan_20261015.md)。
+
+## 第六轮用户实测：完成证明命中，但 TARGET 总体变化很小（2026-10-15）
+
+用户采集 `sglang_npu/mega_profile/profile_20261015_224211_042109060/`，日志 `log.10.15.9`，PID 3534581–3534588。112 个设备图、24 个同步图、8 个自动 trace 完整。本轮仅离线分析，没有启动测试/服务或更新 SDK，未提交、未推送。
+
+TARGET 每卡新增完成证明实际删除 2763–2771 项等待、2688–2696 次无读者通知，接近上轮离线覆盖估计；全部同步图的贡献初值、保留读者和 metadata 删除量一致。用户运行通过不等于正式精度回归。全部卡首通信后窗口中位数前版 20.682687 ms、本轮 20.618883 ms，仅缩短约 0.31%，在之前波动范围内；历史动态 19.871324 ms，仍差约 0.748 ms / 3.76%。DRAFT graph 1/3 为 2.061179 / 2.480883 ms，已接近动态 2.064357 / 2.475952 ms。
+
+通信链窗口累计约缩短 61 us，链外部分基本不变；未被任何 op kernel 窗口覆盖的空档仍约 1.974 ms，动态约 1.442 ms。后续优先静态 dispatch 元数据读取/预取与交接路径，不继续堆局部 counter 去重；保留 A5 atomicAdd、C310 空上下文正确性修复、静态无 fusion。本轮 TARGET tune 换成 earliest_ready，baseline 本身也变慢，不能将跨轮 candidate 差值算作代码收益。见 [第六轮分析与逐次数据](performance/a5_bs1_static_dynamic_20261015_v6.md)。
+
+## 第六项实现：已完成生产者证明与无读者通知精简（2026-10-15，实现时未启动测试）
+
+第五轮用户实测后的下一项优化已实现：新增 `static_completion.h::coalesceStaticCompletedDependencies`，在通知合并→等价 counter 合并→重复等待精简之后，利用本 lane 已执行完的普通 tile、以及先前完整等待证明的全部生产者完成条件，删除冗余等待；MIX 只有全部参与 lane 均有先前证明才删除共享等待。汇总全图剩余读者后，才删除无读者 counter 的全部通知并将初值/reset 副本置零。保留 `ExecuteTile` 的既有 pipeline barrier，未改设备入口、算子、atomicAdd、任务 ABI、固定队列或 fusion 配置。正常缓存命中 replay 不增加图扫描。
+
+新增 profiling 字段 `wait_checks_removed_by_completion`、`notification_updates_removed_without_readers`、`counter_groups_without_readers`，原累计删除量包含本阶段；sync_graph 导出最终上传结果。第五轮旧队列离线预估每卡约 2764–2771 个等待 / 2689–2696 次通知，不能当作新实现实测覆盖或收益；重新 tune 后队列可能变化。
+
+验证程序 A5/A3 编译、A5 host runtime 编译/链接及 diff 检查通过，未执行 CPU/NPU 测试或启动/重启服务。build/output 两处 libmega.so 已原子更新，SHA256 `c9214a33586c71bb99cceeeeae8e3d8fe1f439bf069cddb18be8a48d69ed9638`。buildGraph/ascendmk_rt 未变；服务需重启加载。备份 `/tmp/a5-perf/static-queue-opt-sdk/backup_completion_20261015_220856/manifest.json`。未提交、未推送。见 [实现、证明约束和验证状态](performance/a5_bs1_static_completion_20261015.md)。
+
+## 第五轮：用户测试后确认 counter 合并有覆盖和性能改善（2026-10-15）
+
+用户已完成测试并采集两轮静态数据：`profile_20261015_205237_629273380`、`profile_20261015_205351_904019030`，同一组 PID 3402035–3402042，日志 `log.10.15.8`。本轮仅离线分析，没有启动测试/服务或改运行时及 SDK。以下旧节的“待验证”指实现完成时的状态；本轮已有真实覆盖，不将用户功能反馈当作完整精度回归。
+
+TARGET 全部卡首通信后窗口中位数上轮 20.961223 ms，两次新静态为 20.337645 / 20.682687 ms（缩短约 2.97% / 1.33%）；历史动态 19.871324 ms，仍差约 0.466 / 0.811 ms。新静态两轮本身波动约 0.345 ms，动态不是同场数据，不能将这些部分窗口当作完整图或端到端收益。
+
+TARGET 每卡 counter 组 5419→4735，通知从 52278 次删除 12435–12440 次（约 23.8%），等待删除 336 项。device 0 减少的通知约 90.3% 来自 matmul_rope（14976→3744）。最新未被任何 op kernel 窗口覆盖的空档约 2.017 ms，动态约 1.442 ms；优先继续查任务交接，不能把静态 wait 全核累计当墙钟损失。
+
+完整同步图给出下一项实际覆盖：考虑先前完整等待证明的生产者完成、以及同 lane 已执行完的非 MIX tile，TARGET 每卡尚有 2764–2771 个等待项满足充分删除条件；其后约 2689–2696 次通知变为没有读者的候选。尚未实现，不能声称性能收益。优先图证明的同 lane 依赖精简、静态 dispatch 元数据读取，不继续堆候选或擅自开启 static fusion。见 [第五轮完整分析与逐次 CSV](performance/a5_bs1_static_dynamic_20261015_v5.md)。
+
+## 等价 counter 合并（2026-10-15，实现时未启动测试）
+
+根据第四轮 TARGET 去重命中为 0 的结论，新增 `static_counter.h::coalesceStaticCounters`：使用完整生产者全局 tile ID 多重集合，精确合并代表同一完成条件的 counter，消费者重定向到 canonical counter，删除生产者发往别名 counter 的通知；MIX 仍按全部三个 lane 发布，canonical 初值和通知多重性保留。处理顺序为通知合并→等价 counter 合并→重复等待精简，只改 prepare 阶段私有上传副本，不改原始 DAG/队列、kernel ABI、reset 或 fusion 配置。正常 revision 命中不增 host 工作。
+
+新增 profiling 的 counter_groups_before/after、notification_updates_removed_by_alias、wait_checks_removed_by_alias/queue。每个 graph/policy 的 `metadata/static_sync_<pid>_<device>_<graph>_<policy>.json` 导出真实优化前后等待/通知、初始计数、队列和 successor edges，capture metadata 用 files.sync_graph 引用。旧 trace 不含 counter ID，不能给出实际 GLM 覆盖率；不把该机制当作已兑现收益。
+
+新增 CPU 程序 test_static_counter.cpp 已编译但未执行；A5 host runtime 编译/链接和差异检查通过。没有启动 CPU/NPU 测试或服务，没有重编设备入口/独立算子或修改 SGLang。新 libmega 已原子更新到 build/output，SHA256 `ddb1399c8989e3acda10a0bd816b3a4d2c7df4393c8b46b65e59760ca1979783`；其余两库哈希不变。备份 `/tmp/a5-perf/static-queue-opt-sdk/backup_counter_20261015_195323/manifest.json`。运行进程需重启后加载新库；实际正确性、覆盖率和性能均待验证。见 [机制及验证状态](performance/a5_bs1_static_counter_sharing_20261015.md)。未提交、未推送。
+
+## 第四轮分析：重复等待精简不覆盖 TARGET（2026-10-15）
+
+最新采集 `sglang_npu/mega_profile/profile_20261015_192926_217266870/`，日志 `log.10.15.7`。本轮仅分析数据，没有改运行时代码、没有启动测试/服务。
+
+新增 static_sync 已实际生效。全部 8 卡 TARGET 每次 56607 个原等待项、删除 0；graph 1 为 3086/0；graph 3 为 4038/67（删除占比约 1.66%，不是耗时收益）。TARGET 的通知合并也仅删除每卡 52278 次中的 0–4 次。上轮对重复等待收益的预期偏高，本次明确证实其没有覆盖主要图，不再继续堆叠该方向。
+
+TARGET 首通信后窗口中位数上轮 20.953047 ms、本轮 20.961553 ms（+0.04%），主要计算窗口持平。本轮 tune 换选组合候选，但 baseline 也变化，不可将候选计时降低归功于删除数为 0 的等待精简。详细证据和后续同图对照/图级依赖分析方向见 [第四轮分析](performance/a5_bs1_static_dynamic_20261015_v4.md)。SDK 版本仍为上一节记载的 30e4d5c2...，本轮未更新产物。
+
+## 第三轮：固定队列重复等待精简（2026-10-15，未启动新测试）
+
+最新采集 `sglang_npu/mega_profile/profile_20261015_191029_006171930/`，日志 `log.10.15.6`。8 卡自动 JSON 和 host flush 已实际生效。TARGET 仍选 earliest_ready，21.58406 ms；组合候选 21.622385 ms，没有额外收益证据。首通信后诊断窗口 20.9530 ms，上轮 20.8858 ms，基本持平，不继续叠加队列候选。
+
+新增 `static_wait.h::coalesceStaticWaits`，在通知合并后、上传静态 TaskEle 前，仅对私有副本删除同一 lane 已满足的重复 counter 等待。MIX 必须在全部参与 lane 上都已满足才删除共享等待项，保留各 lane 首次等待和每次图 counter reset。原始 DAG/队列、设备循环、dynamic fusion 不改，static 仍无 fusion。只在 prepare/cache miss 时运行，正常 replay 不增加 host 分析。下一份静态 metadata 的 `static_sync` 提供 `wait_checks_before/removed` 及 `notification_updates_before/removed`；等待项计数不是自旋读取指令总数。
+
+C++ 新增等待精简和既有通知测试程序已编译但未执行；SDK 编译/链接及差异检查通过。没有启动新服务或测试、没有重启/停止用户服务、没有改 SGLang 或设备代码。新 libmega 已原子更新到 build/output，SHA256 `30e4d5c2ef57bab78ce8562b7e67b5cb72c259a6b5559be74caea60bd3f7b087`；其余两库哈希不变。备份清单 `/tmp/a5-perf/static-queue-opt-sdk/backup_wait_20261015_191908/manifest.json`。需重启才使用新库；该项正确性和性能尚未实机确认。见 [第三轮分析](performance/a5_bs1_static_dynamic_20261015_v3.md)。
+
+## 最新 profiling 整理与组合候选（2026-10-15，未启动新测试）
+
+最新用户采集来自原 SGLang 目录 `log.10.15.5`，PID 3311269–3311276。该服务确已使用第一轮队列优化，但 profiling manager 仍旧，未生成可视化 JSON。已同步 profiling 相关改动到实际 `/mnt/share/x00464572/sglang_npu`（保留其余用户改动），默认按可读时间戳建会话目录、停采集后自动转 gzip JSON 并返回位置；重启服务后生效。
+
+已有 112 个设备图采集已整理为 `sglang_npu/mega_profile/profile_20261015_183537_static_bs1/`，8 张卡各完整 trace 已生成；另有 `mk/trace/TP-0-target-sample.trace.json` 可直接打开。原始数据保留，完整 gzip 校验与代表性 JSON 解析通过。旧服务没有 flush host，本次无法补出 host 事件；其仍可能使用的 host 目录已保留。
+
+TARGET 首通信后诊断窗口中位数 20.8858 ms（旧 static 21.6289 ms）；本轮 tune earliest_ready 21.64278 ms，比本轮 critical_path 21.79306 ms 快约 0.15 ms。跨采集基准有变化，不把这些值当作严格端到端收益。详见 [第二轮分析](performance/a5_bs1_static_dynamic_20261015_v2.md)。
+
+根据量化/矩阵乘仍有 tile 启动离散，新增内部 `earliest_ready_gap_fill` 候选。保留现有全部候选和 TP 一致选择/1% 回退阈值，静态无 fusion；默认一次校准从 62 增为 76 次，正常 replay 不增开销。仅做 C++ 程序编译、SDK 编译和静态检查，没有运行 CPU/NPU 测试或重启服务；本次用户采集不是新组合候选的结果。
+
+新 SDK 已成套原子更新到 build 与 output/lib。libmega SHA256 `8d6e02135cc0ee2024968a5ccb8e3864e1f5af51f74979eacb9c253a2fcecd7f`；buildGraph `62ad297bb1734b9ab315abcf8585890902186ad6857d7e6ce6acd49470742ae9`；ascendmk_rt `5b0f0d505364e90dbaacd5ff6e063b0c3f5025dbf17571ea8bf616c7d13dd0b2`。备份 `/tmp/a5-perf/static-queue-opt-sdk/backup_v2_20261015_185601/manifest.json`。SGLang 源码备份 `/tmp/a5-perf/sglang-profile-layout-backup-20261015_183957/`；未提交、未推送。
+
+## BS1 profiling 后的静态队列优化（2026-10-15，未启动测试）
+
+用户确认首次 AllReduce 长等待主要来自快慢卡和 profiling 扰动，该段不计为静态退化。两组采集、后续图窗口及证据见 [BS1 分析](performance/a5_bs1_static_dynamic_20261015.md)。本轮按用户要求实现队列优化，保持 `SCHEDULING_MODE=dynamic|static`，动态 fusion 开、静态 fusion 关。
+
+- `StaticSchedulePolicy` 增加内部候选 `earliest_ready`（按预测依赖就绪时间排序，同起跑时间优先生产者物理组）和 `gap_fill`（用独立 CUBE/VEC 填队列空档，不跨越已排 MIX 的各 lane 同步边界）。`critical_path` 原策略和默认轮转队列保留。full-width MIX 仍绑定 tileId 对应物理组；设备循环不变，不做运行时跳过任务。
+- tune 统一比较 baseline + 三种加权候选，两轮反序，仍以 1% 为采用阈值，否则回退。默认一次校准 62 次回放（原 34 次），每图只校准一次；正常 forward 仍一次回放。日志新增 `policy` 和 `candidates_ms`。
+- 新 `python/blockrt/runtime/static_tuning.py` 通过已有分布式 Store 在每次计时结束后汇总最慢 rank 耗时，所有 rank 采用相同候选顺序/胜出策略。Store 不在计时区内，不使用 NPU collective。`init_shemm` 记录 world size/rank；TP world 必须与默认 distributed world 相符，否则明确报错，不跨无关 DP 组做同步。
+- 仅完成 C++ 测试程序编译、Python AST/差异检查及 A5 SDK 三个库的编译/链接；新增空档回填、MIX fence、生产者亲和、候选选择/回退和 Store 协调测试，但按测试暂停要求没有执行任何测试，也没有启动/停止服务。正确性和性能收益尚未实机确认。
+- SDK 在 `/tmp/a5-perf/static-queue-opt-sdk/` 构建，已将匹配版本的 `libmega.so`、`libbuildGraph.so`、`ascendmk_rt.cpython-311-aarch64-linux-gnu.so` 原子同步到 `build` 对应路径和 `output/lib/`，避免既有 RPATH 优先加载旧 build 库。备份及哈希清单：`/tmp/a5-perf/static-queue-opt-sdk/backup_20261015_174136/manifest.json`。libmega SHA256：`6f71a902930b67a94f4b1521f1c927e6e7da6bbc37bb6360e4663ec38cef4a1e`；buildGraph：`a93cdf7ef654ac0a73883d9282e5fdb91794dbe16925872dd7004454d4e7bfe1`；ascendmk_rt：`5b0f0d505364e90dbaacd5ff6e063b0c3f5025dbf17571ea8bf616c7d13dd0b2`。现有运行进程保留旧映射，重启才使用新库；三个库需要成套使用。本轮未改 AICPU manager、未重编独立算子、未改 SGLang 仓库、未提交。
+
+当前仍只采三次同输入成本；跨上下文/路由校准与 profiling 异步落盘尚未实现，不把本次视为全部建议已完成或静态已反超动态。
+
+## SGLang 自动 tune 接入（2026-10-15，后续测试已暂停）
+
+最新源码调整：按用户要求，A5 的 `notifyDownstream` 和 `MK_ATOMIC_ADD_S32` 改为直接调用 `atomicAdd(__gm__ int32_t *, int32_t)`，去掉 A5 每个计数器的 `dcci` 和通知前后的原子模式切换；A3 分支保留现有实现。已随 `build_libmega` 完成 AIC/AIV 动静态入口编译；未全量重编译独立算子对象，也未实机验证。已有测试及性能记录使用此前的 `AscendC::AtomicAdd` 实现。
+
+Profiling 目录统一：SGLang 新分支把默认根目录改为服务工作目录的 `mega_profile/`，每次生成可读时间 ID 的 `profile_<id>/`；`mk/device_<id>/worker_<pid>/raw/{aicore,aicpu,host}/` 放原始事件，`metadata/` 放捕获描述、算子名称及频率，`mk/trace/` 放自动转换结果，`sglang/` 放原生 profiler 输出，`merged/` 放可选合并 trace。SDK 支持 `MEGA_PROFILE_OUTPUT_DIR`，元数据 schema 2 用相对路径指向各类文件；新增 `mkDumpHostProfile` 供停止采集时 flush host 事件。SGLang 同时兼容旧 SDK：停止时只整理本次新增文件，不移动历史采集。工具的结构化及旧格式解析均保留。
+
+本次只执行 Python/Bash 语法检查和 SDK 编译，没有启动服务或测试。新 `libmega.so` 已原子同步到 `output/lib/`，SHA256 `13452ac986d49320228a2807b92da413cda3ef5a4c7be1258508746d9dbf0ca7`；替换前备份 `/tmp/a5-perf/libmega-before-profile-layout-2394eb61f170.so`。运行中的用户服务没有停止，需使用新分支并重启后生效；自动转换及新目录尚未实机验证。
+
+用户要求直接修改后，TARGET 与 MTP（含 fused draft）改用 `MegakernelRuntime._run_with_static_tuning()`。首次实际 forward 使用已准备的输入和固定 KV 写入地址执行校准，然后正常 replay；同一图在 Python/C++ 两层缓存校准结果，`selected=False` 也表示校准已完成。重建 Session 清除结果，失败不发布缓存，也不继续正常 replay。普通 `run()` 和 build-only/lazy prewarm 不增加额外执行；动态路径不触发 tune，不改变 fusion 配置。所有 TP rank 必须按相同图顺序执行。
+
+服务按 `/mnt/share/x00464572/sglang_npu/run_mtp.sh` 参数在 0–7 卡、18333 端口启动，使用真实 78 层模型与 7 步 NEXTN。TARGET 和两类 DRAFT 共三个图的八个 rank 均完成 tune，共 24 条日志；后续请求未重复校准。TARGET 校准期间约 `21.76 → 20.80 ms`，两类 DRAFT 分别约 `2.26 → 2.22 ms`、`2.77 → 2.69 ms`。这些是 tune 内部对比，不是动静态服务性能对比。
+
+`test_99.py` 保持用户原文件不变，临时副本 `/tmp/a5-perf/test_99_c1.py` 将并发改为 1，保留 8 个请求、100 token ID 输入、10 token 输出。静态三轮各 8/8 请求成功，日志 `/tmp/a5-perf/aisbench-static-c1-perf-{0,1,2}.log`；服务日志 `/tmp/a5-perf/sglang-static-c1-server.log`。运行脚本保留原 `SGLANG_SIMULATE_ACC_LEN=6.0`，请求成功不代表完整模型精度验收。动态并发 4 的首轮曾停滞，已清理；用户随后要求并发 1，动态单并发配对尚未执行。自动 tune 相关 CPU 生命周期测试 5 项以及已有调度、输出、MoE、completion 检查共 33 项通过。
+
+Host profiling 单算子验证已通过：动态与静态各 2 次变更输入精度 replay、静态实际 warmup，以及每次 launch 的独立 host 文件导出；注意临时脚本仍打印旧的“20 replays”，实际循环次数为 2。正确 manager 产物 SHA256 为 `948454ad245b0e82ff4cbd6adce7fe8d338cd7e56a500f7e883801b040187267`，先前 `output` 中的旧库导致事件数量未回传，已同步并更新包。包修改前备份在 `/tmp/a5-perf/manager-package/`。
+
+服务端 MK `/start_profile`、`prof_req.py`、`/stop_profile` 请求成功，但尚无 MK dump：发现 `runtimeProfileOptions()` 和 `host_prof_configure()` 将启动时 OFF 永久缓存。已改为逐 launch 刷新配置并完成 runtime 编译，日志 `/tmp/a5-perf/live-profile-build.log`；**该编译产物尚未同步到 `output/lib/libmega.so`，在线开关修复尚未运行验证**。SGLang 原生 profiling 的请求和停止采集完成，trace 输出在 `/tmp`。用户最新要求“先不要启动测试”：当前本次服务及测试进程均已结束，不再启动服务或新测试；后续恢复时先核对设备占用，完成在线 profiling 开关验证及动态单并发配对。
 
 ## 现场续测进展（2026-10-14 22:30）
 

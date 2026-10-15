@@ -97,6 +97,9 @@ def init_shemm(
 
     shmem_tensor = create_shmem_tensor(DEFAULT_SHMEM_BUFFER_BYTES)
     setattr(builtins, _SHMEM_KEY, shmem_tensor)
+    # Static queue calibration uses this same TP world for host-only scoring.
+    setattr(builtins, "_mk_shmem_world_size", int(world_size))
+    setattr(builtins, "_mk_shmem_rank", int(rank))
 
 
 def create_shmem_tensor(buffer_bytes=DEFAULT_SHMEM_BUFFER_BYTES):

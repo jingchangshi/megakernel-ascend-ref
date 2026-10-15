@@ -359,14 +359,16 @@ struct AicCtx{
 
 // Separate wrapper keeps the dynamic AicCtx/ring ABI unchanged.
 struct StaticAicCtx {
+    // Descriptors are materialized in lane-queue order. CSR offsets index
+    // this array directly, including one copy per participant for MIX.
     __gm__ TaskEle *tasks;
     __gm__ uint32_t *offsets;
-    __gm__ uint32_t *tiles;
 };
 
 enum MegaProfileFlags : uint32_t {
     MEGA_PROFILE_AICPU = 1U << 0,
     MEGA_PROFILE_AICORE = 1U << 1,
+    MEGA_PROFILE_HOST_EXPORT = 1U << 2, // Host owns collection and file IO.
     MEGA_SAMPLE_TILE_COSTS = 1U << 3, // Compact HBM samples, no event trace.
 };
 
@@ -430,6 +432,10 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
      * parameter; read by testFunc to initialize g_lctx.graphId.
      * 0 = legacy/unset; 1 = target; 2 = draft (convention). */
     uint64_t graphId = 0;
+    // Optional profile transfer buffers. Used only with HOST_EXPORT; appending
+    // these fields preserves offsets consumed by older AICPU manager binaries.
+    void *profileEvents = nullptr;
+    uint64_t *profileCounts = nullptr;
 };
 
 struct set_aic_id_arg {

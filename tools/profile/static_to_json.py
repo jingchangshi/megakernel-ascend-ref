@@ -5,13 +5,22 @@ from collections import Counter
 import json
 from pathlib import Path
 
+OP_COLORS = (
+    "rail_response", "rail_animation", "rail_idle", "rail_load",
+    "thread_state_runnable", "thread_state_uninterruptible",
+    "thread_state_unknown", "background_memory_dump",
+    "light_memory_dump", "detailed_memory_dump", "good", "olive",
+)
+
 
 def convert(raw_path):
     suffix = raw_path.name.removeprefix("raw_profile_aicore_static_").removesuffix(
         ".data"
     )
-    names = raw_path.with_name(f"static_ops_{suffix}.txt").read_text().splitlines()
-    clock_path = raw_path.with_name(f"static_clock_{suffix}.txt")
+    structured = raw_path.parent.name == "aicore" and raw_path.parent.parent.name == "raw"
+    companion_dir = raw_path.parents[2] / "metadata" if structured else raw_path.parent
+    names = (companion_dir / f"static_ops_{suffix}.txt").read_text().splitlines()
+    clock_path = companion_dir / f"static_clock_{suffix}.txt"
     # Old captures predate clock metadata and were emitted only on A3.
     clock_mhz = float(clock_path.read_text()) if clock_path.exists() else 50.0
     if clock_mhz not in (50.0, 1000.0):
@@ -19,7 +28,10 @@ def convert(raw_path):
     events, counts = [], Counter()
     phases = {7777: "dispatch", 8888: "wait", 9999: "notify"}
     for line in raw_path.read_text().splitlines():
-        _, category, name, pid, tid, start, duration = line.split()
+        fields = line.split()
+        if len(fields) not in (7, 8):
+            raise ValueError(f"Invalid profile record: {line}")
+        _, category, name, pid, tid, start, duration = fields[:7]
         op_id, tile_id = map(int, name.split("_"))
         phase = phases.get(tile_id, "kernel")
         op_name = names[op_id]
@@ -28,12 +40,17 @@ def convert(raw_path):
             dict(
                 ph="X",
                 cat=f"static.{phase}",
-                name=f"{op_id}:{op_name}:{phase}",
+                name=f"{'kernel tile=' + str(tile_id) if phase == 'kernel' else phase} | {op_name}_{op_id}",
+                cname=OP_COLORS[op_id % len(OP_COLORS)],
                 pid=int(pid),
                 tid=int(tid),
                 ts=int(start) / clock_mhz,
                 dur=int(duration) / clock_mhz,
-                args=dict(op_id=op_id, tile_id=tile_id, core_type=category),
+                args=dict(op_id=op_id, tile_id=tile_id if phase == "kernel" else None,
+                          op_name=op_name, event_name=f"{op_id}:{op_name}:{phase}",
+                          phase=phase, **({"raw_marker_id": tile_id} if phase != "kernel" else {}),
+                          core_type=category,
+                          graph_id=int(fields[7]) if len(fields) == 8 else 0),
             )
         )
     if not events:
@@ -46,7 +63,12 @@ def convert(raw_path):
     events.append(
         dict(ph="M", name="process_name", pid=5678, args=dict(name="Static AICore"))
     )
+    lane_width = max(2, len(str(max(lanes))))
     for tid, core_type in sorted(lanes.items()):
+        events.append(
+            dict(ph="M", name="thread_sort_index", pid=5678, tid=tid,
+                 args=dict(sort_index=tid))
+        )
         events.append(
             dict(
                 ph="M",
@@ -54,7 +76,7 @@ def convert(raw_path):
                 pid=5678,
                 tid=tid,
                 args=dict(
-                    name=f"{'AIC' if core_type == 'aic_op' else 'AIV'} lane {tid}"
+                    name=f"{'AIC' if core_type == 'aic_op' else 'AIV'} lane {tid:0{lane_width}d}"
                 ),
             )
         )
@@ -73,7 +95,12 @@ def convert(raw_path):
             ),
         ),
     )
-    output = raw_path.with_suffix(".json")
+    if structured:
+        trace_dir = raw_path.parents[2] / "trace"
+        trace_dir.mkdir(parents=True, exist_ok=True)
+        output = trace_dir / raw_path.with_suffix(".json").name
+    else:
+        output = raw_path.with_suffix(".json")
     output.write_text(json.dumps(trace) + "\n")
     print(
         f"{output}: {sum(counts.values())} events, {(end - origin) / 1000:.3f} ms, {dict(counts)}"
@@ -85,7 +112,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
-    files = sorted(args.directory.glob("raw_profile_aicore_static_*.data"))
+    files = sorted(args.directory.rglob("raw_profile_aicore_static_*.data"))
     if not files:
         raise SystemExit("No static raw profile files found")
     for file in files:

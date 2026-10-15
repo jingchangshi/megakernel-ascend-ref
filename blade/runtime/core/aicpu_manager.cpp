@@ -1509,6 +1509,7 @@ extern "C" int testFunc(void* _args)
     auto args = (AicpuCtxArgs*)_args;
     auto ctx = (AicCtx*)args->ctx;
     INIT_PROFILE(args->aicpuDim, (ctx->profileFlags & MEGA_PROFILE_AICPU) != 0, ctx->profileFilterLevel)
+    SET_PROFILE_GRAPH_ID(args->graphId)
     PROFILE_BEGIN_L(prepare, LOG_LEVEL_1)
     uint32_t flags = args->flags;
     TileCallback cb;
@@ -1551,6 +1552,8 @@ extern "C" int testFunc(void* _args)
             }
             tid = initId++;
             curTid = tid;
+            if ((ctx->profileFlags & MEGA_PROFILE_HOST_EXPORT) && g_profile_enabled)
+                g_cur_event_id[curTid * LONG_STRIPE] = 0;
         }
         if (!tid) {
             // init local ctx
@@ -1966,23 +1969,31 @@ extern "C" int testFunc(void* _args)
     //quit all aicore
     uninitialed();
     //mk_debug("uninitialed tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
+    if (ctx->profileFlags & MEGA_PROFILE_HOST_EXPORT) {
+        if (ctx->profileFlags & MEGA_PROFILE_AICPU) {
+            MK_ASSERT(args->profileEvents && args->profileCounts);
+            const uint64_t count = std::min(
+                g_cur_event_id[curTid * LONG_STRIPE],
+                static_cast<unsigned long>(PROFILE_EVENTS_PER_CPU));
+            const size_t offset = static_cast<size_t>(curTid) * PROFILE_SPACE;
+            if (count)
+                memcpy(static_cast<char *>(args->profileEvents) + offset,
+                       static_cast<char *>(g_profile_base) + offset,
+                       count * sizeof(trace_event));
+            __atomic_store_n(args->profileCounts + curTid, count, __ATOMIC_RELEASE);
+        }
+    } else {
+        // Retain device-side export for callers using the legacy ABI/flags.
 #ifdef ENABLE_PLATFORM_A3
-    // todo A3 PROFILING BUG
-    if (g_devId % 2 == 0) {
+        // A3 device-side profiling is only supported on even device IDs.
+        if (g_devId % 2 == 0) {
 #endif
-        PROFILE_DUMP(curTid)
+            PROFILE_DUMP(curTid)
+            if (ctx->profileFlags & MEGA_PROFILE_AICORE)
+                DumpAicoreProf(ctx, curTid);
 #ifdef ENABLE_PLATFORM_A3
-    }
+        }
 #endif
-    if (ctx->profileFlags & MEGA_PROFILE_AICORE) {
-#ifdef ENABLE_PLATFORM_A3
-    if (g_devId % 2 == 0) {
-#endif
-        DumpAicoreProf(ctx, curTid);
-#ifdef ENABLE_PLATFORM_A3
-    }
-#endif
-    //mk_debug("DumpAicoreProf tid %d, ci.startBID %d, ci.endBID %d", tid,  ci.startBID, ci.endBID);
     }
     if (!tid) {
         for (uint32_t i = 0; i < totalHSCnt; i++) {

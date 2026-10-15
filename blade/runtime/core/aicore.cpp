@@ -67,7 +67,8 @@ inline[aicore] void RunDynamicTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx
         if constexpr (PROFILE_AICORE)
             start = get_sys_cnt();
         auto *task = &lctx->ring[ringIdx++ & (TASK_RING_SIZE - 1)];
-        if (!ExecuteTile<PROFILE_AICORE, kPreDispatch>(ctx, task, metrics, state, start))
+        if (!ExecuteTile<PROFILE_AICORE, kPreDispatch, false, PROFILE_AICORE>(
+                ctx, task, metrics, state, start))
             break;
         NotifyScheduler<kPreDispatch>(state, lastCond);
         PublishTile<PROFILE_AICORE>(ctx, state, metrics);

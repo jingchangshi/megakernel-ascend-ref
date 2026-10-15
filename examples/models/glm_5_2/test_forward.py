@@ -22,6 +22,9 @@ from blockrt.scheduling import SCHEDULING_MODE
 import numpy as np
 import time
 import json
+import logging
+import os
+import statistics
 
 MODEL_PATH = "/mnt/share/weights/GLM-5.2-W4A8C8-A5-0731/"
 NUM_TOKENS = 8
@@ -73,7 +76,22 @@ def main():
         "--reference-dir", type=Path,
         help="Compare final logits with saved outputs (rtol=0.02, atol=0.05)",
     )
+    parser.add_argument("--benchmark", action="store_true",
+                        help="Measure warmed steady-state latency without per-iteration logging")
+    parser.add_argument("--warmup-iterations", type=int, default=5,
+                        help="Untimed forward iterations before benchmark measurement")
+    parser.add_argument("--benchmark-output", type=Path,
+                        help="Write benchmark JSON (TP adds a rank suffix); implies --benchmark")
     args = parser.parse_args()
+    args.benchmark = args.benchmark or args.benchmark_output is not None
+    if args.benchmark:
+        if args.iterations < 1 or args.warmup_iterations < 1:
+            parser.error("Benchmark requires positive iterations and warmup iterations")
+        if os.environ.get("ENABLE_PROFILE", "OFF").upper() in ("ON", "1", "TRUE", "YES"):
+            parser.error("Benchmark requires ENABLE_PROFILE=OFF")
+        if args.print_output or args.report_memory:
+            parser.error("Benchmark cannot print tensors or collect per-iteration memory reports")
+        logging.getLogger("blockrt.models.model_cache").setLevel(logging.WARNING)
     if (args.check_output or args.output_dir or args.reference_dir) and args.iterations < 1:
         parser.error("Output validation requires at least one forward iteration")
 
@@ -190,6 +208,7 @@ def main():
         forward_batch_info.index_k_scale_buffer = shared_index_k_scale_buffer
         return forward_batch_info, input_ids, positions
 
+    benchmark_results = []
     for num_tokens in batch_sizes:
         forward_batch_info, input_ids, positions = build_request(num_tokens)
 
@@ -203,6 +222,17 @@ def main():
             print(f"[rank {rank}] BS {num_tokens} static warmup: {tuning}", flush=True)
 
         print(f"[rank {rank}] batch_size={num_tokens} {input_ids.shape=}", flush=True)
+        if args.benchmark:
+            # Capture, compilation, AICPU initialization and static calibration
+            # must finish before measuring either scheduling mode.
+            for _ in range(args.warmup_iterations):
+                output = glm5_mega.forward(forward_batch_info, input_ids, positions, None, None)
+                torch.npu.synchronize()
+            torch.npu.synchronize()
+            dist.barrier()
+            torch.npu.synchronize()
+            begin_event = torch.npu.Event(enable_timing=True)
+            end_event = torch.npu.Event(enable_timing=True)
         if args.report_memory:
             torch.npu.synchronize()
             torch.npu.reset_peak_memory_stats(device)
@@ -212,24 +242,38 @@ def main():
             }
 
         iteration_times = []
+        host_times, device_times = [], []
         for i in range(args.iterations):
-            print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} begin", flush=True)
+            if not args.benchmark:
+                print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} begin", flush=True)
             torch.npu.synchronize()
+            if args.benchmark:
+                begin_event.record()
             start = time.perf_counter_ns()
             output = glm5_mega.forward(
                 forward_batch_info, input_ids, positions, None, None,
             )
-            torch.npu.synchronize()
-            elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
+            submitted = time.perf_counter_ns()
+            if args.benchmark:
+                end_event.record()
+                end_event.synchronize()
+                finished = time.perf_counter_ns()
+                host_times.append((submitted - start) / 1_000_000)
+                device_times.append(begin_event.elapsed_time(end_event))
+            else:
+                torch.npu.synchronize()
+                finished = time.perf_counter_ns()
+            elapsed_ms = (finished - start) / 1_000_000
             iteration_times.append(elapsed_ms)
             cumulative_avg_ms = sum(iteration_times) / len(iteration_times)
-            print(
-                f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} end, "
-                f"spend time: {elapsed_ms:.2f} ms, "
-                f"cumulative avg over {len(iteration_times)} iters: {cumulative_avg_ms:.2f} ms",
-                flush=True,
-            )
-            print(f"[rank {rank}] {output.shape=}", flush=True)
+            if not args.benchmark:
+                print(
+                    f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} end, "
+                    f"spend time: {elapsed_ms:.2f} ms, "
+                    f"cumulative avg over {len(iteration_times)} iters: {cumulative_avg_ms:.2f} ms",
+                    flush=True,
+                )
+                print(f"[rank {rank}] {output.shape=}", flush=True)
             if args.print_output:
                 print(f"[rank {rank}] {output=}", flush=True)
             if args.report_memory:
@@ -276,15 +320,42 @@ def main():
             max_ms = max(iteration_times)
             # Skip the first iteration (warmup/graph-capture) for a stable
             # steady-state average when there is more than one iteration.
-            steady_times = iteration_times[1:] if len(iteration_times) > 1 else iteration_times
+            steady_times = (iteration_times if args.benchmark else
+                            iteration_times[1:] if len(iteration_times) > 1 else iteration_times)
             steady_avg_ms = sum(steady_times) / len(steady_times)
             print(
                 f"[rank {rank}] BS {num_tokens} SUMMARY "
                 f"iters={len(iteration_times)} total={total_ms:.2f} ms "
                 f"avg={avg_ms:.2f} ms min={min_ms:.2f} ms max={max_ms:.2f} ms "
-                f"steady_avg(skip first)={steady_avg_ms:.2f} ms",
+                f"steady_avg{'(skip first)' if not args.benchmark else ''}={steady_avg_ms:.2f} ms",
                 flush=True,
             )
+        if args.benchmark:
+            def summarize(samples):
+                return {"median_ms": statistics.median(samples),
+                        "p95_ms": float(np.percentile(samples, 95)),
+                        "min_ms": min(samples), "max_ms": max(samples),
+                        "samples_ms": samples}
+            result = {"mode": SCHEDULING_MODE, "fusion": SCHEDULING_MODE == "dynamic",
+                      "rank": rank, "device_id": device_id, "tp_size": tp_size,
+                      "layers": num_layers, "batch_size": num_tokens,
+                      "weights": args.weights, "model_path": args.model_path,
+                      "warmup_iterations": args.warmup_iterations, "iterations": args.iterations,
+                      "end_to_end": summarize(iteration_times),
+                      "host_submission": summarize(host_times), "device_events": summarize(device_times)}
+            benchmark_results.append(result)
+            print(f"[BENCHMARK] {json.dumps({k: v for k, v in result.items() if k not in ('end_to_end', 'host_submission', 'device_events')})} "
+                  f"e2e_median_ms={result['end_to_end']['median_ms']:.6f} "
+                  f"e2e_p95_ms={result['end_to_end']['p95_ms']:.6f} "
+                  f"device_median_ms={result['device_events']['median_ms']:.6f} "
+                  f"host_median_ms={result['host_submission']['median_ms']:.6f}", flush=True)
+
+    if args.benchmark_output:
+        output_path = args.benchmark_output
+        if tp_size > 1:
+            output_path = output_path.with_name(f"{output_path.stem}.rank{rank}{output_path.suffix}")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(benchmark_results, indent=2) + "\n")
 
     if dump_enable:
         glm5_mega.dump_layer_outputs("./mk_dump")

@@ -270,7 +270,7 @@ class Glm52MTPGraphRunner(nn.Module):
         else:
             pass
             #print("[forward]use exist graph", flush=True)
-        graph.run()
+        graph._run_with_static_tuning()
         # MegaKernel joins its private AICore stream back into the caller's
         # stream with a device-side completion event.  Consumers submitted by
         # SGLang therefore remain ordered without blocking the Python thread.

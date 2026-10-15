@@ -17,7 +17,7 @@
  *     migration, no need to pre-declare CPU count).
  *   - Distinct cat ("host_op") and pid (9999) to separate host events from
  *     AICPU (1234) / AICore (5678) in the trace viewer swimlanes.
- *   - Dump file: /tmp/raw_host_profile_{pid}.data (host-local, no SCP needed,
+ *   - Dump file: session host directory/raw_host_profile_{pid}.data (host-local,
  *     PID-suffixed to avoid collision when multiple instances run concurrently).
  *
  * Usage:
@@ -25,7 +25,7 @@
  *   2. Call HOST_PROF_INIT(max_events) once before any profiling begins.
  *   3. Wrap code regions with HOST_PROF_BEGIN_L(name, level) / HOST_PROF_END_L(name, level).
  *   4. Call HOST_PROF_DUMP() at program exit.
- *   5. Run tools/profile/host_to_json.py --data_path /tmp to generate JSON.
+ *   5. SGLang converts records automatically on stop_profile.
  */
 
 #include <stdio.h>
@@ -35,6 +35,8 @@
 #include <sched.h>          /* sched_getcpu() */
 #include <unistd.h>         /* getpid() */
 #include <signal.h>         /* sigaction, SIGINT, SIGTERM */
+#include <filesystem>
+#include <string>
 #include "securec.h"
 #include "tracer.h"         /* rdtsc(), rdtsc_elapsed_ns(), rdtsc_init() */
 
@@ -83,11 +85,12 @@ typedef enum {
 
 static void     *g_host_prof_base        = NULL;
 static uint64_t  g_host_prof_cur_idx     = 0;        /* atomic write index */
+static uint64_t  g_host_prof_dumped_idx  = 0;
 static uint64_t  g_host_prof_capacity    = 0;        /* max events */
 static int       g_host_prof_initialized = 0;
-static int       g_host_prof_configured = 0;
 static int       g_host_prof_enabled     = 0;
 static int       g_host_prof_filter_level = 0;
+static std::string g_host_prof_output_file;
 /* Per-thread current graph identity for host profiling events.
  * Set by HOST_PROF_SET_GRAPH_ID() before a launch scope.
  * 0 = legacy/unset; 1 = target; 2 = draft (convention). */
@@ -135,11 +138,29 @@ static inline int host_prof_env_enabled(const char *name)
          !strcasecmp(value, "yes") || !strcmp(value, "1"));
 }
 
-/* Capture existing profiler settings once, even when profiling is disabled. */
+/* Refresh launch settings so a running service can start and stop profiling. */
 static inline void host_prof_configure(void)
 {
-    if (g_host_prof_configured) return;
-    g_host_prof_enabled = host_prof_env_enabled("ENABLE_PROFILE");
+    const int enabled = host_prof_env_enabled("ENABLE_PROFILE");
+    if (g_host_prof_enabled && !enabled) host_prof_dump();
+    if (enabled) {
+        const char *host_dir = getenv("MEGA_PROFILE_HOST_OUTPUT_DIR");
+        const char *root = getenv("MEGA_PROFILE_OUTPUT_DIR");
+        const auto directory = host_dir && *host_dir
+            ? std::filesystem::path(host_dir)
+            : std::filesystem::path(root && *root ? root : "mega_profile") /
+                "host" / ("worker_" + std::to_string(getpid()));
+        const auto filename = (directory / ("raw_host_profile_" +
+            std::to_string(getpid()) + ".data")).string();
+        if (filename != g_host_prof_output_file) {
+            host_prof_dump();
+            std::filesystem::create_directories(directory);
+            g_host_prof_cur_idx = 0;
+            g_host_prof_dumped_idx = 0;
+            g_host_prof_output_file = filename;
+        }
+    }
+    g_host_prof_enabled = enabled;
     const char *filter_level = getenv("PROFILE_FILTER_LEVEL");
     g_host_prof_filter_level = filter_level != NULL ? atoi(filter_level) : 0;
     if (g_host_prof_filter_level < 0) {
@@ -147,7 +168,6 @@ static inline void host_prof_configure(void)
     } else if (g_host_prof_filter_level > 5) {
         g_host_prof_filter_level = 5;
     }
-    g_host_prof_configured = 1;
 }
 
 static inline int host_prof_init(int max_events)
@@ -257,7 +277,7 @@ static inline void host_prof_record(const char *name, int32_t tid, uint64_t ts, 
 }
 
 /*
- * Dump all collected events to /tmp/raw_host_profile_{pid}.data (append mode).
+ * Dump this session's host events to its configured raw/host directory.
  * The PID suffix avoids file collision when multiple megakernel instances
  * run concurrently on the same host — each process writes to its own file.
  * The text format is identical to aicpu_prof profile_dump():
@@ -270,17 +290,13 @@ static inline void host_prof_dump(void)
         return;
     }
 
-    char filename[256];
-    (void)snprintf_s(filename, sizeof(filename), sizeof(filename), "/tmp/raw_host_profile_%d.data", (int)getpid());
-    FILE *fp = fopen(filename, "w");
-    if (!fp) {
-        return;
-    }
-
     uint64_t count = g_host_prof_cur_idx;
     if (count > g_host_prof_capacity) {
         count = g_host_prof_capacity;
     }
+    if (count == g_host_prof_dumped_idx || g_host_prof_output_file.empty()) return;
+    FILE *fp = fopen(g_host_prof_output_file.c_str(), "w");
+    if (!fp) return;
 
     struct host_trace_event *te =
         (struct host_trace_event *)g_host_prof_base;
@@ -292,7 +308,7 @@ static inline void host_prof_dump(void)
                 (unsigned long long)te[i].dur,
                 (unsigned long long)te[i].graph_id);
     }
-    fclose(fp);
+    if (fclose(fp) == 0) g_host_prof_dumped_idx = count;
 }
 
 /* ------------------------------------------------------------------------- */
