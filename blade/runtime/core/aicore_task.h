@@ -61,7 +61,9 @@ inline[aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint16
     set_atomic_s32();
     for (int i = 0; i < depCount; ++i) {
         __gm__ uint8_t *dst = countersBase + depList[i];
-        st_atomic(-1, reinterpret_cast<__gm__ int32_t *>(dst));
+        // Preserve C220's raw-address form with s32 selected above. The
+        // typed-pointer overload regresses downstream notifications on A3.
+        st_atomic(-1, dst);
         dcci((__gm__ int32_t *)dst, SINGLE_CACHE_LINE, CACHELINE_OUT);
         __asm__ __volatile__("");
     }

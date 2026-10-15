@@ -123,3 +123,36 @@ python3 -m unittest discover -s tests/unit -p 'test_host_profile.py'
 ```
 
 这些入口定义回归范围，不表示当前分支已在所有平台、模型和 SHMEM 配置下通过验收。性能比较还需固定输入、并发、队列及环境，分别采集动静态端到端数据。
+
+## A3 门禁回归定位（2026-10-16）
+
+`63ae4103` 在修复 A5 时，把公共 `notifyDownstream` 中 A3 的
+`st_atomic(-1, dst)` 改成了以 `int32_t*` 为目标的调用。C220 上该调用形式导致
+下游依赖无法正常推进：`ci/ops.sh` 的 `matmul_exe` 在首次 stream synchronize
+失败，Qwen forward 停在第一次执行。恢复 A3 原有的 raw-address 调用，保留
+`set_atomic_s32()` 和 cacheline flush；A5 继续使用原有 typed `atomicAdd`。
+
+在 `192.168.45.21` / `xp_mk`、CANN 9.1 的隔离目录中，以当前分支的新 host
+runtime、AICPU manager/callback 和算子验证。Manager 使用独立包名，测试后撤销
+该临时包注册。修复前后在同一卡对照，仅替换动态 AICore 的通知调用：修复前
+matmul 在第一个 synchronize 失败，修复后两组权重的 5+50 次重放全部成功。
+
+- `bash ci/ops.sh tp=2 deviceid=6,7`：16/16 PASS，包含双卡 all_gather/all_reduce。
+- C++ 静态集成：160 次重放通过；Python Session：动静态各 20 次、warmup 缓存检查通过。
+- Qwen3-30B-A3B 真实 BF16、TP1、BS4、1 层：5 次重放和 CPU 参考检查 `ALL PASSED`。
+- Qwen 同配置完整 48 层：5 次 forward 已完成，仍因逐字节重复检查和 CPU reference
+  的 final_norm/logits 检查失败。一次复测的 final_norm/logits NRMSE 分别为
+  0.00515078 / 0.00598638；四个输入 top-1 与参考一致。这不等于精度门禁通过。
+- 设备代码对照：将动态 AICore 的 `aicore.cpp`、`aicore_task.h`、`mk_sync.h`
+  换成 A5 适配前 `baf1b800` 的版本，其余 host/manager、算子和当前 test_forward
+  保持相同。完整 48 层仍复现逐字节重复、final_norm 和 logits 的相同类型失败。
+  这证明剩余数值门禁失败并非此次 A5 设备代码改动才出现，尚未定位其数学根因。
+- CPU 完成协议/原子 transport 回归 3 项、Python 静态策略/缓存回归 14 项通过。
+
+CPU transport 测试现在区分 C220 raw-address 的 s32 合约与 C310 typed atomic，
+不再把 A5 的目标类型转换模型直接套到 A3。实机 matmul/forward 回归仍是必要证据。
+
+日志保存在服务器 `/home/x00464572/megakernel_dev/a3-gate-20261015/` 下的
+`gate_probe/logs/`、`ops_probe/logs/`、`static_probe/logs/`、`pre_a5_probe/logs/`，以及同级开发目录
+`results/ops_results.json`；该目录名沿用创建时日期。完整 48 层的数值问题单独记录，
+现有精度阈值与逐字节重复检查保持不变。

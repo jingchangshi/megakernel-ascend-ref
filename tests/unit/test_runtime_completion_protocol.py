@@ -195,17 +195,19 @@ int main() {
 #include "utils.h"
 #include <cassert>
 #include <cstring>
+#include <type_traits>
 constexpr int SINGLE_CACHE_LINE = 0, CACHELINE_OUT = 0;
 void set_atomic_none() {}
 void set_atomic_add() {}
 void set_atomic_s32() {}
 void dcci(void*, int, int) {}
-// CANN st_atomic performs the conversion to its destination's pointee type
-// before the configured s32 atomic add writes four bytes to the counter.
+// C220's raw-address transport retains the signed value; its configured
+// s32 mode defines the counter width. A5 uses typed atomicAdd instead.
 template <class T> void st_atomic(int64_t value, T* dst) {
+    static_assert(std::is_same_v<T, uint8_t>);
     int32_t current;
     std::memcpy(&current, dst, sizeof(current));
-    current += static_cast<T>(value);
+    current += static_cast<int32_t>(value);
     std::memcpy(dst, &current, sizeof(current));
 }
 template <class T> T atomicAdd(T* dst, T value) {
