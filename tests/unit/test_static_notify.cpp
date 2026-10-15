@@ -40,13 +40,6 @@ int main() {
     assert(infos[0].depCount == 0 && infos[1].depCount == 0);
     assert(infos[2].depCount == 1 && infos[3].depCount == 1);
     assert(counters[6 * COUNTER_INTERVAL / 4] == 2 && copy == counters);
-    // Completing the first queue alone cannot release the join. Only each
-    // queue's last contributor updates it; both queues must finish.
-    int remaining = 2;
-    --remaining;
-    assert(remaining != 0);
-    --remaining;
-    assert(remaining == 0);
     assert(infos[4].myCounter[0] == 6 * COUNTER_INTERVAL && edges[4] == 4);
 
     // MIX: all three lanes contribute to a counter. A later CUBE covers only

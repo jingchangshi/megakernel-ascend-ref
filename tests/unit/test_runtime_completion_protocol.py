@@ -155,13 +155,11 @@ template <class T> void st_atomic(int32_t value, T* dst) {
     current += static_cast<T>(value);
     std::memcpy(dst, &current, sizeof(current));
 }
-namespace AscendC {
-template <class T> T AtomicAdd(T* dst, T value) {
+template <class T> T atomicAdd(T* dst, T value) {
     static_assert(std::is_same_v<T, int32_t>);
     const T previous = *dst;
     *dst += value;
     return previous;
-}
 }
 '''
         harness += macro + r'''
@@ -210,13 +208,11 @@ template <class T> void st_atomic(int64_t value, T* dst) {
     current += static_cast<T>(value);
     std::memcpy(dst, &current, sizeof(current));
 }
-namespace AscendC {
-template <class T> T AtomicAdd(T* dst, T value) {
+template <class T> T atomicAdd(T* dst, T value) {
     static_assert(std::is_same_v<T, int32_t>);
     T previous = *dst;
     *dst += value;
     return previous;
-}
 }
 '''
         harness += body + r'''

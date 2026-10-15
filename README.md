@@ -64,7 +64,7 @@ Megakernel 的核心执行流程如下：
 AICPU manager 和 callback 默认使用 CANN 自带的 HCC 编译器及 sysroot，
 不再要求安装 `/home/gcc-10.3.0-home/`。Host 库使用 CMake 选择的普通 C++ 编译器。
 从旧构建目录升级时请执行一次 `bash build.sh -c -p A3`，清除缓存的旧编译器与 callback 产物。
-兼容性说明与验证结果见 [AICPU 工具链](docs/aicpu_toolchain.md)。
+工具链约定见 [调度设计与构建说明](docs/static_schedule.md#构建与工具链)。
 
 ## Quick Start
 

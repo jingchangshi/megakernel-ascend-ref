@@ -53,5 +53,29 @@ class HostProfileTests(unittest.TestCase):
             self.assertEqual(event["dur"], 2)
 
 
+class StaticProfileTests(unittest.TestCase):
+    def test_platform_clock_and_legacy_a3_captures(self):
+        spec = importlib.util.spec_from_file_location(
+            "static_profile_converter", ROOT / "tools/profile/static_to_json.py"
+        )
+        converter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(converter)
+        for frequency in (None, 50, 1000):
+            with self.subTest(clock=frequency), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                raw = root / "raw_profile_aicore_static_test.data"
+                clock = frequency or 50
+                raw.write_text(f"X aic_op 0_0 5678 0 2000000 {clock * 2}\n")
+                (root / "static_ops_test.txt").write_text("operator\n")
+                if frequency:
+                    (root / "static_clock_test.txt").write_text(str(frequency))
+                with patch("builtins.print"):
+                    trace = converter.convert(raw)
+                self.assertEqual(trace["metadata"]["clock_mhz"], clock)
+                self.assertEqual(trace["metadata"]["elapsed_us"], 2.0)
+                self.assertEqual(trace["traceEvents"][0]["dur"], 2.0)
+                self.assertEqual(trace["traceEvents"][0]["ts"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,14 +6,13 @@ the missing caller-to-AICore dependency can deadlock the device stream.
 import argparse
 from pathlib import Path
 
-import torch
-import torch_npu
-import blockrt.ops
-from blockrt.runtime.tracer import DAGCapture
-from blockrt.scheduling import SCHEDULING_MODE
-
-
 def main():
+    import torch
+    import torch_npu  # noqa: F401
+    import blockrt.ops  # noqa: F401
+    from blockrt.runtime.tracer import DAGCapture
+    from blockrt.scheduling import SCHEDULING_MODE
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--device', type=int, default=0)
     parser.add_argument('--rounds', type=int, default=4)

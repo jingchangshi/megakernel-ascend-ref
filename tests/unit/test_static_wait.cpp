@@ -60,17 +60,6 @@ int main() {
     assert(a.checks == 6 && a.removed == 3);
     for (unsigned tile = 0; tile < 3; ++tile) assert(all.info[tile].myCount == 1);
     assert(all.info[3].myCount == 0);
-    // Simulate two launches: counters reset, and every retained first observer
-    // must still block until its producer publishes zero on that launch.
-    for (unsigned replay = 0; replay < 2; ++replay) {
-        int counter = 1;
-        for (unsigned tile = 0; tile < 3; ++tile) {
-            assert(all.info[tile].myCount && counter != 0);
-        }
-        --counter;
-        assert(counter == 0 && all.info[3].myCount == 0);
-    }
-
     auto rejects = [&](auto fn) {
         bool rejected = false;
         try { fn(); } catch (const std::invalid_argument &) { rejected = true; }
@@ -86,5 +75,5 @@ int main() {
     all.info[0].skipPreDispatch = 0;
     paired.tiles[1] = 0; // A tile cannot appear twice on the same lane.
     rejects([&] { coalesceStaticWaits(all.ctx, paired); });
-    std::cout << "PASS: queue-local repeated waits, MIX coverage, counter reset and validation\n";
+    std::cout << "PASS: queue-local repeated waits, MIX coverage and validation\n";
 }
