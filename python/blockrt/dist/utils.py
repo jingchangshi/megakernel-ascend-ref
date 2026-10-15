@@ -55,7 +55,9 @@ def init_shemm(
     world_size,
     mem_size = None,
     ip_port = DEFAULT_SHMEM_IP_PORT,
-    engine_type = DEFAULT_SHMEM_ENGINE
+    engine_type = DEFAULT_SHMEM_ENGINE,
+    *,
+    buffer_bytes = DEFAULT_SHMEM_BUFFER_BYTES,
 ):
     if not dist.is_initialized():
         raise RuntimeError(
@@ -72,14 +74,14 @@ def init_shemm(
 
     if mem_size is None:
         mem_size = (
-            (DEFAULT_SHMEM_BUFFER_BYTES + ACLSHMEM_HEAP_ALIGNMENT_BYTES - 1)
+            (buffer_bytes + ACLSHMEM_HEAP_ALIGNMENT_BYTES - 1)
             // ACLSHMEM_HEAP_ALIGNMENT_BYTES
             * ACLSHMEM_HEAP_ALIGNMENT_BYTES
         )
-    if mem_size < DEFAULT_SHMEM_BUFFER_BYTES:
+    if mem_size < buffer_bytes:
         raise ValueError(
             f"shmem heap ({mem_size} bytes) is smaller than the symmetric "
-            f"buffer ({DEFAULT_SHMEM_BUFFER_BYTES} bytes)"
+            f"buffer ({buffer_bytes} bytes)"
         )
 
     attributes = ash.InitAttr()
@@ -95,7 +97,7 @@ def init_shemm(
         raise ValueError(f"[ERROR] aclshmem_init failed with code {ret}")
     print(f"rank:{rank} init shemm success", flush=True)
 
-    shmem_tensor = create_shmem_tensor(DEFAULT_SHMEM_BUFFER_BYTES)
+    shmem_tensor = create_shmem_tensor(buffer_bytes)
     setattr(builtins, _SHMEM_KEY, shmem_tensor)
     # Static queue calibration uses this same TP world for host-only scoring.
     setattr(builtins, "_mk_shmem_world_size", int(world_size))
@@ -110,6 +112,12 @@ def create_shmem_tensor(buffer_bytes=DEFAULT_SHMEM_BUFFER_BYTES):
     """
     cached = getattr(builtins, _SHMEM_KEY, None)
     if cached is not None:
+        cached_bytes = cached.numel() * cached.element_size()
+        if cached_bytes < buffer_bytes:
+            raise ValueError(
+                f"existing shmem buffer ({cached_bytes} bytes) is smaller than "
+                f"requested capacity ({buffer_bytes} bytes); size it before graph capture"
+            )
         return cached
     cur_dev = torch.npu.current_device()
     dtype = torch.bfloat16

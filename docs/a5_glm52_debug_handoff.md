@@ -8,6 +8,12 @@
 
 以下旧故障证据来自用户日志；现场续测结果单独列出。CPU 检查和编译通过不代表设备执行通过。
 
+## 合并已 fetch 的 mega_rebuild（2026-10-16）
+
+合并当前 `origin/mega_rebuild` 的 `b120e804`（上次基点 `66a2d93f`，本地 reflog 显示用户于10月16日05:45 fetch更新）。包含动态输入依赖、多BS缓存key和SHMEM容量参数/校验。runtime的同义输入事件冲突已统一成 `inputReadyEv`，保留每图事件、同流跳过及错误返回，只创建/记录/等待一套；原静态调度、TP tune和profiling保留。SHMEM新增可选 `buffer_bytes`，与本分支的TP世界记录同时保留；graph key在缺少显式batch_size时可从q_seq_len长度推导。
+
+隔离A5/A3 host编译及runtime链接、两份Python源码编译/AST和diff检查通过；事件统一前后host `.text`逐字节一致。未执行测试程序或启动服务，未替换已安装SDK。本机set_env.sh及未跟踪文件保持原样。验证记录在 `/tmp/a5-perf/merge-mega-rebuild-20261016/`。本轮只做本地合并，不推送。
+
 ## 本地提交前审查与清理（2026-10-16）
 
 已审查调度正确性、TP tune、profiling、封装及新增辅助代码，保留输入流依赖、同步精简、64 B布局、连续任务缓存和统一host导出。抽出四个静态同步模块共用校验，清理无用状态/依赖、规范旧导出分支，修正TP benchmark输出互相覆盖及文档中的tune次数（默认76次）。见[必要性、清理与验证记录](performance/a5_code_review_20261016.md)。

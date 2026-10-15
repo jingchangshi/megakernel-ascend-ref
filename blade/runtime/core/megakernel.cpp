@@ -96,7 +96,7 @@ struct DevEnv {
     aclrtEvent doneEv;
     // Caller-side producers must finish before the persistent AICore launch
     // can occupy the device and wait for the caller-stream AICPU scheduler.
-    aclrtEvent inputReady = nullptr;
+    aclrtEvent inputReadyEv = nullptr;
 
     void *aicHdl = nullptr;
     DevPtr aicCtx = nullptr;
@@ -120,7 +120,7 @@ struct DevEnv {
         // re-record an event that still belongs to the preceding graph.
         aclrtEvent ev = nullptr;
         aclrtEvent doneEv = nullptr;
-        aclrtEvent inputReady = nullptr;
+        aclrtEvent inputReadyEv = nullptr;
         uint64_t cbDependScoreBoardOffset = 0;
         uint64_t cbDependScoreBoardSize = 0;
         bool ctxCopied = false;
@@ -165,7 +165,7 @@ void save_active_graph_context(DevEnv &env)
     state.cbData = env.cbData;
     state.ev = env.ev;
     state.doneEv = env.doneEv;
-    state.inputReady = env.inputReady;
+    state.inputReadyEv = env.inputReadyEv;
     state.cbDependScoreBoardOffset = env.cbDependScoreBoardOffset;
     state.cbDependScoreBoardSize = env.cbDependScoreBoardSize;
     state.ctxCopied = env.ctxCopied;
@@ -185,7 +185,7 @@ void load_graph_context(DevEnv &env, uint64_t graphId,
     env.cbData = state.cbData;
     env.ev = state.ev;
     env.doneEv = state.doneEv;
-    env.inputReady = state.inputReady;
+    env.inputReadyEv = state.inputReadyEv;
     env.cbDependScoreBoardOffset = state.cbDependScoreBoardOffset;
     env.cbDependScoreBoardSize = state.cbDependScoreBoardSize;
     env.ctxCopied = state.ctxCopied;
@@ -219,7 +219,7 @@ int activate_graph_context(DevEnv &env, uint64_t graphId)
                                ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.ev, ACL_EVENT_SYNC));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.doneEv, ACL_EVENT_SYNC));
-    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.inputReady, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&state.inputReadyEv, ACL_EVENT_SYNC));
     state.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     auto inserted = env.graphContexts.emplace(graphId, state);
     load_graph_context(env, graphId, inserted.first->second);
@@ -275,7 +275,7 @@ int mega_init_device(uint32_t devId)
     MK_ASSERT(0 == aclrtMemsetAsync(env.condRegion, MEGA_COND_REGION_SIZE, 0, MEGA_COND_REGION_SIZE, env.aicStream));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.ev, ACL_EVENT_SYNC));
     MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.doneEv, ACL_EVENT_SYNC));
-    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.inputReady, ACL_EVENT_SYNC));
+    MK_ASSERT(0 == aclrtCreateEventExWithFlag(&env.inputReadyEv, ACL_EVENT_SYNC));
     env.inited = true;
     return 0;
 }
@@ -1462,12 +1462,12 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     // The AICPU scheduler is queued on the caller stream AFTER its native
     // producers. Without this edge, the private persistent AICore kernel can
     // take all resident cores and spin in STAGE_START while those producers
-    // cannot run, so the AICPU handshake can never begin. Keep inputReady
+    // cannot run, so the AICPU handshake can never begin. Keep inputReadyEv
     // separate from ev/doneEv: those events carry the reverse completion edge.
     if (aicpuStream != env.aicStream) {
-        if ((ret = aclrtRecordEvent(env.inputReady, aicpuStream)))
+        if ((ret = aclrtRecordEvent(env.inputReadyEv, aicpuStream)))
             return ret;
-        if ((ret = aclrtStreamWaitEvent(env.aicStream, env.inputReady)))
+        if ((ret = aclrtStreamWaitEvent(env.aicStream, env.inputReadyEv)))
             return ret;
     }
 
