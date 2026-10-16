@@ -1,6 +1,11 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
 #include "aicore_task.h"
 
-inline[aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val) {
+inline[aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val)
+{
 #ifdef __AIV__
     lctx->dfxSts = val | DFX_AIV_FLAG;
 #else
@@ -10,7 +15,8 @@ inline[aicore] void SetStatus(__gm__ AicLocal *lctx, uint32_t val) {
     __asm__ __volatile__(""); // barrier
 }
 
-inline[aicore] uint32_t GetStatus(__gm__ AicLocal *lctx) {
+inline[aicore] uint32_t GetStatus(__gm__ AicLocal *lctx)
+{
     dcci(&lctx->dfxSts, SINGLE_CACHE_LINE, CACHELINE_OUT);
     return lctx->dfxSts;
 }
@@ -22,10 +28,12 @@ constexpr bool kPreDispatch = false;
 #endif
 
 template <bool SYNC_METADATA>
-inline[aicore] void NotifyScheduler(TileExecutionState &state, uint64_t &lastCond) {
+inline[aicore] void NotifyScheduler(TileExecutionState &state, uint64_t &lastCond)
+{
     uint32_t step = 1;
-    if constexpr (SYNC_METADATA)
+    if constexpr (SYNC_METADATA) {
         step = (!state.hasSyncInfo || state.nextTileSkipPreDispatch == 1) ? 2 : 1;
+    }
     lastCond += step;
 #ifdef ENABLE_PLATFORM_A5
     // Preserve the scalar atomic transport and its literal increments on A5.
@@ -41,11 +49,15 @@ inline[aicore] void NotifyScheduler(TileExecutionState &state, uint64_t &lastCon
 
 template <bool PROFILE_AICORE>
 inline[aicore] void RunDynamicTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx,
-    uint32_t blockIdx) {
+    uint32_t blockIdx)
+{
     __gm__ Metrics *metrics = nullptr;
-    if constexpr (PROFILE_AICORE)
+    if constexpr (PROFILE_AICORE) {
         metrics = &ctx->profSts[blockIdx];
-    uint64_t lastCond = 0, ringIdx = 0, dataMainBase = 0;
+    }
+    uint64_t lastCond = 0;
+    uint64_t ringIdx = 0;
+    uint64_t dataMainBase = 0;
     uint32_t lastDMB = 0;
     TileExecutionState state{};
     state.countersBase = ctx->countersBase;
@@ -64,23 +76,27 @@ inline[aicore] void RunDynamicTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx
             continue;
         }
         uint64_t start = 0;
-        if constexpr (PROFILE_AICORE)
+        if constexpr (PROFILE_AICORE) {
             start = get_sys_cnt();
+        }
         auto *task = &lctx->ring[ringIdx++ & (TASK_RING_SIZE - 1)];
         if (!ExecuteTile<PROFILE_AICORE, kPreDispatch, false, PROFILE_AICORE>(
-                ctx, task, metrics, state, start))
+                ctx, task, metrics, state, start)) {
             break;
+        }
         NotifyScheduler<kPreDispatch>(state, lastCond);
         PublishTile<PROFILE_AICORE>(ctx, state, metrics);
     }
-    if constexpr (PROFILE_AICORE)
+    if constexpr (PROFILE_AICORE) {
         FlushMetricStatistic(metrics);
+    }
     SetStatus(lctx, STAGE_QUIT);
     while (GetStatus(lctx) != STAGE_QUIT_ACK) {
     }
 }
 
-extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
+extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData)
+{
     auto *ctx = reinterpret_cast<__gm__ AicCtx *>(ctxData);
     const uint32_t blockIdx = LogicalBlockIndex();
     auto *lctx = &ctx->local[blockIdx];
@@ -96,10 +112,11 @@ extern "C" __global__[aicore] void KERNEL_ENTRY(pk_main)(int64_t ctxData) {
     while (GetStatus(lctx) != STAGE_AICPU_HS) {
     }
     SetStatus(lctx, STAGE_READY);
-    if (ctx->profileFlags & MEGA_PROFILE_AICORE)
+    if (ctx->profileFlags & MEGA_PROFILE_AICORE) {
         RunDynamicTaskLoop<true>(ctx, lctx, blockIdx);
-    else
+    } else {
         RunDynamicTaskLoop<false>(ctx, lctx, blockIdx);
+    }
 #if __ENABLE_ASCENDC_PRINTF__
     asm __volatile__("END\n" :);
 #endif

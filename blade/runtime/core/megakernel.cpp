@@ -9,6 +9,7 @@
 #include "static_profile.h"
 #include "profile_export.h"
 #include "detail/static_runtime.h"
+#include "detail/kernel_binary.h"
 #include "tracer.h"
 #include "utils.h"
 #include <algorithm>
@@ -40,14 +41,12 @@ __attribute__((weak)) void *__dso_handle = nullptr;
 
 using DevPtr = void *;
 
-extern char _binary_kernel_o_start[];
-extern char _binary_kernel_o_end[];
-extern char _binary_static_kernel_o_start[], _binary_static_kernel_o_end[];
 
 std::mutex g_mutex;
 
 // SGLang flushes host records before converting a completed profile session.
-extern "C" __attribute__((visibility("default"))) void mkDumpHostProfile() {
+extern "C" __attribute__((visibility("default"))) void mkDumpHostProfile()
+{
     std::lock_guard<std::mutex> lock(g_mutex);
     host_prof_dump();
 }
@@ -375,6 +374,39 @@ int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
     return 0;
 }
 
+namespace {
+
+int prepareAicpuProfile(DevEnv &env, AicpuCtxArgs &args, uint32_t aicpuBlockDim, aclrtStream aicpuStream)
+{
+    if (env.profileFlags & MEGA_PROFILE_AICPU) {
+        if (aicpuBlockDim == 0 || aicpuBlockDim > MAX_CPU_DIM) {
+            return ACL_ERROR_INVALID_PARAM;
+        }
+        if (env.aicpuProfileDim < aicpuBlockDim) {
+            if (env.aicpuProfileEvents) {
+                MK_ASSERT(0 == aclrtFree(env.aicpuProfileEvents));
+            }
+            if (env.aicpuProfileCounts) {
+                MK_ASSERT(0 == aclrtFree(env.aicpuProfileCounts));
+            }
+            MK_ASSERT(0 == aclrtMalloc(&env.aicpuProfileEvents,
+                static_cast<size_t>(aicpuBlockDim) * PROFILE_SPACE, ACL_MEM_MALLOC_HUGE_FIRST));
+            MK_ASSERT(0 == aclrtMalloc(&env.aicpuProfileCounts,
+                aicpuBlockDim * sizeof(uint64_t), ACL_MEM_MALLOC_HUGE_FIRST));
+            env.aicpuProfileDim = aicpuBlockDim;
+        }
+        args.profileEvents = env.aicpuProfileEvents;
+        args.profileCounts = static_cast<uint64_t *>(env.aicpuProfileCounts);
+        // A missing publication (for example an older manager package) must
+        // fail validation rather than silently drop the AICPU trace.
+        MK_ASSERT(0 == aclrtMemsetAsync(env.aicpuProfileCounts,
+            aicpuBlockDim * sizeof(uint64_t), 0xff, aicpuBlockDim * sizeof(uint64_t), aicpuStream));
+    }
+    return 0;
+}
+
+} // namespace
+
 int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStream, void *cbData, uint32_t flags, uint64_t graphId)
 {
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
@@ -389,24 +421,8 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
     args.flags = flags;
     args.condRegion = env.condRegion;
     args.graphId = graphId;
-    if (env.profileFlags & MEGA_PROFILE_AICPU) {
-        if (aicpuBlockDim == 0 || aicpuBlockDim > MAX_CPU_DIM)
-            return ACL_ERROR_INVALID_PARAM;
-        if (env.aicpuProfileDim < aicpuBlockDim) {
-            if (env.aicpuProfileEvents) MK_ASSERT(0 == aclrtFree(env.aicpuProfileEvents));
-            if (env.aicpuProfileCounts) MK_ASSERT(0 == aclrtFree(env.aicpuProfileCounts));
-            MK_ASSERT(0 == aclrtMalloc(&env.aicpuProfileEvents,
-                static_cast<size_t>(aicpuBlockDim) * PROFILE_SPACE, ACL_MEM_MALLOC_HUGE_FIRST));
-            MK_ASSERT(0 == aclrtMalloc(&env.aicpuProfileCounts,
-                aicpuBlockDim * sizeof(uint64_t), ACL_MEM_MALLOC_HUGE_FIRST));
-            env.aicpuProfileDim = aicpuBlockDim;
-        }
-        args.profileEvents = env.aicpuProfileEvents;
-        args.profileCounts = static_cast<uint64_t *>(env.aicpuProfileCounts);
-        // A missing publication (for example an older manager package) must
-        // fail validation rather than silently drop the AICPU trace.
-        MK_ASSERT(0 == aclrtMemsetAsync(env.aicpuProfileCounts,
-            aicpuBlockDim * sizeof(uint64_t), 0xff, aicpuBlockDim * sizeof(uint64_t), aicpuStream));
+    if ((ret = prepareAicpuProfile(env, args, aicpuBlockDim, aicpuStream))) {
+        return ret;
     }
 #ifdef ENABLE_PLATFORM_A3
     args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
@@ -1052,364 +1068,538 @@ using StaticKey = std::pair<aclrtContext, uint64_t>;
 // release frees them before ACL teardown; process exit reclaims unreleased state.
 std::map<StaticKey, StaticRuntimeState> staticStates;
 
-int releaseStaticState(StaticRuntimeState &state) {
+int releaseStaticState(StaticRuntimeState &state)
+{
     if (state.launched) {
         int ret = aclrtSynchronizeEvent(state.done);
-        if (ret)
+        if (ret) {
             return ret;
+        }
     }
     if (state.handle) {
         int ret = rtDevBinaryUnRegister(state.handle);
-        if (ret)
+        if (ret) {
             return ret;
+        }
         state.handle = nullptr;
     }
-    for (void *ptr : state.allocations)
+    for (void *ptr : state.allocations) {
         aclrtFree(ptr);
-    if (state.done)
+    }
+    if (state.done) {
         aclrtDestroyEvent(state.done);
+    }
     state.allocations.clear();
     state.done = nullptr;
     state.launched = false;
     return 0;
 }
 
-bool sameStaticOps(const std::vector<OpHandle> &saved, const OpHandle *ops, size_t count) {
-    if (saved.size() != count)
+bool sameStaticOps(const std::vector<OpHandle> &saved, const OpHandle *ops, size_t count)
+{
+    if (saved.size() != count) {
         return false;
+    }
     for (size_t i = 0; i < count; ++i) {
         const auto &a = saved[i];
         const auto &b = ops[i];
         if (a.kernel_type != b.kernel_type || a.tilingDataSize != b.tilingDataSize ||
             strcmp(a.kernelName, b.kernelName) || strcmp(a.objectPath, b.objectPath) ||
             memcmp(a.io, b.io, sizeof(a.io)) ||
-            (a.tilingDataSize && memcmp(a.tilingData, b.tilingData, a.tilingDataSize)))
+            (a.tilingDataSize && memcmp(a.tilingData, b.tilingData, a.tilingDataSize))) {
             return false;
+        }
     }
     return true;
 }
 
-int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
-    const mk::StaticSchedule &schedule, const void *blob, size_t bytes) {
-    auto require = [](int ret) {
-        if (ret)
-            throw ret;
-    };
-    void *hostCtx = nullptr;
-    try {
-        state.syncBlob.assign(static_cast<const uint8_t *>(blob),
+void requireStaticSuccess(int result)
+{
+    if (result) {
+        throw result;
+    }
+}
+
+#ifndef ENABLE_PLATFORM_A5
+void validateStaticCounterInfo(const mk::HostCounterSyncInfo &info,
+    const mk::CbCtxBase &sync, size_t counterBytes)
+{
+    const size_t depBegin = 2 * counterBytes;
+    const size_t depBytes = sync.edgeCount * sizeof(uint32_t);
+    if (info.depListOffset < depBegin || info.depListOffset - depBegin > depBytes ||
+        info.depCount * sizeof(uint32_t) > depBytes - (info.depListOffset - depBegin)) {
+        throw std::invalid_argument("Invalid static notification range");
+    }
+    for (uint16_t i = 0; i < info.myCount; ++i) {
+        if (info.myCounter[i] % COUNTER_INTERVAL || info.myCounter[i] >= counterBytes) {
+            throw std::invalid_argument("Invalid static dependency counter");
+        }
+    }
+    const auto *deps = reinterpret_cast<const uint32_t *>(
+        reinterpret_cast<const uint8_t *>(sync.counters) + info.depListOffset);
+    for (uint16_t i = 0; i < info.depCount; ++i) {
+        if (deps[i] % COUNTER_INTERVAL || deps[i] >= counterBytes) {
+            throw std::invalid_argument("Invalid static notification counter");
+        }
+    }
+}
+#endif
+
+// Owns the temporary host images while preparing one static runtime revision.
+// Device allocations stay in state so releaseStaticState also handles partial failure.
+class StaticStateBuilder {
+public:
+    StaticStateBuilder(StaticRuntimeState &state, OpHandle *ops, size_t count,
+        const mk::StaticSchedule &schedule)
+        : state_(state), ops_(ops), count_(count), schedule_(schedule)
+    {
+    }
+
+    StaticStateBuilder(const StaticStateBuilder &) = delete;
+    StaticStateBuilder &operator=(const StaticStateBuilder &) = delete;
+
+    ~StaticStateBuilder()
+    {
+        if (hostCtx_) {
+            aclrtFreeHost(hostCtx_);
+        }
+    }
+
+    void prepare(const void *blob, size_t bytes)
+    {
+        readSynchronization(blob, bytes);
+        validateSchedule();
+        optimizeSynchronization();
+        queryGeometry();
+        prepareCounters(bytes);
+        prepareContext();
+        buildTasks();
+        uploadQueue();
+    }
+
+private:
+    void *allocate(size_t size)
+    {
+        void *ptr = nullptr;
+        requireStaticSuccess(aclrtMalloc(&ptr, size, ACL_MEM_MALLOC_HUGE_FIRST));
+        state_.allocations.push_back(ptr);
+        return ptr;
+    }
+
+    void *upload(const void *src, size_t size)
+    {
+        void *ptr = allocate(size);
+        requireStaticSuccess(aclrtMemcpy(ptr, size, src, size, ACL_MEMCPY_HOST_TO_DEVICE));
+        return ptr;
+    }
+
+    void readSynchronization(const void *blob, size_t bytes)
+    {
+        state_.syncBlob.assign(static_cast<const uint8_t *>(blob),
             static_cast<const uint8_t *>(blob) + bytes);
-        mk::CbCtxBase sync{};
         // Check header counts before rebinding pointers into the serialized blob.
         uint32_t header[5];
-        memcpy(header, state.syncBlob.data() + 16, sizeof(header));
-        sync.opTypeStride = header[0];
-        sync.opCount = header[1];
-        sync.edgeCount = header[2];
-        sync.totalTileCount = header[3];
-        sync.readyTileCount = header[4];
+        requireStaticSuccess(memcpy_s(header, sizeof(header), state_.syncBlob.data() + 16, sizeof(header)));
+        sync_.opTypeStride = header[0];
+        sync_.opCount = header[1];
+        sync_.edgeCount = header[2];
+        sync_.totalTileCount = header[3];
+        sync_.readyTileCount = header[4];
         // serializedSize includes op names only when this presence flag is set.
-        sync.opTypesData = reinterpret_cast<const char *>(blob);
-        if (sync.opCount != count || sync.totalTileCount > UINT32_MAX / (2 * COUNTER_INTERVAL) ||
-            sync.readyTileCount > sync.totalTileCount || sync.serializedSize() != bytes)
+        sync_.opTypesData = reinterpret_cast<const char *>(blob);
+        if (sync_.opCount != count_ || sync_.totalTileCount > UINT32_MAX / (2 * COUNTER_INTERVAL) ||
+            sync_.readyTileCount > sync_.totalTileCount || sync_.serializedSize() != bytes) {
             throw std::invalid_argument("Invalid static synchronization context");
-        sync.deserialize(state.syncBlob.data());
-        state.ops.assign(ops, ops + count);
-        // Validate the host plan, including topology, MIX pairing and ABI bounds.
-        auto expected = mk::buildStaticSchedule(sync, state.ops,
-            schedule.blockDim, schedule.vectorsPerGroup, schedule.tileCosts, schedule.policy);
-        if (expected.offsets != schedule.offsets || expected.tiles != schedule.tiles)
+        }
+        sync_.deserialize(state_.syncBlob.data());
+        state_.ops.assign(ops_, ops_ + count_);
+    }
+
+    void validateSchedule()
+    {
+        const auto expected = mk::buildStaticSchedule(sync_, state_.ops,
+            schedule_.blockDim, schedule_.vectorsPerGroup, schedule_.tileCosts, schedule_.policy);
+        if (expected.offsets != schedule_.offsets || expected.tiles != schedule_.tiles) {
             throw std::invalid_argument("Static schedule does not match the graph");
-        state.schedule = schedule;
-        // Preserve the original blob for revision=0 content comparisons.
-        // Rewrite only the private upload image, after queue validation.
-        std::vector<uint8_t> coalesced = state.syncBlob;
-        const uint8_t *syncHostData = coalesced.data();
-        sync.deserialize(syncHostData);
-        const auto notifications = mk::coalesceStaticNotifications(sync, schedule);
-        const auto counters = mk::coalesceStaticCounters(sync, schedule);
-        const auto waits = mk::coalesceStaticWaits(sync, schedule);
-        const auto completion = mk::coalesceStaticCompletedDependencies(sync, schedule);
-        state.syncStats = {counters.waitChecksBefore,
+        }
+        state_.schedule = schedule_;
+    }
+
+    void optimizeSynchronization()
+    {
+        // Preserve the original blob for revision=0 comparisons; rewrite only this image.
+        coalesced_ = state_.syncBlob;
+        sync_.deserialize(coalesced_.data());
+        const auto notifications = mk::coalesceStaticNotifications(sync_, schedule_);
+        const auto counters = mk::coalesceStaticCounters(sync_, schedule_);
+        const auto waits = mk::coalesceStaticWaits(sync_, schedule_);
+        const auto completion = mk::coalesceStaticCompletedDependencies(sync_, schedule_);
+        state_.syncStats = {counters.waitChecksBefore,
             counters.waitChecksRemoved + waits.removed + completion.waitChecksRemoved,
             notifications.updates,
             notifications.removed + counters.updatesRemoved + completion.updatesRemoved,
             counters.groupsBefore, counters.groupsAfter, counters.updatesRemoved,
             counters.waitChecksRemoved, waits.removed, completion.waitChecksRemoved,
             completion.updatesRemoved, completion.unreadCounters};
-        if (state.profileFlags & MEGA_PROFILE_AICORE)
-            state.profileSyncBlob = coalesced;
-        int32_t devId;
-        require(aclrtGetDevice(&devId));
-        state.kernels.devId = devId;
-        require(rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &state.kernels.aicDim));
-        require(rtGetDeviceInfo(devId, RT_MODULE_TYPE_VECTOR_CORE, INFO_TYPE_CORE_NUM, &state.kernels.aivDim));
-        if (schedule.blockDim > state.kernels.aicDim ||
-            state.kernels.aivDim != state.kernels.aicDim * schedule.vectorsPerGroup)
-            throw std::invalid_argument("Static schedule exceeds resident device geometry");
-        auto allocate = [&](size_t size) {
-            void *ptr = nullptr;
-            require(aclrtMalloc(&ptr, size, ACL_MEM_MALLOC_HUGE_FIRST));
-            state.allocations.push_back(ptr);
-            return ptr;
-        };
-        auto upload = [&](const void *src, size_t size) {
-            void *ptr = allocate(size);
-            require(aclrtMemcpy(ptr, size, src, size, ACL_MEMCPY_HOST_TO_DEVICE));
-            return ptr;
-        };
-#ifdef ENABLE_PLATFORM_A5
-        // Remap only this static instance, after every logical graph rewrite.
-        // Distinct counters occupy separate lines; all lanes contributing to
-        // the SAME counter still share its single slot and atomicAdd path.
-        auto counterLayout = mk::buildStaticCounterLayout(sync, schedule);
-        state.counterBytes = counterLayout.counterBytes;
-        state.counters = upload(counterLayout.bank.data(), counterLayout.bank.size() * sizeof(uint32_t));
-        if (reinterpret_cast<uintptr_t>(state.counters) % mk::StaticCounterLayout::interval)
-            throw std::invalid_argument("Static counter bank is not cache-line aligned");
-        state.initialCounters = upload(counterLayout.bank.data(), state.counterBytes);
-        auto *deviceInfos = static_cast<CounterSyncInfo *>(upload(counterLayout.infos.data(),
-            counterLayout.infos.size() * sizeof(mk::HostCounterSyncInfo)));
-#else
-        state.sync = upload(syncHostData, bytes);
-        auto deviceSync = [&](const void *ptr) -> uint8_t * {
-            return static_cast<uint8_t *>(state.sync) +
-                   (static_cast<const uint8_t *>(ptr) - syncHostData);
-        };
-        state.counters = deviceSync(sync.counters);
-        state.initialCounters = deviceSync(sync.countersCopy);
-        state.counterBytes = static_cast<size_t>(sync.totalTileCount) * COUNTER_INTERVAL;
-        auto *deviceInfos = reinterpret_cast<CounterSyncInfo *>(deviceSync(sync.counterSyncInfo));
-#endif
-
-        const size_t ioBytes = sizeof(ops[0].io);
-        size_t contextBytes = offsetof(AicCtx, opCtx) + count * sizeof(OpCtx) + count * ioBytes + 8;
-        for (size_t i = 0; i < count; ++i)
-            contextBytes += ALIGN_UP(ops[i].tilingDataSize, size_t{8});
-        if (contextBytes > MEGA_MAX_AIC_CTX_SIZE)
-            throw std::invalid_argument("Static operator context exceeds runtime capacity");
-        require(aclrtMallocHost(&hostCtx, MEGA_MAX_AIC_CTX_SIZE));
-        memset(hostCtx, 0, MEGA_MAX_AIC_CTX_SIZE);
-        auto *ctx = static_cast<AicCtx *>(hostCtx);
-        ctx->blockDim = schedule.blockDim;
-        ctx->aicCnt = state.kernels.aicDim;
-        ctx->aivCnt = state.kernels.aivDim;
-        ctx->devId = devId;
-        ctx->opLen = count;
-        ctx->ioCapacity = OpHandle::kIoCapacity;
-        ctx->countersBase = static_cast<uint8_t *>(state.counters);
-        ctx->profileFlags = state.profileFlags;
-        if (state.profileFlags & (MEGA_PROFILE_AICORE | MEGA_SAMPLE_TILE_COSTS)) {
-            state.profileBytes = state.profileFlags & MEGA_SAMPLE_TILE_COSTS
-                                     ? schedule.tiles.size() * sizeof(StaticTileCost)
-                                     : schedule.blockDim * (1 + schedule.vectorsPerGroup) * sizeof(Metrics);
-            state.profileMetrics = allocate(state.profileBytes);
-            ctx->profSts = static_cast<Metrics *>(state.profileMetrics);
+        if (state_.profileFlags & MEGA_PROFILE_AICORE) {
+            state_.profileSyncBlob = coalesced_;
         }
+    }
+
+    void queryGeometry()
+    {
+        requireStaticSuccess(aclrtGetDevice(&deviceId_));
+        state_.kernels.devId = deviceId_;
+        requireStaticSuccess(rtGetDeviceInfo(deviceId_, RT_MODULE_TYPE_AICORE,
+            INFO_TYPE_CORE_NUM, &state_.kernels.aicDim));
+        requireStaticSuccess(rtGetDeviceInfo(deviceId_, RT_MODULE_TYPE_VECTOR_CORE,
+            INFO_TYPE_CORE_NUM, &state_.kernels.aivDim));
+        if (schedule_.blockDim > state_.kernels.aicDim ||
+            state_.kernels.aivDim != state_.kernels.aicDim * schedule_.vectorsPerGroup) {
+            throw std::invalid_argument("Static schedule exceeds resident device geometry");
+        }
+    }
+
+    void prepareCounters(size_t bytes)
+    {
+#ifdef ENABLE_PLATFORM_A5
+        // Only the private static instance is remapped; true shared counters stay shared.
+        counterLayout_ = mk::buildStaticCounterLayout(sync_, schedule_);
+        state_.counterBytes = counterLayout_.counterBytes;
+        state_.counters = upload(counterLayout_.bank.data(), counterLayout_.bank.size() * sizeof(uint32_t));
+        if (reinterpret_cast<uintptr_t>(state_.counters) % mk::StaticCounterLayout::interval) {
+            throw std::invalid_argument("Static counter bank is not cache-line aligned");
+        }
+        state_.initialCounters = upload(counterLayout_.bank.data(), state_.counterBytes);
+        deviceInfos_ = static_cast<CounterSyncInfo *>(upload(counterLayout_.infos.data(),
+            counterLayout_.infos.size() * sizeof(mk::HostCounterSyncInfo)));
+#else
+        state_.sync = upload(coalesced_.data(), bytes);
+        auto deviceSync = [&](const void *ptr) -> uint8_t* {
+            return static_cast<uint8_t *>(state_.sync) +
+                (static_cast<const uint8_t *>(ptr) - coalesced_.data());
+        };
+        state_.counters = deviceSync(sync_.counters);
+        state_.initialCounters = deviceSync(sync_.countersCopy);
+        state_.counterBytes = static_cast<size_t>(sync_.totalTileCount) * COUNTER_INTERVAL;
+        deviceInfos_ = reinterpret_cast<CounterSyncInfo *>(deviceSync(sync_.counterSyncInfo));
+#endif
+    }
+
+    void prepareMetrics(AicCtx *ctx)
+    {
+        if (state_.profileFlags & (MEGA_PROFILE_AICORE | MEGA_SAMPLE_TILE_COSTS)) {
+            state_.profileBytes = state_.profileFlags & MEGA_SAMPLE_TILE_COSTS
+                ? schedule_.tiles.size() * sizeof(StaticTileCost)
+                : schedule_.blockDim * (1 + schedule_.vectorsPerGroup) * sizeof(Metrics);
+            state_.profileMetrics = allocate(state_.profileBytes);
+            ctx->profSts = static_cast<Metrics *>(state_.profileMetrics);
+        }
+    }
+
+    void prepareContext()
+    {
+        const size_t ioBytes = sizeof(ops_[0].io);
+        size_t contextBytes = offsetof(AicCtx, opCtx) + count_ * sizeof(OpCtx) + count_ * ioBytes + 8;
+        for (size_t i = 0; i < count_; ++i) {
+            contextBytes += ALIGN_UP(ops_[i].tilingDataSize, size_t{8});
+        }
+        if (contextBytes > MEGA_MAX_AIC_CTX_SIZE) {
+            throw std::invalid_argument("Static operator context exceeds runtime capacity");
+        }
+        requireStaticSuccess(aclrtMallocHost(&hostCtx_, MEGA_MAX_AIC_CTX_SIZE));
+        requireStaticSuccess(memset_s(hostCtx_, MEGA_MAX_AIC_CTX_SIZE, 0, MEGA_MAX_AIC_CTX_SIZE));
+        auto *ctx = static_cast<AicCtx *>(hostCtx_);
+        ctx->blockDim = schedule_.blockDim;
+        ctx->aicCnt = state_.kernels.aicDim;
+        ctx->aivCnt = state_.kernels.aivDim;
+        ctx->devId = deviceId_;
+        ctx->opLen = count_;
+        ctx->ioCapacity = OpHandle::kIoCapacity;
+        ctx->countersBase = static_cast<uint8_t *>(state_.counters);
+        ctx->profileFlags = state_.profileFlags;
+        prepareMetrics(ctx);
 #ifdef ENABLE_PLATFORM_A3
         uint32_t fftsLen = 0;
-        require(rtGetC2cCtrlAddr(&ctx->fftsAddr, &fftsLen));
+        requireStaticSuccess(rtGetC2cCtrlAddr(&ctx->fftsAddr, &fftsLen));
 #endif
         // A5 uses local MIX flags and the regbase Triton ABI, without FFTS.
-        char *io = reinterpret_cast<char *>(&ctx->opCtx[count]);
-        char *args = io + count * ioBytes;
-        require(fill_op_ctx_table(state.kernels, ops, count, ctx, io, args, ioBytes));
+        char *io = reinterpret_cast<char *>(&ctx->opCtx[count_]);
+        char *args = io + count_ * ioBytes;
+        requireStaticSuccess(fill_op_ctx_table(state_.kernels, ops_, count_, ctx, io, args, ioBytes));
+        contextBytes_ = args - static_cast<char *>(hostCtx_);
+    }
 
-        std::vector<TaskEle> tasks(sync.totalTileCount);
-        for (uint32_t id = 0; id < sync.totalTileCount; ++id) {
-            const auto &tile = sync.tiles[id];
-            if (tile.opId == UINT16_MAX)
-                continue;
-            const auto &op = ctx->opCtx[tile.opId];
+    const mk::HostCounterSyncInfo &counterInfo(uint32_t id) const
+    {
 #ifdef ENABLE_PLATFORM_A5
-            const auto &info = counterLayout.infos[id];
+        return counterLayout_.infos[id];
 #else
-            const auto &info = sync.counterSyncInfo[id];
-            const size_t depBegin = 2 * state.counterBytes;
-            if (info.depListOffset < depBegin ||
-                info.depListOffset - depBegin > sync.edgeCount * sizeof(uint32_t) ||
-                info.depCount * sizeof(uint32_t) >
-                    sync.edgeCount * sizeof(uint32_t) - (info.depListOffset - depBegin))
-                throw std::invalid_argument("Invalid static notification range");
-            for (uint16_t i = 0; i < info.myCount; ++i)
-                if (info.myCounter[i] % COUNTER_INTERVAL || info.myCounter[i] >= state.counterBytes)
-                    throw std::invalid_argument("Invalid static dependency counter");
-            const auto *deps = reinterpret_cast<const uint32_t *>(
-                reinterpret_cast<const uint8_t *>(sync.counters) + info.depListOffset);
-            for (uint16_t i = 0; i < info.depCount; ++i)
-                if (deps[i] % COUNTER_INTERVAL || deps[i] >= state.counterBytes)
-                    throw std::invalid_argument("Invalid static notification counter");
+        const auto &info = sync_.counterSyncInfo[id];
+        validateStaticCounterInfo(info, sync_, state_.counterBytes);
+        return info;
 #endif
-            TaskEle &task = tasks[id];
-            task.dispatchHeader = packDispatchHeader(tile.opId, tile.tileId,
-                sync.ops[tile.opId].totalTiles, 0);
-            // Static wait/notify must work even with ENABLE_PRE_DISPATCH=OFF.
+    }
+
+    void buildTasks()
+    {
+        const auto *ctx = static_cast<AicCtx *>(hostCtx_);
+        tasks_.resize(sync_.totalTileCount);
+        for (uint32_t id = 0; id < sync_.totalTileCount; ++id) {
+            const auto &tile = sync_.tiles[id];
+            if (tile.opId == UINT16_MAX) {
+                continue;
+            }
+            const auto &op = ctx->opCtx[tile.opId];
+            const auto &info = counterInfo(id);
+            auto &task = tasks_[id];
+            task.dispatchHeader = packDispatchHeader(tile.opId, tile.tileId, sync_.ops[tile.opId].totalTiles, 0);
+            // Static wait/notify is required even with ENABLE_PRE_DISPATCH=OFF.
             task.launchMeta = static_cast<uint32_t>(op.kernel_type) |
-                              (uint64_t(packSyncMeta(info.myCount, info.depCount, 0, 0, info.inlineSync)) << 32U);
+                (uint64_t(packSyncMeta(info.myCount, info.depCount, 0, 0, info.inlineSync)) << 32U);
             task.addr = op.addr;
             task.mix_aiv_offset = op.mix_aiv_offset;
             task.args_offset = op.args_offset;
             task.tiling_offset = op.tiling_offset;
-            task.dependInfo = deviceInfos + id;
+            task.dependInfo = deviceInfos_ + id;
         }
 #ifdef ENABLE_PLATFORM_A5
-        if (state.profileFlags & MEGA_PROFILE_AICORE)
-            state.profileCounterLayout = std::move(counterLayout);
+        if (state_.profileFlags & MEGA_PROFILE_AICORE) {
+            state_.profileCounterLayout = std::move(counterLayout_);
+        }
 #endif
-        // Keep the host schedule's global IDs for validation, cost sample
-        // aggregation and profile export. Device offsets instead index
-        // descriptors directly, avoiding a GM queue-ID load before TaskEle.
-        // MIX copies preserve the same tile/group metadata and dependInfo;
-        // their counters and synchronization lists are NOT duplicated.
+    }
+
+    void uploadQueue()
+    {
+        // Host IDs remain global; device offsets index lane-contiguous descriptors.
+        // MIX copies share dependInfo/counters, preserving the original group semantics.
         std::vector<TaskEle> queuedTasks;
-        queuedTasks.reserve(schedule.tiles.size());
-        for (uint32_t id : schedule.tiles)
-            queuedTasks.push_back(tasks[id]);
+        queuedTasks.reserve(schedule_.tiles.size());
+        for (uint32_t id : schedule_.tiles) {
+            queuedTasks.push_back(tasks_[id]);
+        }
         StaticAicCtx fixed{};
-        state.context = upload(ctx, args - static_cast<char *>(hostCtx));
-        aclrtFreeHost(hostCtx);
-        hostCtx = nullptr;
+        state_.context = upload(hostCtx_, contextBytes_);
+        aclrtFreeHost(hostCtx_);
+        hostCtx_ = nullptr;
         fixed.tasks = static_cast<TaskEle *>(upload(queuedTasks.data(), queuedTasks.size() * sizeof(TaskEle)));
-        fixed.offsets = static_cast<uint32_t *>(upload(schedule.offsets.data(), schedule.offsets.size() * sizeof(uint32_t)));
-        state.entry = upload(&fixed, sizeof(fixed));
-        rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF, .version = 0, .data = _binary_static_kernel_o_start, .length = static_cast<uint64_t>(_binary_static_kernel_o_end - _binary_static_kernel_o_start)};
-        require(rtRegisterAllKernel(&binary, &state.handle));
-        require(aclrtCreateEventExWithFlag(&state.done, ACL_EVENT_SYNC));
+        fixed.offsets = static_cast<uint32_t *>(upload(schedule_.offsets.data(),
+            schedule_.offsets.size() * sizeof(uint32_t)));
+        state_.entry = upload(&fixed, sizeof(fixed));
+        rtDevBinary_t binary{.magic = RT_DEV_BINARY_MAGIC_ELF, .version = 0,
+            .data = _binary_static_kernel_o_start,
+            .length = static_cast<uint64_t>(_binary_static_kernel_o_end - _binary_static_kernel_o_start)};
+        requireStaticSuccess(rtRegisterAllKernel(&binary, &state_.handle));
+        requireStaticSuccess(aclrtCreateEventExWithFlag(&state_.done, ACL_EVENT_SYNC));
+    }
+
+    StaticRuntimeState &state_;
+    OpHandle *ops_;
+    size_t count_;
+    const mk::StaticSchedule &schedule_;
+    mk::CbCtxBase sync_{};
+    std::vector<uint8_t> coalesced_;
+    mk::StaticCounterLayout counterLayout_;
+    std::vector<TaskEle> tasks_;
+    CounterSyncInfo *deviceInfos_{nullptr};
+    void *hostCtx_{nullptr};
+    size_t contextBytes_{0};
+    int32_t deviceId_{0};
+};
+
+int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
+    const mk::StaticSchedule &schedule, const void *blob, size_t bytes)
+{
+    try {
+        StaticStateBuilder(state, ops, count, schedule).prepare(blob, bytes);
         return 0;
     } catch (int ret) {
-        if (hostCtx)
-            aclrtFreeHost(hostCtx);
         releaseStaticState(state);
         return ret;
     } catch (const std::exception &error) {
-        if (hostCtx)
-            aclrtFreeHost(hostCtx);
         releaseStaticState(state);
         mk_err("Static prepare: %s\n", error.what());
         return ACL_ERROR_INVALID_PARAM;
     }
 }
 
+bool validStaticLaunchInputs(const OpHandle *ops, size_t count,
+    aclrtStream stream, const void *blob, size_t bytes)
+{
+    return blob && bytes >= 36 && stream && (!count || ops) && count < UINT16_MAX;
+}
+
+uint32_t staticProfileFlags(StaticProfileMode mode)
+{
+    const auto &profile = runtimeProfileOptions();
+    if (mode == StaticProfileMode::TileCosts) {
+        return MEGA_SAMPLE_TILE_COSTS;
+    }
+    if (mode == StaticProfileMode::Environment && profile.enabled && profile.aicore) {
+        return MEGA_PROFILE_AICORE;
+    }
+    return 0;
+}
+
+bool sameStaticGraph(const StaticRuntimeState &state, OpHandle *ops, size_t count,
+    const mk::StaticSchedule &schedule, const void *blob, size_t bytes)
+{
+    return sameStaticOps(state.ops, ops, count) && state.syncBlob.size() == bytes &&
+        memcmp(state.syncBlob.data(), blob, bytes) == 0 &&
+        state.schedule.blockDim == schedule.blockDim &&
+        state.schedule.vectorsPerGroup == schedule.vectorsPerGroup &&
+        state.schedule.offsets == schedule.offsets && state.schedule.tiles == schedule.tiles;
+}
+
+int prepareStaticRevision(StaticRuntimeState &state, OpHandle *ops, size_t count,
+    const mk::StaticSchedule &schedule, const void *blob, size_t bytes,
+    uint64_t revision, uint32_t profileFlags)
+{
+    auto kernels = std::move(state.kernels);
+    state = StaticRuntimeState{};
+    state.kernels = std::move(kernels);
+    state.profileFlags = profileFlags;
+    state.revision = revision;
+    return prepareStaticState(state, ops, count, schedule, blob, bytes);
+}
+
+int enqueueStaticLaunch(StaticRuntimeState &state, const mk::StaticSchedule &schedule, aclrtStream stream)
+{
+    int ret = 0;
+    // Serialize reuse on device; warm launches do not block on the host.
+    if (state.launched && (ret = aclrtStreamWaitEvent(stream, state.done))) {
+        return ret;
+    }
+    if (state.profileMetrics) {
+        const size_t bytes = state.profileBytes;
+        if ((ret = aclrtMemsetAsync(state.profileMetrics, bytes, 0, bytes, stream))) {
+            return ret;
+        }
+    }
+    if ((ret = aclrtMemcpyAsync(state.counters, state.counterBytes, state.initialCounters,
+        state.counterBytes, ACL_MEMCPY_DEVICE_TO_DEVICE, stream))) {
+        return ret;
+    }
+    rtArgsEx_t args{};
+    void *kernelArgs[] = {state.context, state.entry};
+    args.args = kernelArgs;
+    args.argsSize = sizeof(kernelArgs);
+    if ((ret = rtKernelLaunchWithHandleV2(state.handle, 0, schedule.blockDim, &args,
+        nullptr, reinterpret_cast<rtStream_t>(stream), nullptr))) {
+        return ret;
+    }
+    ret = aclrtRecordEvent(state.done, stream);
+    if (ret) {
+        // Finish the launch before a record failure permits cached resources to be freed.
+        aclrtSynchronizeStream(stream);
+        return ret;
+    }
+    state.launched = true;
+    return 0;
+}
+
+int exportStaticLaunchProfile(StaticRuntimeState &state, const mk::StaticSchedule &schedule,
+    std::vector<double> *costs, uint64_t graphId)
+{
+    if (!state.profileMetrics) {
+        return 0;
+    }
+    int ret = aclrtSynchronizeEvent(state.done);
+    if (ret) {
+        return ret;
+    }
+    if (costs) {
+        mk::CbCtxBase sync{};
+        sync.deserialize(state.syncBlob.data());
+        return collectStaticTileCosts(state.profileMetrics, sync, schedule, *costs);
+    }
+    int32_t deviceId = 0;
+    if ((ret = aclrtGetDevice(&deviceId))) {
+        return ret;
+    }
+    if (state.profileSyncBlob.empty()) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
+    mk::CbCtxBase before{};
+    mk::CbCtxBase after{};
+    before.deserialize(state.syncBlob.data());
+    after.deserialize(state.profileSyncBlob.data());
+    const StaticSyncProfileGraph graph{before, after, schedule,
+        state.profileCounterLayout.counterBytes ? &state.profileCounterLayout : nullptr};
+    return dumpProfile(state.profileMetrics, schedule.blockDim * (1 + schedule.vectorsPerGroup),
+        schedule.blockDim, state.ops.data(), state.ops.size(), graphId, deviceId, "static",
+        nullptr, nullptr, 0, &state.syncStats, &graph);
+}
+
 } // namespace
 
 int aclrtLaunchMegaStatic(OpHandle ops[], size_t count, const mk::StaticSchedule &schedule,
-    aclrtStream stream, const void *blob, size_t bytes, uint64_t graphId, bool refreshCtx) {
+    aclrtStream stream, const void *blob, size_t bytes, uint64_t graphId, bool refreshCtx)
+{
     return mk::detail::launchStatic(ops, count, schedule, stream, blob, bytes, graphId, refreshCtx);
 }
 
 int mk::detail::launchStatic(OpHandle ops[], size_t count, const StaticSchedule &schedule,
     aclrtStream stream, const void *blob, size_t bytes, uint64_t graphId, bool refreshCtx,
-    const StaticLaunchOptions &options) {
-    const uint64_t revision = options.revision;
-    const auto profileMode = options.profileMode;
-    auto *costs = options.costs;
+    const StaticLaunchOptions &options)
+{
 #if !defined(ENABLE_PLATFORM_A3) && !defined(ENABLE_PLATFORM_A5)
     mk_err("Static scheduling requires an A3 or A5 runtime build\n");
     return ACL_ERROR_INVALID_PARAM;
 #else
     HOST_PROF_INIT(1000000, graphId);
     HOST_PROF_BEGIN_L(aclrtLaunchMegaStatic, 0)
-    if (!blob || bytes < 36 || !stream || (count && !ops) || count >= UINT16_MAX)
+    if (!validStaticLaunchInputs(ops, count, stream, blob, bytes)) {
         return ACL_ERROR_INVALID_PARAM;
-    if (!count)
+    }
+    if (!count) {
         return schedule.tiles.empty() ? 0 : ACL_ERROR_INVALID_PARAM;
+    }
     aclrtContext context = nullptr;
     int ret = aclrtGetCurrentContext(&context);
-    if (ret)
+    if (ret) {
         return ret;
+    }
     std::lock_guard<std::mutex> lock(g_mutex);
     const StaticKey key{context, graphId};
     auto &state = staticStates[key];
-    const auto &profile = runtimeProfileOptions();
-    uint32_t profileFlags = 0;
-    if (profileMode == StaticProfileMode::TileCosts) {
-        profileFlags = MEGA_SAMPLE_TILE_COSTS;
-    } else if (profileMode == StaticProfileMode::Environment &&
-               profile.enabled && profile.aicore) {
-        profileFlags = MEGA_PROFILE_AICORE;
-    }
+    const uint32_t profileFlags = staticProfileFlags(options.profileMode);
     const bool changed = refreshCtx || graphId == 0 || !state.entry ||
-                         state.revision != revision || state.profileFlags != profileFlags ||
-                         (revision == 0 && (!sameStaticOps(state.ops, ops, count) || state.syncBlob.size() != bytes ||
-                                               memcmp(state.syncBlob.data(), blob, bytes) ||
-                                               state.schedule.blockDim != schedule.blockDim ||
-                                               state.schedule.vectorsPerGroup != schedule.vectorsPerGroup ||
-                                               state.schedule.offsets != schedule.offsets || state.schedule.tiles != schedule.tiles));
+        state.revision != options.revision || state.profileFlags != profileFlags ||
+        (options.revision == 0 && !sameStaticGraph(state, ops, count, schedule, blob, bytes));
     if (changed) {
-        if ((ret = releaseStaticState(state)))
+        if ((ret = releaseStaticState(state))) {
             return ret;
-        auto kernels = std::move(state.kernels);
-        state = StaticRuntimeState{};
-        state.kernels = std::move(kernels);
-        state.profileFlags = profileFlags;
-        state.revision = revision;
-        if ((ret = prepareStaticState(state, ops, count, schedule, blob, bytes))) {
+        }
+        if ((ret = prepareStaticRevision(state, ops, count, schedule, blob, bytes, options.revision, profileFlags))) {
             staticStates.erase(key);
             return ret;
         }
     }
-    // Serialize reuse on the device, without blocking warm launches on the host.
-    if (state.launched && (ret = aclrtStreamWaitEvent(stream, state.done)))
-        return ret;
-    if (state.profileMetrics) {
-        const size_t metricBytes = state.profileBytes;
-        if ((ret = aclrtMemsetAsync(state.profileMetrics, metricBytes, 0, metricBytes, stream)))
-            return ret;
-    }
-    if ((ret = aclrtMemcpyAsync(state.counters, state.counterBytes, state.initialCounters,
-             state.counterBytes, ACL_MEMCPY_DEVICE_TO_DEVICE, stream)))
-        return ret;
-    rtArgsEx_t args{};
-    void *kernelArgs[] = {state.context, state.entry};
-    args.args = kernelArgs;
-    args.argsSize = sizeof(kernelArgs);
-    if ((ret = rtKernelLaunchWithHandleV2(state.handle, 0, schedule.blockDim, &args,
-             nullptr, reinterpret_cast<rtStream_t>(stream), nullptr)))
-        return ret;
-    // On record failure, finish the launch before cached resources can be freed.
-    ret = aclrtRecordEvent(state.done, stream);
-    if (ret) {
-        aclrtSynchronizeStream(stream);
+    if ((ret = enqueueStaticLaunch(state, schedule, stream))) {
         return ret;
     }
-    state.launched = true;
     HOST_PROF_END_L(aclrtLaunchMegaStatic, 0)
-    // Profile runs synchronize and export once per launch. Normal runs stay async.
-    if (state.profileMetrics) {
-        if ((ret = aclrtSynchronizeEvent(state.done)))
-            return ret;
-        if (costs) {
-            mk::CbCtxBase sync{};
-            sync.deserialize(state.syncBlob.data());
-            return collectStaticTileCosts(state.profileMetrics, sync, schedule, *costs);
-        }
-        int32_t deviceId = 0;
-        if ((ret = aclrtGetDevice(&deviceId))) return ret;
-        if (state.profileSyncBlob.empty()) return ACL_ERROR_INVALID_PARAM;
-        mk::CbCtxBase before{}, after{};
-        before.deserialize(state.syncBlob.data());
-        after.deserialize(state.profileSyncBlob.data());
-        const StaticSyncProfileGraph syncGraph{before, after, schedule,
-            state.profileCounterLayout.counterBytes ? &state.profileCounterLayout : nullptr};
-        return dumpProfile(state.profileMetrics, schedule.blockDim * (1 + schedule.vectorsPerGroup),
-            schedule.blockDim, state.ops.data(), state.ops.size(), graphId, deviceId, "static",
-            nullptr, nullptr, 0, &state.syncStats, &syncGraph);
-    }
-    return 0;
+    return exportStaticLaunchProfile(state, schedule, options.costs, graphId);
 #endif
 }
 
-int mk::detail::releaseStatic(uint64_t graphId) {
+int mk::detail::releaseStatic(uint64_t graphId)
+{
     aclrtContext context = nullptr;
     int ret = aclrtGetCurrentContext(&context);
-    if (ret)
+    if (ret) {
         return ret;
+    }
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = staticStates.find({context, graphId});
-    if (it == staticStates.end())
+    if (it == staticStates.end()) {
         return 0;
-    if ((ret = releaseStaticState(it->second)))
+    }
+    if ((ret = releaseStaticState(it->second))) {
         return ret;
+    }
     staticStates.erase(it);
     return 0;
 }
@@ -1426,6 +1616,68 @@ int aclrtLaunchMega(OpHandle oh[], size_t opLen,
                                       flags, refreshCtx, 0);
 }
 
+namespace {
+
+int waitForDynamicInputs(const DevEnv &env, aclrtStream callerStream)
+{
+    // AICPU follows caller-stream producers. MK must not occupy their cores
+    // while waiting for that AICPU handshake; ev/doneEv carry the reverse edge.
+    if (callerStream != env.aicStream) {
+        int ret = aclrtRecordEvent(env.inputReadyEv, callerStream);
+        if (ret) {
+            return ret;
+        }
+        ret = aclrtStreamWaitEvent(env.aicStream, env.inputReadyEv);
+        if (ret) {
+            return ret;
+        }
+    }
+    return 0;
+}
+
+int exportDynamicLaunchProfile(const DevEnv &env, uint32_t deviceId, uint32_t blockDim,
+    uint32_t cpuDim, const OpHandle *ops, size_t opCount, uint64_t graphId)
+{
+    if (!(env.profileFlags & MEGA_PROFILE_HOST_EXPORT)) {
+        return 0;
+    }
+    int ret = aclrtSynchronizeStream(env.aicStream);
+    if (ret) {
+        return ret;
+    }
+    return dumpProfile((env.profileFlags & MEGA_PROFILE_AICORE) ? env.aicProfSts : nullptr,
+        blockDim * (1 + env.aivDim / env.aicDim), blockDim, ops, opCount,
+        graphId, deviceId, "dynamic", env.aicpuProfileEvents, env.aicpuProfileCounts,
+        (env.profileFlags & MEGA_PROFILE_AICPU) ? cpuDim : 0);
+}
+
+int getDynamicDevice(int32_t &devId)
+{
+    int ret = 0;
+    HOST_PROF_BEGIN_L(aclrtGetDevice, 1)
+    if ((ret = aclrtGetDevice(&devId))) {
+        mk_err("mega get devID wrong\n");
+        return ret;
+    }
+    HOST_PROF_END_L(aclrtGetDevice, 1)
+    return 0;
+}
+
+int initializeDynamicDevice(int32_t devId)
+{
+    int ret = 0;
+    HOST_PROF_BEGIN_L(mega_init_device, 1)
+    // init device
+    if ((ret = mega_init_device(devId))) {
+        mk_err("mega init device wrong\n");
+        return ret;
+    }
+    HOST_PROF_END_L(mega_init_device, 1)
+    return 0;
+}
+
+} // namespace
+
 int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     uint32_t blockDim, uint32_t aicpuBlockDim, aclrtStream aicpuStream, const std::string &cb,
     void *cbData, size_t cbDataSize, uint32_t flags, bool refreshCtx, uint64_t graphId)
@@ -1434,20 +1686,13 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
     int ret;
     int32_t devId;
-    HOST_PROF_BEGIN_L(aclrtGetDevice, 1)
-    if ((ret = aclrtGetDevice(&devId))) {
-        mk_err("mega get devID wrong\n");
+    if ((ret = getDynamicDevice(devId))) {
         return ret;
     }
-    HOST_PROF_END_L(aclrtGetDevice, 1)
     std::unique_lock<std::mutex> lk(g_mutex);
-    HOST_PROF_BEGIN_L(mega_init_device, 1)
-    // init device
-    if ((ret = mega_init_device(devId))) {
-        mk_err("mega init device wrong\n");
+    if ((ret = initializeDynamicDevice(devId))) {
         return ret;
     }
-    HOST_PROF_END_L(mega_init_device, 1)
     HOST_PROF_BEGIN_L(mega_init_ctx, 1)
     DevEnv &env = g_devEnv[devId];
 
@@ -1459,16 +1704,8 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
         return ret;
     }
 
-    // The AICPU scheduler is queued on the caller stream AFTER its native
-    // producers. Without this edge, the private persistent AICore kernel can
-    // take all resident cores and spin in STAGE_START while those producers
-    // cannot run, so the AICPU handshake can never begin. Keep inputReadyEv
-    // separate from ev/doneEv: those events carry the reverse completion edge.
-    if (aicpuStream != env.aicStream) {
-        if ((ret = aclrtRecordEvent(env.inputReadyEv, aicpuStream)))
-            return ret;
-        if ((ret = aclrtStreamWaitEvent(env.aicStream, env.inputReadyEv)))
-            return ret;
+    if ((ret = waitForDynamicInputs(env, aicpuStream))) {
+        return ret;
     }
 
     // Topology metadata is graph-local. A cached graph switch reuses its full
@@ -1490,19 +1727,14 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
         return ret;
     }
     env.activeGraphId = graphId;
-    env.activeOpLen = opLen, env.activeCbDataSize = cbDataSize, env.activeBlockDim = blockDim;
+    env.activeOpLen = opLen;
+    env.activeCbDataSize = cbDataSize;
+    env.activeBlockDim = blockDim;
     save_active_graph_context(env);
     HOST_PROF_END_L(mega_init_ctx, 1)
     ret = launch_kernels_and_finish(env, devId, blockDim, aicpuBlockDim, aicpuStream, cbData, flags, graphId);
-    if (!ret && (env.profileFlags & MEGA_PROFILE_HOST_EXPORT)) {
-        // Profiling is synchronous in both modes. The normal asynchronous
-        // stream join above is unchanged when profiling is disabled.
-        ret = aclrtSynchronizeStream(env.aicStream);
-        if (!ret)
-            ret = dumpProfile((env.profileFlags & MEGA_PROFILE_AICORE) ? env.aicProfSts : nullptr,
-                blockDim * (1 + env.aivDim / env.aicDim), blockDim, oh, opLen,
-                graphId, devId, "dynamic", env.aicpuProfileEvents, env.aicpuProfileCounts,
-                (env.profileFlags & MEGA_PROFILE_AICPU) ? aicpuBlockDim : 0);
+    if (!ret) {
+        ret = exportDynamicLaunchProfile(env, devId, blockDim, aicpuBlockDim, oh, opLen, graphId);
     }
     HOST_PROF_END_L(aclrtLaunchMega, 0)
     return ret;

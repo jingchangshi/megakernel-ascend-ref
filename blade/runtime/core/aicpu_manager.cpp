@@ -1976,10 +1976,10 @@ extern "C" int testFunc(void* _args)
                 g_cur_event_id[curTid * LONG_STRIPE],
                 static_cast<unsigned long>(PROFILE_EVENTS_PER_CPU));
             const size_t offset = static_cast<size_t>(curTid) * PROFILE_SPACE;
-            if (count)
-                memcpy(static_cast<char *>(args->profileEvents) + offset,
-                       static_cast<char *>(g_profile_base) + offset,
-                       count * sizeof(trace_event));
+            if (count) {
+                MK_ASSERT(0 == memcpy_s(static_cast<char *>(args->profileEvents) + offset, PROFILE_SPACE,
+                    static_cast<char *>(g_profile_base) + offset, count * sizeof(trace_event)));
+            }
             __atomic_store_n(args->profileCounts + curTid, count, __ATOMIC_RELEASE);
         }
     } else {
@@ -1989,8 +1989,9 @@ extern "C" int testFunc(void* _args)
         if (g_devId % 2 == 0) {
 #endif
             PROFILE_DUMP(curTid)
-            if (ctx->profileFlags & MEGA_PROFILE_AICORE)
+            if (ctx->profileFlags & MEGA_PROFILE_AICORE) {
                 DumpAicoreProf(ctx, curTid);
+            }
 #ifdef ENABLE_PLATFORM_A3
         }
 #endif

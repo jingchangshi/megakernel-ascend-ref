@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
 #pragma once
 
 #include "megakernel.h"
@@ -17,7 +21,8 @@ struct StaticLaunchOptions {
     StaticProfileMode profileMode{StaticProfileMode::Environment};
     std::vector<double> *costs{nullptr};
 
-    static StaticLaunchOptions sample(std::vector<double> *costs) {
+    static StaticLaunchOptions sample(std::vector<double> *costs)
+    {
         return {0, costs ? StaticProfileMode::TileCosts : StaticProfileMode::Disabled, costs};
     }
 };

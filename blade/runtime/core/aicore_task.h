@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
+ */
+
 #pragma once
 
 #include "kernel_operator.h"
@@ -10,7 +14,8 @@
 #define KERNEL_ENTRY(x) x##_0_mix_aic
 #endif
 
-inline[aicore] uint32_t LogicalBlockIndex() {
+inline[aicore] uint32_t LogicalBlockIndex()
+{
 #if defined(__AIV__) && defined(__MIX__)
     return get_block_idx() * get_subblockdim() + get_subblockid() + get_block_num();
 #else
@@ -18,7 +23,8 @@ inline[aicore] uint32_t LogicalBlockIndex() {
 #endif
 }
 
-inline[aicore] void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, uint16_t tileId, int64_t t1) {
+inline[aicore] void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, uint16_t tileId, int64_t t1)
+{
     if (m == nullptr) {
         return;
     }
@@ -33,7 +39,8 @@ inline[aicore] void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, 
     }
 }
 
-inline[aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics) {
+inline[aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics)
+{
     __gm__ volatile Metrics *m = (__gm__ volatile Metrics *)(metrics);
     if (m == nullptr) {
         return;
@@ -48,7 +55,8 @@ inline[aicore] void FlushMetricStatistic(__gm__ struct Metrics *metrics) {
 }
 
 inline[aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint16_t depCount,
-    __gm__ uint8_t *countersBase) {
+    __gm__ uint8_t *countersBase)
+{
     __gm__ uint32_t *depList = reinterpret_cast<__gm__ uint32_t *>(countersBase + info->depListOffset);
 #ifdef ENABLE_PLATFORM_A5
     // Typed scalar atomics publish directly to GM without per-counter flushes.
@@ -102,32 +110,27 @@ struct TileExecutionState {
     uint64_t dispatchTicks{0};
 };
 
-// Decode, wait and execute one tile using the existing operator ABI. Profiling
-// and metadata specializations are independent of the owning scheduler loop.
-template <bool PROFILE_AICORE, bool SYNC_METADATA, bool SAMPLE_COSTS = false,
-    bool SEPARATE_INLINE_WAIT = false, bool IMMUTABLE_TASK = false>
-inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
-    __gm__ Metrics *metrics, TileExecutionState &state, uint64_t t9) {
+// Metadata needed to invoke either device-function ABI after dependency wait.
+struct TileInvocation {
+    uintptr_t func;
+    __gm__ uint8_t *ios;
+    __gm__ uint8_t *args;
+    MK_KernelType kernelType;
+    uint16_t inlineSync;
+};
+
+template <bool SYNC_METADATA, bool IMMUTABLE_TASK>
+inline[aicore] bool DecodeTile(__gm__ TaskEle *ringEle, TileExecutionState &state,
+    uint64_t &launchMeta)
+{
     auto &ele = state.task;
-    auto &hasSyncInfo = state.hasSyncInfo;
-    auto &nextTileSkipPreDispatch = state.nextTileSkipPreDispatch;
-    auto &depCount = state.depCount;
-    auto &localSyncInfo = state.syncInfo;
-    const auto countersBase = state.countersBase;
-    const auto condAddr = state.condAddr;
-    const bool bypassSync = state.bypassSync;
-    uint16_t myCount = 0;
-    uint16_t skipPreDispatch = 0;
-    // Dynamic ring slots have an online writer and must be refreshed. A5
-    // static descriptors are immutable throughout a launch; that entry
-    // refreshes its data cache once before loading any context or task.
-    if constexpr (!IMMUTABLE_TASK)
+    // Online ring slots need refreshing; immutable A5 queues are refreshed at entry.
+    if constexpr (!IMMUTABLE_TASK) {
         dcci((__gm__ void *)ringEle, SINGLE_CACHE_LINE, CACHELINE_OUT);
+    }
     if constexpr (SYNC_METADATA) {
         ele.dependInfo = ringEle->dependInfo;
-        // 预取 CounterSyncInfo: 此刻刚从 ring 取到 dependInfo 指针, 但要到后面的 syncCounter/
-        // notifyDownstream 才真正读 myCounter/depList. 提前 dc_preload 把该 cacheline 拉进 data
-        // cache, 与后续 syncMeta 解码/skip 判断/kernel 执行重叠, 隐藏 GM 取数延迟.
+        // Fetch synchronization metadata while decoding the task header.
         if (ele.dependInfo != nullptr) {
             dc_preload(reinterpret_cast<__gm__ uint64_t *>(ele.dependInfo), 0);
         }
@@ -137,27 +140,19 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
     ele.tileId = static_cast<uint16_t>(dispatchHeader >> 32U);
     ele.tileCnt = static_cast<uint16_t>(dispatchHeader >> 16U);
     ele.data = ringEle->data;
-    uint64_t launchMeta = ringEle->launchMeta;
-    if (ele.opId == QUIT_OPCODE) {
-        return false;
-    }
+    launchMeta = ringEle->launchMeta;
+    return ele.opId != QUIT_OPCODE;
+}
 
-    // Read packed TaskEle metadata before dependency wait; both transports
-    // use the same cacheline and avoid a second OpCtx lookup.
+inline[aicore] TileInvocation DecodeTileInvocation(__gm__ AicCtx *ctx,
+    __gm__ TaskEle *ringEle, TileExecutionState &state, uint64_t launchMeta)
+{
+    auto &ele = state.task;
     ele.addr = ringEle->addr;
     int64_t mixAivOffset = ringEle->mix_aiv_offset;
     uint32_t argsOffset = ringEle->args_offset;
     uint32_t tilingOffset = ringEle->tiling_offset;
-    MK_KernelType kernelType = static_cast<MK_KernelType>(static_cast<uint32_t>(launchMeta));
-
-    uint16_t tileId = ele.tileId;
-    uint16_t tileCnt = ele.tileCnt;
-    int32_t tileid = tileId;
-    int32_t tilecnt = tileCnt;
-
     __gm__ uint8_t *ctxBase = reinterpret_cast<__gm__ uint8_t *>(ctx);
-    __gm__ uint8_t *ios = ctxBase + argsOffset;
-    __gm__ uint8_t *args = ctxBase + tilingOffset;
 #if defined(__AIV__)
     uintptr_t func = (uintptr_t)ele.addr + mixAivOffset;
 #else
@@ -166,167 +161,207 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
 #if __ENABLE_ASCENDC_PRINTF__
     AscendC::printf("enter aicore addr=%p mix_aiv_offset %p func=%p \n", ele.addr, mixAivOffset, func);
 #endif
-    // Preserve the kernel ABI even without dependency/pre-notify metadata.
-    const uint16_t inlineSync = (launchMeta >> (32U + TASK_SYNC_INLINE_SYNC_SHIFT)) & 1U;
+    return {func, ctxBase + argsOffset, ctxBase + tilingOffset,
+        static_cast<MK_KernelType>(static_cast<uint32_t>(launchMeta)),
+        static_cast<uint16_t>((launchMeta >> (32U + TASK_SYNC_INLINE_SYNC_SHIFT)) & 1U)};
+}
+
+template <bool SYNC_METADATA>
+inline[aicore] void DecodeTileSync(uint64_t launchMeta, TileExecutionState &state,
+    uint16_t &myCount, uint16_t &skipPreDispatch)
+{
     if constexpr (SYNC_METADATA) {
-        localSyncInfo = (__gm__ struct CounterSyncInfo *)ele.dependInfo;
-        hasSyncInfo = (localSyncInfo != nullptr);
-        if (hasSyncInfo) {
-            // syncMeta rides in launchMeta high 32 bits (per-tile, packed by host
-            // from dependInfo via packSyncMeta). AICore no longer reads OpCtx.
-            uint32_t syncMeta = static_cast<uint32_t>(launchMeta >> 32U);
+        state.syncInfo = (__gm__ struct CounterSyncInfo *)state.task.dependInfo;
+        state.hasSyncInfo = (state.syncInfo != nullptr);
+        if (state.hasSyncInfo) {
+            const uint32_t syncMeta = static_cast<uint32_t>(launchMeta >> 32U);
             myCount = syncMeta & TASK_SYNC_MY_COUNT_MASK;
-            depCount = (syncMeta >> TASK_SYNC_DEP_COUNT_SHIFT) & TASK_SYNC_DEP_COUNT_MASK;
+            state.depCount = (syncMeta >> TASK_SYNC_DEP_COUNT_SHIFT) & TASK_SYNC_DEP_COUNT_MASK;
             skipPreDispatch = (syncMeta >> TASK_SYNC_SKIP_SHIFT) & 1U;
-            nextTileSkipPreDispatch = (syncMeta >> TASK_SYNC_NEXT_SKIP_SHIFT) & 1U;
+            state.nextTileSkipPreDispatch = (syncMeta >> TASK_SYNC_NEXT_SKIP_SHIFT) & 1U;
         } else {
             myCount = 0;
             skipPreDispatch = 0;
-            nextTileSkipPreDispatch = 0;
-            depCount = 0;
+            state.nextTileSkipPreDispatch = 0;
+            state.depCount = 0;
         }
     }
+}
+
+template <bool PROFILE_AICORE, bool SAMPLE_COSTS, bool WAIT_FROM_GM, bool SYNC_METADATA>
+inline[aicore] uint64_t WaitForTile(TileExecutionState &state, __gm__ Metrics *metrics,
+    uint16_t myCount, uint16_t skipPreDispatch)
+{
+    uint64_t waitTicks = 0;
+    if constexpr (WAIT_FROM_GM) {
+        // Do not carry a private dependency context across C310 operator calls.
+        uint64_t waitStart = 0;
+        if constexpr (PROFILE_AICORE || SAMPLE_COSTS) {
+            waitStart = get_sys_cnt();
+        }
+        for (uint16_t i = 0; i < ((skipPreDispatch == 0) ? myCount : 0); ++i) {
+            auto *counter = reinterpret_cast<__gm__ int32_t *>(
+                state.countersBase + state.syncInfo->myCounter[i]);
+            while (AscendC::ReadGmByPassDCache(counter) != 0) {}
+        }
+        if constexpr (PROFILE_AICORE) {
+            AddMetricStatistic(metrics, state.task.opId, 8888, waitStart);
+        }
+        if constexpr (SAMPLE_COSTS) {
+            waitTicks = get_sys_cnt() - waitStart;
+        }
+        if constexpr (SYNC_METADATA) {
+            // No metadata means only NotifyScheduler publishes the final +2.
+            if (state.hasSyncInfo && state.lastCondPtr != nullptr && state.nextTileSkipPreDispatch == 0) {
+                MK_ATOMIC_ADD_S32(state.condAddr, 1);
+            }
+        }
+    }
+    return waitTicks;
+}
+
+template <bool SYNC_METADATA, bool WAIT_FROM_GM>
+inline[aicore] MkSyncCtx BuildTileSyncCtx(TileExecutionState &state,
+    uint16_t myCount, uint16_t skipPreDispatch, uint16_t inlineSync)
+{
+    MkSyncCtx syncCtx{};
+    if constexpr (SYNC_METADATA && !WAIT_FROM_GM) {
+        if (state.hasSyncInfo) {
+            syncCtx.myCount = (skipPreDispatch == 0) ? myCount : 0;
+            for (uint16_t i = 0; i < syncCtx.myCount; ++i) {
+                syncCtx.myCounters[i] = reinterpret_cast<__gm__ int32_t *>(
+                    state.countersBase + state.syncInfo->myCounter[i]);
+            }
+            syncCtx.nextTileSkipPreDispatch = state.nextTileSkipPreDispatch;
+            // Wrapper-only hint; inline operators retain their original wait ABI.
+            if (state.bypassSync && !inlineSync) {
+                syncCtx.nextTileSkipPreDispatch |= MK_SYNC_BYPASS_FLAG;
+            }
+            syncCtx.lastCondPtr = state.lastCondPtr;
+            syncCtx.condAddr = state.condAddr;
+        }
+    }
+    return syncCtx;
+}
+
+template <bool PROFILE_AICORE, bool SAMPLE_COSTS, bool WAIT_FROM_GM>
+inline[aicore] uint64_t WaitForKernel(TileExecutionState &state,
+    __gm__ Metrics *metrics, MkSyncCtx syncCtx)
+{
+    uint64_t start = 0;
     if constexpr (PROFILE_AICORE) {
-        // 头开销
+        const uint64_t waitStart = get_sys_cnt();
+        if constexpr (!WAIT_FROM_GM) {
+            MK_SYNC_WAIT(syncCtx);
+            AddMetricStatistic(metrics, state.task.opId, 8888, waitStart);
+        }
+        start = get_sys_cnt();
+    } else {
+        if constexpr (!WAIT_FROM_GM) {
+            MK_SYNC_WAIT(syncCtx);
+        }
+        if constexpr (SAMPLE_COSTS) {
+            start = get_sys_cnt();
+        }
+    }
+    return start;
+}
+
+inline[aicore] void InvokeTriton(__gm__ AicCtx *ctx, const TileInvocation &call,
+    const TileExecutionState &state, GM_ADDR usrWorkspace)
+{
+    TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(call.func);
+    int32_t tileId = state.task.tileId;
+    int32_t tileCount = state.task.tileCnt;
+#ifdef ENABLE_PLATFORM_A5
+    auto ioTensors = reinterpret_cast<__gm__ int64_t *>(call.ios);
+    // A5 regbase ABI: empty lock/workspace descriptors and a contiguous IO table.
+    tritonFunc((GM_ADDR)0, (GM_ADDR)0, 0, 0, 1,
+        usrWorkspace, usrWorkspace, 0, 0, 1,
+        ioTensors, ioTensors, 0, ctx->ioCapacity, 1, tileId, tileCount);
+#else
+    tritonFunc(ctx->fftsAddr, usrWorkspace,
+        reinterpret_cast<__gm__ int64_t *>(call.ios), tileId, tileCount);
+#endif
+}
+
+template <bool PROFILE_AICORE, bool SAMPLE_COSTS, bool WAIT_FROM_GM, bool SEPARATE_INLINE_WAIT>
+inline[aicore] uint64_t ExecuteAscendCTile(const TileInvocation &call,
+    TileExecutionState &state, __gm__ Metrics *metrics, MkSyncCtx syncCtx)
+{
+    auto *args = state.task.data != nullptr
+        ? reinterpret_cast<__gm__ uint8_t *>(state.task.data) : call.args;
+    if (!call.inlineSync) {
+        AscendCFunc func = reinterpret_cast<AscendCFunc>(call.func);
+        const uint64_t start = WaitForKernel<PROFILE_AICORE, SAMPLE_COSTS, WAIT_FROM_GM>(state, metrics, syncCtx);
+        func(call.ios, args, state.task.tileId, state.task.tileCnt);
+        return start;
+    }
+    if constexpr (SEPARATE_INLINE_WAIT || SAMPLE_COSTS) {
+        const uint64_t waitStart = get_sys_cnt();
+        if constexpr (!WAIT_FROM_GM) {
+            MK_SYNC_WAIT(syncCtx);
+        }
+        if constexpr (PROFILE_AICORE && !WAIT_FROM_GM) {
+            AddMetricStatistic(metrics, state.task.opId, 8888, waitStart);
+        }
+        syncCtx.myCount = 0;
+    }
+    const uint64_t start = get_sys_cnt();
+    AscendCFuncSync func = reinterpret_cast<AscendCFuncSync>(call.func);
+    if constexpr (SEPARATE_INLINE_WAIT) {
+        // The wrapper finished waiting; avoid private C310 context materialization.
+        func(call.ios, args, state.task.tileId, state.task.tileCnt, MkSyncCtx{});
+    } else {
+        func(call.ios, args, state.task.tileId, state.task.tileCnt, syncCtx);
+    }
+    return start;
+}
+
+// Decode, wait and execute retain the same order and ABI in both transports.
+template <bool PROFILE_AICORE, bool SYNC_METADATA, bool SAMPLE_COSTS = false,
+    bool SEPARATE_INLINE_WAIT = false, bool IMMUTABLE_TASK = false>
+inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
+    __gm__ Metrics *metrics, TileExecutionState &state, uint64_t dispatchStart)
+{
+    uint64_t launchMeta = 0;
+    if (!DecodeTile<SYNC_METADATA, IMMUTABLE_TASK>(ringEle, state, launchMeta)) {
+        return false;
+    }
+    const auto call = DecodeTileInvocation(ctx, ringEle, state, launchMeta);
+    uint16_t myCount = 0;
+    uint16_t skipPreDispatch = 0;
+    DecodeTileSync<SYNC_METADATA>(launchMeta, state, myCount, skipPreDispatch);
+    if constexpr (PROFILE_AICORE) {
         pipe_barrier(PIPE_ALL);
-        AddMetricStatistic(metrics, ele.opId, 7777, t9);
+        AddMetricStatistic(metrics, state.task.opId, 7777, dispatchStart);
     }
 #ifdef ENABLE_PLATFORM_A5
     constexpr bool waitFromGm = SEPARATE_INLINE_WAIT;
 #else
     constexpr bool waitFromGm = false;
 #endif
-    uint64_t waitTicks = 0;
-    if constexpr (waitFromGm) {
-        // Keep dependency pointers in GM instead of a local MkSyncCtx
-        // whose storage crosses separately compiled C310 operator calls.
-        uint64_t waitStart = 0;
-        if constexpr (PROFILE_AICORE || SAMPLE_COSTS)
-            waitStart = get_sys_cnt();
-        for (uint16_t i = 0; i < ((skipPreDispatch == 0) ? myCount : 0); ++i) {
-            auto *counter = reinterpret_cast<__gm__ int32_t *>(
-                countersBase + localSyncInfo->myCounter[i]);
-            while (AscendC::ReadGmByPassDCache(counter) != 0) {}
-        }
-        if constexpr (PROFILE_AICORE)
-            AddMetricStatistic(metrics, ele.opId, 8888, waitStart);
-        if constexpr (SAMPLE_COSTS)
-            waitTicks = get_sys_cnt() - waitStart;
-        // Dynamic profiling separates the wait just like static profiling,
-        // but must preserve the scheduler's pre-notify before calling the
-        // operator with an empty context. Static lanes have no COND pointer.
-        if constexpr (SYNC_METADATA) {
-            // Tasks without synchronization metadata publish only the final
-            // +2 in NotifyScheduler. Emitting +1 here as well would create a
-            // third completion signal and break the scheduler handshake.
-            if (hasSyncInfo && state.lastCondPtr != nullptr && nextTileSkipPreDispatch == 0)
-                MK_ATOMIC_ADD_S32(condAddr, 1);
-        }
-    }
-    MkSyncCtx syncCtx{};
-    if constexpr (SYNC_METADATA && !waitFromGm) {
-        if (hasSyncInfo) {
-            syncCtx.myCount = (skipPreDispatch == 0) ? myCount : 0;
-            for (uint16_t i = 0; i < syncCtx.myCount; i++) {
-                syncCtx.myCounters[i] =
-                    reinterpret_cast<__gm__ int32_t *>(countersBase + localSyncInfo->myCounter[i]);
-            }
-            // set_cond (nextTileSkipPreDispatch==0) 已移入 mkSyncWait: 在自旋完成后触发,
-            // 保持 sync → set_cond → kernel 原始顺序. aicore 传入 &lastCond 供 mkSyncWait 递增.
-            syncCtx.nextTileSkipPreDispatch = nextTileSkipPreDispatch;
-            // Only the wrapper consumes this flag; existing inline operator
-            // binaries keep their original wait and condition-notify ABI.
-            if (bypassSync && !inlineSync)
-                syncCtx.nextTileSkipPreDispatch |= MK_SYNC_BYPASS_FLAG;
-            syncCtx.lastCondPtr = state.lastCondPtr;
-            syncCtx.condAddr = condAddr;
-        }
-    }
-    uint64_t t1 = 0;
+    const uint64_t waitTicks = WaitForTile<PROFILE_AICORE, SAMPLE_COSTS, waitFromGm, SYNC_METADATA>(
+        state, metrics, myCount, skipPreDispatch);
+    MkSyncCtx syncCtx = BuildTileSyncCtx<SYNC_METADATA, waitFromGm>(state, myCount, skipPreDispatch, call.inlineSync);
     uint64_t dispatchTicks = 0;
-    if constexpr (SAMPLE_COSTS)
-        dispatchTicks = get_sys_cnt() - t9 - waitTicks;
-
-    if (static_cast<uint32_t>(kernelType) & TRITON_FLAG) {
-        TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(func);
+    if constexpr (SAMPLE_COSTS) {
+        dispatchTicks = get_sys_cnt() - dispatchStart - waitTicks;
+    }
+    uint64_t start = 0;
+    if (static_cast<uint32_t>(call.kernelType) & TRITON_FLAG) {
         GM_ADDR usrWorkspace = (GM_ADDR)(ctx->workspace);
-        if constexpr (PROFILE_AICORE) {
-            uint64_t t0 = get_sys_cnt();
-            if constexpr (!waitFromGm)
-                MK_SYNC_WAIT(syncCtx);
-            if constexpr (!waitFromGm)
-                AddMetricStatistic(metrics, ele.opId, 8888, t0);
-            t1 = get_sys_cnt();
-        } else {
-            if constexpr (!waitFromGm)
-                MK_SYNC_WAIT(syncCtx);
-            if constexpr (SAMPLE_COSTS)
-                t1 = get_sys_cnt();
-        }
-#ifdef ENABLE_PLATFORM_A5
-        auto ioTensors = reinterpret_cast<__gm__ int64_t *>(ctxBase + argsOffset);
-        // No lock/workspace storage is allocated by the current runtime;
-        // these descriptors have zero extent. The IO table has ioCapacity
-        // int64_t entries and uses a contiguous, zero-offset descriptor.
-        tritonFunc((GM_ADDR)0, (GM_ADDR)0, 0, 0, 1,
-            usrWorkspace, usrWorkspace, 0, 0, 1,
-            ioTensors, ioTensors, 0, ctx->ioCapacity, 1,
-            tileid, tilecnt);
-#else
-        tritonFunc(ctx->fftsAddr, (GM_ADDR)usrWorkspace,
-            reinterpret_cast<__gm__ int64_t *>(ctxBase + argsOffset),
-            tileid, tilecnt);
-#endif
-        pipe_barrier(PIPE_ALL);
+        start = WaitForKernel<PROFILE_AICORE, SAMPLE_COSTS, waitFromGm>(state, metrics, syncCtx);
+        InvokeTriton(ctx, call, state, usrWorkspace);
     } else {
-        if (ele.data != nullptr) {
-            args = reinterpret_cast<__gm__ uint8_t *>(ele.data);
-        }
-        if (inlineSync) {
-            if constexpr (SEPARATE_INLINE_WAIT || SAMPLE_COSTS) {
-                // Traces and cost sampling exclude dependency wait from operator work;
-                // ordinary inline kernels keep their Init/wait order.
-                uint64_t t0 = get_sys_cnt();
-                if constexpr (!waitFromGm)
-                    MK_SYNC_WAIT(syncCtx);
-                if constexpr (PROFILE_AICORE && !waitFromGm)
-                    AddMetricStatistic(metrics, ele.opId, 8888, t0);
-                syncCtx.myCount = 0;
-            }
-            t1 = get_sys_cnt();
-            AscendCFuncSync ascendCFunc = reinterpret_cast<AscendCFuncSync>(func);
-            if constexpr (SEPARATE_INLINE_WAIT) {
-                // The wrapper has already completed the wait. Materializing
-                // and reloading that context across C310 indirect calls can
-                // fault on a later tile; the operator needs only an empty one.
-                ascendCFunc(ios, args, tileId, tileCnt, MkSyncCtx{});
-            } else {
-                ascendCFunc(ios, args, tileId, tileCnt, syncCtx);
-            }
-        } else {
-            AscendCFunc ascendCFunc = reinterpret_cast<AscendCFunc>(func);
-            if constexpr (PROFILE_AICORE) {
-                uint64_t t0 = get_sys_cnt();
-                if constexpr (!waitFromGm)
-                    MK_SYNC_WAIT(syncCtx);
-                if constexpr (!waitFromGm)
-                    AddMetricStatistic(metrics, ele.opId, 8888, t0);
-                t1 = get_sys_cnt();
-            } else {
-                if constexpr (!waitFromGm)
-                    MK_SYNC_WAIT(syncCtx);
-                if constexpr (SAMPLE_COSTS)
-                    t1 = get_sys_cnt();
-            }
-            ascendCFunc(ios, args, tileId, tileCnt);
-        }
-        pipe_barrier(PIPE_ALL);
+        start = ExecuteAscendCTile<PROFILE_AICORE, SAMPLE_COSTS, waitFromGm, SEPARATE_INLINE_WAIT>(
+            call, state, metrics, syncCtx);
     }
+    pipe_barrier(PIPE_ALL);
     if constexpr (PROFILE_AICORE) {
-        AddMetricStatistic(metrics, ele.opId, ele.tileId, t1);
+        AddMetricStatistic(metrics, state.task.opId, state.task.tileId, start);
     }
-
-    state.kernelStart = t1;
+    state.kernelStart = start;
     state.dispatchTicks = dispatchTicks;
     return true;
 }
@@ -335,7 +370,8 @@ inline[aicore] bool ExecuteTile(__gm__ AicCtx *ctx, __gm__ TaskEle *ringEle,
 // completion, if any, is published by its loop before downstream notification.
 template <bool PROFILE_AICORE, bool SAMPLE_COSTS = false>
 inline[aicore] void PublishTile(__gm__ AicCtx *ctx, TileExecutionState &state,
-    __gm__ Metrics *metrics, uint64_t sampleIndex = 0) {
+    __gm__ Metrics *metrics, uint64_t sampleIndex = 0)
+{
     if (state.depCount > 0) {
         if constexpr (PROFILE_AICORE) {
             uint64_t start = get_sys_cnt();
