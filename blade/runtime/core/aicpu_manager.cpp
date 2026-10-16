@@ -191,6 +191,11 @@ std::unordered_map<size_t, TileCallback> g_funcMap;
 std::mutex g_lk;
 bool g_inited = false;
 std::atomic<int32_t> g_devId{-1};
+
+#ifdef ENABLE_PLATFORM_A3
+// Legacy device-side profile export selects even device IDs, not AICPU cores.
+constexpr int32_t kA3DeviceProfileIdStride = 2;
+#endif
 void* g_aicRegBase = NULL;
 
 uint64_t g_regs[DAV_3510::MAX_CORE * 3];
@@ -1986,7 +1991,7 @@ extern "C" int testFunc(void* _args)
         // Retain device-side export for callers using the legacy ABI/flags.
 #ifdef ENABLE_PLATFORM_A3
         // A3 device-side profiling is only supported on even device IDs.
-        if (g_devId % 2 == 0) {
+        if (g_devId.load() % kA3DeviceProfileIdStride == 0) {
 #endif
             PROFILE_DUMP(curTid)
             if (ctx->profileFlags & MEGA_PROFILE_AICORE) {

@@ -27,20 +27,26 @@ constexpr bool kPreDispatch = true;
 constexpr bool kPreDispatch = false;
 #endif
 
+// Each scheduler signal advances COND once. Combined publication accounts for
+// both dependency-ready pre-notification and tile completion in one update.
+#define COND_STEP_COMPLETION_ONLY 1
+#define COND_STEP_PRE_NOTIFY_AND_COMPLETION 2
+
 template <bool SYNC_METADATA>
 inline[aicore] void NotifyScheduler(TileExecutionState &state, uint64_t &lastCond)
 {
-    uint32_t step = 1;
+    uint32_t step = COND_STEP_COMPLETION_ONLY;
     if constexpr (SYNC_METADATA) {
-        step = (!state.hasSyncInfo || state.nextTileSkipPreDispatch == 1) ? 2 : 1;
+        step = (!state.hasSyncInfo || state.nextTileSkipPreDispatch == 1) ?
+            COND_STEP_PRE_NOTIFY_AND_COMPLETION : COND_STEP_COMPLETION_ONLY;
     }
     lastCond += step;
 #ifdef ENABLE_PLATFORM_A5
     // Preserve the scalar atomic transport and its literal increments on A5.
-    if (step == 2) {
-        MK_ATOMIC_ADD_S32(state.condAddr, 2);
+    if (step == COND_STEP_PRE_NOTIFY_AND_COMPLETION) {
+        MK_ATOMIC_ADD_S32(state.condAddr, COND_STEP_PRE_NOTIFY_AND_COMPLETION);
     } else {
-        MK_ATOMIC_ADD_S32(state.condAddr, 1);
+        MK_ATOMIC_ADD_S32(state.condAddr, COND_STEP_COMPLETION_ONLY);
     }
 #else
     set_cond(lastCond);

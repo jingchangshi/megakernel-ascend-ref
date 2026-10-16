@@ -1165,13 +1165,13 @@ public:
         }
     }
 
-    void prepare(const void *blob, size_t bytes)
+    void prepare(const void *syncContextData, size_t syncContextBytes)
     {
-        readSynchronization(blob, bytes);
+        readSynchronization(syncContextData, syncContextBytes);
         validateSchedule();
         optimizeSynchronization();
         queryGeometry();
-        prepareCounters(bytes);
+        prepareCounters(syncContextBytes);
         prepareContext();
         buildTasks();
         uploadQueue();
@@ -1193,11 +1193,11 @@ private:
         return ptr;
     }
 
-    void readSynchronization(const void *blob, size_t bytes)
+    void readSynchronization(const void *syncContextData, size_t syncContextBytes)
     {
-        state_.syncBlob.assign(static_cast<const uint8_t *>(blob),
-            static_cast<const uint8_t *>(blob) + bytes);
-        // Check header counts before rebinding pointers into the serialized blob.
+        state_.syncBlob.assign(static_cast<const uint8_t *>(syncContextData),
+            static_cast<const uint8_t *>(syncContextData) + syncContextBytes);
+        // Check header counts before rebinding pointers into the serialized context.
         uint32_t header[5];
         requireStaticSuccess(memcpy_s(header, sizeof(header), state_.syncBlob.data() + 16, sizeof(header)));
         sync_.opTypeStride = header[0];
@@ -1206,9 +1206,9 @@ private:
         sync_.totalTileCount = header[3];
         sync_.readyTileCount = header[4];
         // serializedSize includes op names only when this presence flag is set.
-        sync_.opTypesData = reinterpret_cast<const char *>(blob);
+        sync_.opTypesData = reinterpret_cast<const char *>(syncContextData);
         if (sync_.opCount != count_ || sync_.totalTileCount > UINT32_MAX / (2 * COUNTER_INTERVAL) ||
-            sync_.readyTileCount > sync_.totalTileCount || sync_.serializedSize() != bytes) {
+            sync_.readyTileCount > sync_.totalTileCount || sync_.serializedSize() != syncContextBytes) {
             throw std::invalid_argument("Invalid static synchronization context");
         }
         sync_.deserialize(state_.syncBlob.data());
@@ -1227,7 +1227,7 @@ private:
 
     void optimizeSynchronization()
     {
-        // Preserve the original blob for revision=0 comparisons; rewrite only this image.
+        // Preserve the original serialized context for revision=0 comparisons; rewrite only this image.
         coalesced_ = state_.syncBlob;
         sync_.deserialize(coalesced_.data());
         const auto notifications = mk::coalesceStaticNotifications(sync_, schedule_);
@@ -1260,7 +1260,7 @@ private:
         }
     }
 
-    void prepareCounters(size_t bytes)
+    void prepareCounters(size_t syncContextBytes)
     {
 #ifdef ENABLE_PLATFORM_A5
         // Only the private static instance is remapped; true shared counters stay shared.
@@ -1274,7 +1274,7 @@ private:
         deviceInfos_ = static_cast<CounterSyncInfo *>(upload(counterLayout_.infos.data(),
             counterLayout_.infos.size() * sizeof(mk::HostCounterSyncInfo)));
 #else
-        state_.sync = upload(coalesced_.data(), bytes);
+        state_.sync = upload(coalesced_.data(), syncContextBytes);
         auto deviceSync = [&](const void *ptr) -> uint8_t* {
             return static_cast<uint8_t *>(state_.sync) +
                 (static_cast<const uint8_t *>(ptr) - coalesced_.data());
@@ -1409,10 +1409,10 @@ private:
 };
 
 int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
-    const mk::StaticSchedule &schedule, const void *blob, size_t bytes)
+    const mk::StaticSchedule &schedule, const void *syncContextData, size_t syncContextBytes)
 {
     try {
-        StaticStateBuilder(state, ops, count, schedule).prepare(blob, bytes);
+        StaticStateBuilder(state, ops, count, schedule).prepare(syncContextData, syncContextBytes);
         return 0;
     } catch (int ret) {
         releaseStaticState(state);
@@ -1425,9 +1425,9 @@ int prepareStaticState(StaticRuntimeState &state, OpHandle *ops, size_t count,
 }
 
 bool validStaticLaunchInputs(const OpHandle *ops, size_t count,
-    aclrtStream stream, const void *blob, size_t bytes)
+    aclrtStream stream, const void *syncContextData, size_t syncContextBytes)
 {
-    return blob && bytes >= 36 && stream && (!count || ops) && count < UINT16_MAX;
+    return syncContextData && syncContextBytes >= 36 && stream && (!count || ops) && count < UINT16_MAX;
 }
 
 uint32_t staticProfileFlags(StaticProfileMode mode)
@@ -1443,17 +1443,17 @@ uint32_t staticProfileFlags(StaticProfileMode mode)
 }
 
 bool sameStaticGraph(const StaticRuntimeState &state, OpHandle *ops, size_t count,
-    const mk::StaticSchedule &schedule, const void *blob, size_t bytes)
+    const mk::StaticSchedule &schedule, const void *syncContextData, size_t syncContextBytes)
 {
-    return sameStaticOps(state.ops, ops, count) && state.syncBlob.size() == bytes &&
-        memcmp(state.syncBlob.data(), blob, bytes) == 0 &&
+    return sameStaticOps(state.ops, ops, count) && state.syncBlob.size() == syncContextBytes &&
+        memcmp(state.syncBlob.data(), syncContextData, syncContextBytes) == 0 &&
         state.schedule.blockDim == schedule.blockDim &&
         state.schedule.vectorsPerGroup == schedule.vectorsPerGroup &&
         state.schedule.offsets == schedule.offsets && state.schedule.tiles == schedule.tiles;
 }
 
 int prepareStaticRevision(StaticRuntimeState &state, OpHandle *ops, size_t count,
-    const mk::StaticSchedule &schedule, const void *blob, size_t bytes,
+    const mk::StaticSchedule &schedule, const void *syncContextData, size_t syncContextBytes,
     uint64_t revision, uint32_t profileFlags)
 {
     auto kernels = std::move(state.kernels);
@@ -1461,7 +1461,7 @@ int prepareStaticRevision(StaticRuntimeState &state, OpHandle *ops, size_t count
     state.kernels = std::move(kernels);
     state.profileFlags = profileFlags;
     state.revision = revision;
-    return prepareStaticState(state, ops, count, schedule, blob, bytes);
+    return prepareStaticState(state, ops, count, schedule, syncContextData, syncContextBytes);
 }
 
 int enqueueStaticLaunch(StaticRuntimeState &state, const mk::StaticSchedule &schedule, aclrtStream stream)
@@ -1472,8 +1472,8 @@ int enqueueStaticLaunch(StaticRuntimeState &state, const mk::StaticSchedule &sch
         return ret;
     }
     if (state.profileMetrics) {
-        const size_t bytes = state.profileBytes;
-        if ((ret = aclrtMemsetAsync(state.profileMetrics, bytes, 0, bytes, stream))) {
+        const size_t metricBytes = state.profileBytes;
+        if ((ret = aclrtMemsetAsync(state.profileMetrics, metricBytes, 0, metricBytes, stream))) {
             return ret;
         }
     }
@@ -1535,22 +1535,23 @@ int exportStaticLaunchProfile(StaticRuntimeState &state, const mk::StaticSchedul
 } // namespace
 
 int aclrtLaunchMegaStatic(OpHandle ops[], size_t count, const mk::StaticSchedule &schedule,
-    aclrtStream stream, const void *blob, size_t bytes, uint64_t graphId, bool refreshCtx)
+    aclrtStream stream, const void *syncContextData, size_t syncContextBytes, uint64_t graphId, bool refreshCtx)
 {
-    return mk::detail::launchStatic(ops, count, schedule, stream, blob, bytes, graphId, refreshCtx);
+    return mk::detail::launchStatic(ops, count, schedule, stream,
+        syncContextData, syncContextBytes, graphId, refreshCtx);
 }
 
 int mk::detail::launchStatic(OpHandle ops[], size_t count, const StaticSchedule &schedule,
-    aclrtStream stream, const void *blob, size_t bytes, uint64_t graphId, bool refreshCtx,
+    aclrtStream stream, const void *syncContextData, size_t syncContextBytes, uint64_t graphId, bool refreshCtx,
     const StaticLaunchOptions &options)
 {
 #if !defined(ENABLE_PLATFORM_A3) && !defined(ENABLE_PLATFORM_A5)
     mk_err("Static scheduling requires an A3 or A5 runtime build\n");
     return ACL_ERROR_INVALID_PARAM;
 #else
-    HOST_PROF_INIT(1000000, graphId);
+    HOST_PROF_INIT(HOST_PROF_DEFAULT_MAX_EVENTS, graphId);
     HOST_PROF_BEGIN_L(aclrtLaunchMegaStatic, 0)
-    if (!validStaticLaunchInputs(ops, count, stream, blob, bytes)) {
+    if (!validStaticLaunchInputs(ops, count, stream, syncContextData, syncContextBytes)) {
         return ACL_ERROR_INVALID_PARAM;
     }
     if (!count) {
@@ -1567,12 +1568,13 @@ int mk::detail::launchStatic(OpHandle ops[], size_t count, const StaticSchedule 
     const uint32_t profileFlags = staticProfileFlags(options.profileMode);
     const bool changed = refreshCtx || graphId == 0 || !state.entry ||
         state.revision != options.revision || state.profileFlags != profileFlags ||
-        (options.revision == 0 && !sameStaticGraph(state, ops, count, schedule, blob, bytes));
+        (options.revision == 0 && !sameStaticGraph(state, ops, count, schedule, syncContextData, syncContextBytes));
     if (changed) {
         if ((ret = releaseStaticState(state))) {
             return ret;
         }
-        if ((ret = prepareStaticRevision(state, ops, count, schedule, blob, bytes, options.revision, profileFlags))) {
+        if ((ret = prepareStaticRevision(state, ops, count, schedule,
+            syncContextData, syncContextBytes, options.revision, profileFlags))) {
             staticStates.erase(key);
             return ret;
         }
@@ -1620,8 +1622,8 @@ namespace {
 
 int waitForDynamicInputs(const DevEnv &env, aclrtStream callerStream)
 {
-    // AICPU follows caller-stream producers. MK must not occupy their cores
-    // while waiting for that AICPU handshake; ev/doneEv carry the reverse edge.
+    // Dynamic graphs can follow native caller-stream producers too. MK must not
+    // occupy their cores while waiting for AICPU; ev/doneEv carry the reverse edge.
     if (callerStream != env.aicStream) {
         int ret = aclrtRecordEvent(env.inputReadyEv, callerStream);
         if (ret) {
@@ -1682,7 +1684,7 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     uint32_t blockDim, uint32_t aicpuBlockDim, aclrtStream aicpuStream, const std::string &cb,
     void *cbData, size_t cbDataSize, uint32_t flags, bool refreshCtx, uint64_t graphId)
 {
-    HOST_PROF_INIT(1000000, graphId);
+    HOST_PROF_INIT(HOST_PROF_DEFAULT_MAX_EVENTS, graphId);
     HOST_PROF_BEGIN_L(aclrtLaunchMega, 0)
     int ret;
     int32_t devId;

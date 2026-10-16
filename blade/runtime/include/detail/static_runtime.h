@@ -29,7 +29,7 @@ struct StaticLaunchOptions {
 
 __attribute__((visibility("default"))) int launchStatic(
     OpHandle ops[], size_t count, const StaticSchedule &schedule, aclrtStream stream,
-    const void *blob, size_t bytes, uint64_t graphId, bool refresh,
+    const void *syncContextData, size_t syncContextBytes, uint64_t graphId, bool refresh,
     const StaticLaunchOptions &options = {});
 
 // Graph owners release before replacing buffers or destroying the ACL context.
