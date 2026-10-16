@@ -146,7 +146,7 @@ matmul 在第一个 synchronize 失败，修复后两组权重的 5+50 次重放
 - 设备代码对照：将动态 AICore 的 `aicore.cpp`、`aicore_task.h`、`mk_sync.h`
   换成 A5 适配前 `baf1b800` 的版本，其余 host/manager、算子和当前 test_forward
   保持相同。完整 48 层仍复现逐字节重复、final_norm 和 logits 的相同类型失败。
-  这证明剩余数值门禁失败并非此次 A5 设备代码改动才出现，尚未定位其数学根因。
+  这证明剩余数值门禁失败并非此次 A5 设备代码改动才出现；当时尚未定位数学根因。
 - CPU 完成协议/原子 transport 回归 3 项、Python 静态策略/缓存回归 14 项通过。
 
 CPU transport 测试现在区分 C220 raw-address 的 s32 合约与 C310 typed atomic，
@@ -156,3 +156,26 @@ CPU transport 测试现在区分 C220 raw-address 的 s32 合约与 C310 typed a
 `gate_probe/logs/`、`ops_probe/logs/`、`static_probe/logs/`、`pre_a5_probe/logs/`，以及同级开发目录
 `results/ops_results.json`；该目录名沿用创建时日期。完整 48 层的数值问题单独记录，
 现有精度阈值与逐字节重复检查保持不变。
+
+### A3 矩阵乘的重复运行漂移
+
+逐层 K/V 抓取将完整模型的漂移缩小到前 3 层。保留各算子中间结果后，输入
+layernorm 输出完全相同，QKV 投影仍出现少量不同元素；o_proj 也可复现。
+同一份输入下，前 3 层的 TopK、SwiGLU、finalize routing 与独立 CPU 复算逐元素一致。
+
+根因是 QKV/gate 的 `MmadAtlasA2PreloadAsync` 策略开启了 `ENABLE_SHUFFLE_K`。
+CATLASS 根据 `GetBlockIdx() % kTileCount` 选择首个 K 块：动态调度把同一 tile
+派到不同物理 core 后，FP32 累加顺序发生变化，少量结果跨过 BF16 舍入边界，
+误差再经后续 decoder 层放大。o_proj 复用 QKV 的算子实现，也受该策略影响。
+固定静态编排的前 3 层连续 30 次通过，与这一机制一致。
+
+关闭上述两处策略的 K shuffle，保持原有分块、流水线及调度接口。修复后动态
+前 3 层连续 50 次通过，保留的全部有效中间张量逐字节一致。现有 forward 用例
+的重复检查直接覆盖该回归，无需增加调试配置或放宽精度阈值。A5 的矩阵乘实现
+使用独立目录，此修改仅影响 A3。
+
+完整 48 层、真实 BF16、TP1、BS4 在动静态模式下各完成 10 次重放，所有被检查
+的输出及逐层 K/V 均保持逐字节一致；`ci/ops.sh tp=2 deviceid=0,1` 也为 16/16
+PASS。CPU reference 的 logits 仍有 4717/607744 个元素未满足原有
+`rtol=0.03, atol=0.03`，NRMSE 为 0.00654201，其余参考张量通过。该剩余偏差
+与重复漂移分别排查，不能据此宣称完整精度门禁已通过。

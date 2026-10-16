@@ -50,7 +50,9 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_qkv_mk_impl(
     unsigned int numRows = (m + tm - 1) / tm;
     unsigned int numCols = (n + tn - 1) / tn;
 
-    using DispatchPolicy = Gemm::MmadAtlasA2PreloadAsync<1, 2, 4, 2, 2, 0, 1>;
+    // A tile can run on different physical cores across launches. Keep K
+    // traversal fixed so core assignment cannot change FP32 accumulation order.
+    using DispatchPolicy = Gemm::MmadAtlasA2PreloadAsync<1, 2, 4, 2, 2, false, false>;
     using L1TileShape = GemmShape<32, 128, 512>;
     using L0TileShape = GemmShape<32, 128, 128>;
 
@@ -115,7 +117,8 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmul_gate_mk_impl(
     unsigned int numRows = (m + tm - 1) / tm;
     unsigned int numCols = (n + tn - 1) / tn;
 
-    using DispatchPolicy = Gemm::MmadAtlasA2PreloadAsync<1, 2, 2, 4, 2, 0, 1>;
+    // Match QKV's core-independent accumulation order.
+    using DispatchPolicy = Gemm::MmadAtlasA2PreloadAsync<1, 2, 2, 4, 2, false, false>;
     using L1TileShape = GemmShape<16, 16, 1024>;
     using L0TileShape = GemmShape<16, 16, 256>;
 
