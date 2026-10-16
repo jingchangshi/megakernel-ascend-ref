@@ -541,8 +541,8 @@ def load_glm5_2_weights(
         model_args = ModelArgsGLM5()
     weight_dict = WeightLoader(model_args, model_dir).load(device=device, tp_size=tp_size, tp_rank=tp_rank)
 
-    n_dense = model_args.first_k_dense_replace
     n_layers = model_args.num_hidden_layers
+    n_dense = min(model_args.first_k_dense_replace, n_layers)
 
     # ── TP splitting (before format_cast) ────────────────────────────────
     def safe_clone(t):

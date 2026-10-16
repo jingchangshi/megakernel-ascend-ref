@@ -90,116 +90,36 @@ set(MK_CALLBACK_COMMON_INCLUDES
     "${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/tikcpp/tikcfw"
 )
 
-set(CB_SRC "${CMAKE_CURRENT_SOURCE_DIR}/launch_plan/callback.cpp")
-set(CB_TARGET "default_callback")
+# Callbacks are loaded on AICPU, even when the builder itself runs on host.
+# Use the same device toolchain as the manager for both native and x86 builds.
+file(GLOB_RECURSE MK_CALLBACK_HEADERS CONFIGURE_DEPENDS
+    "${MK_SOURCE_DIR}/blade/builder/include/*.h"
+    "${MK_SOURCE_DIR}/examples/callbacks/*.h")
 
-if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-    message(STATUS "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)")
-
-    get_filename_component(CB_SRC_ABS "${CB_SRC}" ABSOLUTE)
-    set(CB_SO_PATH "${CMAKE_CURRENT_BINARY_DIR}/lib${CB_TARGET}.so")
-
+function(mk_add_callback CB_NAME CB_SRC)
+    set(CB_SO_PATH "${CMAKE_CURRENT_BINARY_DIR}/lib${CB_NAME}.so")
     foreach(inc ${MK_CALLBACK_COMMON_INCLUDES})
         list(APPEND CB_INC_FLAGS "-I${inc}")
     endforeach()
-
     add_custom_command(
         OUTPUT ${CB_SO_PATH}
-        COMMAND "${AARCH64_CROSS_CXX}"
-                #${AARCH64_CROSS_B_FLAGS}
+        COMMAND "${AICPU_MANAGER_GXX}"
                 -O2 -fPIC -shared -std=c++17
-                #-static-libstdc++ -static-libgcc
+                ${MK_AICPU_COMPILE_FLAGS}
                 ${LIBMEGA_EXTRA_FLAGS}
                 ${CB_INC_FLAGS}
-                ${CB_SRC_ABS}
+                ${CB_SRC}
                 -o ${CB_SO_PATH}
-        DEPENDS ${CB_SRC_ABS}
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)"
+        DEPENDS ${CB_SRC} ${MK_CALLBACK_HEADERS} ${AICPU_MANAGER_GXX}
+        COMMENT "Building AICPU callback ${CB_NAME}"
         VERBATIM
     )
-
-    add_custom_target(build_${CB_TARGET} ALL
-        DEPENDS ${CB_SO_PATH}
-    )
-
-    install(FILES ${CB_SO_PATH}
-        DESTINATION ${MK_OUTPUT_DIR}
-    )
-else()
-    add_library(${CB_TARGET} SHARED ${CB_SRC})
-
-    target_compile_options(${CB_TARGET}
-        PRIVATE
-            -O2
-            ${LIBMEGA_EXTRA_FLAGS}
-    )
-
-    target_include_directories(${CB_TARGET}
-        PRIVATE
-            ${MK_CALLBACK_COMMON_INCLUDES}
-    )
-
-    install(TARGETS ${CB_TARGET}
-        LIBRARY DESTINATION ${MK_OUTPUT_DIR}
-    )
-endif()
-
-
-function(mk_add_callback CB_NAME)
-    set(CB_SRC "${MK_SOURCE_DIR}/examples/callbacks/${CB_NAME}/${CB_NAME}.cpp")
-    set(CB_TARGET "${CB_NAME}")
-
-    foreach(inc ${MK_CALLBACK_COMMON_INCLUDES})
-        list(APPEND CB_INC_FLAGS "-I${inc}")
-    endforeach()
-    if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
-        message(STATUS "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)")
-
-        get_filename_component(CB_SRC_ABS "${CB_SRC}" ABSOLUTE)
-        set(CB_SO_PATH "${CMAKE_CURRENT_BINARY_DIR}/lib${CB_TARGET}.so")
-        add_custom_command(
-            OUTPUT ${CB_SO_PATH}
-            COMMAND "${AARCH64_CROSS_CXX}"
-                    #${AARCH64_CROSS_B_FLAGS}
-                    -O2 -fPIC -shared -std=c++17
-                    #-static-libstdc++ -static-libgcc
-                    ${LIBMEGA_EXTRA_FLAGS}
-                    ${CB_INC_FLAGS}
-                    ${CB_SRC_ABS}
-                    -o ${CB_SO_PATH}
-            DEPENDS ${CB_SRC_ABS}
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-            COMMENT "Cross-compiling ${CB_TARGET} for aarch64 (x86 host)"
-            VERBATIM
-        )
-
-        add_custom_target(build_${CB_TARGET} ALL
-            DEPENDS ${CB_SO_PATH}
-        )
-
-        install(FILES ${CB_SO_PATH}
-            DESTINATION ${MK_OUTPUT_DIR}
-        )
-    else()
-        add_library(${CB_TARGET} SHARED ${CB_SRC})
-
-        target_compile_options(${CB_TARGET}
-            PRIVATE
-                -O2
-                ${LIBMEGA_EXTRA_FLAGS}
-        )
-
-        target_include_directories(${CB_TARGET}
-            PRIVATE
-                ${MK_CALLBACK_COMMON_INCLUDES}
-        )
-
-        install(TARGETS ${CB_TARGET}
-            LIBRARY DESTINATION ${MK_OUTPUT_DIR}
-        )
-    endif()
+    add_custom_target(${CB_NAME} ALL DEPENDS ${CB_SO_PATH})
+    # Retain the previous cross-build target names for scripts.
+    add_custom_target(build_${CB_NAME} DEPENDS ${CB_NAME})
+    install(FILES ${CB_SO_PATH} DESTINATION ${MK_OUTPUT_DIR})
 endfunction()
 
-mk_add_callback(print_callback)
-mk_add_callback(skip_inactive_callback)
+mk_add_callback(default_callback "${CMAKE_CURRENT_SOURCE_DIR}/launch_plan/callback.cpp")
+mk_add_callback(print_callback "${MK_SOURCE_DIR}/examples/callbacks/print_callback/print_callback.cpp")
+mk_add_callback(skip_inactive_callback "${MK_SOURCE_DIR}/examples/callbacks/skip_inactive_callback/skip_inactive_callback.cpp")

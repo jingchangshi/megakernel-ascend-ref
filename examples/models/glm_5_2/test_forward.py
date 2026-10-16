@@ -9,6 +9,7 @@ Multi-process TP2 (run in separate terminals):
 """
 
 import argparse
+from pathlib import Path
 import sys
 import torch
 import torch_npu
@@ -17,9 +18,13 @@ from blockrt.models.glm_5_2.glm5_2 import Glm52MegaKernel
 from blockrt.models.glm_5_2.weight_loader import load_glm5_2_weights
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
+from blockrt.scheduling import SCHEDULING_MODE
 import numpy as np
 import time
 import json
+import logging
+import os
+import statistics
 
 MODEL_PATH = "/mnt/share/weights/GLM-5.2-W4A8C8-A5-0731/"
 NUM_TOKENS = 8
@@ -30,6 +35,7 @@ BLOCK_DTILE = 656
 
 def main():
     parser = argparse.ArgumentParser(description="GLM5.2 forward test")
+    parser.add_argument("--model-path", default=MODEL_PATH, help="GLM5.2 checkpoint directory")
     parser.add_argument("--tp_size", type=int, default=1, help="Tensor parallelism degree")
     parser.add_argument("--rank", type=int, default=0, help="Rank within TP group")
     parser.add_argument("--device_id", type=int, default=3,
@@ -58,7 +64,36 @@ def main():
         "--report-memory", action="store_true",
         help="Report NPU allocated/reserved/peak memory and capture reuse stats",
     )
+    parser.add_argument(
+        "--check-output", action="store_true",
+        help="Check final logits for NaN/Inf outside the timed forward loop",
+    )
+    parser.add_argument(
+        "--output-dir", type=Path,
+        help="Save final CPU logits for each layer count, batch size and rank",
+    )
+    parser.add_argument(
+        "--reference-dir", type=Path,
+        help="Compare final logits with saved outputs (rtol=0.02, atol=0.05)",
+    )
+    parser.add_argument("--benchmark", action="store_true",
+                        help="Measure warmed steady-state latency without per-iteration logging")
+    parser.add_argument("--warmup-iterations", type=int, default=5,
+                        help="Untimed forward iterations before benchmark measurement")
+    parser.add_argument("--benchmark-output", type=Path,
+                        help="Write benchmark JSON (TP adds a rank suffix); implies --benchmark")
     args = parser.parse_args()
+    args.benchmark = args.benchmark or args.benchmark_output is not None
+    if args.benchmark:
+        if args.iterations < 1 or args.warmup_iterations < 1:
+            parser.error("Benchmark requires positive iterations and warmup iterations")
+        if os.environ.get("ENABLE_PROFILE", "OFF").upper() in ("ON", "1", "TRUE", "YES"):
+            parser.error("Benchmark requires ENABLE_PROFILE=OFF")
+        if args.print_output or args.report_memory:
+            parser.error("Benchmark cannot print tensors or collect per-iteration memory reports")
+        logging.getLogger("blockrt.models.model_cache").setLevel(logging.WARNING)
+    if (args.check_output or args.output_dir or args.reference_dir) and args.iterations < 1:
+        parser.error("Output validation requires at least one forward iteration")
 
     dump_enable = args.dump
 
@@ -91,9 +126,9 @@ def main():
     )
 
     if args.weights == "real":
-        print(f"[rank {rank}] loading real weights from {MODEL_PATH}", flush=True)
+        print(f"[rank {rank}] loading real weights from {args.model_path}", flush=True)
         glm52_weight = load_glm5_2_weights(
-            MODEL_PATH,
+            args.model_path,
             model_args=modle_args,
             device=str(device),
             tp_size=tp_size,
@@ -120,19 +155,19 @@ def main():
     # Persistent model state is shared by every cached BS graph, matching the
     # service path. Only request-shaped tensors are recreated per batch size.
     shared_k_cache = [
-        torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+        torch.zeros((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
     shared_v_cache = [
-        torch.empty((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
+        torch.zeros((BLOCK_NUM, BLOCK_SIZE, 1, BLOCK_DTILE), dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
     shared_index_k_buffer = [
-        torch.empty(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
+        torch.zeros(BLOCK_NUM * BLOCK_SIZE, 128, dtype=torch.float8_e4m3fn).npu()
         for _ in range(num_layers)
     ]
     shared_index_k_scale_buffer = [
-        torch.empty(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
+        torch.ones(BLOCK_NUM * BLOCK_SIZE, 1, dtype=torch.float32).npu()
         for _ in range(num_layers)
     ]
 
@@ -147,16 +182,19 @@ def main():
         forward_batch_info.mlp_input_overrides = None
         forward_batch_info.gate_up_output_overrides = None
         forward_batch_info.swiglu_output_overrides = None
-        forward_batch_info.mla_cos_cache = torch.empty(
+        # Deterministic execution fixture: identity RoPE and a zero KV prefix.
+        forward_batch_info.mla_cos_cache = torch.ones(
             (num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
-        forward_batch_info.mla_sin_cache = torch.empty(
+        forward_batch_info.mla_sin_cache = torch.zeros(
             (num_tokens, ROPE_HEAD_DIM), dtype=torch.bfloat16).npu()
         forward_batch_info.k_cache = shared_k_cache
         forward_batch_info.v_cache = shared_v_cache
         forward_batch_info.slot_mapping = torch.arange(
             4, 4 + num_tokens, dtype=torch.int64).reshape(num_tokens, 1).npu()
-        forward_batch_info.index_cos_sin_cache = torch.empty(
-            (num_tokens, 64), dtype=torch.bfloat16).npu()
+        forward_batch_info.index_cos_sin_cache = torch.cat((
+            torch.ones((num_tokens, 32), dtype=torch.bfloat16),
+            torch.zeros((num_tokens, 32), dtype=torch.bfloat16),
+        ), dim=-1).npu()
         forward_batch_info.index_rope_positions = torch.arange(
             num_tokens, dtype=torch.int64).npu()
         forward_batch_info.q_seq_len = torch.tensor(
@@ -170,10 +208,31 @@ def main():
         forward_batch_info.index_k_scale_buffer = shared_index_k_scale_buffer
         return forward_batch_info, input_ids, positions
 
+    benchmark_results = []
     for num_tokens in batch_sizes:
         forward_batch_info, input_ids, positions = build_request(num_tokens)
 
+        if SCHEDULING_MODE == "static":
+            # All TP ranks replay the same graph sequence during calibration.
+            # Valid test inputs are bound before sampling; serving uses prewarm.
+            graph, _ = glm5_mega.build_graph_for(forward_batch_info, input_ids, positions)
+            dist.barrier()
+            tuning = graph._warmup_static()
+            dist.barrier()
+            print(f"[rank {rank}] BS {num_tokens} static warmup: {tuning}", flush=True)
+
         print(f"[rank {rank}] batch_size={num_tokens} {input_ids.shape=}", flush=True)
+        if args.benchmark:
+            # Capture, compilation, AICPU initialization and static calibration
+            # must finish before measuring either scheduling mode.
+            for _ in range(args.warmup_iterations):
+                output = glm5_mega.forward(forward_batch_info, input_ids, positions, None, None)
+                torch.npu.synchronize()
+            torch.npu.synchronize()
+            dist.barrier()
+            torch.npu.synchronize()
+            begin_event = torch.npu.Event(enable_timing=True)
+            end_event = torch.npu.Event(enable_timing=True)
         if args.report_memory:
             torch.npu.synchronize()
             torch.npu.reset_peak_memory_stats(device)
@@ -183,24 +242,38 @@ def main():
             }
 
         iteration_times = []
+        host_times, device_times = [], []
         for i in range(args.iterations):
-            print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} begin", flush=True)
+            if not args.benchmark:
+                print(f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} begin", flush=True)
             torch.npu.synchronize()
+            if args.benchmark:
+                begin_event.record()
             start = time.perf_counter_ns()
             output = glm5_mega.forward(
                 forward_batch_info, input_ids, positions, None, None,
             )
-            torch.npu.synchronize()
-            elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
+            submitted = time.perf_counter_ns()
+            if args.benchmark:
+                end_event.record()
+                end_event.synchronize()
+                finished = time.perf_counter_ns()
+                host_times.append((submitted - start) / 1_000_000)
+                device_times.append(begin_event.elapsed_time(end_event))
+            else:
+                torch.npu.synchronize()
+                finished = time.perf_counter_ns()
+            elapsed_ms = (finished - start) / 1_000_000
             iteration_times.append(elapsed_ms)
             cumulative_avg_ms = sum(iteration_times) / len(iteration_times)
-            print(
-                f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} end, "
-                f"spend time: {elapsed_ms:.2f} ms, "
-                f"cumulative avg over {len(iteration_times)} iters: {cumulative_avg_ms:.2f} ms",
-                flush=True,
-            )
-            print(f"[rank {rank}] {output.shape=}", flush=True)
+            if not args.benchmark:
+                print(
+                    f"[rank {rank}] BS {num_tokens} iteration {i + 1}/{args.iterations} end, "
+                    f"spend time: {elapsed_ms:.2f} ms, "
+                    f"cumulative avg over {len(iteration_times)} iters: {cumulative_avg_ms:.2f} ms",
+                    flush=True,
+                )
+                print(f"[rank {rank}] {output.shape=}", flush=True)
             if args.print_output:
                 print(f"[rank {rank}] {output=}", flush=True)
             if args.report_memory:
@@ -226,6 +299,20 @@ def main():
                     report.update(graph.capture_memory_stats)
                 print(f"[MEMORY_REUSE] {json.dumps(report, sort_keys=True)}", flush=True)
 
+        if args.check_output or args.output_dir or args.reference_dir:
+            checked = output.detach().cpu()
+            if not torch.isfinite(checked).all().item():
+                raise AssertionError(f"GLM output contains NaN/Inf: BS={num_tokens}, rank={rank}")
+            output_name = f"layers{num_layers}-bs{num_tokens}-rank{rank}.pt"
+            if args.reference_dir:
+                reference = torch.load(args.reference_dir / output_name, weights_only=True)
+                torch.testing.assert_close(checked, reference, rtol=0.02, atol=0.05)
+                print(f"[rank {rank}] BS {num_tokens} output matches reference", flush=True)
+            if args.output_dir:
+                args.output_dir.mkdir(parents=True, exist_ok=True)
+                torch.save(checked, args.output_dir / output_name)
+            print(f"[rank {rank}] BS {num_tokens} output validation passed", flush=True)
+
         if iteration_times:
             total_ms = sum(iteration_times)
             avg_ms = total_ms / len(iteration_times)
@@ -233,15 +320,42 @@ def main():
             max_ms = max(iteration_times)
             # Skip the first iteration (warmup/graph-capture) for a stable
             # steady-state average when there is more than one iteration.
-            steady_times = iteration_times[1:] if len(iteration_times) > 1 else iteration_times
+            steady_times = (iteration_times if args.benchmark else
+                            iteration_times[1:] if len(iteration_times) > 1 else iteration_times)
             steady_avg_ms = sum(steady_times) / len(steady_times)
             print(
                 f"[rank {rank}] BS {num_tokens} SUMMARY "
                 f"iters={len(iteration_times)} total={total_ms:.2f} ms "
                 f"avg={avg_ms:.2f} ms min={min_ms:.2f} ms max={max_ms:.2f} ms "
-                f"steady_avg(skip first)={steady_avg_ms:.2f} ms",
+                f"steady_avg{'(skip first)' if not args.benchmark else ''}={steady_avg_ms:.2f} ms",
                 flush=True,
             )
+        if args.benchmark:
+            def summarize(samples):
+                return {"median_ms": statistics.median(samples),
+                        "p95_ms": float(np.percentile(samples, 95)),
+                        "min_ms": min(samples), "max_ms": max(samples),
+                        "samples_ms": samples}
+            result = {"mode": SCHEDULING_MODE, "fusion": SCHEDULING_MODE == "dynamic",
+                      "rank": rank, "device_id": device_id, "tp_size": tp_size,
+                      "layers": num_layers, "batch_size": num_tokens,
+                      "weights": args.weights, "model_path": args.model_path,
+                      "warmup_iterations": args.warmup_iterations, "iterations": args.iterations,
+                      "end_to_end": summarize(iteration_times),
+                      "host_submission": summarize(host_times), "device_events": summarize(device_times)}
+            benchmark_results.append(result)
+            print(f"[BENCHMARK] {json.dumps({k: v for k, v in result.items() if k not in ('end_to_end', 'host_submission', 'device_events')})} "
+                  f"e2e_median_ms={result['end_to_end']['median_ms']:.6f} "
+                  f"e2e_p95_ms={result['end_to_end']['p95_ms']:.6f} "
+                  f"device_median_ms={result['device_events']['median_ms']:.6f} "
+                  f"host_median_ms={result['host_submission']['median_ms']:.6f}", flush=True)
+
+    if args.benchmark_output:
+        output_path = args.benchmark_output
+        if tp_size > 1:
+            output_path = output_path.with_name(f"{output_path.stem}.rank{rank}{output_path.suffix}")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(json.dumps(benchmark_results, indent=2) + "\n")
 
     if dump_enable:
         glm5_mega.dump_layer_outputs("./mk_dump")

@@ -39,6 +39,12 @@ export DEVICE_ID=3
 
 export DEVICE_IP=192.168.1.$((199 - DEVICE_ID))
 
+# ── Scheduling mode ─────────────────────────────────────────────────────
+# dynamic: AICPU scheduling with cross-op fusion (default).
+# static: fixed CSR scheduling without cross-op fusion.
+# Set before sourcing; changing the mode requires restarting Python.
+export SCHEDULING_MODE="${SCHEDULING_MODE:-dynamic}"
+
 # ── Runtime profiling ───────────────────────────────────────────────────
 # Profiling instrumentation is always present in the binary and is selected
 # when the workload starts. ENABLE_PROFILE_AICORE requires ENABLE_PROFILE=ON.
@@ -69,6 +75,7 @@ echo ""
 echo "  DEVICE_ID             = ${DEVICE_ID}"
 echo "  NPU_ID                = ${NPU_ID}"
 echo "  DEVICE_IP             = ${DEVICE_IP}"
+echo "  SCHEDULING_MODE       = ${SCHEDULING_MODE}"
 echo ""
 echo ""
 echo "  ENABLE_PROFILE        = ${ENABLE_PROFILE}"

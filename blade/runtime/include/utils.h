@@ -56,6 +56,13 @@ struct Metrics {
   TaskStat tasks[AICORE_MAX_EVENT_NUMS];
 };
 
+// One writer per fixed queue entry. Padding prevents cross-core cacheline
+// writeback from overwriting a neighboring sample; no sampling atomics needed.
+struct __attribute__((aligned(64))) StaticTileCost {
+    uint64_t ticks;
+    uint64_t padding[7];
+};
+
 #define COUNTER_DEP_MAX_NUM 768
 #define MY_COUNTER_MAX_NUM 8
 
@@ -97,7 +104,7 @@ struct __attribute__((aligned(64))) CounterSyncInfo {
 };
 
 // Pack opId/tileId/tileCnt into the single dispatchHeader word that AICore reads
-// from the task ring (aicore.cpp RunTaskLoop). Every TaskEle that reaches doLaunch
+// from the task ring (aicore_task.h ExecuteTile). Every TaskEle that reaches doLaunch
 // (and is copied into the ring via `*tgt = ele`) MUST carry a dispatchHeader built
 // by this helper; AICore no longer reads the individual opId/tileId/tileCnt fields.
 static inline uint64_t packDispatchHeader(uint16_t opId, uint16_t tileId, uint16_t tileCnt, uint8_t opType)
@@ -350,12 +357,20 @@ struct AicCtx{
     struct OpCtx opCtx[0];
 };
 
+// Separate wrapper keeps the dynamic AicCtx/ring ABI unchanged.
+struct StaticAicCtx {
+    // Descriptors are materialized in lane-queue order. CSR offsets index
+    // this array directly, including one copy per participant for MIX.
+    __gm__ TaskEle *tasks;
+    __gm__ uint32_t *offsets;
+};
+
 enum MegaProfileFlags : uint32_t {
     MEGA_PROFILE_AICPU = 1U << 0,
     MEGA_PROFILE_AICORE = 1U << 1,
+    MEGA_PROFILE_HOST_EXPORT = 1U << 2, // Host owns collection and file IO.
+    MEGA_SAMPLE_TILE_COSTS = 1U << 3, // Compact HBM samples, no event trace.
 };
-
-
 
 #ifndef __CCE_AICORE__
 #include <vector>
@@ -417,6 +432,10 @@ struct __attribute__((aligned(64))) AicpuCtxArgs{
      * parameter; read by testFunc to initialize g_lctx.graphId.
      * 0 = legacy/unset; 1 = target; 2 = draft (convention). */
     uint64_t graphId = 0;
+    // Optional profile transfer buffers. Used only with HOST_EXPORT; appending
+    // these fields preserves offsets consumed by older AICPU manager binaries.
+    void *profileEvents = nullptr;
+    uint64_t *profileCounts = nullptr;
 };
 
 struct set_aic_id_arg {

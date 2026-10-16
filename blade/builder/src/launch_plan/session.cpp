@@ -1,4 +1,5 @@
 #include "launch_plan/session.h"
+#include "detail/static_runtime.h"
 
 #include <acl/acl.h>
 #include <algorithm>
@@ -26,7 +27,10 @@ Session::Session(SessionDesc desc)
       useSkipInactive_(desc_.numExperts != 0),
       graphId_(gNextGraphId.fetch_add(1, std::memory_order_relaxed)) {}
 
-Session::~Session() = default;
+Session::~Session() {
+    if (desc_.staticScheduling)
+        detail::releaseStatic(graphId_);
+}
 
 void Session::buildOpGraph() {
     gb_ = std::make_unique<GraphBuilder>();
@@ -125,7 +129,7 @@ void Session::buildOpGraph() {
     // capability metadata. Session does not encode knowledge of particular
     // operator pairs: any connected component of opted-in operators with the
     // same AICore type is eligible.
-    if (desc_.enableStaticFusion) {
+    if (desc_.enableStaticFusion && !desc_.staticScheduling) {
         const size_t opCount = desc_.ops.size();
         std::vector<OpStaticFusionInfo> fusionInfo(opCount);
         for (size_t opIdx = 0; opIdx < opCount; ++opIdx) {
@@ -214,6 +218,18 @@ void Session::buildReverseIndex() {
 }
 
 void Session::build() {
+    staticTuned_ = false;
+    staticTuning_ = {};
+    if (desc_.staticScheduling && useSkipInactive_)
+        throw std::invalid_argument("Static scheduling does not support SkipInactive callbacks");
+    if (desc_.staticScheduling && !desc_.callbackLibPath.empty()) {
+        const auto name = desc_.callbackLibPath.substr(desc_.callbackLibPath.find_last_of('/') + 1);
+        if (name != "libdefault_callback.so" && name != "libprint_callback.so")
+            throw std::invalid_argument("Static scheduling does not execute custom callbacks");
+    }
+    // A rebuild must finish cached launches before replacing graph buffers.
+    if (desc_.staticScheduling)
+        MK_ASSERT(ACL_ERROR_NONE == detail::releaseStatic(graphId_));
     buildOpGraph();
     OpGraph graph = gb_->buildOpGraph();
 
@@ -230,6 +246,7 @@ void Session::build() {
     LaunchPlanner compiler;
     CompileOptions opts;
     opts.mega_kernel_home = desc_.megaKernelHome;
+    opts.staticScheduling = desc_.staticScheduling;
 
     std::ofstream dotFile("optimized_tile_graph.dot");
 
@@ -270,14 +287,61 @@ void Session::build() {
         bufferMgr_->bindOpHandles();
         // plan_->DumpOpHandles();
         plan_->syncSerializedCbCtx();
+        if (desc_.staticScheduling)
+            staticSchedule_ = buildStaticSchedule(plan_->ctx, plan_->opHandles, desc_.aicoreBlockDim);
 
         dumpTileGraphDot(graph, plan_->tileGraph, dotFile);
     }
 }
 
+StaticTuningResult Session::warmupStatic(uint64_t streamAddr,
+    const std::function<double(double)> &reduceTiming) {
+    if (!desc_.staticScheduling || !plan_)
+        throw std::invalid_argument("Static warmup requires a built static Session");
+    if (staticTuned_)
+        return staticTuning_;
+    auto stream = reinterpret_cast<aclrtStream>(streamAddr);
+#ifdef DEBUG_ENABLE
+    uint32_t warmupLaunch = 0;
+#endif
+    auto launch = [&](const StaticSchedule &schedule, std::vector<double> *costs) {
+#ifdef DEBUG_ENABLE
+        std::cerr << "[static_warmup] graph=" << graphId_ << " launch=" << ++warmupLaunch
+                  << " sample=" << (costs != nullptr) << " begin" << std::endl;
+#endif
+        int ret = detail::launchStatic(plan_->opHandles.data(), plan_->opHandles.size(), schedule,
+            stream, plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), graphId_, false, detail::StaticLaunchOptions::sample(costs));
+        if (!ret)
+            ret = aclrtSynchronizeStream(stream);
+#ifdef DEBUG_ENABLE
+        std::cerr << "[static_warmup] launch=" << warmupLaunch << " end ret=" << ret << std::endl;
+#endif
+        return ret;
+    };
+    staticTuning_ = tuneStaticSchedule(plan_->ctx, plan_->opHandles, staticSchedule_, launch,
+        2, 3, 6, reduceTiming);
+    staticTuned_ = true;
+    return staticTuning_;
+}
+
 void Session::run(uint64_t streamAddr) {
 
     aclrtStream stream = reinterpret_cast<aclrtStream>(streamAddr);
+    if (desc_.staticScheduling) {
+        if (!plan_)
+            throw std::runtime_error("Session has not been built");
+        // A built Session owns immutable topology, bindings and queues. build()
+        // releases this graph's runtime state before replacing them; warmup
+        // compares each trial schedule with revision zero. Normal replays can
+        // therefore reuse the private revision cache without scanning the full
+        // op table and serialized dependency blob on every forward.
+        const detail::StaticLaunchOptions cachedReplay{1};
+        MK_ASSERT(ACL_ERROR_NONE == detail::launchStatic(
+                                        plan_->opHandles.data(), plan_->opHandles.size(), staticSchedule_, stream,
+                                        plan_->serializedCbCtx.data(), plan_->serializedCbCtx.size(), graphId_, false,
+                                        cachedReplay));
+        return;
+    }
     if (useSkipInactive_) {
         auto skipPlan = std::static_pointer_cast<LaunchPlan<callbacks::SkipInactiveCtx>>(skipPlan_);
         MK_ASSERT(ACL_ERROR_NONE == aclrtLaunchMegaWithGraphId(

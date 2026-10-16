@@ -1,3 +1,4 @@
+from blockrt.scheduling import moe_callback_options
 from dataclasses import dataclass
 
 import torch
@@ -276,6 +277,9 @@ class Glm52MegaKernel:
         directly on the current NPU without reading or initializing checkpoint
         data.  The tensors intentionally contain unspecified values, so this
         mode validates graph construction and execution, not numerical output.
+
+        SCHEDULING_MODE is captured once at entry. The first actual static
+        forward calibrates its queue; build-only prewarm never executes it.
         """
         self.weight_dict = weight_dict
         self.outs = None
@@ -465,12 +469,8 @@ class Glm52MegaKernel:
             # same graph.  SGLang consumes it only for TARGET_VERIFY/MTP.
             self.last_hidden_states = hidden_states
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
-        skip_steps = 2 if num_experts else 0  # up_gate → swiglu → down_proj: skip 2 on inactive
         graph = cap.build(device_id=self.device_id,
-                          callback="libskip_inactive_callback.so",
-                          num_experts=num_experts,
-                          skip_steps=skip_steps,
-                          enable_static_fusion=True)
+                          **moe_callback_options(num_experts))
         if self.model.tp_rank == 0:
             # Use post-fusion op names from C++ Session (authoritative — matches
             # the opIds in profile events).  Fall back to pre-fusion cap._nodes
@@ -649,7 +649,7 @@ class Glm52MegaKernel:
             )
         self.outs, self.last_hidden_states = outputs
         # run内部直接获取并使用当前stream
-        graph.run()
+        graph._run_with_static_tuning()
         return self.outs
 
     def dump_layer_outputs(self, dump_dir: str) -> None:

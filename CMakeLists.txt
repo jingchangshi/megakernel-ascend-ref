@@ -27,12 +27,7 @@ set(3RDPARTY_SRC_DIR ${MK_SOURCE_DIR}/3rdparty)
 set(CCEC ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ccec)
 set(ASCEND_LD ${ASCEND_TOOLKIT_HOME}/tools/bisheng_compiler/bin/ld.lld)
 
-message(STATUS "AARCH64_CROSS_CXX = ${_AARCH64_CROSS_CXX_FOUND}")
-set(AARCH64_CROSS_CXX
-    "/home/arm-gnu-toolchain-14.3.rel1-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-g++"
-    CACHE FILEPATH "aarch64 cross-compiler for x86 host"
-    FORCE
-)
+include(cmake/aicpu_toolchain.cmake)
 
 set(LIBMEGA_EXTRA_FLAGS "")
 if ($ENV{ENABLE_PLATFORM_A3} MATCHES "ON")

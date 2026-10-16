@@ -281,6 +281,7 @@ class PrewarmReport:
     # later forward() computes the identical key (hit verification).
     key_hashes: Dict[int, int] = field(default_factory=dict)
     warm_run_seconds: float = 0.0
+    static_tuning: Dict[int, Any] = field(default_factory=dict)
     # Torch-allocator-visible delta only. The dominant resident cost (C++
     # BufferManager device allocations, runtime graph contexts) is not
     # tracked by torch.npu.memory_allocated — use npu-smi for the full
@@ -552,6 +553,8 @@ class Glm52GraphPrewarmer:
             Replay each freshly built graph once to pre-upload the runtime
             device context (graphContexts[graphId]) and preload kernel
             binaries, so even the first timed iteration is steady-state.
+            Static graphs also calibrate their fixed queues here; cached
+            calibration is reused. Build-only prewarm never runs the graph.
             WARNING 1: with TP>1 the replay is collective (shmem
             all_reduce); ALL ranks must call prewarm(warm_run=True) with the
             SAME list in the SAME order.
@@ -626,6 +629,8 @@ class Glm52GraphPrewarmer:
                     # or on-demand build). We cannot retrofit staging onto a
                     # graph bound to unknown addresses, so leave it
                     # unmanaged.
+                    if warm_run and key.hash() in self._entries:
+                        built_graphs.append((n, cache.get_graph(key)))
                     report.skipped.append(n)
                     print(f"[PREWARM] bs={n} skipped (already cached, "
                           f"key hash={key.hash()})", flush=True)
@@ -666,7 +671,10 @@ class Glm52GraphPrewarmer:
             for n, graph in built_graphs:
                 # Staging content is already harmless (zeros / cloned
                 # block_tables); just replay.
-                graph.run()
+                if getattr(graph, "_static_scheduling", False):
+                    report.static_tuning[n] = graph._warmup_static()
+                else:
+                    graph.run()
                 torch.npu.synchronize()
                 print(f"[PREWARM] bs={n} warm run done", flush=True)
             report.warm_run_seconds = time.perf_counter() - t0

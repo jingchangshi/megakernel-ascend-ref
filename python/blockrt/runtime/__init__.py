@@ -11,6 +11,7 @@ import os
 import torch
 import torch.distributed as dist
 
+from blockrt.scheduling import SCHEDULING_MODE
 from blockrt.constants import PROJECT_ROOT
 from blockrt.opnode import OpNode, _resolve_tensor_id
 
@@ -73,8 +74,11 @@ class MegakernelRuntime(BaseRuntime):
         callback: str | None = "libdefault_callback.so",
         num_experts: int = 0,
         skip_steps: int = 0,
-        enable_static_fusion: bool = False,
     ) -> None:
+        self._static_scheduling = SCHEDULING_MODE == "static"
+        if self._static_scheduling and (num_experts or callback not in
+                (None, "libdefault_callback.so", "libprint_callback.so")):
+            raise ValueError("Static scheduling requires fixed tiles without custom callbacks")
         from blockrt.runtime.compiler.cache import GlobalKernelCache
 
         self._cache_root = Path(cache_root) if cache_root else Path("./kernel_cache")
@@ -84,10 +88,11 @@ class MegakernelRuntime(BaseRuntime):
         self._mega_home = os.environ.get("MEGA_KERNEL_HOME", str(PROJECT_ROOT / "output"))
         self._compiled = False
         self._nodes: list[OpNode] = []
-        self._lib_so_path = self._find_so(callback)
+        self._lib_so_path = "" if self._static_scheduling else self._find_so(callback)
         self._registered_schemas: set[str] = set()
         self._tensor_name_map: dict[int, str] = {}
         self._session = None
+        self._static_tuning = None
         self._capture_memory_stats: dict[str, int | bool] = {}
         self._released_tensor_ids: set[int] = set()
         self._retained_outputs: dict[int, torch.Tensor] = {}
@@ -96,7 +101,7 @@ class MegakernelRuntime(BaseRuntime):
         # of inactive experts.  0 = use default CbCtxBase (no skipping).
         self._num_experts = num_experts
         self._skip_steps = skip_steps
-        self._enable_static_fusion = enable_static_fusion
+        self._enable_static_fusion = not self._static_scheduling
 
     # ── callback .so resolution ───────────────────────────────────────────
 
@@ -257,7 +262,7 @@ class MegakernelRuntime(BaseRuntime):
             }
             for node in self._nodes
         )
-        if independent_moe_tiles:
+        if independent_moe_tiles and not self._static_scheduling:
             # SkipInactive propagates completion across matching expert lanes.
             # N-split down lanes have different ownership (even if counts match),
             # so use ordinary graph dependencies and dispatch all tiles.
@@ -279,6 +284,7 @@ class MegakernelRuntime(BaseRuntime):
                 )
             desc.moeExpertsPerTile = next(iter(routed_tile_counts), 1)
         desc.enableStaticFusion = self._enable_static_fusion
+        desc.staticScheduling = self._static_scheduling
         return desc
 
     # ── build / run ───────────────────────────────────────────────────────
@@ -305,6 +311,7 @@ class MegakernelRuntime(BaseRuntime):
                 shmem.data_ptr(), shmem.numel() * shmem.element_size(),
             )
         self._session.build()
+        self._static_tuning = None
         self._validate_retained_output_addresses()
 
     def _validate_retained_output_addresses(self) -> None:
@@ -330,6 +337,36 @@ class MegakernelRuntime(BaseRuntime):
         if self._session is None:
             raise RuntimeError("Session not built. Call build() first.")
         self._session.run(self._get_current_stream())
+
+    def _warmup_static(self):
+        """Explicit synchronous calibration; inputs must be valid for replay.
+
+        Results live in this graph's Session, so a model-cache hit reuses them
+        and graph eviction/rebuild drops them. No external cost file is needed.
+        """
+        if not self._static_scheduling or self._session is None:
+            raise RuntimeError("Build a static graph before static warmup")
+        if self._static_tuning is None:
+            from blockrt.runtime.static_tuning import make_timing_reducer
+
+            reducer = make_timing_reducer(self.graph_id)
+            if reducer is None:
+                self._static_tuning = self._session._warmup_static(self._get_current_stream())
+            else:
+                self._static_tuning = self._session._warmup_static(self._get_current_stream(), reducer)
+        return self._static_tuning
+
+    def _run_with_static_tuning(self) -> None:
+        """Replay a GLM graph with valid inputs, tuning its static queue once.
+
+        TARGET/MTP callers stage real inputs and fixed KV write locations before
+        entering here. All TP ranks must enter for the same graph in lockstep.
+        Build-only prewarm and ordinary run() never perform these extra replays.
+        """
+        if self._static_scheduling and self._static_tuning is None:
+            tuning = self._warmup_static()
+            print(f"[static_tune] graph={self.graph_id} device={self.device_id} {tuning}", flush=True)
+        self.run()
 
     @property
     def graph_id(self) -> int:

@@ -7,7 +7,7 @@
 // mk_sync.h — MegaKernel 算子内联依赖同步 (inline dependency sync)
 //
 // 设计背景:
-//   原 aicore.cpp RunTaskLoop 在调用算子前先阻塞调用 syncCounter 轮询
+//   共享 ExecuteTile 在调用算子前先阻塞调用 syncCounter 轮询
 //   *myCounter==0, 算子头开销 (读 tiling / 构造对象 / Init) 无法与轮询重叠.
 //   本头把同步点下沉到算子内部: aicore.cpp 构造 MkSyncCtx 传入算子 _impl,
 //   算子在 init 之后、第一次读上游输出 GM 数据之前调用 MK_SYNC_WAIT(syncCtx),
@@ -42,12 +42,36 @@
 struct MkSyncCtx {
     __gm__ int32_t *myCounters[MK_MY_COUNTER_MAX_NUM];
     uint16_t myCount;
-    uint16_t nextTileSkipPreDispatch;  // 0 → 同步完成后通知 AICPU 可预调度下一 tile
+    uint16_t nextTileSkipPreDispatch;  // 低位为 0 → 同步后通知 AICPU; 高位为 wrapper 私有提示
     uint64_t *lastCondPtr;             // 指向 aicore 运行时 lastCond; nullptr → 不触发 set_cond (no-op / fused 子算子)
-    __gm__ int32_t *condAddr;          // 每核独占一个 int32 槽 (4 字节), atomicAdd 直接加, 无字节间污染
+    __gm__ int32_t *condAddr;          // 每核独占一个 int32 槽 (4 字节), 标量原子加不污染邻居
 };
 
+// Wrapper-only polling hint in the spare bits; the low bit keeps its original
+// pre-dispatch meaning. Do not pass the hint to existing inline kernel binaries.
+constexpr uint16_t MK_SYNC_BYPASS_FLAG = 1U << 8;
+
 #if defined(__CCE_AICORE__)
+
+// Keep it a macro so fused kernels compile the intrinsics only when used.
+#ifdef ENABLE_PLATFORM_A5
+#define MK_ATOMIC_ADD_S32(dst, value)                                                        \
+    do {                                                                                    \
+        __gm__ int32_t *mkAtomicDst = (dst);                                                  \
+        atomicAdd(mkAtomicDst, static_cast<int32_t>(value));                                 \
+    } while (0)
+#else
+#define MK_ATOMIC_ADD_S32(dst, value)                                                            \
+    do {                                                                                         \
+        __gm__ int32_t *mkAtomicDst = (dst);                                                     \
+        set_atomic_none();                                                                       \
+        set_atomic_add();                                                                        \
+        set_atomic_s32();                                                                        \
+        st_atomic(static_cast<int32_t>(value), mkAtomicDst);                                  \
+        dcci(mkAtomicDst, SINGLE_CACHE_LINE, CACHELINE_OUT);                                     \
+        set_atomic_none();                                                                       \
+    } while (0)
+#endif
 
 inline __aicore__ void mkSyncWait(MkSyncCtx sc)
 {
@@ -72,6 +96,12 @@ inline __aicore__ void mkSyncWait(MkSyncCtx sc)
         }
     }
 #else
+    if (sc.nextTileSkipPreDispatch & MK_SYNC_BYPASS_FLAG) {
+        for (uint16_t i = 0; i < myCount; ++i)
+            while (AscendC::ReadGmByPassDCache(sc.myCounters[i]) != 0) {
+            }
+        return;
+    }
     uint16_t curIdx = 0;
     while (curIdx < myCount) {
         __gm__ int32_t *counterPtr = sc.myCounters[curIdx];
@@ -88,25 +118,27 @@ inline __aicore__ void mkSyncWait(MkSyncCtx sc)
 // 避免 fused kernel (无条件 include 本头但可能不展开 MK_SYNC_WAIT) 编译 set_cond 失败.
 // 原 aicore.cpp 语义: sync → set_cond → kernel. sync 下沉到算子内部后, set_cond 须在
 // 自旋返回后、kernel 继续前触发. lastCondPtr == nullptr (no-op / fused 子算子) 时跳过.
-// A5: cond 每核独占一个 int32 槽, atomicAdd((__gm__ int32_t*)condAddr, 1) 直接加,
+// A5: cond 每核独占一个 int32 槽, MK_ATOMIC_ADD_S32(condAddr, 1) 直接加,
 // 整字都是本核的, 进位进到自己高位字节, int32 范围实际不溢出. 无需 lastCond 镜像绕回.
 // A3 uses its original COND register transport; AICPU polls the matching MMIO register.
 // 平台分支在宏定义层 (预处理指令不能出现在宏体), 两份宏体各自仅在展开 MK_SYNC_WAIT 处编译,
 // 保留 "set_cond 不下沉到函数体" 的 fused-kernel 兼容设计.
 #ifdef ENABLE_PLATFORM_A5
-#define MK_SYNC_WAIT(sc) do { \
-    mkSyncWait(sc); \
-    if ((sc).lastCondPtr != nullptr && (sc).nextTileSkipPreDispatch == 0) { \
-        atomicAdd((sc).condAddr, 1); \
-    } \
-} while (0)
+#define MK_SYNC_WAIT(sc)                                                               \
+    do {                                                                               \
+        mkSyncWait(sc);                                                                \
+        if ((sc).lastCondPtr != nullptr && ((sc).nextTileSkipPreDispatch & 1U) == 0) { \
+            MK_ATOMIC_ADD_S32((sc).condAddr, 1);                                       \
+        }                                                                              \
+    } while (0)
 #else
-#define MK_SYNC_WAIT(sc) do { \
-    mkSyncWait(sc); \
-    if ((sc).lastCondPtr != nullptr && (sc).nextTileSkipPreDispatch == 0) { \
-        set_cond(++(*(sc).lastCondPtr)); \
-    } \
-} while (0)
+#define MK_SYNC_WAIT(sc)                                                               \
+    do {                                                                               \
+        mkSyncWait(sc);                                                                \
+        if ((sc).lastCondPtr != nullptr && ((sc).nextTileSkipPreDispatch & 1U) == 0) { \
+            set_cond(++(*(sc).lastCondPtr));                                           \
+        }                                                                              \
+    } while (0)
 #endif
 
 #else  // host 侧: 无 sync 语义, 编译占位 (host 不应调用)

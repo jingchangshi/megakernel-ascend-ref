@@ -17,6 +17,7 @@ from blockrt.models.glm_5_2.modules.glm5_2_mtp import (
 )
 from blockrt.models.model_cache import ModelCache
 from blockrt.runtime.tracer import DAGCapture
+from blockrt.scheduling import moe_callback_options
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF
 _GOLDEN = 0x9E3779B97F4A7C15
@@ -181,10 +182,7 @@ class Glm52MTPGraphRunner(nn.Module):
 
         graph = capture.build(
             device_id=self.device_id,
-            callback="libskip_inactive_callback.so",
-            num_experts=self.num_experts,
-            skip_steps=self.skip_steps,
-            enable_static_fusion=True,
+            **moe_callback_options(self.num_experts, self.skip_steps),
         )
         if self.proposer.mtp_model.tp_rank == 0:
             # Use post-fusion op names from C++ Session (authoritative — matches
@@ -272,7 +270,7 @@ class Glm52MTPGraphRunner(nn.Module):
         else:
             pass
             #print("[forward]use exist graph", flush=True)
-        graph.run()
+        graph._run_with_static_tuning()
         # MegaKernel joins its private AICore stream back into the caller's
         # stream with a device-side completion event.  Consumers submitted by
         # SGLang therefore remain ordered without blocking the Python thread.

@@ -61,13 +61,10 @@ Megakernel 的核心执行流程如下：
 
 > 当前内测环境下，仍需执行额外的设备初始化步骤；理论上在产品化后不再需要用户手动执行该流程。
 
-> 注意！！！！ \
-> 注意！！！！ \
-> 注意！！！！ \
-> 需要在一个10.3版本的gcc安装在`/home/gcc-10.3.0-home/`这个路径（因为device侧的libc较老）\
-> 注意！！！！ \
-> 注意！！！！ \
-> 注意！！！！ 
+AICPU manager 和 callback 默认使用 CANN 自带的 HCC 编译器及 sysroot，
+不再要求安装 `/home/gcc-10.3.0-home/`。Host 库使用 CMake 选择的普通 C++ 编译器。
+从旧构建目录升级时请执行一次 `bash build.sh -c -p A3`，清除缓存的旧编译器与 callback 产物。
+工具链约定见 [调度设计与构建说明](docs/static_schedule.md#构建与工具链)。
 
 ## Quick Start
 

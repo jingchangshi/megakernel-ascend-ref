@@ -127,7 +127,8 @@ static BuiltCbCtxData buildCbCtxData(
     const OpGraph &g,
     const TileGraph &tg,
     const std::vector<std::pair<uint32_t, uint32_t>> &ops,
-    const std::vector<OpTileMeta> &opTileMetaByOp) {
+    const std::vector<OpTileMeta> &opTileMetaByOp,
+    bool staticScheduling) {
     pid_t pid = getpid();
     BuiltCbCtxData storage;
     storage.opsBuf.resize(ops.size());
@@ -225,7 +226,7 @@ static BuiltCbCtxData buildCbCtxData(
         }
         auto &info = storage.counterSyncInfoBuf[i];
         info.depCount = 0;
-        info.skipPreDispatch = g.ops[tile.opId].skipPreDispatch;
+        info.skipPreDispatch = staticScheduling ? 0 : g.ops[tile.opId].skipPreDispatch;
         info.inlineSync = g.ops[tile.opId].inlineSync;
         info.nextTileSkipPreDispatch = 0;
         info.myCount = 0;
@@ -271,14 +272,14 @@ static BuiltCbCtxData buildCbCtxData(
                 const auto &nextPostTiles = tileToPostTiles[postTileId];
                 for (const uint32_t nextPostTileId : nextPostTiles) {
                     uint32_t nextDstOpId = storage.tilesBuf[nextPostTileId].opId;
-                    if (g.ops[nextDstOpId].skipPreDispatch) {
+                    if (!staticScheduling && g.ops[nextDstOpId].skipPreDispatch) {
                         info.nextTileSkipPreDispatch = 1;
                         curTileSkip = true;
                         break;
                     }
                 }
             } else{
-                if (g.ops[dstOpId].skipPreDispatch) {
+                if (!staticScheduling && g.ops[dstOpId].skipPreDispatch) {
                     info.nextTileSkipPreDispatch = 1;
                     curTileSkip = true;
                 }
@@ -451,6 +452,7 @@ static std::string hashGraph(const OpGraph &g, const CompileOptions &opts) {
     oss << "ops=" << g.ops.size() << "|tensors=" << g.tensors.size();
     oss << "|enableOpOpt=" << static_cast<int>(opts.enableOpOpt);
     oss << "|enableTileOpt=" << static_cast<int>(opts.enableTileOpt);
+    oss << "|staticScheduling=" << static_cast<int>(opts.staticScheduling);
     oss << "|opRegistryVersion=" << globalOpRegistry().version();
     oss << "|schemaRegistryVersion=" << defaultOpSchemaRegistry().version();
     for (const auto &t : g.tensors) {
@@ -761,7 +763,8 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
             plan.externalAddrs[static_cast<size_t>(t.id)] = t.desc.externalAddr;
         }
     }
-    auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp);
+    auto cbCtxData = buildCbCtxData(g, plan.tileGraph, tiling.opTileRanges, tiling.opTileMetaByOp,
+        opts.staticScheduling);
 
     // Aggregate per-tile syncMeta up to per-op. If every tile of an op packs the
     // same syncMeta (myCount/depCount/skipPreDispatch/nextTileSkipPreDispatch all

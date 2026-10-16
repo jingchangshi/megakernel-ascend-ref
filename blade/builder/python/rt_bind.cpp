@@ -325,10 +325,28 @@ PYBIND11_MODULE(ascendmk_rt, m) {
         .def_readwrite("numExperts", &mk::SessionDesc::numExperts)
         .def_readwrite("skipSteps", &mk::SessionDesc::skipSteps)
         .def_readwrite("moeExpertsPerTile", &mk::SessionDesc::moeExpertsPerTile)
-        .def_readwrite("enableStaticFusion", &mk::SessionDesc::enableStaticFusion);
+        .def_readwrite("enableStaticFusion", &mk::SessionDesc::enableStaticFusion)
+        .def_readwrite("staticScheduling", &mk::SessionDesc::staticScheduling);
 
     py::class_<mk::Session>(m, "Session")
         .def("build", &mk::Session::build)
+        .def("_warmup_static", [](mk::Session &session, uint64_t stream, py::object timingReducer) {
+            std::function<double(double)> reduceTiming;
+            if (!timingReducer.is_none())
+                reduceTiming = [&](double elapsed) { return timingReducer(elapsed).cast<double>(); };
+            const auto tuning = session.warmupStatic(stream, reduceTiming);
+            py::dict result;
+            result["selected"] = tuning.selected;
+            result["baseline_ms"] = tuning.baselineMs;
+            result["candidate_ms"] = tuning.candidateMs;
+            result["samples"] = tuning.samples;
+            result["policy"] = tuning.policy;
+            py::dict candidates;
+            for (const auto &candidate : tuning.candidates)
+                candidates[py::str(candidate.policy)] = candidate.milliseconds;
+            result["candidates_ms"] = candidates;
+            return result;
+        }, py::arg("stream"), py::arg("timing_reducer") = py::none())
         .def("run", [](mk::Session& s,
                        uint64_t streamAddr) {
             s.run(streamAddr);

@@ -133,6 +133,118 @@ int main() {
 
 
 class CompletionProtocolTest(unittest.TestCase):
+    def test_atomic_helper_reuses_fusion_scoreboard(self):
+        source = (ROOT / 'blade/runtime/include/mk_sync.h').read_text()
+        start = source.index('#ifdef ENABLE_PLATFORM_A5\n#define MK_ATOMIC_ADD_S32')
+        macro = source[start:source.index('\ninline __aicore__ void mkSyncWait', start)]
+        harness = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <type_traits>
+#define __gm__
+constexpr int SINGLE_CACHE_LINE = 0, CACHELINE_OUT = 0;
+void set_atomic_none() {}
+void set_atomic_add() {}
+void set_atomic_s32() {}
+void dcci(void*, int, int) {}
+template <class T> void st_atomic(int32_t value, T* dst) {
+    int32_t current;
+    std::memcpy(&current, dst, sizeof(current));
+    current += static_cast<T>(value);
+    std::memcpy(dst, &current, sizeof(current));
+}
+template <class T> T atomicAdd(T* dst, T value) {
+    static_assert(std::is_same_v<T, int32_t>);
+    const T previous = *dst;
+    *dst += value;
+    return previous;
+}
+'''
+        harness += macro + r'''
+int main() {
+    int32_t scoreboard[] = {77, 0, 99};
+    for (int epoch = 0; epoch < 1000; ++epoch) {
+        for (int32_t target : {1, 2, 257}) {
+            for (int producer = 0; producer < target; ++producer)
+                MK_ATOMIC_ADD_S32(scoreboard + 1, 1);
+            assert(scoreboard[1] == target);
+            MK_ATOMIC_ADD_S32(scoreboard + 1, -target);
+            assert(scoreboard[1] == 0);
+            assert(scoreboard[0] == 77 && scoreboard[2] == 99);
+        }
+    }
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='mk_scoreboard_') as tmp:
+            src, exe = Path(tmp) / 'scoreboard.cpp', Path(tmp) / 'scoreboard'
+            src.write_text(harness)
+            for platform in ('A3', 'A5'):
+                subprocess.run(['g++', '-std=c++17', '-O2',
+                                f'-DENABLE_PLATFORM_{platform}',
+                                str(src), '-o', str(exe)], check=True)
+                subprocess.run([str(exe)], check=True)
+
+    def test_downstream_notification_keeps_signed_atomic_value(self):
+        source = (ROOT / 'blade/runtime/core/aicore_task.h').read_text()
+        start = source.index('inline[aicore] void notifyDownstream(')
+        body = source[start:source.index('\n}\n', start) + 3]
+        body = body.replace('inline[aicore]', 'inline')
+        harness = r'''
+#include "utils.h"
+#include <cassert>
+#include <cstring>
+#include <type_traits>
+constexpr int SINGLE_CACHE_LINE = 0, CACHELINE_OUT = 0;
+void set_atomic_none() {}
+void set_atomic_add() {}
+void set_atomic_s32() {}
+void dcci(void*, int, int) {}
+// C220's raw-address transport retains the signed value; its configured
+// s32 mode defines the counter width. A5 uses typed atomicAdd instead.
+template <class T> void st_atomic(int64_t value, T* dst) {
+    static_assert(std::is_same_v<T, uint8_t>);
+    int32_t current;
+    std::memcpy(&current, dst, sizeof(current));
+    current += static_cast<int32_t>(value);
+    std::memcpy(dst, &current, sizeof(current));
+}
+template <class T> T atomicAdd(T* dst, T value) {
+    static_assert(std::is_same_v<T, int32_t>);
+    T previous = *dst;
+    *dst += value;
+    return previous;
+}
+'''
+        harness += body + r'''
+int main() {
+    struct Storage { int32_t counts[4]; uint32_t deps[3]; } storage{
+        {1, 3, 257, 77}, {0, 4, 8}};
+    CounterSyncInfo info{};
+    info.depListOffset = offsetof(Storage, deps);
+    auto* base = reinterpret_cast<uint8_t*>(&storage);
+    notifyDownstream(&info, 3, base);
+    assert(storage.counts[0] == 0);
+    assert(storage.counts[1] == 2 && storage.counts[2] == 256);
+    info.depListOffset += sizeof(uint32_t);
+    notifyDownstream(&info, 1, base);
+    notifyDownstream(&info, 1, base);
+    assert(storage.counts[1] == 0);
+    assert(storage.counts[2] == 256 && storage.counts[3] == 77);
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='mk_atomic_') as tmp:
+            src, exe = Path(tmp) / 'notify.cpp', Path(tmp) / 'notify'
+            src.write_text(harness)
+            for platform in ('A3', 'A5'):
+                subprocess.run(['g++', '-std=c++17', '-O2',
+                                '-I' + str(ROOT / 'blade/runtime/include'),
+                                '-I' + str(ROOT / 'blade/builder/include'),
+                                f'-DENABLE_PLATFORM_{platform}',
+                                str(src), '-o', str(exe)], check=True)
+                subprocess.run([str(exe)], check=True)
+
     def test_platform_and_predispatch_matrix(self):
         source = SOURCE.read_text()
         body = source[source.index('struct CheckCompleteResult {'):
