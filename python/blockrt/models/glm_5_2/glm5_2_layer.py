@@ -16,6 +16,7 @@ import torch.nn as nn
 from torch import Tensor
 
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
+from blockrt.models.glm_5_2.parallel import ExpertPartition
 from blockrt.models.glm_5_2.modules.glm5_2_attention import Glm52Attention
 from blockrt.models.glm_5_2.layernorm import RMSNorm
 from blockrt.models.glm_5_2.linear import Linear, GateLinear
@@ -93,7 +94,7 @@ class Glm52DenseMLP(nn.Module):
         self.down_proj = MXFP8Linear(down_k, hidden_size, 32, total_tiles=32)
 
         if tp_size > 1:
-            self.all_reduce = AllReduce()
+            self.all_reduce = AllReduce(tp_size)
         self._alignment_tensors: dict[str, Tensor] = {}
 
     # ── Forward ───────────────────────────────────────────────────────────
@@ -279,17 +280,26 @@ class Glm52MoEExpert(nn.Module):
         tp_size: int = 1,
         prefix: str = "",
         quantized: bool = False,
+        ep_size: int = 1,
+        ep_rank: int = 0,
     ):
         super().__init__()
         self.prefix = prefix
 
-        num_experts = model_args.n_routed_experts
+        self.expert_partition = ExpertPartition(
+            model_args.n_routed_experts, ep_size, ep_rank
+        )
+        if ep_size > 1 and tp_size > 1:
+            raise NotImplementedError("EP expert forward currently requires TP1")
+        self.ep_comm = MoeEPCommunication(ep_size, ep_rank) if ep_size > 1 else None
+        num_experts = self.expert_partition.local_count
         up_in_features = model_args.hidden_size
         up_out_features = int(model_args.moe_intermediate_size / tp_size)
         down_in_features = int(model_args.moe_intermediate_size / tp_size)
         down_out_features = model_args.hidden_size
 
-        self.init_routing = MoeInitRouting(num_experts)
+        # Source-side routing always consumes global expert IDs.
+        self.init_routing = MoeInitRouting(model_args.n_routed_experts)
         actual_out = up_out_features * 2
         block_in = 32
         block_out = 16
@@ -307,6 +317,9 @@ class Glm52MoEExpert(nn.Module):
         self.fuse_gateup_swiglu = os.getenv(
             "MK_GLM52_FUSED_GATEUP_SWIGLU", "1"
         ).strip().lower() not in {"0", "false", "off"}
+        # Keep the validated independent EP stages; TP retains upstream fusion.
+        if self.ep_comm is not None:
+            self.fuse_gateup_swiglu = False
         actual_out = down_out_features
         self.w2_weight = nn.Parameter(
             torch.empty([num_experts, (down_in_features // block_in // 2), 
@@ -320,6 +333,9 @@ class Glm52MoEExpert(nn.Module):
         self.down_proj = W4A8GroupedLinear(num_experts, down_in_features, down_out_features, 32, 16, False)
         self.finalize_routing = MoeFinalizeRouting()
         self.fuse_down_finalize = os.getenv("MK_GLM52_FUSED_DOWN_FINALIZE", "1") == "1"
+        if self.ep_comm is not None:
+            # Finalize must run on the source rank, after Combine.
+            self.fuse_down_finalize = False
         self.routed_scale = float(model_args.routed_scaling_factor)
         self._alignment_tensors: dict[str, Tensor] = {}
 
@@ -327,9 +343,16 @@ class Glm52MoEExpert(nn.Module):
                 skip1: Tensor | None = None) -> Tensor:
         expandedXOut, expandedRowIdxOut, expertCumsum, expanded_scale, activeExperts = self.init_routing(hidden_states, expert_idx_out)
         expandedRowIdxOut = Abs()(expandedRowIdxOut)
-        # Sort/count emits the cumulative group list together with the active
-        # expert list; no standalone prefix-sum tile is needed.
+        global_cumsum = expertCumsum
+        matrix = None
         routedInput = expandedXOut
+        expert_depend = activeExperts
+        if self.ep_comm is not None:
+            routedInput, expanded_scale, expertCumsum, activeExperts, matrix = self.ep_comm(
+                expandedXOut, expanded_scale, global_cumsum
+            )
+            # Coarse Dispatch completes the payload and this local group list.
+            expert_depend = expertCumsum
         if self.fuse_gateup_swiglu:
             (
                 gateUpOut,
@@ -341,7 +364,7 @@ class Glm52MoEExpert(nn.Module):
                 routedInput,
                 expertCumsum,
                 expanded_scale,
-                activeExperts,
+                expert_depend,
                 self.w13_weight,
                 self.w13_weight_scale,
                 activeExperts,
@@ -351,9 +374,10 @@ class Glm52MoEExpert(nn.Module):
                 routedInput,
                 expertCumsum,
                 expanded_scale,
-                activeExperts,
+                expert_depend,
                 self.w13_weight,
                 self.w13_weight_scale,
+                activeExperts,
             )
             (
                 swigluQuant,
@@ -373,8 +397,10 @@ class Glm52MoEExpert(nn.Module):
                 swigluQuant, expertCumsum, swigluScale, ready_expert_swiglu,
                 self.w2_weight, self.w2_weight_scale, activeExperts,
             )
+            returned = (self.ep_comm.combine(downOut, matrix)
+                        if self.ep_comm is not None else downOut)
             x_out = self.finalize_routing(
-                downOut, expandedRowIdxOut, expert_idx_out, topk_out, skip1=skip1
+                returned, expandedRowIdxOut, expert_idx_out, topk_out, skip1=skip1
             )
         self._alignment_tensors = {
             "routed_expanded_input": routedInput,
@@ -390,6 +416,13 @@ class Glm52MoEExpert(nn.Module):
             "routed_down_output": downOut,
             "routed_finalize_output": x_out,
         }
+        if matrix is not None:
+            self._alignment_tensors.update({
+                "routed_global_expert_cumsum": global_cumsum,
+                "routed_ep_cumsum_matrix": matrix,
+                "routed_dispatch_input": expandedXOut,
+                "routed_combine_output": returned,
+            })
         return x_out
 
 # ============================================================================
@@ -419,13 +452,20 @@ class Glm52MoE(nn.Module):
             prefix: str = "",
             quantized: bool = False,
             layer_idx: int = -1,
+            ep_size: int = 1,
+            ep_rank: int = 0,
     ):
         super().__init__()
         self.prefix = prefix
         self.layer_idx = layer_idx
-        self.experts = Glm52MoEExpert(model_args, tp_size)
+        self.ep_size = ep_size
+        self.ep_rank = ep_rank
+        self.tp_size = tp_size
+        self.experts = Glm52MoEExpert(
+            model_args, tp_size, ep_size=ep_size, ep_rank=ep_rank
+        )
         self.shared_experts = Glm52MoESharedExpert(model_args, tp_size)
-        self.all_reduce = AllReduce()
+        self.all_reduce = AllReduce(tp_size)
         num_experts = model_args.n_routed_experts
         self.gate = MoeGating("", model_args.num_experts_per_tok, torch.bfloat16, model_args.hidden_size, num_experts, with_bias = True)
         self._alignment_tensors: dict[str, Tensor] = {}
@@ -544,10 +584,14 @@ class Glm52DecoderLayer(nn.Module):
             prefix: str = "",
             tp_size: int = 1,
             tp_rank: int = 0,
+            ep_size: int = 1,
+            ep_rank: int = 0,
     ):
         super().__init__()
         self.prefix = prefix
         self.layer_idx = layer_id
+        self.ep_size = ep_size
+        self.ep_rank = ep_rank
         # Layer norms
         self.input_layernorm = RMSNorm(
             model_args.hidden_size, model_args.rms_norm_eps, dtype=torch.bfloat16,
@@ -557,6 +601,7 @@ class Glm52DecoderLayer(nn.Module):
         )
         self.self_attn = Glm52Attention(
             model_args, layer_id, prefix=f"{prefix}.self_attn",
+            tp_size=tp_size, tp_rank=tp_rank,
         )
         # Self-attention
         if is_moe_layer:
@@ -564,6 +609,7 @@ class Glm52DecoderLayer(nn.Module):
                 model_args, tp_size, prefix=f"{prefix}.mlp",
                 quantized=model_args.quantized,
                 layer_idx=layer_id,
+                ep_size=ep_size, ep_rank=ep_rank,
             )
         else:
             self.mlp = Glm52DenseMLP(

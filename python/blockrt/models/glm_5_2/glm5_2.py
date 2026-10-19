@@ -5,10 +5,12 @@ import torch
 import torch.nn as nn
 import torch_npu
 from blockrt.constants import MEGA_KERNEL_DIR
+import torch.distributed as dist
 from blockrt.runtime.tracer import DAGCapture
 
 from blockrt.models.glm_5_2.glm5_2_model import Embedding, Glm52MegaModel
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
+from blockrt.models.glm_5_2.parallel import ParallelTopology
 from blockrt.models.model_cache import compute_graph_cache_key, ModelCache
 from blockrt.models.glm_5_2.modules.glm5_2_mtp import (
     Glm52MTPDraftOutput,
@@ -269,7 +271,9 @@ class Glm52MegaKernel:
             flush=True,
         )
 
-    def __init__(self, model_args: ModelArgsGLM5, weight_dict=None, tp_size: int = 1, tp_rank: int = 0):
+    def __init__(self, model_args: ModelArgsGLM5, weight_dict=None,
+                 tp_size: int = 1, tp_rank: int = 0,
+                 ep_size: int = 1, ep_rank: int = 0):
         """Build a GLM5.2 megakernel model.
 
         Passing ``weight_dict=None`` enables the fast smoke-test path: the
@@ -281,6 +285,20 @@ class Glm52MegaKernel:
         SCHEDULING_MODE is captured once at entry. The first actual static
         forward calibrates its queue; build-only prewarm never executes it.
         """
+        self.topology = ParallelTopology.from_coords(
+            ep_size=ep_size, ep_rank=ep_rank, tp_size=tp_size, tp_rank=tp_rank
+        )
+        if dist.is_initialized() and (
+            dist.get_rank() != self.topology.world_rank
+            or dist.get_world_size() != self.topology.world_size
+        ):
+            raise ValueError(
+                "GLM parallel coordinates do not match the distributed world: "
+                f"expected rank/size={self.topology.world_rank}/"
+                f"{self.topology.world_size}, actual={dist.get_rank()}/"
+                f"{dist.get_world_size()}"
+            )
+        model_args.ep_size = ep_size
         self.weight_dict = weight_dict
         self.outs = None
         self.last_hidden_states = None
@@ -318,7 +336,11 @@ class Glm52MegaKernel:
                 tp_size,
             )
         with torch.device("meta"):
-            self.model = Glm52MegaModel(model_args, weight_dict, tp_size=tp_size, tp_rank=tp_rank)
+            self.model = Glm52MegaModel(
+                model_args, weight_dict,
+                tp_size=tp_size, tp_rank=tp_rank,
+                ep_size=ep_size, ep_rank=ep_rank,
+            )
         device = torch.npu.current_stream().device
         if weight_dict is None:
             # to_empty() allocates the final parameter storage in-place.  It
@@ -331,6 +353,7 @@ class Glm52MegaKernel:
         # ``load_state_dict(assign=True)`` replaces the meta Parameter objects;
         # keep live handles so dump filtering can recognize graph weight inputs.
         self.param_dict = dict(self.model.named_parameters())
+
 
     def _prepare_runtime_weights(self) -> None:
         """Finalize weight layouts and shared scratch storage before capture."""
@@ -469,8 +492,17 @@ class Glm52MegaKernel:
             # same graph.  SGLang consumes it only for TARGET_VERIFY/MTP.
             self.last_hidden_states = hidden_states
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
+        callback_options = dict(moe_callback_options(num_experts))
+
+        # EP GMM consumes Dispatch output; use ordinary tile scheduling.
+        if self.topology.ep_size > 1:
+            callback_options.update(
+                callback="libdefault_callback.so",
+                num_experts=0,
+                skip_steps=0,
+            )
         graph = cap.build(device_id=self.device_id,
-                          **moe_callback_options(num_experts))
+                          **callback_options)
         if self.model.tp_rank == 0:
             # Use post-fusion op names from C++ Session (authoritative — matches
             # the opIds in profile events).  Fall back to pre-fusion cap._nodes

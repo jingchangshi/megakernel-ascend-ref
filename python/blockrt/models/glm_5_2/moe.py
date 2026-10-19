@@ -2,6 +2,29 @@ import torch
 import torch.nn as nn
 
 
+class MoeEPCommunication(nn.Module):
+    """Coarse Dispatch/Combine around local expert computation."""
+
+    def __init__(self, ep_size, ep_rank):
+        super().__init__()
+        self.ep_size = ep_size
+        self.ep_rank = ep_rank
+
+    def forward(self, expanded_x, expanded_scale, global_cumsum):
+        matrix = torch.ops.mk_ascendc.moe_metadata_exchange(
+            global_cumsum, self.ep_rank, self.ep_size
+        )
+        recv_x, recv_scale, local_cumsum, active = torch.ops.mk_ascendc.moe_dispatch(
+            expanded_x, expanded_scale, matrix, self.ep_rank, self.ep_size
+        )
+        return recv_x, recv_scale, local_cumsum, active, matrix
+
+    def combine(self, local_output, matrix):
+        return torch.ops.mk_ascendc.moe_combine(
+            local_output, matrix, self.ep_rank, self.ep_size
+        )
+
+
 class MoeInitRouting(nn.Module):
     def __init__(self, num_experts = 256):
         super().__init__()
