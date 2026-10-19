@@ -79,6 +79,53 @@ case "${_MK_ARCH}" in
              _MK_TRITON_ASCEND_WHEEL=""
              _MK_LIBTRITON_EXPECTED_HASH="" ;;
 esac
+
+# ── Git-LFS pointer guard for the wheel ──────────────────────────────────
+# `whl/*.whl` are tracked via Git LFS (see .gitattributes). On a machine
+# without git-lfs, a fresh clone leaves a ~130-byte text pointer in place
+# of the real ~240 MB binary; pip would then fail with a misleading error.
+# Detect that situation and try to fix it transparently: when git-lfs is
+# already installed, run `git lfs pull` (with prompts disabled so a
+# non-interactive `source set_env.sh` fails fast instead of hanging).
+# Otherwise print actionable instructions covering the common distros.
+_mk_lfs_pointer_p() {
+    [ -f "$1" ] || return 1
+    [ "$(wc -c < "$1" 2>/dev/null)" -lt 512 ] || return 1
+    head -c 50 "$1" 2>/dev/null | grep -q '^version https://git-lfs\.github\.com/spec/v1'
+}
+
+if [ -n "${_MK_TRITON_ASCEND_WHEEL}" ] && _mk_lfs_pointer_p "${_MK_TRITON_ASCEND_WHEEL}"; then
+    if command -v git-lfs >/dev/null 2>&1; then
+        git lfs install >/dev/null 2>&1 || true
+        # Disable interactive prompts so a missing credential fails fast
+        # instead of blocking a non-interactive `source set_env.sh`.
+        GIT_TERMINAL_PROMPT=0 git lfs pull --include="whl/*.whl" >/dev/null 2>&1 || true
+    fi
+fi
+
+if [ -n "${_MK_TRITON_ASCEND_WHEEL}" ] && _mk_lfs_pointer_p "${_MK_TRITON_ASCEND_WHEEL}"; then
+    Y="\033[33m"; R="\033[0m"
+    echo -e "${Y}[WARNING] triton_ascend wheel is a Git-LFS pointer, not the real binary.${R}"
+    echo -e "${Y}  File: ${_MK_TRITON_ASCEND_WHEEL}${R}"
+    if ! command -v git-lfs >/dev/null 2>&1; then
+        echo -e "${Y}  git-lfs is not installed. Install it for your distro:${R}"
+        if   command -v apt-get >/dev/null 2>&1; then echo -e "${Y}    apt-get install -y git-lfs     # Debian/Ubuntu${R}"
+        elif command -v yum     >/dev/null 2>&1; then echo -e "${Y}    yum install -y git-lfs        # CentOS/openEuler/RHEL${R}"
+        elif command -v dnf     >/dev/null 2>&1; then echo -e "${Y}    dnf install -y git-lfs        # Fedora${R}"
+        elif command -v apk     >/dev/null 2>&1; then echo -e "${Y}    apk add --no-cache git-lfs    # Alpine${R}"
+        else                                          echo -e "${Y}    (install git-lfs via your system package manager)${R}"
+        fi
+        echo -e "${Y}  then run:${R}"
+    else
+        echo -e "${Y}  git-lfs is installed but the real content could not be fetched${R}"
+        echo -e "${Y}  (likely no network access to CodeHub or no cached credentials).${R}"
+        echo -e "${Y}  Try manually:${R}"
+    fi
+    echo -e "${Y}    git lfs install${R}"
+    echo -e "${Y}    git lfs pull --include=\"whl/*.whl\"${R}"
+    echo -e "${Y}  then re-source this script.${R}"
+fi
+
 export MK_TRITON_ASCEND_WHEEL="${_MK_TRITON_ASCEND_WHEEL}"
 
 python3 - "${_MK_TRITON_ASCEND_WHEEL}" "${_MK_LIBTRITON_EXPECTED_HASH}" "${_MK_ARCH}" <<'__MK_TRITON_CHECK__'

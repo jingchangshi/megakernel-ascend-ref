@@ -58,6 +58,7 @@ Megakernel 的核心执行流程如下：
 - 已具备可用的编译环境与运行时环境。
 - 可正常执行 `cmake`、`make` 以及相关设备运行时接口。
 - 已完成设备侧基础环境准备。
+- 已安装 `git-lfs`（`whl/` 下的 `triton_ascend` wheel 通过 Git LFS 管理）。首次 clone 后请执行 `git lfs install && git lfs pull --include="whl/*.whl"`；若遗漏，`source set_env.sh` 会自动检测到 LFS 指针文件并打印对应发行版的安装命令。
 
 > 当前内测环境下，仍需执行额外的设备初始化步骤；理论上在产品化后不再需要用户手动执行该流程。
 
