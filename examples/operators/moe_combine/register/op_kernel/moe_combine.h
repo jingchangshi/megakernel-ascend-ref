@@ -116,6 +116,17 @@ inline __aicore__ void Run(
     const int32_t generation = *localEpoch + 1;
     const uint32_t rowBytes = tiling->hiddenSize * sizeof(uint16_t);
 
+    // Unlike local staging in Metadata/Dispatch, Combine PUSHes into a peer's
+    // shared payload. The peer may still be in Dispatch reading that same slot.
+    // Exchange entry flags before remote writes: each peer must have completed
+    // its previous coarse op. Fourth sync bank persists alongside ready/done.
+    __gm__ int32_t *entered = epochs + tiling->rankSize * kFlagStride;
+    shmemx_signal_op(entered + tiling->rank * kFlagStride,
+        generation, ACLSHMEM_SIGNAL_SET, sourcePeer);
+    shmem_quiet();
+    shmem_signal_wait_until(entered + sourcePeer * kFlagStride,
+        ACLSHMEM_CMP_EQ, generation);
+
     // localExpertOutput is expert-major, then source-rank-major within each
     // expert. Scatter this owner's segments into the source rank's original
     // packed expert order in its symmetric staging buffer.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "../../../common/moe_ep_workspace.h"
 
 namespace mk::operators {
 
@@ -15,6 +16,7 @@ struct MoeDispatchTilingData {
     uint32_t recvCapacityRows{0};
     uint32_t hiddenSize{0};
     uint32_t scaleGroupsPerRow{0};
+    uint64_t stageScaleOffset{0};
 };
 
 } // namespace mk::operators

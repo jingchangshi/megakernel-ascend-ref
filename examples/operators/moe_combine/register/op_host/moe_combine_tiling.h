@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "../../../common/moe_ep_workspace.h"
 
 namespace mk::operators {
 

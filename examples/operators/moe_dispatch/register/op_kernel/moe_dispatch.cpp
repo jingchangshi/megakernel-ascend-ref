@@ -22,7 +22,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_dispatch_impl(
     //   inputs:     0 expanded_x, 1 expanded_scale, 2 expert_cumsum_matrix
     //   outputs:    3 recv_x, 4 recv_scale,
     //               5 local_expert_cumsum, 6 local_active_experts
-    //   workspaces: 7 stage_x, 8 stage_scale, 9 sync_shmem
+    //   workspace:  7 comm_shmem (sync prefix, X, aligned scale payload)
     if (ios == nullptr || args == nullptr) {
         return;
     }
@@ -35,12 +35,12 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_dispatch_impl(
     __gm__ uint8_t *recvScale = reinterpret_cast<__gm__ uint8_t *>(io[4]);
     __gm__ int64_t *localExpertCumsum = reinterpret_cast<__gm__ int64_t *>(io[5]);
     __gm__ int32_t *localActiveExperts = reinterpret_cast<__gm__ int32_t *>(io[6]);
-    __gm__ uint8_t *stageX = reinterpret_cast<__gm__ uint8_t *>(io[7]);
-    __gm__ uint8_t *stageScale = reinterpret_cast<__gm__ uint8_t *>(io[8]);
-    __gm__ int32_t *syncShmem = reinterpret_cast<__gm__ int32_t *>(io[9]);
-
+    __gm__ uint8_t *commShmem = reinterpret_cast<__gm__ uint8_t *>(io[7]);
     const __gm__ mk::operators::MoeDispatchTilingData *tiling =
         reinterpret_cast<const __gm__ mk::operators::MoeDispatchTilingData *>(args);
+    __gm__ uint8_t *stageX = commShmem + mk::operators::moe_ep::kSyncBytes;
+    __gm__ uint8_t *stageScale = commShmem + tiling->stageScaleOffset;
+    __gm__ int32_t *syncShmem = reinterpret_cast<__gm__ int32_t *>(commShmem);
     if (tileNum != tiling->rankSize) {
         return;
     }

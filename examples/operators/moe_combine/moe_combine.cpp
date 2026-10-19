@@ -177,15 +177,15 @@ int main(int argc, char **argv)
     buffers.bindOpHandles();
 
     const auto &workspaceIds = plan.tileOpIoByOp.at(0).workspaceTensorIds;
-    if (workspaceIds.size() != 2) {
-        std::cerr << "rank" << rank << ": expected two moe_combine workspaces\n";
+    if (workspaceIds.size() != 1) {
+        std::cerr << "rank" << rank << ": expected one packed moe_combine workspace\n";
         return 1;
     }
-    const int syncTensorId = workspaceIds[1];
+    const int syncTensorId = workspaceIds[0];
     aclrtMemsetAsync(buffers.devicePtr(syncTensorId),
         plan.memoryPlan.addrByTensor.at(syncTensorId).bytes,
         0,
-        plan.memoryPlan.addrByTensor.at(syncTensorId).bytes,
+        mk::operators::moe_ep::kSyncBytes,
         stream);
     aclrtSynchronizeStream(stream);
     aclshmem_barrier_all();

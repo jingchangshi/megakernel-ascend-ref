@@ -8,12 +8,7 @@
 
 namespace mk::operators {
 namespace {
-
-constexpr int64_t kMaxRankSize = 8;
-constexpr int64_t kSyncFlagStride = 16;
-// Capacity only. The kernel author owns the final subdivision of this region.
-constexpr int64_t kSyncWords = 4 * kMaxRankSize * kSyncFlagStride;
-
+using namespace moe_ep;
 } // namespace
 
 mk::SchemaBuilder defineMoeDispatchSchema()
@@ -22,7 +17,7 @@ mk::SchemaBuilder defineMoeDispatchSchema()
     auto op = schemaBuilder("moe_dispatch")
                   .inputs("expanded_x", "expanded_scale", "expert_cumsum_matrix")
                   .outputs("recv_x", "recv_scale", "local_expert_cumsum", "local_active_experts")
-                  .workspaces("stage_x", "stage_scale", "sync_shmem");
+                  .workspaces("comm_shmem");
 
     // expert_cumsum_matrix is [globalExpertNum, rankSize]. A1 reserves the
     // conservative receive capacity rankSize * sendRows on every rank.
@@ -48,19 +43,13 @@ mk::SchemaBuilder defineMoeDispatchSchema()
         .dtype(DType::I32)
         .poolHint(MemoryPool::Recyclable);
 
-    op.workspace("stage_x")
-        .like(op.input("expanded_x"))
-        .shape({dim("expanded_x", 0), dim("expanded_x", 1)})
-        .poolHint(MemoryPool::ShmemRecyclable);
-    op.workspace("stage_scale")
-        .like(op.input("expanded_scale"))
-        .shape({dim("expanded_scale", 0),
-                dim("expanded_scale", 1),
-                dim("expanded_scale", 2)})
-        .poolHint(MemoryPool::ShmemRecyclable);
-    op.workspace("sync_shmem")
-        .shape({cst(kSyncWords)})
-        .dtype(DType::I32)
+    const auto xBytes = dim("expanded_x", 0) * dim("expanded_x", 1);
+    const auto alignedXBytes =
+        ((xBytes + cst(kPayloadAlignment - 1)) / cst(kPayloadAlignment)) * cst(kPayloadAlignment);
+    const auto scaleBytes = dim("expanded_scale", 0) * dim("expanded_scale", 1) * dim("expanded_scale", 2);
+    op.workspace("comm_shmem")
+        .shape({cst(kSyncBytes) + alignedXBytes + scaleBytes})
+        .dtype(DType::U8)
         .poolHint(MemoryPool::ShmemRecyclable);
 
     // Communication side effects are not expressible through ordinary tensor
@@ -107,6 +96,9 @@ std::vector<mk::TileSize> MoeDispatchTilingFunc(
     tilingData.recvCapacityRows = tilingData.sendRows * tilingData.rankSize;
     tilingData.hiddenSize = static_cast<uint32_t>(xShape[1]);
     tilingData.scaleGroupsPerRow = static_cast<uint32_t>(scaleShape[1]);
+    const uint64_t xBytes = static_cast<uint64_t>(tilingData.sendRows) * tilingData.hiddenSize;
+    tilingData.stageScaleOffset = kSyncBytes +
+        ((xBytes + kPayloadAlignment - 1) / kPayloadAlignment) * kPayloadAlignment;
 
     // One repeated tile per peer rank. All outputs share the same execution
     // tile range, so every output must expose the same repeated tile count.

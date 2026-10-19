@@ -20,7 +20,7 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_combine_impl(
 {
     // inputs: 0 local_expert_output, 1 expert_cumsum_matrix
     // output: 2 returned_output
-    // workspaces: 3 stage_output, 4 sync_shmem
+    // workspace: 3 comm_shmem (sync prefix, then BF16 output payload)
     if (ios == nullptr || args == nullptr) {
         return;
     }
@@ -32,12 +32,13 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_combine_impl(
         return;
     }
 
+    __gm__ uint8_t *commShmem = reinterpret_cast<__gm__ uint8_t *>(io[3]);
     MoeCombine::Run(
         reinterpret_cast<__gm__ uint8_t *>(io[0]),
         reinterpret_cast<__gm__ int64_t *>(io[1]),
         reinterpret_cast<__gm__ uint8_t *>(io[2]),
-        reinterpret_cast<__gm__ uint8_t *>(io[3]),
-        reinterpret_cast<__gm__ int32_t *>(io[4]),
+        commShmem + mk::operators::moe_ep::kSyncBytes,
+        reinterpret_cast<__gm__ int32_t *>(commShmem),
         tiling,
         tileIdx);
 }

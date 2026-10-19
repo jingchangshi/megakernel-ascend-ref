@@ -7,11 +7,7 @@
 
 namespace mk::operators {
 namespace {
-
-constexpr int64_t kMaxRankSize = 8;
-constexpr int64_t kSyncFlagStride = 16;
-constexpr int64_t kSyncWords = 4 * kMaxRankSize * kSyncFlagStride;
-
+using namespace moe_ep;
 } // namespace
 
 mk::SchemaBuilder defineMoeCombineSchema()
@@ -20,7 +16,7 @@ mk::SchemaBuilder defineMoeCombineSchema()
     auto op = schemaBuilder("moe_combine")
                   .inputs("local_expert_output", "expert_cumsum_matrix")
                   .outputs("returned_output")
-                  .workspaces("stage_output", "sync_shmem");
+                  .workspaces("comm_shmem");
 
     const auto rankSize = dim("expert_cumsum_matrix", 1);
     op.output("returned_output")
@@ -28,14 +24,10 @@ mk::SchemaBuilder defineMoeCombineSchema()
         .shape({dim("local_expert_output", 0) / rankSize,
                 dim("local_expert_output", 1)})
         .poolHint(MemoryPool::Recyclable);
-    op.workspace("stage_output")
-        .like(op.input("local_expert_output"))
-        .shape({dim("local_expert_output", 0) / rankSize,
-                dim("local_expert_output", 1)})
-        .poolHint(MemoryPool::ShmemRecyclable);
-    op.workspace("sync_shmem")
-        .shape({cst(kSyncWords)})
-        .dtype(DType::I32)
+    op.workspace("comm_shmem")
+        .shape({cst(kSyncBytes) + dim("local_expert_output", 0) / rankSize *
+                dim("local_expert_output", 1) * cst(sizeof(uint16_t))})
+        .dtype(DType::U8)
         .poolHint(MemoryPool::ShmemRecyclable);
 
     // Peer writes and signals are side effects outside the ordinary tensor

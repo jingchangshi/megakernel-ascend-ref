@@ -260,14 +260,14 @@ int main(int argc, char **argv)
     bufferManager.bindOpHandles();
 
     const auto &workspaceIds = plan.tileOpIoByOp.at(0).workspaceTensorIds;
-    if (workspaceIds.size() != 3) {
-        std::cerr << "rank" << rank << ": expected three moe_dispatch workspaces\n";
+    if (workspaceIds.size() != 1) {
+        std::cerr << "rank" << rank << ": expected one packed moe_dispatch workspace\n";
         return 1;
     }
-    const int syncTensorId = workspaceIds[2];
+    const int syncTensorId = workspaceIds[0];
     void *syncPtr = bufferManager.devicePtr(syncTensorId);
     const size_t syncBytes = plan.memoryPlan.addrByTensor.at(syncTensorId).bytes;
-    aclrtMemsetAsync(syncPtr, syncBytes, 0, syncBytes, stream);
+    aclrtMemsetAsync(syncPtr, syncBytes, 0, mk::operators::moe_ep::kSyncBytes, stream);
     aclrtSynchronizeStream(stream);
     aclshmem_barrier_all();
 
