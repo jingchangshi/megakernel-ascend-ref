@@ -316,12 +316,23 @@ class Glm52Attention(nn.Module):
             model_args: ModelArgsGLM5,
             layer_id: int,
             prefix: str = "",
+            tp_size: int | None = None,
+            tp_rank: int | None = None,
     ):
         super().__init__()
         self.prefix = prefix
         self.layer_id = layer_id
         self.hidden_size = model_args.hidden_size
-        self.num_heads = model_args.num_attention_heads // dist.get_world_size()
+        self.tp_size = dist.get_world_size() if tp_size is None else tp_size
+        self.tp_rank = dist.get_rank() if tp_rank is None else tp_rank
+        if self.tp_size < 1 or not 0 <= self.tp_rank < self.tp_size:
+            raise ValueError("invalid TP size or rank for GLM Attention")
+        if self.tp_size > 1 and self.tp_size != dist.get_world_size():
+            raise NotImplementedError("TP subgroups are not implemented")
+        if model_args.num_attention_heads % self.tp_size:
+            raise ValueError("attention head count must be TP divisible")
+        self.world_size = self.tp_size
+        self.num_heads = model_args.num_attention_heads // self.tp_size
         self.q_lora_rank = model_args.q_lora_rank
         self.kv_lora_rank = model_args.kv_lora_rank
         self.qk_head_dim = model_args.qk_head_dim
@@ -336,7 +347,6 @@ class Glm52Attention(nn.Module):
         # kv_lora_rank + qk_rope_head_dim physical elements, its dot product
         # is algebraically the original qk_head_dim dot product.
         self.attention_scale = self.qk_head_dim ** -0.5
-        self.world_size = dist.get_world_size()
 
         # ── Q projection (low-rank absorbed) ──────────────────────────────
         # q_a_proj: hidden_size → q_lora_rank
@@ -388,8 +398,8 @@ class Glm52Attention(nn.Module):
                 model_args, layer_id, prefix=f"{prefix}.indexer",
             )
 
-        if self.world_size > 1:
-            self.all_reduce = AllReduce()
+        if self.tp_size > 1:
+            self.all_reduce = AllReduce(self.tp_size)
         self._alignment_tensors: dict[str, torch.Tensor] = {}
 
     def preprocess_weights(self):
@@ -598,7 +608,7 @@ class Glm52Attention(nn.Module):
             o_proj_local_output
         )
 
-        if self.world_size > 1:
+        if self.tp_size > 1:
             o_output = self.all_reduce(o_proj_local_output)
         else:
             o_output = o_proj_local_output
