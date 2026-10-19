@@ -79,18 +79,11 @@ inline[aicore] void notifyDownstream(__gm__ struct CounterSyncInfo *info, uint16
 #endif
 }
 
-#ifdef ENABLE_PLATFORM_A5
-// The current A5 regbase backend disables FFTS and lowers each rank-1 memref
-// to (allocated, aligned, offset, size, stride), followed by tile id/count.
-// This is the DEVICE-function ABI, not the global kernel launch ABI.
 using TritonFunc = void (*)(
     GM_ADDR, GM_ADDR, int64_t, int64_t, int64_t,
     GM_ADDR, GM_ADDR, int64_t, int64_t, int64_t,
     __gm__ int64_t *, __gm__ int64_t *, int64_t, int64_t, int64_t,
     int32_t, int32_t);
-#else
-using TritonFunc = void (*)(uint64_t, GM_ADDR, __gm__ int64_t *, int32_t, int32_t);
-#endif
 using AscendCFunc = void (*)(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t);
 using AscendCFuncSync = void (*)(__gm__ uint8_t *, __gm__ uint8_t *, uint16_t, uint16_t, MkSyncCtx);
 
@@ -273,16 +266,11 @@ inline[aicore] void InvokeTriton(__gm__ AicCtx *ctx, const TileInvocation &call,
     TritonFunc tritonFunc = reinterpret_cast<TritonFunc>(call.func);
     int32_t tileId = state.task.tileId;
     int32_t tileCount = state.task.tileCnt;
-#ifdef ENABLE_PLATFORM_A5
     auto ioTensors = reinterpret_cast<__gm__ int64_t *>(call.ios);
     // A5 regbase ABI: empty lock/workspace descriptors and a contiguous IO table.
     tritonFunc((GM_ADDR)0, (GM_ADDR)0, 0, 0, 1,
         usrWorkspace, usrWorkspace, 0, 0, 1,
         ioTensors, ioTensors, 0, ctx->ioCapacity, 1, tileId, tileCount);
-#else
-    tritonFunc(ctx->fftsAddr, usrWorkspace,
-        reinterpret_cast<__gm__ int64_t *>(call.ios), tileId, tileCount);
-#endif
 }
 
 template <bool PROFILE_AICORE, bool SAMPLE_COSTS, bool WAIT_FROM_GM, bool SEPARATE_INLINE_WAIT>

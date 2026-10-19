@@ -62,6 +62,80 @@ echo $MEGA_KERNEL_HOME
 # ── Python path (compiled bindings) ──────────────────────────────────────
 export PYTHONPATH="${MEGA_KERNEL_HOME}/../python/:${MEGA_KERNEL_HOME}/examples/models/qwen3-30B:${PYTHONPATH}"
 
+# ── triton_ascend (custom-patched build required) ────────────────────────
+# MegaKernel's triton operators depend on a custom-patched triton_ascend.
+# The patched wheel is bundled under whl/.
+# This check auto-detects the CPU architecture (aarch64 / x86_64), selects
+# the matching wheel, and verifies the installed binary by comparing the
+# sha256 of libtriton.so — the compiled C++ backend that contains all
+# source-level patches.  Hashing ~140 MB takes < 0.1 s when page-cached.
+_MK_ARCH="$(uname -m)"
+case "${_MK_ARCH}" in
+    aarch64) _MK_TRITON_ASCEND_WHEEL="${_SCRIPT_DIR}/whl/triton_ascend-3.2.2-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl"
+             _MK_LIBTRITON_EXPECTED_HASH="aa1365ac27881664d3f6183faef718338012963d76d54c408fe888493368a2fa" ;;
+    x86_64)  _MK_TRITON_ASCEND_WHEEL="${_SCRIPT_DIR}/whl/triton_ascend-3.2.2-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+             _MK_LIBTRITON_EXPECTED_HASH="00d4c73a8370a402a6e557ebea489b109128e366d8ec5d70d9400ae70c0abf53" ;;
+    *)       echo "[WARNING] Unsupported architecture: ${_MK_ARCH}"
+             _MK_TRITON_ASCEND_WHEEL=""
+             _MK_LIBTRITON_EXPECTED_HASH="" ;;
+esac
+export MK_TRITON_ASCEND_WHEEL="${_MK_TRITON_ASCEND_WHEEL}"
+
+python3 - "${_MK_TRITON_ASCEND_WHEEL}" "${_MK_LIBTRITON_EXPECTED_HASH}" "${_MK_ARCH}" <<'__MK_TRITON_CHECK__'
+import hashlib, os, sys, importlib.metadata
+
+WHEEL_PATH, EXPECTED_HASH, ARCH = sys.argv[1], sys.argv[2], sys.argv[3]
+EXPECTED_VERSION = "3.2.2"
+Y, R = "\033[33m", "\033[0m"
+
+def warn(msg):
+    print(f"{Y}[WARNING] {msg}{R}")
+
+if not WHEEL_PATH:
+    sys.exit(0)
+
+install_cmd = f'pip install --force-reinstall --no-deps "{WHEEL_PATH}"'
+
+# 1. Is triton_ascend installed?
+try:
+    version = importlib.metadata.version("triton-ascend")
+except importlib.metadata.PackageNotFoundError:
+    version = None
+
+if version is None:
+    warn("triton_ascend is not installed.\n"
+         f"  MegaKernel requires a custom-patched build ({ARCH}).\n"
+         f"  Install:  {install_cmd}")
+    sys.exit(0)
+
+# 2. Is the version correct?
+if version != EXPECTED_VERSION:
+    warn(f"triton_ascend {version} found, but MegaKernel needs patched "
+         f"{EXPECTED_VERSION} ({ARCH}).\n"
+         f"  Install:  {install_cmd}")
+    sys.exit(0)
+
+# 3. Does the compiled binary match our patched build?
+try:
+    import triton
+    libtriton = os.path.join(os.path.dirname(triton.__file__), "_C", "libtriton.so")
+    if not os.path.exists(libtriton):
+        warn(f"libtriton.so not found at {libtriton}\n"
+             f"  Install:  {install_cmd}")
+        sys.exit(0)
+    actual = hashlib.sha256(open(libtriton, "rb").read()).hexdigest()
+    if actual != EXPECTED_HASH:
+        warn(f"triton_ascend {EXPECTED_VERSION} ({ARCH}) is installed, but the "
+             f"compiled binary does not match MegaKernel's patched build.\n"
+             f"  Expected sha256: {EXPECTED_HASH}\n"
+             f"  Actual   sha256: {actual}\n"
+             f"  Install:  {install_cmd}")
+except ImportError:
+    warn("Failed to import triton. Ensure triton_ascend is properly installed.")
+except Exception as e:
+    warn(f"triton_ascend verification failed: {e}")
+__MK_TRITON_CHECK__
+
 # ── Summary ──────────────────────────────────────────────────────────────
 echo "============================================"
 echo " MegaKernel Environment Configuration"
@@ -86,4 +160,6 @@ echo "  MK_DEVICE_OS_PASS     = ${MK_DEVICE_OS_PASS}"
 echo ""
 echo "  LD_LIBRARY_PATH       = ${MEGA_KERNEL_HOME}:${MEGA_KERNEL_HOME}/lib:..."
 echo "  PYTHONPATH            = ${PYTHONPATH}"
+echo ""
+echo "  MK_TRITON_ASCEND_WHEEL= ${MK_TRITON_ASCEND_WHEEL}"
 echo "============================================"

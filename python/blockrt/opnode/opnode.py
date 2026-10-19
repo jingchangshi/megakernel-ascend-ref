@@ -134,7 +134,11 @@ class OpNode:
     # ── Helper methods ─────────────────────────────────────────────────────
 
     def to_kernel_hash(self) -> KernelHashInfo:
-        return KernelHashInfo(self.kernel_name, self.constexprs)
+        return KernelHashInfo(
+            self.kernel_name,
+            self.constexprs,
+            mk_kernel=self.kernel_bundle.mk_kernel if self.kernel_bundle else True,
+        )
 
     def get_qualified_name(self) -> str:
         return self.op_name

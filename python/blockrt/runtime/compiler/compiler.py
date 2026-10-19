@@ -11,7 +11,7 @@ from triton.runtime import JITFunction
 logger = logging.getLogger(__name__)
 
 
-def compile_aicore_kernel(fn: Callable, binary_path: Path, metadata_path: Path, constexprs: Dict, signature: Dict | None = None, global_kernel: bool=False):
+def compile_aicore_kernel(fn: Callable, binary_path: Path, metadata_path: Path, constexprs: Dict, signature: Dict | None = None, global_kernel: bool=False, mk_kernel: bool = True):
     """
     Compile a Triton kernel and save it to a binary file.
 
@@ -36,7 +36,7 @@ def compile_aicore_kernel(fn: Callable, binary_path: Path, metadata_path: Path, 
     )
 
     # Compile kernel (non-global, suitable for use in libraries)
-    compiled_kernel = compile(src, options={"global_kernel": global_kernel})
+    compiled_kernel = compile(src, options={"global_kernel": global_kernel, "mk_kernel": mk_kernel})
 
     # Determine binary content: prefer .npubin (standard), fallback to .kernel if needed
     kernel_binary = getattr(compiled_kernel, 'npubin', getattr(compiled_kernel, 'kernel', None))
@@ -88,7 +88,7 @@ class KernelCompiler:
         binary_path = cache_dir / self.BINARY_NAME
         metadata_path = cache_dir / self.METADATA_NAME
         assert triton_fn is not None, f"No triton fn for kernel {config.kernel_name}"
-        compile_aicore_kernel(triton_fn, binary_path, metadata_path, config.constexprs)
+        compile_aicore_kernel(triton_fn, binary_path, metadata_path, config.constexprs, mk_kernel=config.mk_kernel)
         binary_size = binary_path.stat().st_size
         # 准备元数据
         full_compile_data = {

@@ -161,7 +161,10 @@ def main() -> None:
     run_case(device, num_tokens=8, n_h=1, hd=128, rope_dim=64,
              is_neox_style=False, label="glm5.2-indexer-k")
     run_glm52_pair(device)
-    run_glm52_rope_quant(device)
+    # run_glm52_rope_quant requires dynamic_quant_v2, which is only built on A5.
+    # Skip on A3 (ENABLE_PLATFORM_A5 != ON).
+    if os.environ.get("ENABLE_PLATFORM_A5", "OFF").upper() == "ON":
+        run_glm52_rope_quant(device)
 
 
 if __name__ == "__main__":
