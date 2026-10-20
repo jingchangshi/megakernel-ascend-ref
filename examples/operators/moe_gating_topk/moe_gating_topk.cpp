@@ -59,7 +59,7 @@ int main() {
     GraphBuilder gb;
     int64_t row = 8;
     int64_t col = 256;
-    int64_t k = 2;
+    int64_t k = 8;
     int64_t coreNum = 8;
     int64_t addBias = 1;
     int64_t kGroup = 1;
