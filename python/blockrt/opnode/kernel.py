@@ -16,11 +16,13 @@ class KernelHashInfo:
 
     kernel_name: str
     constexprs: Dict[str, Any] = field(default_factory=dict)
+    mk_kernel: bool = True
 
     def __post_init__(self) -> None:
         hash_dict = {
             "kernel_name": self.kernel_name,
             "constexprs": self.constexprs,
+            "mk_kernel": self.mk_kernel,
         }
         config_str = json.dumps(hash_dict, sort_keys=True, default=str)
         hash_val = hashlib.sha256(config_str.encode("utf-8")).hexdigest()[:16]
@@ -30,6 +32,7 @@ class KernelHashInfo:
         return {
             "kernel_name": self.kernel_name,
             "constexprs": self.constexprs,
+            "mk_kernel": self.mk_kernel,
         }
 
     def to_hash(self) -> str:
@@ -43,6 +46,7 @@ class KernelHashInfo:
         return cls(
             kernel_name=data["kernel_name"],
             constexprs=data.get("constexprs", {}),
+            mk_kernel=data.get("mk_kernel", True),
         )
 
     @classmethod
@@ -88,3 +92,4 @@ class KernelBundle:
     kernel_type: KernelType | None = None
     schema_fn: Callable | None = None
     tiling_fn: Callable | None = None
+    mk_kernel: bool = True
