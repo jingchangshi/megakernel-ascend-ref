@@ -8,6 +8,7 @@ struct MoeInitRoutingOpArgs;
 
 #include "register_moe_init_routing_v3.h"
 
+#include <algorithm>
 #include <iostream>
 #include <vector>
 #include <cmath>
@@ -128,8 +129,8 @@ int main()
     GraphBuilder gb;
 
     int64_t numTokens = 8;   // n
-    int64_t numExperts = 256;
-    int64_t k = 8;           // top-k
+    int64_t numExperts = 8;
+    int64_t k = 2;           // top-k
     int64_t hiddenSize = 6144;
     int64_t activeRows = numTokens;
     int64_t nk = numTokens * k;
@@ -139,11 +140,16 @@ int main()
     GraphTensor x = gb.tensor("x", {numTokens, hiddenSize}, DType::BF16).pool(MemoryPool::Recyclable);
     GraphTensor expertx = gb.tensor("expertIdx", {numTokens, k}, DType::I32).pool(MemoryPool::Recyclable);
     GraphTensor expandedRowIdx = gb.tensor("expandedRowIdx", {nk}, DType::I32).pool(MemoryPool::Recyclable);
+    const int64_t alignedRows = ((nk + 7) / 8) * 8;
+    const int64_t alignedExperts = ((numExperts + 7) / 8) * 8;
+    const int64_t scratchElements =
+        alignedRows * 2 + alignedExperts + 1;
     GraphTensor sortScratch =
-        gb.tensor("sortExpertAndTokenCount", {4096}, DType::I32).pool(MemoryPool::Recyclable);
+        gb.tensor("sortExpertAndTokenCount", {scratchElements}, DType::I32).pool(MemoryPool::Recyclable);
 
     OpAttributes attrs;
     attrs.items["active_rows"] = std::vector<int64_t>{activeRows};
+    attrs.items["num_experts"] = numExperts;
 
     auto op_result = gb.addOpWithShapeInfer("moe_init_routing_v3", "moe_init_routing_v3",
         {x.id(), expertx.id(), expandedRowIdx.id(), sortScratch.id()}, attrs);
@@ -168,26 +174,43 @@ int main()
 
     std::vector<int32_t> hostExpertIdx(nk);
     std::vector<int32_t> hostExpandedRowIdx(nk);
-    for (int64_t i = 0; i < nk; i++) {
-        hostExpertIdx[i] = static_cast<int32_t>((i * 3) % numExperts); // unused by gather kernel
-        // SCATTER(rowIdxType=1): kernel reads per-output source index from here,
-        // srcRow = expandedRowIdx[i]/k. i=0..63 -> srcRow 0..7 (within n=8).
-        hostExpandedRowIdx[i] = static_cast<int32_t>(i);
+    for (int64_t token = 0; token < numTokens; ++token) {
+        for (int64_t topk = 0; topk < k; ++topk) {
+            hostExpertIdx[token * k + topk] =
+                static_cast<int32_t>((token * 3 + topk * 5) % numExperts);
+        }
+    }
+
+    std::vector<int64_t> packedOrder(nk);
+    for (int64_t i = 0; i < nk; ++i) packedOrder[i] = i;
+    std::stable_sort(packedOrder.begin(), packedOrder.end(),
+        [&](int64_t lhs, int64_t rhs) {
+            if (hostExpertIdx[lhs] != hostExpertIdx[rhs]) {
+                return hostExpertIdx[lhs] < hostExpertIdx[rhs];
+            }
+            return lhs < rhs;
+        });
+    for (int64_t packed = 0; packed < nk; ++packed) {
+        const int64_t srcTokenMajor = packedOrder[packed];
+        const int64_t token = srcTokenMajor / k;
+        const int64_t topk = srcTokenMajor % k;
+        hostExpandedRowIdx[topk * numTokens + token] =
+            static_cast<int32_t>(packed);
     }
 
     // sortExpertAndTokenCount is read by the kernel at fixed offsets.
-    //   Align(nk,4)   = 64 : (GATHER mode only) per-output source-row index values start here
-    //   Align(nk,4)*2 + Align(actualExpertNum,4) = 128 + 256 = 384:
+    //   Align(nk,4): destination(sorted row) -> source(token-major row)
+    //   Align(nk,4)*2 + Align(actualExpertNum,4):
     //                       expertTotalCount (= nk) is read here via GetValue(0)
-    // rowIdxType=1(SCATTER): the per-output source indices are read from the
-    //   expandedRowIdx input, NOT from this scratch region.
-    int64_t alignIdx = (nk * 4 + 31) / 32 * 32 / 4; // Align(nk,4) = 64
-    int64_t actualExpertNum = 256; // must match tiling (DoOpTiling writes expertNum=256)
+    // The public expandedRowIdx is the K-major inverse map for finalize; the
+    // gather kernel deliberately consumes the scratch permutation instead.
+    int64_t alignIdx = (nk * 4 + 31) / 32 * 32 / 4;
+    int64_t actualExpertNum = numExperts;
     int64_t countOffset =
-        alignIdx * 2 + (actualExpertNum * 4 + 31) / 32 * 32 / 4; // + Align(actualExpertNum,4) = 256 -> 384
-    std::vector<int32_t> hostScratch(4096, 0);
+        alignIdx * 2 + (actualExpertNum * 4 + 31) / 32 * 32 / 4;
+    std::vector<int32_t> hostScratch(scratchElements, 0);
     for (int64_t i = 0; i < nk; i++) {
-        hostScratch[alignIdx + i] = static_cast<int32_t>(i); // GATHER-mode value (unused in SCATTER)
+        hostScratch[alignIdx + i] = static_cast<int32_t>(packedOrder[i]);
     }
     hostScratch[countOffset] = static_cast<int32_t>(nk); // expertTotalCount
 
@@ -197,7 +220,9 @@ int main()
     std::vector<uint8_t> goldenX(nk * hiddenSize);
     std::vector<uint8_t> goldenScale(nk * scaleCols);
     std::vector<int32_t> rowIdxValue(nk);
-    for (int64_t i = 0; i < nk; i++) rowIdxValue[i] = hostExpandedRowIdx[i]; // SCATTER mode source
+    for (int64_t i = 0; i < nk; i++) {
+        rowIdxValue[i] = static_cast<int32_t>(packedOrder[i]);
+    }
     goldenMoeGatherMxfp8(hostX, numTokens, k, hiddenSize, rowIdxValue, goldenX, goldenScale);
 
     // -----------------------------------------------------------------------

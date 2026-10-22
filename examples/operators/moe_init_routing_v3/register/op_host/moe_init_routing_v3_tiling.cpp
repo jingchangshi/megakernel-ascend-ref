@@ -92,9 +92,15 @@ uint64_t MoeInitRoutingTilingBase::GetUserWorkspace()
 }
 
 TilingStatus MoeInitRoutingTilingBase::DoTiling(MoeInitRoutingV3TilingData* TilingData, const char* OpName,
-                                                size_t active_rows, std::vector<MoeInitRoutingTensorShape> InputShape,
+                                                int64_t numExperts, size_t active_rows, std::vector<MoeInitRoutingTensorShape> InputShape,
                                                 std::vector<MoeInitRoutingTensorShape> OutputShape)
 {
+    if (numExperts <= 0) {
+        return TilingStatus::TILING_FAILED;
+    }
+    expertNum = numExperts;
+    expertStart = 0;
+    expertEnd = numExperts;
     auto ret = GetShapeAttrsInfo(OpName, active_rows, InputShape, OutputShape);
     if (ret != TilingStatus::TILING_SUCCESS) {
         return ret;

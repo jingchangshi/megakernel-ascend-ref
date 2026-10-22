@@ -92,9 +92,15 @@ uint64_t MoeSortExpertIdxAndTokenCountTilingBase::GetUserWorkspace()
 }
 
 TilingStatus MoeSortExpertIdxAndTokenCountTilingBase::DoTiling(MoeSortExpertIdxAndTokenCountTilingData* TilingData, const char* OpName,
-                                                size_t active_rows, std::vector<MoeSortExpertIdxAndTokenCountTensorShape> InputShape,
+                                                int64_t numExperts, size_t active_rows, std::vector<MoeSortExpertIdxAndTokenCountTensorShape> InputShape,
                                                 std::vector<MoeSortExpertIdxAndTokenCountTensorShape> OutputShape)
 {
+    if (numExperts <= 0) {
+        return TilingStatus::TILING_FAILED;
+    }
+    expertNum = numExperts;
+    expertStart = 0;
+    expertEnd = numExperts;
     auto ret = GetShapeAttrsInfo(OpName, active_rows, InputShape, OutputShape);
     if (ret != TilingStatus::TILING_SUCCESS) {
         return ret;

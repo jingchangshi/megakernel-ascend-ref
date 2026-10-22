@@ -135,6 +135,10 @@ function(mk_add_operator OP_NAME ARCH_KIND)
         "${OP_HOST_DIR}/*.hpp"
         "${OP_HOST_DIR}/*.h")
 
+    if(OP_NAME MATCHES "^moe_(dispatch|combine|metadata_exchange)$")
+        list(APPEND KERNEL_HEADERS "${CMAKE_CURRENT_SOURCE_DIR}/common/moe_ep_workspace.h")
+    endif()
+
     set(KERNEL_TMP_OBJ "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}/register/${OP_NAME}.tmp.o")
     set(KERNEL_OBJ "${CMAKE_CURRENT_BINARY_DIR}/${OP_NAME}/register/${OP_NAME}.o")
 
@@ -616,6 +620,13 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_example(quant_lightning_indexer)
     mk_add_example_with_shmem(all_gather)
     mk_add_operator(all_gather vec)
+    mk_add_example_with_shmem(moe_dispatch)
+    mk_add_operator(moe_dispatch vec)
+    mk_add_example_with_shmem(moe_combine)
+    mk_add_operator(moe_combine vec)
+    mk_add_example_with_shmem(moe_metadata_exchange)
+    mk_add_operator(moe_metadata_exchange vec)
+    mk_add_operator(moe_finalize_routing_v2 vec)
     mk_add_operator(add_rms_norm vec)
     mk_add_example_with_shmem(all_reduce)
     mk_add_operator(all_reduce vec)
@@ -643,7 +654,6 @@ if (DEFINED ENV{ENABLE_PLATFORM_A5} AND "$ENV{ENABLE_PLATFORM_A5}" STREQUAL "ON"
     mk_add_operator(cumsum vec)
     mk_add_example(cumsum)
     mk_add_operator(compact_active_experts vec)
-    mk_add_operator(moe_finalize_routing_v2 vec)
     mk_add_example(moe_finalize_routing_v2)
     mk_add_operator(moe_init_routing_v3 vec)
     mk_add_example(moe_init_routing_v3)

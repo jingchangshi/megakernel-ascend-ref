@@ -2,22 +2,44 @@ import torch
 import torch.nn as nn
 
 
+class MoeEPCommunication(nn.Module):
+    """Coarse Dispatch/Combine around local expert computation."""
+
+    def __init__(self, ep_size, ep_rank):
+        super().__init__()
+        self.ep_size = ep_size
+        self.ep_rank = ep_rank
+
+    def forward(self, expanded_x, expanded_scale, global_cumsum):
+        matrix = torch.ops.mk_ascendc.moe_metadata_exchange(
+            global_cumsum, self.ep_rank, self.ep_size
+        )
+        recv_x, recv_scale, local_cumsum, active = torch.ops.mk_ascendc.moe_dispatch(
+            expanded_x, expanded_scale, matrix, self.ep_rank, self.ep_size
+        )
+        return recv_x, recv_scale, local_cumsum, active, matrix
+
+    def combine(self, local_output, matrix):
+        return torch.ops.mk_ascendc.moe_combine(
+            local_output, matrix, self.ep_rank, self.ep_size
+        )
+
+
 class MoeInitRouting(nn.Module):
     def __init__(self, num_experts = 256):
         super().__init__()
         
         self.num_experts = num_experts
     def forward(self, x, expert_idx):
-        sort_expert_and_token_count, expanded_row_idx, expanded_expert_idx, active_experts = torch.ops.mk_ascendc.moe_sort_expertidx_and_token_count(expert_idx, self.num_experts)
+        sort_expert_and_token_count, expanded_row_idx, local_expert_cumsum, active_experts = torch.ops.mk_ascendc.moe_sort_expertidx_and_token_count(expert_idx, self.num_experts)
         expended_x, expended_x_scale = torch.ops.mk_ascendc.moe_init_routing(x, expert_idx, expanded_row_idx, sort_expert_and_token_count, self.num_experts)
-        return expended_x, expanded_row_idx, expanded_expert_idx, expended_x_scale, active_experts
+        return expended_x, expanded_row_idx, local_expert_cumsum, expended_x_scale, active_experts
 
 class MoeGating(nn.Module):
     def __init__(self, prefix = "", topk = 8, dtype = torch.bfloat16, hidden_size = 2048, num_experts = 256, with_bias = False):
         super().__init__()
         self.topk = topk
         self.prefix = prefix
-        assert(topk == 8)
         self.e_score_correction_bias = None
         if with_bias:
             # router_logits is FP32 (matmul_f32_bf16), and moe_gating_topk
@@ -47,8 +69,8 @@ class MoeGating(nn.Module):
         elif (self.workspace.shape != workspace_shape) or (self.workspace.dtype != torch.float32):
             self.workspace = torch.empty(workspace_shape, dtype = torch.float32, device = x.device)
         if self.e_score_correction_bias is None:
-            # self.e_score_correction_bias = torch.zeros(self.num_experts, dtype = x.dtype)
-            self.e_score_correction_bias = torch.zeros(x.shape[1], dtype = x.dtype)
+            self.e_score_correction_bias = torch.zeros(
+                self.num_experts, dtype=torch.float32, device=x.device)
         # moe_gating_topk is an FP32-input A5 kernel.  The generic
         # matmul_colmajor path preserves the BF16 activation dtype, so feeding
         # its output to moe_gating_topk makes the kernel reinterpret packed
@@ -74,7 +96,9 @@ class MoeGating(nn.Module):
                     f"got {router_logits_override.dtype}"
                 )
             router_input = router_logits_override
-        topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(router_input, self.e_score_correction_bias, self.workspace)
+        topk_out, expert_idx_out, norm_out = torch.ops.mk_ascendc.moe_gating_topk(
+            router_input, self.e_score_correction_bias, self.workspace,
+            self.topk)
         return topk_out, expert_idx_out, norm_out
 
 class MoeFinalizeRouting(nn.Module):

@@ -103,7 +103,7 @@ class Linear(nn.Module):
 
 
 class ParallelLinear(nn.Module):
-    """Distributed linear — row/column partitioned with all_gather."""
+    """TP-partitioned linear; EP ranks own independent model inputs."""
 
     def __init__(
         self,
@@ -112,18 +112,26 @@ class ParallelLinear(nn.Module):
         major: str = "row",
         dtype: torch.dtype = torch.bfloat16,
         total_tiles: int = -1,
+        tp_size: int | None = None,
+        tp_rank: int | None = None,
     ):
         super().__init__()
-        self.rank = dist.get_rank()
-        self.world_size = dist.get_world_size()
+        self.tp_size = dist.get_world_size() if tp_size is None else tp_size
+        self.tp_rank = dist.get_rank() if tp_rank is None else tp_rank
+        if self.tp_size < 1 or not 0 <= self.tp_rank < self.tp_size:
+            raise ValueError("invalid TP size or rank for ParallelLinear")
+        if self.tp_size > 1 and self.tp_size != dist.get_world_size():
+            raise NotImplementedError("TP subgroups are not implemented")
+        if out_dim % self.tp_size:
+            raise ValueError("ParallelLinear output dimension must be TP divisible")
         if major == "row":
-            out_dim = out_dim // self.world_size
+            out_dim = out_dim // self.tp_size
             self.weight = nn.Parameter(torch.empty(in_dim, out_dim, dtype=dtype))
         else:
-            out_dim = out_dim // self.world_size
+            out_dim = out_dim // self.tp_size
             self.weight = nn.Parameter(torch.empty(out_dim, in_dim, dtype=dtype))
-        self.rank = dist.get_rank()
-        self.world_size = dist.get_world_size()
+        self.rank = self.tp_rank
+        self.world_size = self.tp_size
         self.major = major
         self.dtype = dtype
         self.total_tiles = total_tiles
@@ -138,10 +146,10 @@ class ParallelLinear(nn.Module):
                 raise RuntimeError(f"ParallelLinear {self.dtype=} not supported")
         else:
             if self.dtype == torch.bfloat16:
-                out = torch.ops.mk_ascendc.matmul_colmajor(hidden_states, self.weight, self.world_size, self.total_tiles)
+                out = torch.ops.mk_ascendc.matmul_colmajor(hidden_states, self.weight, self.tp_size, self.total_tiles)
             else:
                 raise RuntimeError(f"ParallelLinear {self.dtype=} not supported")
-        if self.world_size > 1:
+        if self.tp_size > 1:
             return torch.ops.mk_ascendc.all_gather(out, dim=1)
         return out
 

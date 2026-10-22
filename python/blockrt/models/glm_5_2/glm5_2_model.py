@@ -67,7 +67,7 @@ class Embedding(nn.Module):
         )
 
         if tp_size > 1:
-            self.all_reduce = AllReduce()
+            self.all_reduce = AllReduce(tp_size)
 
     def forward(self, indices: Tensor) -> Tensor:
         # Keep the TP=1 path as a single capture-aware operator.  Applying
@@ -117,10 +117,14 @@ class _Glm52ModelCore(nn.Module):
     ``model.`` prefix (everything except ``lm_head``).
     """
 
-    def __init__(self, model_args: ModelArgsGLM5, tp_size: int = 1, tp_rank: int = 0):
+    def __init__(self, model_args: ModelArgsGLM5,
+                 tp_size: int = 1, tp_rank: int = 0,
+                 ep_size: int = 1, ep_rank: int = 0):
         super().__init__()
         self.tp_size = tp_size
         self.tp_rank = tp_rank
+        self.ep_size = ep_size
+        self.ep_rank = ep_rank
         self.embed_tokens = Embedding(
             model_args.vocab_size, model_args.hidden_size, 1, 0,
         ) # 算子补全前embedding不开启多TP
@@ -133,7 +137,9 @@ class _Glm52ModelCore(nn.Module):
             is_moe = i >= model_args.first_k_dense_replace
             layers.append(Glm52DecoderLayer(
                 model_args, is_moe_layer=is_moe, layer_id=i,
-                prefix=f"model.layers.{i}" , tp_size= self.tp_size, tp_rank = self.tp_rank
+                prefix=f"model.layers.{i}",
+                tp_size=self.tp_size, tp_rank=self.tp_rank,
+                ep_size=self.ep_size, ep_rank=self.ep_rank,
             ))
         self.layers = nn.ModuleList(layers)
 
@@ -214,16 +220,22 @@ class Glm52MegaModel(nn.Module):
         weights_dict: Optional[Dict[str, Tensor]] = None,
         tp_size: int = 1,
         tp_rank: int = 0,
+        ep_size: int = 1,
+        ep_rank: int = 0,
     ):
         super().__init__()
         self.tp_rank = tp_rank
         self.model_args = model_args
 
         # Transformer body — produces the ``model.`` prefix in param names.
-        self.model = _Glm52ModelCore(model_args, tp_size=tp_size, tp_rank=tp_rank)
+        self.model = _Glm52ModelCore(
+            model_args, tp_size=tp_size, tp_rank=tp_rank,
+            ep_size=ep_size, ep_rank=ep_rank,
+        )
         # LM head stays at top level (HF stores it as ``lm_head.weight``).
         self.lm_head = ParallelLinear(
             model_args.hidden_size, model_args.vocab_size, "col",
+            tp_size=tp_size, tp_rank=tp_rank,
         )
 
     # ── Forward ───────────────────────────────────────────────────────────
@@ -246,4 +258,3 @@ class Glm52MegaModel(nn.Module):
             return self.lm_head(hidden_states)
         finally:
             _reset_layer_id(_lm_token)
-

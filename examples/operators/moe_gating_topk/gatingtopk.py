@@ -4,8 +4,9 @@ import numpy as np
 
 
 
-x = np.random.uniform(0, 2, (8, 256)).astype(np.float32)
-bias = np.random.uniform(0, 2, (256,)).astype(np.float32)
+rng = np.random.default_rng(42)
+x = rng.uniform(0, 2, (8, 256)).astype(np.float32)
+bias = rng.uniform(0, 2, (256,)).astype(np.float32)
 x.tofile("./x.bin")
 bias.tofile("./bias.bin")
 # torch.set_printoptions(
@@ -27,7 +28,7 @@ bias_tensor = torch.tensor(bias).to("npu:0")
 # torch_npu golden calculation.
 x_golden_tensor = x_tensor.to(torch.bfloat16).to(torch.float32)
 
-k = 8
+k = 2
 k_group = 1
 group_count = 1
 group_select_mode = 1

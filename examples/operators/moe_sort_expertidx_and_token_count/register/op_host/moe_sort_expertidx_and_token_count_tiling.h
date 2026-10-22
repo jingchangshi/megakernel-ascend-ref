@@ -143,7 +143,8 @@ class MoeSortExpertIdxAndTokenCountTilingBase {
  public:
   explicit MoeSortExpertIdxAndTokenCountTilingBase() {}
   ~MoeSortExpertIdxAndTokenCountTilingBase() = default;
-  TilingStatus DoTiling(MoeSortExpertIdxAndTokenCountTilingData *TilingData, const char* OpName, size_t active_rows,
+  TilingStatus DoTiling(MoeSortExpertIdxAndTokenCountTilingData *TilingData, const char* OpName,
+                                                int64_t numExperts, size_t active_rows,
                                                 std::vector<MoeSortExpertIdxAndTokenCountTensorShape> InputShape, std::vector<MoeSortExpertIdxAndTokenCountTensorShape> OutputShape);
   uint64_t GetUserWorkspace();
 
@@ -190,9 +191,9 @@ class MoeSortExpertIdxAndTokenCountTilingBase {
   int64_t mrgSortListMaxElement = 1024;
   int64_t totalLength = 0;
   int64_t activateNum = 0;
-  int64_t expertEnd = 256;
+  int64_t expertEnd = 0;
   int64_t expertStart = 0;
-  int64_t expertNum = 256;
+  int64_t expertNum = 0;
   int64_t expertTokensNumType = 1;
   int64_t expertTokensNumFlag = 1;
   int64_t dropPadMode = 0;

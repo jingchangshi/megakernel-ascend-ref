@@ -1,4 +1,4 @@
-"""GLM5.2 forward test with TP support.
+"""GLM5.2 forward test with EP and TP support.
 
 Single-process (TP=1):
     python test_forward.py
@@ -6,9 +6,13 @@ Single-process (TP=1):
 Multi-process TP2 (run in separate terminals):
     python test_forward.py --tp_size 2 --rank 0 --device_id 0
     python test_forward.py --tp_size 2 --rank 1 --device_id 1
+
+EP2 on devices 0,1 (from the repository root):
+    bash examples/models/glm_5_2/run_ep.sh 0 1
 """
 
 import argparse
+import os
 from pathlib import Path
 import sys
 import torch
@@ -18,6 +22,7 @@ from blockrt.models.glm_5_2.glm5_2 import Glm52MegaKernel
 from blockrt.models.glm_5_2.weight_loader import load_glm5_2_weights
 from blockrt.models.glm_5_2.model_args import ModelArgsGLM5, ForwardBatchInfo
 from blockrt.dist.utils import init_shemm
+from blockrt.models.glm_5_2.parallel import ParallelTopology
 from blockrt.scheduling import SCHEDULING_MODE
 import numpy as np
 import time
@@ -37,9 +42,10 @@ def main():
     parser = argparse.ArgumentParser(description="GLM5.2 forward test")
     parser.add_argument("--model-path", default=MODEL_PATH, help="GLM5.2 checkpoint directory")
     parser.add_argument("--tp_size", type=int, default=1, help="Tensor parallelism degree")
-    parser.add_argument("--rank", type=int, default=0, help="Rank within TP group")
+    parser.add_argument("--ep_size", type=int, default=1, help="Expert parallelism degree")
+    parser.add_argument("--rank", type=int, default=0, help="Global process rank")
     parser.add_argument("--device_id", type=int, default=3,
-                        help="NPU device ID (defaults to rank %% available_devices)")
+                        help="NPU device ID (default: 3; EP launcher supplies each rank explicitly)")
     parser.add_argument("--num_layers", type=int, default=15,
                         help="Number of transformer layers to build")
     parser.add_argument("--iterations", type=int, default=100,
@@ -97,28 +103,34 @@ def main():
 
     dump_enable = args.dump
 
-    tp_size = args.tp_size
-    rank = args.rank
+    topology = ParallelTopology(ep_size=args.ep_size, tp_size=args.tp_size, world_rank=args.rank)
+    tp_size, tp_rank = topology.tp_size, topology.tp_rank
+    ep_size, ep_rank = topology.ep_size, topology.ep_rank
+    rank, world_size = topology.world_rank, topology.world_size
+    elastic_launch = "TORCHELASTIC_RUN_ID" in os.environ or "TORCHELASTIC_USE_AGENT_STORE" in os.environ
+    if elastic_launch and (rank, world_size) != (int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])):
+        raise ValueError("EP/TP topology differs from torchrun rank/world size")
 
     # ── Device setup ─────────────────────────────────────────────────────
     num_devices = torch.npu.device_count()
     device_id = args.device_id if args.device_id is not None else rank % num_devices
     device = torch.device(f"npu:{device_id}")
     torch.npu.set_device(device)
-    print(f"[rank {rank}/{tp_size}] device=npu:{device_id}  num_devices={num_devices}", flush=True)
+    print(f"[rank {rank}/{world_size}] ep={ep_rank}/{ep_size} tp={tp_rank}/{tp_size} device=npu:{device_id} num_devices={num_devices}", flush=True)
 
     # ── Distributed init ─────────────────────────────────────────────────
     dist.init_process_group(
         backend="hccl",
-        init_method="tcp://127.0.0.1:8874",
+        init_method="env://" if elastic_launch else "tcp://127.0.0.1:8874",
         rank=rank,
-        world_size=tp_size,
+        world_size=world_size,
     )
-    init_shemm(rank, tp_size)
+    init_shemm(rank, world_size)
 
     # ── Load weights (TP2 splits weights by rank) ───────────────────────
     modle_args = ModelArgsGLM5()
     modle_args.num_hidden_layers = args.num_layers
+    modle_args.ep_size = ep_size
     num_layers = modle_args.num_hidden_layers
     print(
         f"[rank {rank}] num_layers={args.num_layers} iterations={args.iterations}",
@@ -132,7 +144,9 @@ def main():
             model_args=modle_args,
             device=str(device),
             tp_size=tp_size,
-            tp_rank=rank,
+            tp_rank=tp_rank,
+            ep_size=ep_size,
+            ep_rank=ep_rank,
         )
     else:
         print(
@@ -143,7 +157,10 @@ def main():
         glm52_weight = None
 
     # ── Create model ─────────────────────────────────────────────────────
-    glm5_mega = Glm52MegaKernel(modle_args, glm52_weight, tp_size=tp_size, tp_rank=rank)
+    glm5_mega = Glm52MegaKernel(
+        modle_args, glm52_weight, tp_size=tp_size, tp_rank=tp_rank,
+        ep_size=ep_size, ep_rank=ep_rank,
+    )
 
     batch_sizes = (
         [int(value) for value in args.batch_sizes.split(",") if value.strip()]

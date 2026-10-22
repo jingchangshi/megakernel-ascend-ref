@@ -54,6 +54,8 @@ struct GatherOutComputeTilingData {
 };
 #pragma pack()
 
+#ifndef MK_MOE_V3_ARCH35_GATHER_OUT_COMPUTE_TILING_DATA_DEFINED
+#define MK_MOE_V3_ARCH35_GATHER_OUT_COMPUTE_TILING_DATA_DEFINED
 #pragma pack(1)
 struct MoeV3Arch35GatherOutComputeTilingData {
     int64_t needCoreNum{0};
@@ -73,6 +75,7 @@ struct MoeV3Arch35GatherOutComputeTilingData {
     int64_t useCompactGatherOutDropPad{0};
 };
 #pragma pack()
+#endif
 
 #pragma pack(1)
 struct MoeExpertTokensCountTilingData {
