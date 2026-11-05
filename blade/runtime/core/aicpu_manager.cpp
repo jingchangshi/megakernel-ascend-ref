@@ -2020,20 +2020,18 @@ extern "C" int testFunc(void* _args)
 #endif
     }
     if (!tid) {
-        for (uint32_t i = 0; i < totalHSCnt; i++) {
-            auto& x = al[i];
-            if (g_lctx.coreInfo[x.globalBlockID].al == nullptr) {
+        for (auto& cleanupCore : g_lctx.coreInfo) {
+            if (cleanupCore.al == nullptr) {
                 continue;
             }
-            setReg32(x.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
+            setReg32(cleanupCore.globalBlockID, REG_SPR_FAST_PATH_ENABLE, REG_SPR_FAST_PATH_CLOSE);
         }
         mb();
-        for (uint32_t i = 0; i < totalHSCnt; i++) {
-            auto& x = al[i];
-            if (g_lctx.coreInfo[x.globalBlockID].al == nullptr) {
+        for (auto& cleanupCore : g_lctx.coreInfo) {
+            if (cleanupCore.al == nullptr) {
                 continue;
             }
-            __atomic_store_n(&x.dfxSts, STAGE_QUIT_ACK, __ATOMIC_RELEASE);
+            __atomic_store_n(&cleanupCore.al->dfxSts, STAGE_QUIT_ACK, __ATOMIC_RELEASE);
         }
 
 #if MEGAKERNEL_KO_ENABLE
