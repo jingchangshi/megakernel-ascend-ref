@@ -248,18 +248,16 @@ class DSAIndexer(nn.Module):
         idx_q = self.wq_b(q_lora_output, q_scale)
         wk = self.wk(hidden_state) #14
         idx_k = self.k_norm(wk, self.epsilon)
-        idx_k_shape = idx_k.shape
-        idx_q, idx_q_scale = self._rope_quant(
-            idx_q.reshape(-1, self.index_n_heads, self.index_head_dim),
-            index_cos_sin_cache,
+        idx_q, idx_k = ops.indexer_rope(
             index_rope_positions,
-        )
-        idx_k, idx_k_scale = self._rope_quant(
-            idx_k.reshape(-1, 1, self.index_head_dim),
+            idx_q,
+            idx_k,
             index_cos_sin_cache,
-            index_rope_positions,
         )
-        idx_k = idx_k.reshape(idx_k_shape)
+        idx_q, idx_q_scale, _ = ops.dynamic_quant_v2(
+            idx_q.reshape(-1, self.index_head_dim)
+        )
+        idx_k, idx_k_scale, _ = ops.dynamic_quant_v2(idx_k)
 
         index_k_buffer = ops.scatter_update(index_k_buffer[self.layer_id], slot_mapping, idx_k)
         index_k_scale_buffer = ops.scatter_update(index_k_scale_buffer[self.layer_id], slot_mapping, idx_k_scale.reshape(-1, 1))
