@@ -172,7 +172,9 @@ class Glm52MTPGraphRunner(nn.Module):
             # These tensors cross the MegaKernel/SGLang ABI.  They are graph
             # outputs even when no later captured op consumes them, and their
             # eager storage must stay alive for SGLang's tree construction.
-            capture.retain_output(output.token_ids)
+            # mtp_step == 1 emits hidden without sampling token ids.
+            if num_spec_steps > 1:
+                capture.retain_output(output.token_ids)
             capture.retain_output(output.final_hidden_states)
             if not getattr(self.proposer, "positions_are_metadata", False):
                 capture.retain_output(output.final_positions)

@@ -1,13 +1,14 @@
 #include "register_zeros_like.h"
 #include "op_host/zeros_like_tiling.h"
 #include "blade.h"
+#include <stdexcept>
 
 namespace mk::operators {
 
 mk::SchemaBuilder defineZerosLikeSchema() {
     using namespace mk;
     // aclnnInplaceZero_ZerosLikeAiCore_ZerosLike
-    // 输入: x(INT32, [M, N])   输出: y(INT32, [M, N])  全零 (不读取 x 的数据)
+    // INT32/BF16 input; preserve its logical shape and dtype in the zero output.
     auto op = schemaBuilder("zeros_like")
         .inputs("x")
         .outputs("y");
@@ -15,7 +16,6 @@ mk::SchemaBuilder defineZerosLikeSchema() {
     op.output("y")
         .like(op.input("x"))
         .shape({ dim("x", 0), dim("x", 1) })
-        .dtype(DType::I32)
         .poolHint(MemoryPool::Recyclable);
 
     // x 的数据不被读取，仅声明调度依赖 (x 作为图输入始终就绪)
@@ -36,8 +36,15 @@ std::vector<mk::TileSize> ZerosLikeTilingFunc(
     // 二维: 行数 M = x 第 0 维, inner = x 第 1 维; 总元素数 = M * inner
     const auto &xShape = ctx.inputs[0].shape;
     uint32_t M = static_cast<uint32_t>(xShape.empty() ? 1 : xShape[0]);
-    uint32_t inner = static_cast<uint32_t>(xShape.size() < 2 ? 1 : xShape[1]);
-    if (inner == 0) inner = 1;
+    uint32_t logicalInner = static_cast<uint32_t>(xShape.size() < 2 ? 1 : xShape[1]);
+    if (logicalInner == 0) logicalInner = 1;
+    if (ctx.inputs[0].dtype != DType::I32 && ctx.inputs[0].dtype != DType::BF16)
+        throw std::runtime_error("zeros_like requires INT32 or BF16");
+    if (ctx.inputs[0].dtype == DType::BF16 && logicalInner % 2)
+        throw std::runtime_error("BF16 zeros_like requires even row width");
+    // The kernel clears INT32 words; describe its work in words while keeping
+    // output geometry in logical elements. Two BF16 elements share one word.
+    uint32_t inner = ctx.inputs[0].dtype == DType::BF16 ? logicalInner / 2 : logicalInner;
     uint32_t N = M * inner;
 
     // 按行切分到多核 (每核一整块行)
@@ -54,7 +61,7 @@ std::vector<mk::TileSize> ZerosLikeTilingFunc(
     tilingData.numCore    = numCore;
 
     return { TileSize{ "y", std::vector<int64_t>{ static_cast<int64_t>(blockRows),
-                                                   static_cast<int64_t>(inner) } } };
+                                                   static_cast<int64_t>(logicalInner) } } };
 }
 
 } // namespace mk::operators

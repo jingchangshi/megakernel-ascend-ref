@@ -239,12 +239,12 @@ class Glm52MTPProposer(nn.Module):
     @staticmethod
     def _select_rows(tensor: torch.Tensor, indices: torch.Tensor) -> torch.Tensor:
         flattened = tensor.reshape(-1, *tensor.shape[2:]) if tensor.ndim >= 3 else tensor
-        #不做+1的操作，仅仅index
-        if flattened.ndim >=3 :
-            _ , y =torch.ops.mk_ascendc.index_3d(flattened, indices) #[B*S, N ,D] ,indices: [X]
+        # Native index writes BF16 to output 0 and INT32 selected rows to output 1.
+        if flattened.ndim >= 3:
+            first, second = torch.ops.mk_ascendc.index_3d(flattened, indices)
         else:
-            _ , y =torch.ops.mk_ascendc.index(flattened, indices) #[X,H] ,indices: [X]
-        return y
+            first, second = torch.ops.mk_ascendc.index(flattened, indices)
+        return first if flattened.dtype == torch.bfloat16 else second
 
     def _select_topk_rows(
         self,

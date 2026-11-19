@@ -55,6 +55,25 @@ __aicore__ inline void CopyTilingDataFromGm(
     }
 }
 
+__aicore__ inline uint32_t ValidSparsePrefixLength(GM_ADDR indices, uint32_t capacity)
+{
+    // Sparse rows contain a contiguous valid prefix followed by -1 padding,
+    // as required by ProcessSparseKv's early-exit contract. MTP may reuse a
+    // shorter row after the KV length grows; KV length is not its valid count.
+    const __gm__ int32_t *row = (const __gm__ int32_t *)indices;
+    uint32_t begin = 0;
+    uint32_t end = capacity;
+    while (begin < end) {
+        const uint32_t middle = begin + (end - begin) / 2;
+        if (row[middle] >= 0) {
+            begin = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    return begin;
+}
+
 __aicore__ inline bool BuildDecodeTileParams(
     const KvQuantSparseFlashAttentionMkParams &params,
     __gm__ KvQuantSparseFlashAttentionTilingDataMla *tiling,
@@ -130,6 +149,8 @@ __aicore__ inline void RunKvQuantSparseFlashAttentionTile(
     const KvQuantSparseFlashAttentionTileParams &params,
     __gm__ KvQuantSparseFlashAttentionTilingDataMla *tiling)
 {
+    const uint32_t validSparseCount = ValidSparsePrefixLength(
+        params.sparseIndices, tiling->baseParams.sparseBlockCount);
     constexpr QSFA_LAYOUT kvLayout = IS_PA ? QSFA_LAYOUT::PA_BSND : QSFA_LAYOUT::BSND;
     using CubeService = BaseApi::QSFAMatmulService<
         Q_T, KV_T, float, OUTPUT_T, false, IS_PA,
@@ -161,6 +182,10 @@ __aicore__ inline void RunKvQuantSparseFlashAttentionTile(
 #else
     KvQuantSparseFlashAttentionTilingDataMla tilingDataIn;
     CopyTilingDataFromGm(tiling, tilingDataIn);
+    // BuildDecodeTileParams already slices this row using the physical sparse
+    // stride. Only the per-tile computation bound changes here; graph geometry
+    // and the external [B, S1, 1, sparse_count] ABI stay unchanged.
+    tilingDataIn.baseParams.sparseBlockCount = validSparseCount;
     const KvQuantSparseFlashAttentionTilingDataMla *__restrict tilingData = &tilingDataIn;
 #endif
     op.Init(params.query, params.key, params.value, params.sparseIndices,

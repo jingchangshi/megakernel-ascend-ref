@@ -47,7 +47,8 @@ def _impl_layer_norm_v4(
         mean = torch.empty(X.shape[0], 1, dtype=torch.float32, device=X.device)
         rstd = torch.empty(X.shape[0], 1, dtype=torch.float32, device=X.device)
         opnode = OpNode.from_capture(
-            op_name="layer_norm_v4",
+            # AscendC sessions resolve the C++ registration by op_name.
+            op_name="layer_norm_v4_a5",
             inputs=[X, Normalized_shape, Gamma, Beta],
             outputs=[y, mean, rstd],
             kernel_bundle=_kernel_bundle,

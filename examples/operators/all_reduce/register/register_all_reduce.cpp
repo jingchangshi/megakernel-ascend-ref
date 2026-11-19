@@ -93,7 +93,10 @@ mk::SchemaBuilder defineAllReduceSchema() {
     // oneshot: 按 token 行切分到各 rank 做细粒度 tile
     op.outputTile("y")
         .tileDims("m", "n")
-        .reads("x", {axismap::dim("m"), axismap::dim("n")});
+        // Every chunk tile stages the FULL x into shmem before reducing its
+        // own rows; per-row reads would let that copy start before the rows
+        // other tiles own have landed (stale-row precision bug at TP).
+        .reads("x", {axismap::all(), axismap::all()});
     op.inlineSync();
     return op;
 }
