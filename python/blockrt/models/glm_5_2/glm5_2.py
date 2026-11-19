@@ -492,10 +492,15 @@ class Glm52MegaKernel:
             # same graph.  SGLang consumes it only for TARGET_VERIFY/MTP.
             self.last_hidden_states = hidden_states
         num_experts = getattr(self.model.model_args, 'n_routed_experts', 0)
+        # Truncated all-dense graphs (layers <= first_k_dense_replace) have
+        # no MoE ops; SkipInactive lanes must not be scheduled against them.
+        has_moe = (num_experts > 0 and
+                   len(self.model.model.layers) >
+                   self.model.model_args.first_k_dense_replace)
         callback_options = dict(moe_callback_options(num_experts))
 
         # EP GMM consumes Dispatch output; use ordinary tile scheduling.
-        if self.topology.ep_size > 1:
+        if self.topology.ep_size > 1 or not has_moe:
             callback_options.update(
                 callback="libdefault_callback.so",
                 num_experts=0,

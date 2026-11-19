@@ -285,12 +285,19 @@ inline __aicore__ void GetOneShotChunkInfo(
     uint32_t &chunkElementOffset,
     uint32_t &chunkElements)
 {
-    // uint32_t baseRows = totalRows / rankSize;
-    // uint32_t extraRows = totalRows % rankSize;
-    // uint32_t chunkRows = baseRows + (chunkId < extraRows ? 1 : 0);
-    // uint32_t rowOffset = chunkId * baseRows + (chunkId < extraRows ? chunkId : extraRows);
-    // chunkElementOffset = rowOffset * rowSize;
-    // chunkElements = chunkRows * rowSize;
+    // Match the host's row partitions, which also define completion edges.
+    // Splitting elements here would publish completion for different rows.
+    if (totalRows >= rankSize) {
+        uint32_t baseRows = totalRows / rankSize;
+        uint32_t extraRows = totalRows % rankSize;
+        uint32_t chunkRows = baseRows + (chunkId < extraRows ? 1 : 0);
+        uint32_t rowOffset = chunkId * baseRows +
+            (chunkId < extraRows ? chunkId : extraRows);
+        chunkElementOffset = rowOffset * rowSize;
+        chunkElements = chunkRows * rowSize;
+        return;
+    }
+    // The host uses element chunks when there are fewer rows than ranks.
     uint32_t totalElements = totalRows * rowSize;
     chunkElements = totalElements / rankSize;
     chunkElementOffset = chunkId * chunkElements;

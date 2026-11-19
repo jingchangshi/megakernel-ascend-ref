@@ -368,6 +368,11 @@ static BuiltCbCtxData buildCbCtxData(
                 uint32_t counterSlot = static_cast<uint32_t>(storage.counterSyncInfoBuf[i].myCounter[idx] / COUNTER_INTERVAL);
                 if (counterSlot >= nodeCount || checked[counterSlot]) continue;
                 checked[counterSlot] = true;
+                const auto &counterTile = storage.tilesBuf[counterSlot];
+                if (counterTile.opId == UINT16_MAX ||
+                    storage.counterSyncInfoBuf[counterSlot].skipPreDispatch != 0) {
+                    continue;
+                }
                 int32_t val = remainCounters[counterSlot];
                 if (val != 0) {
                     const auto &tile = storage.tilesBuf[counterSlot];
