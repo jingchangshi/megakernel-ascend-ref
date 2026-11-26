@@ -101,7 +101,7 @@ class MegakernelRuntime(BaseRuntime):
         # of inactive experts.  0 = use default CbCtxBase (no skipping).
         self._num_experts = num_experts
         self._skip_steps = skip_steps
-        self._enable_static_fusion = not self._static_scheduling
+        self._enable_static_fusion = False
 
     # ── callback .so resolution ───────────────────────────────────────────
 
