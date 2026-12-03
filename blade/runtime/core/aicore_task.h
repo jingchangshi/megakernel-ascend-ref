@@ -23,6 +23,22 @@ inline[aicore] uint32_t LogicalBlockIndex()
 #endif
 }
 
+// Bring both halves of an AscendC MIX task together before entering the
+// operator.  This mirrors TD's mix_task_sync(): AIV0/AIV1 publish event 15 and
+// wait for event 14, while AIC waits for 15 and publishes 14.
+inline[aicore] void MixTaskSync()
+{
+    pipe_barrier(PIPE_ALL);
+#ifdef __AIV__
+    AscendC::CrossCoreSetFlag<2, PIPE_MTE3>(15);
+    AscendC::CrossCoreWaitFlag<2, PIPE_S>(14);
+#else
+    AscendC::CrossCoreWaitFlag<2, PIPE_S>(15);
+    AscendC::CrossCoreSetFlag<2, PIPE_FIX>(14);
+#endif
+    pipe_barrier(PIPE_ALL);
+}
+
 inline[aicore] void AddMetricStatistic(__gm__ struct Metrics *m, uint16_t opId, uint16_t tileId, int64_t t1)
 {
     if (m == nullptr) {
@@ -282,6 +298,9 @@ inline[aicore] uint64_t ExecuteAscendCTile(const TileInvocation &call,
     if (!call.inlineSync) {
         AscendCFunc func = reinterpret_cast<AscendCFunc>(call.func);
         const uint64_t start = WaitForKernel<PROFILE_AICORE, SAMPLE_COSTS, WAIT_FROM_GM>(state, metrics, syncCtx);
+        if ((static_cast<uint32_t>(call.kernelType) & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::MIX)) {
+            MixTaskSync();
+        }
         func(call.ios, args, state.task.tileId, state.task.tileCnt);
         return start;
     }
@@ -294,6 +313,9 @@ inline[aicore] uint64_t ExecuteAscendCTile(const TileInvocation &call,
             AddMetricStatistic(metrics, state.task.opId, 8888, waitStart);
         }
         syncCtx.myCount = 0;
+    }
+    if ((static_cast<uint32_t>(call.kernelType) & OP_TYPE_MASK) == static_cast<uint32_t>(MK_KernelType::MIX)) {
+        MixTaskSync();
     }
     const uint64_t start = get_sys_cnt();
     AscendCFuncSync func = reinterpret_cast<AscendCFuncSync>(call.func);
