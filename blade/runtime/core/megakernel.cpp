@@ -27,6 +27,7 @@
 #include <runtime/runtime/rt_ffts.h>
 #include <sstream>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <unordered_map>
@@ -239,6 +240,26 @@ int mega_register_kernel(void **hdl)
     return 0;
 }
 
+// ACL/RT report the logical device id inside ASCEND_RT_VISIBLE_DEVICES, while
+// HAL interfaces (halResMap / halMemCtl) and the AICPU side address the
+// configured physical id. Map through the runtime helper the same way the
+// CATLASS tuner does; without the env var both ids are identical.
+static uint32_t physical_device_id(uint32_t logicalDeviceId)
+{
+    if (getenv("ASCEND_RT_VISIBLE_DEVICES") == nullptr) {
+        return logicalDeviceId;
+    }
+    int32_t visible = static_cast<int32_t>(logicalDeviceId);
+    rtError_t ret = rtGetVisibleDeviceIdByLogicDeviceId(
+        static_cast<int32_t>(logicalDeviceId), &visible);
+    if (ret != 0) {
+        mk_err("rtGetVisibleDeviceIdByLogicDeviceId(logical=%u) failed %d; "
+               "using the logical id\n", logicalDeviceId, static_cast<int>(ret));
+        return logicalDeviceId;
+    }
+    return static_cast<uint32_t>(visible);
+}
+
 int mega_init_device(uint32_t devId)
 {
     mk_logger_init();
@@ -249,7 +270,9 @@ int mega_init_device(uint32_t devId)
     }
     mega_register_kernel(&env.aicHdl);
 
-    env.devId = devId;
+    // HAL/AICPU consumers take the physical id; keep the logical devId above
+    // for the array slot and the RT device queries below.
+    env.devId = physical_device_id(devId);
     MK_ASSERT(0 == aclrtCreateStream(&env.aicStream));
     MK_ASSERT(0 == aclrtMalloc(&env.aicCtx, MEGA_MAX_AIC_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == rtGetDeviceInfo(devId, RT_MODULE_TYPE_AICORE, INFO_TYPE_CORE_NUM, &env.aicDim));
@@ -333,7 +356,7 @@ int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
     auto halFunc = (int (*)(unsigned int devId, struct res_map_info *res_info, unsigned long *va,
         unsigned int *len))dlsym(nullptr, "halResMap");
     HOST_PROF_END_L(dav3510_dlsym_halResMap, 3)
-    unsigned int devId = env.devId; // GetLogDeviceId();
+    unsigned int devId = env.devId; // physical id (mapped in mega_init_device)
 
     struct res_map_info mapInfo;
     mapInfo.target_proc_type = tagProcType::PROCESS_CP1;
@@ -346,9 +369,13 @@ int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
     HOST_PROF_BEGIN_L(dav3510_halResMap_loop, 3)
     for (uint32_t coreIndex = 0; coreIndex < DAV_3510::MAX_CORE; coreIndex++) {
         mapInfo.res_id = coreIndex;
-        unsigned long mapAddr;
+        unsigned long mapAddr = 0;
         unsigned int len = 0x300000;
-        halFunc(devId, &mapInfo, &mapAddr, &len);
+        if (halFunc(devId, &mapInfo, &mapAddr, &len) != 0 || mapAddr == 0) {
+            mk_err("halResMap failed for physical device %u core %u. "
+                   "Maybe another process is using the device.\n", devId, coreIndex);
+            return -1;
+        }
         uint32_t dieIdx = coreIndex / AICORE_PER_DIE; // 0-1
         uint32_t localIdx = coreIndex % AICORE_PER_DIE; // 0-17
         uint32_t dieBase = dieIdx * SUB_CORE_PER_DIE; // 54
@@ -431,7 +458,9 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
 #ifdef ENABLE_PLATFORM_A5
     mk_info("ENABLE_PLATFORM_A5 \n");
     std::vector<uint64_t> regs;
-    get_register_base_addr_dav3510(env, regs);
+    if (get_register_base_addr_dav3510(env, regs) != 0) {
+        return ACL_ERROR_INVALID_PARAM;
+    }
     mk_info("regs.size() = %d \n", regs.size());
     if (0 < regs.size() && regs.size() <= DAV_3510::MAX_CORE * 3) {
         for (int i = 0; i < regs.size() ; ++i) {
