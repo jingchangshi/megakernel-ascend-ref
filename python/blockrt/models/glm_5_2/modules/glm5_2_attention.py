@@ -254,6 +254,10 @@ class DSAIndexer(nn.Module):
             idx_k,
             index_cos_sin_cache,
         )
+        idx_q_for_alignment = idx_q.reshape(
+            -1, self.index_n_heads, self.index_head_dim
+        )
+        idx_k_for_alignment = idx_k
         idx_q, idx_q_scale, _ = ops.dynamic_quant_v2(
             idx_q.reshape(-1, self.index_head_dim)
         )
@@ -282,6 +286,8 @@ class DSAIndexer(nn.Module):
             3,
         )
         self._alignment_tensors = {
+            "attention_indexer_query": idx_q_for_alignment,
+            "attention_indexer_key": idx_k_for_alignment,
             "attention_indexer_weights": weights_for_alignment,
             "attention_indexer_q_seq_len": forward_batch_info.q_seq_len,
             "attention_indexer_kv_seq_len": forward_batch_info.kv_seq_len,
