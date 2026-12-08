@@ -14,6 +14,7 @@ SOURCE = ROOT / 'blade/runtime/core/aicpu_manager.cpp'
 PREFIX = r'''
 #include "utils.h"
 #include "launch_plan/cb_ctx.h"
+#include "aicpu_scheduler_core.h"
 #include <cassert>
 #include <tuple>
 #include <iostream>
@@ -21,17 +22,21 @@ PREFIX = r'''
 #define mk_err(...) (++errors)
 static int errors = 0;
 using TileCallback = void*;
-constexpr unsigned OP_ID_SHIFT_BITS = 8;
 constexpr unsigned SOC_AIC_SC_REG_COND_SPR_0_REG = 0x4C8;
+struct HostRingEntry {
+    TaskUnionSlot slot;
+    uint16_t mixSlot{mk::sched::kInvalidMixSlot};
+    uint8_t mixRole{mk::sched::kInvalidMixRole};
+    uint8_t reserved{0};
+};
 struct Core {
     uint64_t ringConsumedIdx = 0, preNotifyPending = 0;
     uint32_t lastDMB = 0;
     int threadID = 0;
-    TaskUnionSlot* hostRing = nullptr;
+    HostRingEntry* hostRing = nullptr;
     void* regBase = nullptr;
 };
 struct { std::vector<Core> coreInfo; } g_lctx;
-static int g_mix_counter[1 << 18]{};
 static int callbacks = 0;
 void processTaskBatch(TileCallback, void*, std::tuple<int, int, std::vector<int>>&,
                       int, const TaskEleSlot&) { ++callbacks; }
@@ -65,8 +70,8 @@ int main() {
         assert(((packed >> (32 + TASK_SYNC_INLINE_SYNC_SHIFT)) & 1) == abi);
     }
     g_lctx.coreInfo.resize(1);
-    TaskUnionSlot ring[TASK_RING_SIZE]{};
-    for (auto& slot : ring) slot.eleSlot.opType = 0; // non-MIX
+    HostRingEntry ring[TASK_RING_SIZE]{};
+    for (auto& entry : ring) entry.slot.eleSlot.opType = 0; // non-MIX
     auto& ci = g_lctx.coreInfo[0];
     ci.hostRing = ring;
     uint64_t registers[256]{};
@@ -76,6 +81,10 @@ int main() {
     int32_t cond = 0;
     uint32_t produced = 0;
     std::tuple<int, int, std::vector<int>> last;
+    mk::sched::CoreGroupScheduler sched;
+    sched.init(0, 1, 1, 2);
+    mk::sched::MixTracker tracker;
+    tracker.reset(16);
     auto advance = [&](unsigned amount) {
         produced += amount;
 #ifdef ENABLE_PLATFORM_A5
@@ -84,7 +93,7 @@ int main() {
         registers[SOC_AIC_SC_REG_COND_SPR_0_REG / sizeof(uint64_t)] = produced;
         cond = 0; // A3 must ignore stale HBM slots.
 #endif
-        return checkComplete(0, running, finished, &cond, nullptr, nullptr, last, 3);
+        return checkComplete(0, running, finished, &cond, nullptr, nullptr, last, 3, &sched, &tracker);
     };
     for (int replay = 0; replay < 1000; ++replay) {
         // Exercise single tiles and batched observations across many 256-count boundaries.
@@ -111,21 +120,34 @@ int main() {
             assert(!idle.callbackTriggered && !idle.realCompleted);
         }
     }
-    // MIX callbacks are released only after Cube and both Vector lanes notify.
-    for (auto& slot : ring) slot.eleSlot.opType = OP_TYPE_MIX;
+    // MIX callbacks are released only after Cube and both Vector lanes notify;
+    // physical MIX reservation is held across pre-notify until final completion.
+    assert(sched.tryAcquireMixGroup(false) == 0);
     const auto beforeMix = callbacks;
+    const uint16_t mixSlot = tracker.allocate(0, 0, 1, 0, 2);
     for (unsigned lane = 0; lane < 3; ++lane) {
+        const size_t slotIdx = (ci.lastDMB) & (TASK_RING_SIZE - 1);
+        ring[slotIdx].slot.eleSlot.opType = OP_TYPE_MIX;
+        ring[slotIdx].slot.eleSlot.opId = 0;
+        ring[slotIdx].slot.eleSlot.tileId = 0;
+        ring[slotIdx].mixSlot = mixSlot;
+        ring[slotIdx].mixRole = static_cast<uint8_t>(lane);
         running[0] = 1;
         ++ci.lastDMB;
 #ifdef ENABLE_PRE_DISPATCH
-        auto done = advance(2);  // batched pre-notify + completion
+        auto pre = advance(1);
+        assert(pre.realCompleted == 0);
+        assert(sched.groups()[0].mixReserved); // STILL RESERVED across pre-notify!
+        auto done = advance(1);
+        assert(done.realCompleted == 1 && done.becameIdle);
 #else
         auto done = advance(1);
-#endif
         assert(done.realCompleted == 1 && done.becameIdle);
+#endif
         assert(callbacks == beforeMix + (lane == 2));
+        assert(sched.groups()[0].mixReserved == (lane < 2));
     }
-    assert(g_mix_counter[0] == 0);
+    assert(tracker.activeCount() == 0);
     assert(errors == 0);
     std::cout << "PASS: layout, ABI flags, 24000 tiles, platform transports and split notifications\n";
 }

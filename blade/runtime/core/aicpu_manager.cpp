@@ -2,6 +2,7 @@
 #include <condition_variable>
 #include <atomic>
 #include <queue>
+#include <deque>
 #include <vector>
 #include <stdint.h>
 #include <stdlib.h>
@@ -33,6 +34,7 @@
 #include "tracer.h"
 #include "aicpu_manager.h"
 #include "aicpu_prof.h"
+#include "aicpu_scheduler_core.h"
 #include "mix_core_selection.h"
 
 uint64_t rdtsc_resolution_hz = 0;
@@ -212,6 +214,12 @@ struct rte_ring* g_taskQueue;
 struct rte_ring* g_taskQueueAiv;
 struct rte_ring* g_taskQueueAic;
 typedef size_t aligned_size_t_64;
+struct HostRingEntry {
+    TaskUnionSlot slot;
+    uint16_t mixSlot{mk::sched::kInvalidMixSlot};
+    uint8_t mixRole{mk::sched::kInvalidMixRole};
+    uint8_t reserved{0};
+};
 struct AicpuLocal {
     struct CoreInfo {
         uint16_t threadID;
@@ -232,7 +240,7 @@ struct AicpuLocal {
         // Single-threaded per core: the same thread launches and polls its own
         // [startBID,endBID) cores (see getCIDToLaunch / the work loop), so no
         // synchronization is needed — same access model as the device ring.
-        TaskUnionSlot* hostRing;
+        HostRingEntry* hostRing;
         uint64_t ringConsumedIdx;
         uint64_t preNotifyPending;
         uint32_t preLoadFlag, lastDMB;
@@ -250,6 +258,9 @@ struct AicpuLocal {
         long threadTileLaunchCnt, threadTileFinishCnt;
         uint32_t condSegBaseOff = 0;
         uint32_t condSegSize = 0;
+        std::deque<TaskEle> pendingMix;
+        std::deque<TaskEle> pendingCube;
+        std::deque<TaskEle> pendingVec;
     };
     int32_t cpuDim, blockDim;
     // aivCnt divide by aicCnt
@@ -260,7 +271,9 @@ struct AicpuLocal {
     // Flat backing store for every CoreInfo::hostRing (totalHSCnt * TASK_RING_SIZE
     // TaskEle slots). Allocated in handShakeAic alongside coreInfo; each core's
     // hostRing points at its own TASK_RING_SIZE slice. Host-only, never flushed.
-    std::vector<TaskUnionSlot> hostRingSlots;
+    std::vector<HostRingEntry> hostRingSlots;
+    std::vector<mk::sched::MixTracker> mixTrackers;
+    std::vector<mk::sched::CoreGroupScheduler> groupSchedulers;
     std::vector<uint16_t> fastCoreInfo_RunningTaskCnt; // increase cache hit rate
     // finishedIdx split out of CoreInfo into a contiguous uint32_t array (mirrors
     // fastCoreInfo_RunningTaskCnt): checkComplete reads/writes it every call, so
@@ -870,7 +883,19 @@ int32_t getCIDBatchToLaunch(int tid, uint32_t type, int32_t batchCnt, uint32_t* 
 // 标记 static inline：编译器可将其内联进 testFunc 主调度循环及 lazyEnque* / dispatchTask 路径，
 // 从而把 g_lctx.blockDim、coreInfo/tInfo 基址等循环不变量提升出 MIX 的 vdc 次内层调用，
 // 并消除 MK_ASSERT(0 == doLaunch(...)) 处对返回值的判断与函数调用开销。
-static inline int doLaunch(uint32_t cid, const TaskEle& ele)
+static inline void refreshThreadIdleFlags(int tid)
+{
+    auto& tInfo = g_lctx.tInfo[tid];
+    const auto& sched = g_lctx.groupSchedulers[tid];
+    tInfo.unUsedAic = sched.launchableIdleAicCount();
+    tInfo.unUsedAiv = sched.launchableIdleAivCount();
+    g_thread_has_ide_aic[tid].value = (tInfo.unUsedAic > 0);
+    g_thread_has_ide_aiv[tid].value = (tInfo.unUsedAiv > 0);
+}
+
+static inline int doLaunch(uint32_t cid, const TaskEle& ele,
+                           uint16_t mixSlot = mk::sched::kInvalidMixSlot,
+                           uint8_t mixRole = mk::sched::kInvalidMixRole)
 {
     // 记录每次 doLaunch 的 CID（含线程号 curTid 与 AIC/AIV 类型），用于核对下发是否按
     // round-robin 进行：同一 tid 下同类核的 cid 序列应大致轮转（空闲优先 + 忙时 round-robin）。
@@ -895,14 +920,6 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     tInfo.threadTileLaunchCnt++;
     // ci.globalBlockID 与 g_lctx.blockDim 的比较在一次 doLaunch 内结果不变，缓存 isAic 避免重复加载 blockDim
     const bool isAic = (cid < g_lctx.blockDim);
-    if (g_lctx.fastCoreInfo_RunningTaskCnt[cid] == 1) {
-        if (isAic) {
-            // 用已缓存的 threadID (行 887) 而非重新加载 ci.threadID — 与行 886 注释意图一致
-            g_thread_has_ide_aic[ci.threadID].value = (--tInfo.unUsedAic == 0) ? false : true;
-        } else {
-            g_thread_has_ide_aiv[ci.threadID].value = (--tInfo.unUsedAiv == 0) ? false : true;
-        }
-    }
 
     if (isAic) {
         tInfo.runningAic++;
@@ -913,14 +930,13 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     const int idx = ci.lastDMB & (TASK_RING_SIZE - 1);
     TaskEle* const tgt = &ci.al->ring[idx];
     *tgt = ele;
-    // Mirror the same TaskEle into the host-shadow ring at the identical slot.
-    // checkComplete reads completed tiles from hostRing (host cache) instead of
-    // al->ring (device HBM): dc civac below invalidates the device cacheline, so
-    // re-reading al->ring on completion would be a fresh device miss per tile.
-     ci.hostRing[idx].dispatchHeader = ele.dispatchHeader;
+    // Mirror the same TaskEle and private MixTracker identity into host-shadow ring.
+    ci.hostRing[idx].slot.dispatchHeader = ele.dispatchHeader;
+    ci.hostRing[idx].mixSlot = mixSlot;
+    ci.hostRing[idx].mixRole = mixRole;
     mk_debug("dispatchHeader = %llx, dispatchHeader = %llx opId %u, tileId %u tileCnt %u opType %d\n",
-        ele.dispatchHeader, ci.hostRing[idx].dispatchHeader, ci.hostRing[idx].eleSlot.opId,
-        ci.hostRing[idx].eleSlot.tileId, ci.hostRing[idx].eleSlot.tileCnt, ci.hostRing[idx].eleSlot.opType);
+        ele.dispatchHeader, ci.hostRing[idx].slot.dispatchHeader, ci.hostRing[idx].slot.eleSlot.opId,
+        ci.hostRing[idx].slot.eleSlot.tileId, ci.hostRing[idx].slot.eleSlot.tileCnt, ci.hostRing[idx].slot.eleSlot.opType);
     uint64_t cl = ALIGN_DOWN(reinterpret_cast<uint64_t>(tgt), 64);
     asm volatile("dc civac, %[ptr]" : : [ptr] "r"(cl) : "memory");
     PROFILE_END_L(writeTask, LOG_LEVEL_2, curTid)
@@ -935,6 +951,79 @@ static inline int doLaunch(uint32_t cid, const TaskEle& ele)
     PROFILE_END_L(updateDMB, LOG_LEVEL_2, curTid)
     // PROFILE_END_L(doLaunch, LOG_LEVEL_0, curTid)
     return 0;
+}
+
+static inline uint64_t threadGroupMask(uint32_t startBid, uint32_t endBid)
+{
+    const uint32_t cnt = (endBid > startBid) ? (endBid - startBid) : 0U;
+    if (cnt == 0 || startBid >= 64U) {
+        return 0ULL;
+    }
+    if (cnt >= 64U) {
+        return (~0ULL) << startBid;
+    }
+    return (((1ULL << cnt) - 1ULL) << startBid);
+}
+
+static inline bool tryLaunchScheduledTask(int tid, const TaskEle& ele,
+                                          uint32_t aicQueueLim, uint32_t aivQueueLim,
+                                          bool markDrainVictim,
+                                          bool* fullWidthSkippedOut = nullptr)
+{
+    if (fullWidthSkippedOut != nullptr) {
+        *fullWidthSkippedOut = false;
+    }
+    auto& sched = g_lctx.groupSchedulers[tid];
+    const auto& ti = g_lctx.tInfo[tid];
+    const uint32_t vdc = static_cast<uint32_t>(g_lctx.vdc);
+    const uint32_t blockDim = static_cast<uint32_t>(g_lctx.blockDim);
+    if (ele.opType == OP_TYPE_VEC) {
+        const int32_t cid = sched.tryAcquirePureVec(aivQueueLim);
+        if (cid < 0) {
+            return false;
+        }
+        MK_ASSERT(0 == doLaunch(static_cast<uint32_t>(cid), ele));
+        refreshThreadIdleFlags(tid);
+        return true;
+    }
+    if (ele.opType == OP_TYPE_MIX) {
+        uint64_t excluded = 0ULL;
+        const bool fw = isFullWidthMix(ele);
+        if (fw) {
+            excluded = fullWidthMixUsed[ele.opId];
+            const uint64_t myMask = threadGroupMask(ti.startBID, ti.endBID);
+            if ((excluded & myMask) == myMask) {
+                if (fullWidthSkippedOut != nullptr) {
+                    *fullWidthSkippedOut = true;
+                }
+                return false;
+            }
+        }
+        const int32_t cid = sched.tryAcquireMixGroup(markDrainVictim, excluded);
+        if (cid < 0) {
+            refreshThreadIdleFlags(tid);
+            return false;
+        }
+        if (fw) {
+            fullWidthMixUsed[ele.opId] |= (uint64_t{1} << static_cast<uint32_t>(cid));
+        }
+        const uint16_t mixSlot = g_lctx.mixTrackers[tid].allocate(
+            ele.opId, ele.tileId, ele.tileCnt, static_cast<uint16_t>(cid), vdc);
+        MK_ASSERT(0 == doLaunch(static_cast<uint32_t>(cid), ele, mixSlot, 0));
+        const uint32_t vecBase = blockDim + static_cast<uint32_t>(cid) * vdc;
+        for (uint32_t j = 0; j < vdc; ++j) {
+            MK_ASSERT(0 == doLaunch(vecBase + j, ele, mixSlot, static_cast<uint8_t>(j + 1)));
+        }
+        refreshThreadIdleFlags(tid);
+        return true;
+    }
+    const int32_t cid = sched.tryAcquirePureCube(aicQueueLim);
+    if (cid < 0) {
+        return false;
+    }
+    MK_ASSERT(0 == doLaunch(static_cast<uint32_t>(cid), ele));
+    refreshThreadIdleFlags(tid);
+    return true;
 }
 
 alignas(64) aligned_size_t_64 g_index[MAX_CPU_DIM];
@@ -963,28 +1052,74 @@ struct __attribute__((aligned(64))) LazyTileInfo {
 };
 std::vector<LazyTileInfo> g_lazyTileInfo;
 
+static inline void drainPendingTasks(int tid, uint32_t aicQueueLim, uint32_t aivQueueLim)
+{
+    auto& ti = g_lctx.tInfo[tid];
+    while (!ti.pendingMix.empty()) {
+        bool fwSkipped = false;
+        if (!tryLaunchScheduledTask(tid, ti.pendingMix.front(), aicQueueLim, aivQueueLim, true, &fwSkipped)) {
+            if (fwSkipped) {
+                size_t offset = MEGA_KERNEL_TASK_SIZE * tid;
+                size_t index = offset + ((g_index[tid]++) & (MEGA_KERNEL_TASK_SIZE - 1));
+                g_tasks[index] = ti.pendingMix.front();
+                TaskEle* ptr = &g_tasks[index];
+                uint32_t freeSpace = 0;
+                MK_ASSERT(1 == rte_ring_enqueue_burst_elem(g_taskQueueAic, &ptr, sizeof(TaskEle*), 1, &freeSpace));
+                ti.pendingMix.pop_front();
+                continue;
+            }
+            break;
+        }
+        ti.pendingMix.pop_front();
+    }
+    if (ti.pendingMix.empty() && g_lctx.groupSchedulers[tid].hasDrainingGroup()) {
+        g_lctx.groupSchedulers[tid].clearDraining();
+        refreshThreadIdleFlags(tid);
+    }
+    while (!ti.pendingCube.empty()) {
+        if (!tryLaunchScheduledTask(tid, ti.pendingCube.front(), aicQueueLim, aivQueueLim, false)) {
+            break;
+        }
+        ti.pendingCube.pop_front();
+    }
+    while (!ti.pendingVec.empty()) {
+        if (!tryLaunchScheduledTask(tid, ti.pendingVec.front(), aicQueueLim, aivQueueLim, false)) {
+            break;
+        }
+        ti.pendingVec.pop_front();
+    }
+}
+
 static void lazyEnqueAivTiles(uint16_t tid)
 {
-    auto& ci = g_lctx.tInfo[tid];
     auto& lazy = g_lazyTileInfo[tid];
     const auto aivCnt = lazy.indexAiv.size();
     g_lctx.tileLaunchedCnt.fetch_add(aivCnt, std::memory_order_relaxed);
 
-    uint32_t freeSpace;
-    if (ci.unUsedAiv < aivCnt) {
-        MK_ASSERT((aivCnt - ci.unUsedAiv) ==
-            rte_ring_enqueue_burst_elem(
-                g_taskQueueAiv, static_cast<const void*>(lazy.indexAiv.data() + ci.unUsedAiv),
-                sizeof(uint64_t), aivCnt - ci.unUsedAiv, &freeSpace));
+    TaskEle* deferred[LAZY_SIZE_MAX * 2];
+    size_t deferredCnt = 0;
+    std::vector<TaskEle*> deferredOverflow;
+    for (size_t i = 0; i < aivCnt; ++i) {
+        if (!tryLaunchScheduledTask(tid, *lazy.indexAiv[i], 1U, 1U, false)) {
+            if (deferredCnt < (LAZY_SIZE_MAX * 2)) {
+                deferred[deferredCnt++] = lazy.indexAiv[i];
+            } else {
+                deferredOverflow.push_back(lazy.indexAiv[i]);
+            }
+        }
     }
-
-    int doCnt = std::min<size_t>(static_cast<size_t>(ci.unUsedAiv), aivCnt);
-    // 批量获取 CID：doCnt 已知且均为 VEC 类型，一次水填充分配代替逐次 getCIDToLaunch。
-    // doCnt <= unUsedAiv <= cubeRange*2 <= 72，缓冲区 128 足够覆盖（越界由下方回退分支兜底）。
-    uint32_t cids[128];
-    int32_t cidCnt = getCIDBatchToLaunch(tid, OP_TYPE_VEC, doCnt, cids);
-    for (int i = 0; i < cidCnt; ++i) {
-        doLaunch(cids[i], *lazy.indexAiv[i]);
+    uint32_t freeSpace = 0;
+    if (deferredCnt > 0) {
+        MK_ASSERT(deferredCnt ==
+            rte_ring_enqueue_burst_elem(
+                g_taskQueueAiv, static_cast<const void*>(deferred),
+                sizeof(uint64_t), deferredCnt, &freeSpace));
+    }
+    if (!deferredOverflow.empty()) {
+        MK_ASSERT(deferredOverflow.size() ==
+            rte_ring_enqueue_burst_elem(
+                g_taskQueueAiv, static_cast<const void*>(deferredOverflow.data()),
+                sizeof(uint64_t), deferredOverflow.size(), &freeSpace));
     }
 
     lazy.indexAiv.clear();
@@ -992,59 +1127,35 @@ static void lazyEnqueAivTiles(uint16_t tid)
 
 static void lazyEnqueAicTiles(uint16_t tid)
 {
-    auto& ci = g_lctx.tInfo[tid];
     auto& lazy = g_lazyTileInfo[tid];
     const uint32_t vdc = static_cast<uint32_t>(g_lctx.vdc);
-    const uint32_t blockDim = static_cast<uint32_t>(g_lctx.blockDim);
     const auto aicCnt = lazy.indexAic.size();
     g_lctx.tileLaunchedCnt.fetch_add(aicCnt + lazy.mixCnts * vdc, std::memory_order_relaxed);
 
-    uint32_t freeSpace;
-    if (ci.unUsedAic < aicCnt) {
-        MK_ASSERT((aicCnt - ci.unUsedAic) ==
+    TaskEle* deferred[LAZY_SIZE_MAX * 2];
+    size_t deferredCnt = 0;
+    std::vector<TaskEle*> deferredOverflow;
+    for (size_t i = 0; i < aicCnt; ++i) {
+        if (!tryLaunchScheduledTask(tid, *lazy.indexAic[i], 1U, 1U, false)) {
+            if (deferredCnt < (LAZY_SIZE_MAX * 2)) {
+                deferred[deferredCnt++] = lazy.indexAic[i];
+            } else {
+                deferredOverflow.push_back(lazy.indexAic[i]);
+            }
+        }
+    }
+    uint32_t freeSpace = 0;
+    if (deferredCnt > 0) {
+        MK_ASSERT(deferredCnt ==
             rte_ring_enqueue_burst_elem(
-                g_taskQueueAic, static_cast<const void*>(lazy.indexAic.data() + ci.unUsedAic),
-                sizeof(uint64_t), aicCnt - ci.unUsedAic, &freeSpace));
+                g_taskQueueAic, static_cast<const void*>(deferred),
+                sizeof(uint64_t), deferredCnt, &freeSpace));
     }
-
-    int doCnt = std::min<size_t>(static_cast<size_t>(ci.unUsedAic), aicCnt);
-    // 批量获取 CID：doCnt 已知且 CUBE/MIX 共用 cube 核区间，一次水填充分配代替逐次 getCIDToLaunch。
-    // doCnt <= unUsedAic <= cubeRange <= 36，缓冲区 128 足够覆盖（越界由下方回退分支兜底）。
-	//PROFILE_BEGIN_L(getCIDBatchToLaunch, LOG_LEVEL_0)
-    uint32_t cids[128];
-    bool hasMix = false;
-    for (int i = 0; i < doCnt; ++i) {
-        if (lazy.indexAic[i]->opType == OP_TYPE_MIX) {
-            hasMix = true;
-            break;
-        }
-    }
-    int32_t cidCnt = doCnt;
-    if (hasMix) {
-        // MIX selection depends on the load of the AIC and all of its paired
-        // AIVs. Select and reserve each group immediately through doLaunch;
-        // a cube-only batch can keep using the cheaper water-filling helper.
-        for (int i = 0; i < doCnt; ++i) {
-            const int32_t cid = getTaskCIDToLaunch(tid, *lazy.indexAic[i]);
-            if (cid < 0) {
-                MK_ASSERT(1 == rte_ring_enqueue_burst_elem(g_taskQueueAic,
-                    &lazy.indexAic[i], sizeof(uint64_t), 1, &freeSpace));
-                continue;
-            }
-            cids[i] = static_cast<uint32_t>(cid);
-            doLaunch(cids[i], *lazy.indexAic[i]);
-            if (lazy.indexAic[i]->opType == OP_TYPE_MIX) {
-                const uint32_t vecBase = blockDim + cids[i] * vdc;
-                for (uint32_t j = 0; j < vdc; ++j) {
-                    doLaunch(vecBase + j, *lazy.indexAic[i]);
-                }
-            }
-        }
-    } else {
-        cidCnt = getCIDBatchToLaunch(tid, OP_TYPE_CUBE, doCnt, cids);
-        for (int i = 0; i < cidCnt; ++i) {
-            doLaunch(cids[i], *lazy.indexAic[i]);
-        }
+    if (!deferredOverflow.empty()) {
+        MK_ASSERT(deferredOverflow.size() ==
+            rte_ring_enqueue_burst_elem(
+                g_taskQueueAic, static_cast<const void*>(deferredOverflow.data()),
+                sizeof(uint64_t), deferredOverflow.size(), &freeSpace));
     }
     lazy.indexAic.clear();
     lazy.mixCnts = 0;
@@ -1063,14 +1174,6 @@ void lazyTileEnque(uint16_t tid, bool isAiv)
         }
     }
 }
-
-// 使用MIX_COUNTER_SIZE个计数器，
-// 根据算子opid和tileid计算 hindex = (opId << OP_ID_SHIFT_BITS) + tileId，
-// MIX_COUNTER_SIZE=2097152(2^21), OP_ID_SHIFT_BITS=8 → 8192个op槽位, 每槽256个tile
-// 保证opId < 8192且tileId < 256时无hash冲突
-#define MIX_COUNTER_SIZE 2097152
-#define OP_ID_SHIFT_BITS 8
-uint8_t g_mix_counter[MIX_COUNTER_SIZE] = {0};
 
 void handleDispatchedTasks(TileCallback cb) {
     PROFILE_BEGIN_L(handleDispatchedTasks, LOG_LEVEL_3)
@@ -1156,8 +1259,11 @@ struct CheckCompleteResult {
 // B1 守卫对 "AIC 跑 / AIV 全空" 场景提供整段跳过收益; 对 "都在跑" 场景恒 true 近乎零成本。
 static inline CheckCompleteResult checkComplete(int cid,
     uint16_t* const runCntBase, uint32_t* const finishedIdxBase, const volatile int32_t* condAddr,
-    TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb, int32_t mixDone)
+    TileCallback cb, void* cbCtx, std::tuple<int, int, std::vector<int>>& lastCb, int32_t mixDone,
+    mk::sched::CoreGroupScheduler* sched = nullptr,
+    mk::sched::MixTracker* mixTracker = nullptr)
 {
+    (void)mixDone;
     CheckCompleteResult res{0, 0, false};
     uint16_t* const runCnt = &runCntBase[cid];
     if (likely(*runCnt == 0)) {
@@ -1193,7 +1299,7 @@ static inline CheckCompleteResult checkComplete(int cid,
 
     uint16_t realCompletedTiles = 0;
     uint16_t callbackTriggered = 0;
-    TaskUnionSlot* ring = ci.hostRing;
+    HostRingEntry* ring = ci.hostRing;
     const size_t ringMask = TASK_RING_SIZE - 1;
     size_t idx = static_cast<size_t>(ci.ringConsumedIdx) & ringMask;
     for (uint16_t step = 0; step < finishCnt; ++step) {
@@ -1201,6 +1307,31 @@ static inline CheckCompleteResult checkComplete(int cid,
         if (ci.preNotifyPending == 1) {
             ci.preNotifyPending = 0;
             realCompletedTiles++;
+            // Physical MIX core-group reservation is released ONLY on real completion (+1),
+            // never on the earlier pre-notify signal.
+            const auto& doneEntry = ring[(ci.ringConsumedIdx - 1) & ringMask];
+            const auto& doneTask = doneEntry.slot;
+            if (doneTask.eleSlot.opType != OP_TYPE_MIX) {
+                if (sched != nullptr) {
+                    sched->completeSubCore(static_cast<uint32_t>(cid), false, false);
+                }
+            } else if (mixTracker != nullptr) {
+                const auto status = mixTracker->recordCompletion(
+                    doneEntry.mixSlot, doneEntry.mixRole,
+                    doneTask.eleSlot.opId, doneTask.eleSlot.tileId);
+                const bool mixDoneNow = (status == mk::sched::MixCompletionStatus::Completed);
+                if (sched != nullptr &&
+                    (mixDoneNow || status == mk::sched::MixCompletionStatus::Waiting)) {
+                    sched->completeSubCore(static_cast<uint32_t>(cid), true, mixDoneNow);
+                }
+                if (status != mk::sched::MixCompletionStatus::Waiting &&
+                    status != mk::sched::MixCompletionStatus::Completed) {
+                    mk_err("MIX completion anomaly tid=%d cid=%d slot=%u role=%u op=%u tile=%u status=%u",
+                           curTid, cid, doneEntry.mixSlot, doneEntry.mixRole,
+                           doneTask.eleSlot.opId, doneTask.eleSlot.tileId,
+                           static_cast<unsigned>(status));
+                }
+            }
             continue;
         }
         ci.preNotifyPending = 1;
@@ -1208,19 +1339,50 @@ static inline CheckCompleteResult checkComplete(int cid,
         // Without pre-dispatch every notification is a real completion.
         realCompletedTiles++;
 #endif
-        const auto& task = ring[idx];
+        const auto& ringEntry = ring[idx];
+        const auto& task = ringEntry.slot;
         ci.ringConsumedIdx++;
         callbackTriggered++;
 
         const uint8_t opType = task.eleSlot.opType;
         if (opType != OP_TYPE_MIX) {
-            processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task.eleSlot);
-        } else {
-            uint32_t hindex = (static_cast<uint32_t>(task.eleSlot.opId) << OP_ID_SHIFT_BITS) + task.eleSlot.tileId;
-            if (++g_mix_counter[hindex] == mixDone) {
-                g_mix_counter[hindex] = 0;
-                processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task.eleSlot);
+#if !defined(ENABLE_PRE_DISPATCH)
+            if (sched != nullptr) {
+                sched->completeSubCore(static_cast<uint32_t>(cid), false, false);
             }
+#endif
+            processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task.eleSlot);
+        } else if (mixTracker != nullptr) {
+#if defined(ENABLE_PRE_DISPATCH)
+            const auto status = mixTracker->recordPreNotify(
+                ringEntry.mixSlot, ringEntry.mixRole,
+                task.eleSlot.opId, task.eleSlot.tileId);
+            if (status == mk::sched::MixCompletionStatus::Completed) {
+                processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task.eleSlot);
+            } else if (status != mk::sched::MixCompletionStatus::Waiting) {
+                mk_err("MIX pre-notify anomaly tid=%d cid=%d slot=%u role=%u op=%u tile=%u status=%u",
+                       curTid, cid, ringEntry.mixSlot, ringEntry.mixRole,
+                       task.eleSlot.opId, task.eleSlot.tileId,
+                       static_cast<unsigned>(status));
+            }
+#else
+            const auto status = mixTracker->recordCompletion(
+                ringEntry.mixSlot, ringEntry.mixRole,
+                task.eleSlot.opId, task.eleSlot.tileId);
+            const bool mixDoneNow = (status == mk::sched::MixCompletionStatus::Completed);
+            if (sched != nullptr &&
+                (mixDoneNow || status == mk::sched::MixCompletionStatus::Waiting)) {
+                sched->completeSubCore(static_cast<uint32_t>(cid), true, mixDoneNow);
+            }
+            if (mixDoneNow) {
+                processTaskBatch(cb, cbCtx, lastCb, ci.threadID, task.eleSlot);
+            } else if (status != mk::sched::MixCompletionStatus::Waiting) {
+                mk_err("MIX completion anomaly tid=%d cid=%d slot=%u role=%u op=%u tile=%u status=%u",
+                       curTid, cid, ringEntry.mixSlot, ringEntry.mixRole,
+                       task.eleSlot.opId, task.eleSlot.tileId,
+                       static_cast<unsigned>(status));
+            }
+#endif
         }
         idx = (idx + 1) & ringMask;
     }
@@ -1265,13 +1427,16 @@ static uint64_t checkCompleteBatch(uint32_t startBID, uint32_t endBID,
     // 不做 per-core runCnt 预判 (B-fine): 高频完成场景下核大多在跑, 预判纯增分支且与 inner 入口早退重复;
     // inner 自带 runCnt==0 早退处理单核空闲, B1 守卫处理整类空闲, 两者分工不重叠。
     // 两段平铺后 cond 偏移推进与原嵌套循环一致 (AIC: 0..perThreadCnt-1; AIV: perThreadCnt..+perThreadCnt*vdc-1)。
+    auto* const sched = &g_lctx.groupSchedulers[threadID];
+    auto* const mixTracker = &g_lctx.mixTrackers[threadID];
     if (tInfo.runningAic > 0) {
         uint32_t aicCondOff = aicCondOff0;
         for (uint32_t bid = startBID; bid < endBID; ++bid) {
             const CheckCompleteResult r = checkComplete(static_cast<int>(bid),
                                                          runCntBase, finishedIdxBase,
                                                          condSeg + aicCondOff,
-                                                         cb, cbCtx, lastCb, mixDone);
+                                                         cb, cbCtx, lastCb, mixDone,
+                                                         sched, mixTracker);
             totalAicFinish += r.callbackTriggered;
             totalAicReal += r.realCompleted;
             aicCoresBecameIdle += static_cast<uint32_t>(r.becameIdle);
@@ -1286,7 +1451,8 @@ static uint64_t checkCompleteBatch(uint32_t startBID, uint32_t endBID,
                 const CheckCompleteResult r = checkComplete(static_cast<int>(vecBase + sbid),
                                                              runCntBase, finishedIdxBase,
                                                              condSeg + aivCondOff,
-                                                             cb, cbCtx, lastCb, mixDone);
+                                                             cb, cbCtx, lastCb, mixDone,
+                                                             sched, mixTracker);
                 totalAivFinish += r.callbackTriggered;
                 totalAivReal += r.realCompleted;
                 aivCoresBecameIdle += static_cast<uint32_t>(r.becameIdle);
@@ -1313,19 +1479,8 @@ static uint64_t checkCompleteBatch(uint32_t startBID, uint32_t endBID,
         }
     }
 
-    if (aicCoresBecameIdle > 0) {
-        const uint32_t prevUnused = tInfo.unUsedAic;
-        tInfo.unUsedAic += aicCoresBecameIdle;
-        if (prevUnused == 0) {
-            g_thread_has_ide_aic[threadID].value = true;
-        }
-    }
-    if (aivCoresBecameIdle > 0) {
-        const uint32_t prevUnused = tInfo.unUsedAiv;
-        tInfo.unUsedAiv += aivCoresBecameIdle;
-        if (prevUnused == 0) {
-            g_thread_has_ide_aiv[threadID].value = true;
-        }
+    if (totalAicReal > 0 || totalAivReal > 0) {
+        refreshThreadIdleFlags(threadID);
     }
     tInfo.threadTileFinishCnt += static_cast<long>(totalAicReal + totalAivReal);
 
@@ -1411,21 +1566,22 @@ extern "C" int dispatchTask(int opCode, int tileId, int tileCnt, void *data, voi
     task.mix_aiv_offset = g_lctx.opCtx[opCode].mix_aiv_offset;
     task.args_offset = g_lctx.opCtx[opCode].args_offset;
     task.tiling_offset = g_lctx.opCtx[opCode].tiling_offset;
+    const uint32_t vdc = static_cast<uint32_t>(g_lctx.vdc);
     if (opType == OP_TYPE_VEC) {
         g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
-        uint32_t cId = getCIDToLaunch(curTid, OP_TYPE_VEC);
-        doLaunch(cId, task);
+    } else if (opType == OP_TYPE_MIX) {
+        g_lctx.tileLaunchedCnt.fetch_add(1 + vdc, std::memory_order_relaxed);
     } else {
-        uint32_t cId = getCIDToLaunch(curTid, opType);
         g_lctx.tileLaunchedCnt.fetch_add(1, std::memory_order_relaxed);
-        doLaunch(cId, task);
-        if (opType == OP_TYPE_MIX) {
-            const uint32_t vdc = static_cast<uint32_t>(g_lctx.vdc);
-            const uint32_t vBase = static_cast<uint32_t>(g_lctx.blockDim) + cId * vdc;
-            g_lctx.tileLaunchedCnt.fetch_add(vdc, std::memory_order_relaxed);
-            for (uint32_t j = 0; j < vdc; ++j) {
-                doLaunch(vBase + j, task);
-            }
+    }
+    if (!tryLaunchScheduledTask(curTid, task, mk::sched::kTaskRingUsable, mk::sched::kTaskRingUsable, true)) {
+        auto& ti = g_lctx.tInfo[curTid];
+        if (opType == OP_TYPE_VEC) {
+            ti.pendingVec.push_back(task);
+        } else if (opType == OP_TYPE_MIX) {
+            ti.pendingMix.push_back(task);
+        } else {
+            ti.pendingCube.push_back(task);
         }
     }
     return 0;
@@ -1655,24 +1811,23 @@ extern "C" int testFunc(void* _args)
             }
 
             g_lazyTileInfo.resize(g_lctx.cpuDim);
+            g_lctx.mixTrackers.resize(g_lctx.cpuDim);
+            g_lctx.groupSchedulers.resize(g_lctx.cpuDim);
             for (auto i = 0; i < g_lctx.cpuDim; ++i) {
+                auto& ti = g_lctx.tInfo[i];
+                ti.pendingMix.clear();
+                ti.pendingCube.clear();
+                ti.pendingVec.clear();
                 g_lazyTileInfo[i].indexAiv.reserve(LAZY_SIZE_MAX);
                 g_lazyTileInfo[i].indexAic.reserve(LAZY_SIZE_MAX);
                 g_lazyTileInfo[i].mixCnts = 0;
-                g_thread_has_ide_aic[i].value = true;
-                g_thread_has_ide_aiv[i].value = true;
-            }
-        }
-    }
-    if (!tid) {
-        // Each MIX op owns one 256-byte counter slot. Reset only slots used by
-        // this graph instead of writing the fixed 2 MiB backing array.
-        constexpr uint32_t mixSlotSize = 1U << OP_ID_SHIFT_BITS;
-        constexpr uint32_t maxMixOps = MIX_COUNTER_SIZE / mixSlotSize;
-        const uint32_t opCount = std::min(static_cast<uint32_t>(ctx->opLen), maxMixOps);
-        for (uint32_t opId = 0; opId < opCount; ++opId) {
-            if (ctx->opCtx[opId].type == OP_TYPE_MIX) {
-                memset_s(g_mix_counter + opId * mixSlotSize, mixSlotSize, 0, mixSlotSize);
+                const uint32_t grpCnt = ti.endBID - ti.startBID;
+                g_lctx.mixTrackers[i].reset(std::max<size_t>(64, static_cast<size_t>(grpCnt) * TASK_RING_SIZE * 2));
+                g_lctx.groupSchedulers[i].init(
+                    ti.startBID, ti.endBID,
+                    static_cast<uint32_t>(g_lctx.blockDim),
+                    static_cast<uint32_t>(g_lctx.vdc));
+                refreshThreadIdleFlags(i);
             }
         }
     }
@@ -1745,7 +1900,9 @@ extern "C" int testFunc(void* _args)
     constexpr uint32_t IDLE_POLL_BACKOFF_THRESHOLD = 32;
     uint32_t consecutiveIdlePolls = 0;
 
-    for (; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) || (checkFinish() == false);) {
+    for (; (ci.threadTileFinishCnt != ci.threadTileLaunchCnt) ||
+           !ci.pendingMix.empty() || !ci.pendingCube.empty() || !ci.pendingVec.empty() ||
+           (checkFinish() == false);) {
         PROFILE_BEGIN_L(checkComplete, LOG_LEVEL_2)
         finishCnt = 0;
         // 关键优化: runningAic/runningAiv 是本线程所有核上"真实在运行"的任务数 (基于真实完成递减,
@@ -1779,12 +1936,14 @@ extern "C" int testFunc(void* _args)
                                             &realFinishCnt);
             PROFILE_END_L(realCheckComplete, LOG_LEVEL_2, curTid)
             if (finishCnt > 0) {
-                PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_2)
-                cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid,
-                    static_cast<int>(totalThread));
-                PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_2, curTid)
-                lazyTileEnque(tid, true);
-                lazyTileEnque(tid, false);
+                if (!std::get<2>(lastCb).empty()) {
+                    PROFILE_BEGIN_L(processTaskBatchCB, LOG_LEVEL_2)
+                    cb(cbData, std::get<0>(lastCb), std::get<2>(lastCb), std::get<1>(lastCb), curTid,
+                        static_cast<int>(totalThread));
+                    PROFILE_END_L(processTaskBatchCB, LOG_LEVEL_2, curTid)
+                    lazyTileEnque(tid, true);
+                    lazyTileEnque(tid, false);
+                }
             }
             if (realFinishCnt > 0) {
                 g_lctx.tileFinishedCnt.fetch_add(realFinishCnt, std::memory_order_release);
@@ -1822,32 +1981,31 @@ extern "C" int testFunc(void* _args)
 
         PROFILE_END_L(checkComplete, LOG_LEVEL_2, curTid)
 
+        drainPendingTasks(tid, 2U, 2U);
+
         TaskEle* ele[DEQUEUE_MAX] = {nullptr};
-        if ((ci.startBID < ci.endBID) && (ci.unUsedAic != 0 || (!hasIdeAic() && ci.runningAic <= aicThresh))) {
+        if ((ci.startBID < ci.endBID) && ci.pendingMix.empty() && ci.pendingCube.empty() &&
+            (ci.unUsedAic != 0 || g_lctx.groupSchedulers[tid].launchableIdleMixCount() != 0 ||
+             (!hasIdeAic() && ci.runningAic <= aicThresh))) {
             PROFILE_BEGIN_L(dequeueRteAIC, LOG_LEVEL_2)
             uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAic, (void**)(&ele[0]), sizeof(TaskEle*),
-                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAic)), &available);
+                std::max(1U, std::min(DEQUEUE_MAX, std::max(ci.unUsedAic, 1U))), &available);
             PROFILE_END_L(dequeueRteAIC, LOG_LEVEL_2, curTid)
             PROFILE_BEGIN_L(doLaunchAIC, LOG_LEVEL_2)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
-                        PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        int32_t currId = getTaskCIDToLaunch(tid, *ele[j]);
-                        PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
-                        if (currId < 0) {
-                            uint32_t freeSpace;
-                            MK_ASSERT(1 == rte_ring_enqueue_burst_elem(g_taskQueueAic,
-                                &ele[j], sizeof(TaskEle*), 1, &freeSpace));
-                            continue;
-                        }
                         PROFILE_BEGIN_L(enqueueAIC, LOG_LEVEL_2)
-                        MK_ASSERT(0 == doLaunch(currId, *ele[j]));
-
-                        if (ele[j]->opType == OP_TYPE_MIX) {
-                            const uint32_t vecBase = totalDim + currId * vdc;
-                            for (uint32_t i = 0; i < vdc; ++i) {
-                                MK_ASSERT(0 == doLaunch(vecBase + i, *ele[j]));
+                        bool fwSkipped = false;
+                        if (!tryLaunchScheduledTask(tid, *ele[j], 2U, 2U, true, &fwSkipped)) {
+                            if (fwSkipped) {
+                                uint32_t freeSpace = 0;
+                                MK_ASSERT(1 == rte_ring_enqueue_burst_elem(
+                                    g_taskQueueAic, &ele[j], sizeof(TaskEle*), 1, &freeSpace));
+                            } else if (ele[j]->opType == OP_TYPE_MIX) {
+                                ci.pendingMix.push_back(*ele[j]);
+                            } else {
+                                ci.pendingCube.push_back(*ele[j]);
                             }
                         }
                         PROFILE_END_L(enqueueAIC, LOG_LEVEL_2, curTid)
@@ -1861,6 +2019,7 @@ extern "C" int testFunc(void* _args)
                             e.opId = ele[j]->opId;
                             e.tileCnt = ele[j]->tileCnt;
                             e.tileId = static_cast<int>(bid);
+                            e.opType = ele[j]->opType;
                             e.dispatchHeader = packDispatchHeader(ele[j]->opId,
                                                                   static_cast<uint16_t>(bid),
                                                                   ele[j]->tileCnt,
@@ -1871,35 +2030,55 @@ extern "C" int testFunc(void* _args)
                             e.mix_aiv_offset = ele[j]->mix_aiv_offset;
                             e.args_offset = ele[j]->args_offset;
                             e.tiling_offset = ele[j]->tiling_offset;
-                            doLaunch(bid, e);
                             if (ele[j]->opType == OP_TYPE_MIX) {
+                                g_lctx.groupSchedulers[tid].tryAcquireSpecificMixGroup(bid);
+                                const uint16_t mixSlot = g_lctx.mixTrackers[tid].allocate(
+                                    e.opId, static_cast<uint16_t>(bid), e.tileCnt,
+                                    static_cast<uint16_t>(bid), vdc);
+                                doLaunch(bid, e, mixSlot, 0);
                                 const uint32_t vecBase = totalDim + bid * vdc;
                                 for (uint32_t i = 0; i < vdc; ++i) {
-                                    doLaunch(vecBase + i, e);
+                                    doLaunch(vecBase + i, e, mixSlot, static_cast<uint8_t>(i + 1));
                                 }
+                            } else {
+                                g_lctx.groupSchedulers[tid].reserveSpecificPureCube(bid);
+                                doLaunch(bid, e);
                             }
+                            refreshThreadIdleFlags(tid);
                         }
                     }
                 }
                 PROFILE_END_L(doLaunchAIC, LOG_LEVEL_2, curTid)
             }
         }
-        if ((ci.startBID < ci.endBID) && (ci.unUsedAiv != 0 || (!hasIdeAiv() && ci.runningAiv <= aivThresh))) {
+        if ((ci.startBID < ci.endBID) && ci.pendingVec.empty() &&
+            (ci.unUsedAiv != 0 || (!hasIdeAiv() && ci.runningAiv <= aivThresh))) {
             PROFILE_BEGIN_L(dequeueRteAIV, LOG_LEVEL_2)
             uint32_t dequeueRet = rte_ring_dequeue_burst_elem(g_taskQueueAiv, (void**)(&ele[0]), sizeof(TaskEle*),
-                std::max(1U, std::min(DEQUEUE_MAX, ci.unUsedAiv)), &available);
+                std::max(1U, std::min(DEQUEUE_MAX, std::max(ci.unUsedAiv, 1U))), &available);
             PROFILE_END_L(dequeueRteAIV, LOG_LEVEL_2, curTid)
             PROFILE_BEGIN_L(doLaunchAIV, LOG_LEVEL_2)
             if (dequeueRet > 0) {
                 for (uint32_t j = 0; j < dequeueRet; j++) {
                     if (likely(ele[j]->taskMode != MEGA_KERNEL_TASK_MODE)) {
-                        PROFILE_BEGIN_L(computeCID, LOG_LEVEL_2)
-                        auto& opCtx = ctx->opCtx[ele[j]->opId];
-                        uint32_t currId = getCIDToLaunch(tid, opCtx.type);
-                        PROFILE_END_L(computeCID, LOG_LEVEL_2, curTid)
-
                         PROFILE_BEGIN_L(enqueueAIV, LOG_LEVEL_2)
-                        MK_ASSERT(0 == doLaunch(currId, *ele[j]));
+                        TaskEle localEle = *ele[j];
+                        auto& opCtx = ctx->opCtx[localEle.opId];
+                        localEle.opType = static_cast<uint8_t>(opCtx.type);
+                        bool fwSkipped = false;
+                        if (!tryLaunchScheduledTask(tid, localEle, 2U, 2U, (opCtx.type == OP_TYPE_MIX), &fwSkipped)) {
+                            if (fwSkipped) {
+                                uint32_t freeSpace = 0;
+                                MK_ASSERT(1 == rte_ring_enqueue_burst_elem(
+                                    g_taskQueueAic, &ele[j], sizeof(TaskEle*), 1, &freeSpace));
+                            } else if (localEle.opType == OP_TYPE_MIX) {
+                                ci.pendingMix.push_back(localEle);
+                            } else if (localEle.opType == OP_TYPE_CUBE) {
+                                ci.pendingCube.push_back(localEle);
+                            } else {
+                                ci.pendingVec.push_back(localEle);
+                            }
+                        }
                         PROFILE_END_L(enqueueAIV, LOG_LEVEL_2, curTid)
                     } else {
                         mk_info("kernel launch real task..........");
@@ -1911,6 +2090,7 @@ extern "C" int testFunc(void* _args)
                             e.opId = ele[j]->opId;
                             e.tileCnt = ele[j]->tileCnt;
                             e.tileId = static_cast<int>(bid);
+                            e.opType = ele[j]->opType;
                             e.dispatchHeader = packDispatchHeader(ele[j]->opId,
                                                                   static_cast<uint16_t>(bid),
                                                                   ele[j]->tileCnt,
@@ -1921,13 +2101,21 @@ extern "C" int testFunc(void* _args)
                             e.mix_aiv_offset = ele[j]->mix_aiv_offset;
                             e.args_offset = ele[j]->args_offset;
                             e.tiling_offset = ele[j]->tiling_offset;
-                            doLaunch(bid, e);
                             if (ele[j]->opType == OP_TYPE_MIX) {
+                                g_lctx.groupSchedulers[tid].tryAcquireSpecificMixGroup(bid);
+                                const uint16_t mixSlot = g_lctx.mixTrackers[tid].allocate(
+                                    e.opId, static_cast<uint16_t>(bid), e.tileCnt,
+                                    static_cast<uint16_t>(bid), vdc);
+                                doLaunch(bid, e, mixSlot, 0);
                                 const uint32_t vecBase = totalDim + bid * vdc;
                                 for (uint32_t i = 0; i < vdc; ++i) {
-                                    doLaunch(vecBase + i, e);
+                                    doLaunch(vecBase + i, e, mixSlot, static_cast<uint8_t>(i + 1));
                                 }
+                            } else {
+                                g_lctx.groupSchedulers[tid].reserveSpecificPureCube(bid);
+                                doLaunch(bid, e);
                             }
+                            refreshThreadIdleFlags(tid);
                         }
                     }
                 }
