@@ -189,9 +189,10 @@ void DispatchGroupedMatmul(__gm__ uint8_t* ios, __gm__ uint8_t* args,
     uint32_t m = (uint32_t)(args_ptr[0]);
     uint32_t n = (uint32_t)(args_ptr[1]);
     uint32_t k = (uint32_t)(args_ptr[2]);
+    uint32_t problemCount = (uint32_t)(args_ptr[3]);
     
-    // 根据 shape 选择不同的 TileShape 配置
-    if (m <= 64) {
+    // Keep SmallM (L1_TILE_M=16) for sparse multi-expert batches (e.g. T=32, M=256, E=256).
+    if (m <= 64 || (problemCount >= 16 && m <= problemCount * 16)) {
         tiled_grouped_matmul_w4a8_impl<W4A8GroupedConfigSmallM>(ios, args, tId, tCnt, syncCtx, splitN);
     } else if (n <= 512 && k >= 2048) {
         // N 小, K 大

@@ -22,12 +22,21 @@ static std::vector<mk::TileSize> MatmulTilingFunc(
     tilingData.M = ctx.inputs[0].shape[0];
     tilingData.N = ctx.inputs[1].shape[0] * ctx.inputs[1].shape[3];
     tilingData.K = ctx.inputs[1].shape[1] * ctx.inputs[1].shape[2];
-    
-    int64_t TM = static_cast<int64_t>(tilingData.M);
-    int64_t TN = 64; // 设定默认的 N 方向 Tiling 分块大小
-    
-    std::vector<int64_t> sizes = {TM, TN};
-    return {{"C", sizes}};
+    tilingData.batchCount = 1;
+
+    int64_t TM = static_cast<int64_t>(std::min<uint64_t>(16, tilingData.M));
+    int64_t TN = 64; // N tile width matching L1TileShape<16, 64, 2048>
+    tilingData.TM = static_cast<uint64_t>(TM);
+    tilingData.TN = static_cast<uint64_t>(TN);
+
+    int64_t coreLoops =
+        static_cast<int64_t>(((tilingData.M + 15) / 16) * ((tilingData.N + 63) / 64));
+    int64_t tileCount = ctx.attrs.get<int64_t>("tile_count", 0);
+    int64_t dispatched = (tileCount > 0) ? std::min(coreLoops, tileCount) : coreLoops;
+    return {mk::repeatedTile(
+        "C",
+        std::vector<int64_t>{static_cast<int64_t>(tilingData.M), static_cast<int64_t>(tilingData.N)},
+        dispatched)};
 }
 
 } // namespace mk::operators

@@ -272,6 +272,56 @@ struct L1ConfigN384K256 {
     using L0TileShape = Shape<Int<16>, Int<TN>, Int<L0K>>;
 };
 
+struct L1ConfigM32N96K256 {
+    using L1TileShape = Shape<Int<32>, Int<96>, Int<256>>;
+    using L0TileShape = Shape<Int<32>, Int<96>, Int<128>>;
+};
+
+struct L1ConfigM32N96K512 {
+    using L1TileShape = Shape<Int<32>, Int<96>, Int<512>>;
+    using L0TileShape = Shape<Int<32>, Int<96>, Int<256>>;
+};
+
+struct L1ConfigM32N96K1024 {
+    using L1TileShape = Shape<Int<32>, Int<96>, Int<1024>>;
+    using L0TileShape = Shape<Int<32>, Int<96>, Int<256>>;
+};
+
+struct L1ConfigM32N128K256 {
+    using L1TileShape = Shape<Int<32>, Int<128>, Int<256>>;
+    using L0TileShape = Shape<Int<32>, Int<128>, Int<128>>;
+};
+
+struct L1ConfigM32N128K512 {
+    using L1TileShape = Shape<Int<32>, Int<128>, Int<512>>;
+    using L0TileShape = Shape<Int<32>, Int<128>, Int<256>>;
+};
+
+struct L1ConfigM32N128K1024 {
+    using L1TileShape = Shape<Int<32>, Int<128>, Int<1024>>;
+    using L0TileShape = Shape<Int<32>, Int<128>, Int<256>>;
+};
+
+struct L1ConfigM32N192K256 {
+    using L1TileShape = Shape<Int<32>, Int<192>, Int<256>>;
+    using L0TileShape = Shape<Int<32>, Int<192>, Int<128>>;
+};
+
+struct L1ConfigM32N192K512 {
+    using L1TileShape = Shape<Int<32>, Int<192>, Int<512>>;
+    using L0TileShape = Shape<Int<32>, Int<192>, Int<128>>;
+};
+
+struct L1ConfigM32N256K256 {
+    using L1TileShape = Shape<Int<32>, Int<256>, Int<256>>;
+    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
+};
+
+struct L1ConfigM32N256K512 {
+    using L1TileShape = Shape<Int<32>, Int<256>, Int<512>>;
+    using L0TileShape = Shape<Int<32>, Int<256>, Int<128>>;
+};
+
 template<typename L1Config>
 __aicore__ inline void  tiled_matmulA5_fp8_2d_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tId, uint16_t tCnt, MkSyncCtx syncCtx
@@ -376,6 +426,46 @@ extern "C" __attribute__((noinline)) __aicore__ void tiled_matmulA5_fp8_transB_m
     uint32_t k = (uint32_t)(args_ptr[2]);
     uint32_t tm = (uint32_t)(args_ptr[3]);
     uint32_t tn = (uint32_t)(args_ptr[4]);
+
+    if (tm > 16 && tm <= 32) {
+        if (tn == 96) {
+            if (k <= 256) {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N96K256>(ios, args, tId, tCnt, syncCtx);
+            } else if (k % 1024 == 0) {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N96K1024>(ios, args, tId, tCnt, syncCtx);
+            } else if (k % 512 == 0) {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N96K512>(ios, args, tId, tCnt, syncCtx);
+            } else {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N96K1024>(ios, args, tId, tCnt, syncCtx);
+            }
+            return;
+        } else if (tn == 128) {
+            if (k <= 256) {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N128K256>(ios, args, tId, tCnt, syncCtx);
+            } else if (k % 1024 == 0) {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N128K1024>(ios, args, tId, tCnt, syncCtx);
+            } else {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N128K512>(ios, args, tId, tCnt, syncCtx);
+            }
+            return;
+        } else if (tn == 192) {
+            if (k <= 256) {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N192K256>(ios, args, tId, tCnt, syncCtx);
+            } else {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N192K512>(ios, args, tId, tCnt, syncCtx);
+            }
+            return;
+        } else if (tn == 256) {
+            if (k <= 256) {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N256K256>(ios, args, tId, tCnt, syncCtx);
+            } else {
+                tiled_matmulA5_fp8_2d_impl<L1ConfigM32N256K512>(ios, args, tId, tCnt, syncCtx);
+            }
+            return;
+        }
+        ascendc_assert(tn != tn, "[tiled_matmulA5_fp8_transB_matmul_impl]tile size tm:%d tn:%d not support!", tm, tn);
+        return;
+    }
 
     // 应该以实际tile大小选kernel进行分发
     if (tn == 16) {
