@@ -120,13 +120,19 @@ add_dependencies(build_libmega build_kernel_host)
 set(AICPU_MANAGER_SRC ${MK_SOURCE_DIR}/blade/runtime/core/aicpu_manager.cpp)
 set(AICPU_MANAGER_LIB_PATH ${MEGA_KERNEL_BUILD_DIR}/libaicpu_manager.so)
 
+file(GLOB_RECURSE RUNTIME_INCLUDE_HEADERS CONFIGURE_DEPENDS "${MK_SOURCE_DIR}/blade/runtime/include/*.h")
+set(CB_CTX_HEADER "${MK_SOURCE_DIR}/blade/builder/include/launch_plan/cb_ctx.h")
+set(CACHE_OPS_HEADER "${MK_SOURCE_DIR}/blade/builder/include/common/cache_ops.h")
+
 add_custom_command(
     OUTPUT ${AICPU_MANAGER_LIB_PATH}
     COMMAND ${AICPU_MANAGER_GXX}
             ${LIBMEGA_FLAGS}
             ${MK_AICPU_COMPILE_FLAGS}
             -shared
+            -Wl,--build-id=sha1
             ${LIBMEGA_EXTRA_FLAGS}
+            -DMK_AICPU_BUILD_TAG="aicpu-runtime"
             -I${MK_SOURCE_DIR}/blade/builder/include
             -I${MK_SOURCE_DIR}/blade/runtime/include
             -I${ASCEND_TOOLKIT_HOME}/${ARCH_PREFIX}/include
@@ -136,12 +142,9 @@ add_custom_command(
     DEPENDS
         ${AICPU_MANAGER_SRC}
         ${AICPU_MANAGER_GXX}
-        ${MK_SOURCE_DIR}/blade/runtime/include/tracer.h
-        ${MK_SOURCE_DIR}/blade/runtime/include/utils.h
-        ${MK_SOURCE_DIR}/blade/runtime/include/aicpu_prof.h
-        ${MK_SOURCE_DIR}/blade/runtime/include/profile_data.h
-        ${MK_SOURCE_DIR}/blade/runtime/include/aicpu_manager.h
-        ${MK_SOURCE_DIR}/blade/runtime/include/mix_core_selection.h
+        ${RUNTIME_INCLUDE_HEADERS}
+        ${CB_CTX_HEADER}
+        ${CACHE_OPS_HEADER}
     WORKING_DIRECTORY ${MEGA_KERNEL_BUILD_DIR}
     VERBATIM
 )

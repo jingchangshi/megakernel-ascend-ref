@@ -13,6 +13,7 @@
 #include "tracer.h"
 #include "utils.h"
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cinttypes>
 #include <climits>
@@ -152,6 +153,7 @@ struct DevEnv {
     uint32_t devId;
     uint32_t cbDataCapacity;
     bool inited = false;
+    bool faulted = false;
     // addresses keyed by devId, so the 36-iteration loop only needs to run
     std::vector<uint64_t> dav3510Regs;
     bool dav3510RegsCached = false;
@@ -285,7 +287,7 @@ int mega_init_device(uint32_t devId)
                 env.aivDim / env.aicDim);
         fflush(g_logfp);
     }
-    MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, (env.aicDim + env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
+    MK_ASSERT(0 == aclrtMalloc(&env.aicLocal, std::max(env.aicDim + env.aivDim, 2 * env.aivDim) * sizeof(AicLocal), ACL_MEM_MALLOC_HUGE_FIRST));
     MK_ASSERT(0 == aclrtMalloc(&env.cbData, MEGA_DEFAULT_CB_CTX_SIZE, ACL_MEM_MALLOC_HUGE_FIRST));
     env.cbDataCapacity = MEGA_DEFAULT_CB_CTX_SIZE;
     // Persistent A5 cond region: one int32 counter per core.
@@ -304,7 +306,7 @@ int mega_init_device(uint32_t devId)
 
 uint64_t get_register_base_addr(int32_t deviceId)
 {
-    if (deviceId >= DEVICE_NUM) {
+    if (deviceId < 0 || deviceId >= DEVICE_NUM) {
         mk_err("Invalid device ID %d.\n", deviceId);
         return 0;
     }
@@ -356,6 +358,10 @@ int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
     auto halFunc = (int (*)(unsigned int devId, struct res_map_info *res_info, unsigned long *va,
         unsigned int *len))dlsym(nullptr, "halResMap");
     HOST_PROF_END_L(dav3510_dlsym_halResMap, 3)
+    if (halFunc == nullptr) {
+        mk_err("halResMap symbol not found.\n");
+        return -1;
+    }
     unsigned int devId = env.devId; // physical id (mapped in mega_init_device)
 
     struct res_map_info mapInfo;
@@ -364,17 +370,17 @@ int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
     mapInfo.flag = 0;
     mapInfo.rsv[0] = 0;
 
-    std::vector<uint64_t> &cached = env.dav3510Regs;
-    cached.resize(MAX_INDEX); // 108
+    std::vector<uint64_t> localRegs(MAX_INDEX, 0); // 108
     HOST_PROF_BEGIN_L(dav3510_halResMap_loop, 3)
     for (uint32_t coreIndex = 0; coreIndex < DAV_3510::MAX_CORE; coreIndex++) {
         mapInfo.res_id = coreIndex;
         unsigned long mapAddr = 0;
         unsigned int len = 0x300000;
-        if (halFunc(devId, &mapInfo, &mapAddr, &len) != 0 || mapAddr == 0) {
-            mk_err("halResMap failed for physical device %u core %u. "
-                   "Maybe another process is using the device.\n", devId, coreIndex);
-            return -1;
+        int ret = halFunc(devId, &mapInfo, &mapAddr, &len);
+        if (ret != 0 || mapAddr == 0 || len < 0x300000U) {
+            mk_err("halResMap failed (physicalDevId=%u, coreIndex=%u, ret=%d, mapAddr=0x%lx, len=0x%x)\n",
+                   devId, coreIndex, ret, mapAddr, len);
+            return ret != 0 ? ret : -1;
         }
         uint32_t dieIdx = coreIndex / AICORE_PER_DIE; // 0-1
         uint32_t localIdx = coreIndex % AICORE_PER_DIE; // 0-17
@@ -385,19 +391,20 @@ int get_register_base_addr_dav3510(DevEnv &env, std::vector<uint64_t> &regs)
         uint32_t aivSecondIndex = aivFirstIndex + 1;
         mk_debug("coreIndex = %d, aicoreIndex = %d, mapAddr = %llx\n", coreIndex,  aicoreIndex, mapAddr);
         // aic
-        cached[aicoreIndex] = mapAddr;
+        localRegs[aicoreIndex] = mapAddr;
         // first aiv
         mk_debug("coreIndex = %d, aivFirstIndex = %d, mapAddr = %llx\n", coreIndex,  aivFirstIndex, mapAddr + AIV_STRIDE);
 
-        cached[aivFirstIndex] = mapAddr + AIV_STRIDE;
+        localRegs[aivFirstIndex] = mapAddr + AIV_STRIDE;
         // second aiv
         mk_debug("coreIndex = %d, aivSecondIndex = %d, mapAddr = %llx\n", coreIndex,  aivSecondIndex, mapAddr + AIV_SECOND_STRIDE);
 
-        cached[aivSecondIndex] = mapAddr + AIV_SECOND_STRIDE;
+        localRegs[aivSecondIndex] = mapAddr + AIV_SECOND_STRIDE;
     }
     HOST_PROF_END_L(dav3510_halResMap_loop, 3)
+    env.dav3510Regs = std::move(localRegs);
     env.dav3510RegsCached = true;
-    regs = cached;
+    regs = env.dav3510Regs;
     return 0;
 }
 
@@ -438,7 +445,9 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
 {
     HOST_PROF_BEGIN_L(mega_launch_aicpu_prepare, 2)
     int ret = 0;
-    MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.ev));
+    if ((ret = aclrtStreamWaitEvent(aicpuStream, env.ev))) {
+        return ret;
+    }
     AicpuCtxArgs args{};
     strcpy_s(args.kernelName, sizeof(args.kernelName), "testFunc");
     strcpy_s(args.soName, sizeof(args.soName), "libaicpu_manager.so");
@@ -448,18 +457,24 @@ int mega_launch_aicpu(DevEnv &env, uint32_t aicpuBlockDim, aclrtStream aicpuStre
     args.flags = flags;
     args.condRegion = env.condRegion;
     args.graphId = graphId;
+    args.kernel_type = 2;  // pk_main is registered with RT_DEV_BINARY_MAGIC_ELF (MIX)
     if ((ret = prepareAicpuProfile(env, args, aicpuBlockDim, aicpuStream))) {
         return ret;
     }
 #ifdef ENABLE_PLATFORM_A3
     args.regBaseAddr = get_register_base_addr(static_cast<int32_t>(env.devId));
+    if (args.regBaseAddr == 0) {
+        return -1;
+    }
 #endif
 
 #ifdef ENABLE_PLATFORM_A5
     mk_info("ENABLE_PLATFORM_A5 \n");
     std::vector<uint64_t> regs;
-    if (get_register_base_addr_dav3510(env, regs) != 0) {
-        return ACL_ERROR_INVALID_PARAM;
+    ret = get_register_base_addr_dav3510(env, regs);
+    if (ret != 0) {
+        mk_err("get_register_base_addr_dav3510 failed: ret=%d\n", ret);
+        return ret;
     }
     mk_info("regs.size() = %d \n", regs.size());
     if (0 < regs.size() && regs.size() <= DAV_3510::MAX_CORE * 3) {
@@ -944,14 +959,26 @@ int setup_or_update_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t block
 
 int setup_cb_data(DevEnv &env, void *cbData, size_t cbDataSize)
 {
+    if (env.faulted) {
+        mk_err("setup_cb_data: device %u is quarantined after a previous failure; refusing buffer free/reuse\n", env.devId);
+        return -EIO;
+    }
     if (cbData != nullptr && !env.cbDataCopied) {
         env.cbDependScoreBoardOffset = *((uint64_t*)cbData);
         env.cbDependScoreBoardSize = (*((uint64_t*)cbData + 1)) * 64;
         mk_info("[mega_init_ctx] cbDependScoreBoardOffset = %llu, cbDependScoreBoardSize = %llu, env.cbData: %llx\n",
             env.cbDependScoreBoardOffset, env.cbDependScoreBoardSize, env.cbData);
         if (cbDataSize > env.cbDataCapacity) { // 对于比当前cbDataCapacity小的场景就不再重新申请了
-            // 每次record会覆盖上一次的Record,无需Reset
-            aclrtFree(env.cbData);
+            if (env.cbData != nullptr) {
+                int syncRet = aclrtSynchronizeStream(env.aicStream);
+                if (syncRet != 0) {
+                    env.faulted = true;
+                    mk_err("setup_cb_data: aclrtSynchronizeStream failed (ret=%d); quarantining cbData instead of freeing\n", syncRet);
+                    return syncRet;
+                }
+                aclrtFree(env.cbData);
+                env.cbData = nullptr;
+            }
             MK_ASSERT(0 == aclrtMalloc(&env.cbData, cbDataSize, ACL_MEM_MALLOC_HUGE_FIRST));
             mk_info("[mega_init_ctx] Reallocated cbData to %zu bytes\n", cbDataSize);
             env.cbDataCapacity = cbDataSize;
@@ -988,7 +1015,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     }
     if ((profileFlags & MEGA_PROFILE_AICORE) && env.aicProfSts == nullptr) {
         MK_ASSERT(0 == aclrtMalloc(&env.aicProfSts,
-            (env.aicDim + env.aivDim) * sizeof(Metrics), ACL_MEM_MALLOC_HUGE_FIRST));
+            std::max(env.aicDim + env.aivDim, 2 * env.aivDim) * sizeof(Metrics), ACL_MEM_MALLOC_HUGE_FIRST));
     }
     const std::string cbSoName = cb + std::to_string(env.devId);
     dump_core_info(env, blockDim);
@@ -1012,7 +1039,7 @@ int mega_init_ctx(DevEnv &env, OpHandle oh[], size_t opLen, uint32_t blockDim, c
     }
     HOST_PROF_END_L(mega_init_ctx_setup_or_update_ctx, 2)
     if (profileFlags & MEGA_PROFILE_AICORE) {
-        size_t clearSize = (env.aicDim + env.aivDim) * sizeof(Metrics);
+        size_t clearSize = std::max(env.aicDim + env.aivDim, 2 * env.aivDim) * sizeof(Metrics);
         MK_ASSERT(0 == aclrtMemsetAsync(env.aicProfSts, clearSize, 0, clearSize, env.aicStream));
     }
     MK_ASSERT(0 == aclrtMemsetAsync(env.condRegion, MEGA_COND_REGION_SIZE, 0, MEGA_COND_REGION_SIZE, env.aicStream));
@@ -1035,29 +1062,48 @@ int launch_kernels_and_finish(DevEnv &env, int32_t devId, uint32_t blockDim,
     HOST_PROF_BEGIN_L(mega_launch_aicore, 1)
     int ret;
 
+    if (aicpuBlockDim == 0 || aicpuBlockDim > MAX_CPU_DIM) {
+        mk_err("launch_kernels_and_finish: invalid aicpuBlockDim=%u (max=%u)\n",
+               aicpuBlockDim, static_cast<uint32_t>(MAX_CPU_DIM));
+        return ACL_ERROR_INVALID_PARAM;
+    }
     if ((ret = mega_launch_aicore(env, blockDim))) {
         mk_err("mega launch aicore error\n");
         return ret;
     }
     HOST_PROF_END_L(mega_launch_aicore, 1)
     HOST_PROF_BEGIN_L(mega_launch_aicpu, 1)
-    // launch aicpu
+    // launch aicpu; quarantine device if AICore has already been launched
     if ((ret = mega_launch_aicpu(env, aicpuBlockDim, aicpuStream, cbData, flags, graphId))) {
-        mk_err("mega launch aicpu error\n");
+        env.faulted = true;
+        mk_err("mega launch aicpu error (ret=%d); quarantining device %d because aicore was already launched\n", ret, devId);
         return ret;
     }
     HOST_PROF_END_L(mega_launch_aicpu, 1)
     HOST_PROF_BEGIN_L(mega_launch_post_event_sync, 1)
 #ifdef ENABLE_TENSOR_DUMP
-    // not enable LAUNCH_MAGA_SYNC by default
-    // wait for aicore and aicpu to finish
-    aclrtSynchronizeStream(g_devEnv[devId].aicStream);
-    aclrtSynchronizeStream(aicpuStream);
+    // wait for aicore and aicpu to finish and validate exit status so a timed-out
+    // kernel marks DevEnv as faulted before any storage can be freed or reused.
+    int aicSyncRet = aclrtSynchronizeStream(g_devEnv[devId].aicStream);
+    int aicpuSyncRet = aclrtSynchronizeStream(aicpuStream);
+    if (aicSyncRet != 0 || aicpuSyncRet != 0) {
+        env.faulted = true;
+        mk_err("launch_kernels_and_finish: stream sync failed (aic=%d, aicpu=%d); quarantining device %d\n",
+               aicSyncRet, aicpuSyncRet, devId);
+        return (aicSyncRet != 0) ? aicSyncRet : aicpuSyncRet;
+    }
 #else
-    MK_ASSERT(0 == aclrtRecordEvent(env.ev, aicpuStream));
-    MK_ASSERT(0 == aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev));
-    MK_ASSERT(0 == aclrtRecordEvent(env.doneEv, g_devEnv[devId].aicStream));
-    MK_ASSERT(0 == aclrtStreamWaitEvent(aicpuStream, env.doneEv));
+    auto checkEv = [&](int rc, const char *what) -> int {
+        if (rc != 0) {
+            env.faulted = true;
+            mk_err("launch_kernels_and_finish: %s failed (rc=%d); quarantining device %d\n", what, rc, devId);
+        }
+        return rc;
+    };
+    if ((ret = checkEv(aclrtRecordEvent(env.ev, aicpuStream), "aclrtRecordEvent(aicpu)"))) return ret;
+    if ((ret = checkEv(aclrtStreamWaitEvent(g_devEnv[devId].aicStream, env.ev), "aclrtStreamWaitEvent(aic)"))) return ret;
+    if ((ret = checkEv(aclrtRecordEvent(env.doneEv, g_devEnv[devId].aicStream), "aclrtRecordEvent(aic)"))) return ret;
+    if ((ret = checkEv(aclrtStreamWaitEvent(aicpuStream, env.doneEv), "aclrtStreamWaitEvent(aicpu)"))) return ret;
 #endif
     HOST_PROF_END_L(mega_launch_post_event_sync, 1)
     mk_info("aclrtLaunchMega OK\n");
@@ -1666,7 +1712,7 @@ int waitForDynamicInputs(const DevEnv &env, aclrtStream callerStream)
     return 0;
 }
 
-int exportDynamicLaunchProfile(const DevEnv &env, uint32_t deviceId, uint32_t blockDim,
+int exportDynamicLaunchProfile(DevEnv &env, uint32_t deviceId, uint32_t blockDim,
     uint32_t cpuDim, const OpHandle *ops, size_t opCount, uint64_t graphId)
 {
     if (!(env.profileFlags & MEGA_PROFILE_HOST_EXPORT)) {
@@ -1674,6 +1720,9 @@ int exportDynamicLaunchProfile(const DevEnv &env, uint32_t deviceId, uint32_t bl
     }
     int ret = aclrtSynchronizeStream(env.aicStream);
     if (ret) {
+        env.faulted = true;
+        mk_err("exportDynamicLaunchProfile: aclrtSynchronizeStream failed (ret=%d); quarantining device %u\n",
+               ret, deviceId);
         return ret;
     }
     return dumpProfile((env.profileFlags & MEGA_PROFILE_AICORE) ? env.aicProfSts : nullptr,
@@ -1726,6 +1775,10 @@ int aclrtLaunchMegaWithGraphId(OpHandle oh[], size_t opLen,
     }
     HOST_PROF_BEGIN_L(mega_init_ctx, 1)
     DevEnv &env = g_devEnv[devId];
+    if (env.faulted) {
+        mk_err("aclrtLaunchMegaWithGraphId: device %d is quarantined after a previous launch failure\n", devId);
+        return -EIO;
+    }
 
     const uint64_t previousGraphId = env.activeGraphId;
     const bool contextCached = env.activeGraphId == graphId ||
@@ -1786,6 +1839,10 @@ int aclrtLaunchMegaTask(aclrtStream aicpuStream, void *data)
     }
 
     DevEnv &env = g_devEnv[devId];
+    if (env.faulted) {
+        mk_err("aclrtLaunchMegaTask: device %d is quarantined after a previous launch failure\n", devId);
+        return -EIO;
+    }
 
     AicpuCtxArgs args{};
     strcpy_s(args.kernelName, sizeof(args.kernelName), "aicpu_mq_agent");

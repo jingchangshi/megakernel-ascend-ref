@@ -288,5 +288,113 @@ int main() {
                         subprocess.run([str(exe)], check=True)
 
 
+
+    def test_partial_launch_quarantine(self):
+        source = (ROOT / 'blade/runtime/core/megakernel.cpp').read_text()
+        setup_start = source.index('int setup_cb_data(DevEnv &env')
+        setup_end = source.index('int mega_init_ctx(', setup_start)
+        launch_start = source.index('int launch_kernels_and_finish(DevEnv &env')
+        launch_end = source.index('\nnamespace {\n', launch_start)
+        export_start = source.index('int exportDynamicLaunchProfile(DevEnv &env')
+        export_end = source.index('\nint getDynamicDevice(', export_start)
+        extracted = (
+            source[setup_start:setup_end] + "\n" +
+            source[launch_start:launch_end] + "\n" +
+            source[export_start:export_end]
+        )
+        harness = r"""
+#include <cassert>
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
+#define mk_err(...) ((void)0)
+#define mk_info(...) ((void)0)
+#define MK_ASSERT(x) assert(x)
+#define ACL_MEM_MALLOC_HUGE_FIRST 0
+#define ACL_MEMCPY_HOST_TO_DEVICE 0
+#define ACL_ERROR_INVALID_PARAM 100000
+#define MEGA_PROFILE_AICPU (1u << 1)
+#define MEGA_PROFILE_HOST_EXPORT (1u << 2)
+#define MEGA_PROFILE_AICORE (1u << 0)
+#define MAX_CPU_DIM 4u
+#define HOST_PROF_BEGIN_L(...)
+#define HOST_PROF_END_L(...)
+using aclrtStream = void*;
+using aclrtEvent = void*;
+struct OpHandle {};
+struct DevEnv {
+    uint32_t devId{0};
+    uint32_t cbDataCapacity{64};
+    bool cbDataCopied{false};
+    bool faulted{false};
+    void* cbData{nullptr};
+    uint64_t cbDependScoreBoardOffset{0};
+    uint64_t cbDependScoreBoardSize{0};
+    aclrtStream aicStream{nullptr};
+    aclrtEvent ev{nullptr};
+    aclrtEvent doneEv{nullptr};
+    uint32_t profileFlags{0};
+    void* aicProfSts{nullptr};
+    void* aicpuProfileEvents{nullptr};
+    void* aicpuProfileCounts{nullptr};
+    long aicDim{1};
+    long aivDim{2};
+};
+static DevEnv g_devEnv[4];
+static int g_aicore_rc = 0;
+static int g_aicpu_rc = 0;
+static int g_sync_rc = 0;
+static int g_aicore_calls = 0;
+static int g_free_calls = 0;
+static int aclrtFree(void*) { ++g_free_calls; return 0; }
+static int aclrtMalloc(void** p, size_t, int) { static char buf[256]; *p = buf; return 0; }
+static int aclrtMemcpyAsync(void*, size_t, const void*, size_t, int, aclrtStream) { return 0; }
+static int aclrtSynchronizeStream(aclrtStream) { return g_sync_rc; }
+static int aclrtRecordEvent(aclrtEvent, aclrtStream) { return 0; }
+static int aclrtStreamWaitEvent(aclrtStream, aclrtEvent) { return 0; }
+static int mega_launch_aicore(const DevEnv&, uint32_t) { ++g_aicore_calls; return g_aicore_rc; }
+static int mega_launch_aicpu(DevEnv&, uint32_t, aclrtStream, void*, uint32_t, uint64_t) { return g_aicpu_rc; }
+static int dumpProfile(void*, uint32_t, uint32_t, const OpHandle*, size_t, uint64_t, uint32_t, const char*, void*, void*, uint32_t) { return 0; }
+""" + extracted + r"""
+int main() {
+    DevEnv env{};
+    char sentinel[64]{};
+    env.cbData = sentinel;
+    // Invalid profiled aicpuBlockDim must fail BEFORE launching AICore and leave device unfaulted.
+    env.profileFlags = MEGA_PROFILE_AICPU;
+    int bad_dim_rc = launch_kernels_and_finish(env, 0, 28, 7, nullptr, nullptr, 0, 1ULL);
+    assert(bad_dim_rc == ACL_ERROR_INVALID_PARAM);
+    assert(g_aicore_calls == 0);
+    assert(!env.faulted);
+
+    // Failed profile export synchronization must quarantine the device.
+    env.profileFlags = MEGA_PROFILE_HOST_EXPORT;
+    g_sync_rc = -99;
+    int exp_rc = exportDynamicLaunchProfile(env, 0, 28, 1, nullptr, 0, 1ULL);
+    assert(exp_rc == -99);
+    assert(env.faulted);
+
+    env.faulted = false;
+    env.profileFlags = 0;
+    g_sync_rc = 0;
+    g_aicore_rc = 0;
+    g_aicpu_rc = -42;
+    int rc = launch_kernels_and_finish(env, 0, 28, 1, nullptr, nullptr, 0, 1ULL);
+    assert(rc == -42);
+    assert(env.faulted);
+    uint64_t dummyCb[4] = {0, 1, 0, 0};
+    int reuse_rc = setup_cb_data(env, dummyCb, 128);
+    assert(reuse_rc == -EIO);
+    assert(env.cbData == sentinel);
+    assert(g_free_calls == 0);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='mk_partial_launch_') as tmp:
+            src, exe = Path(tmp) / 'partial_launch.cpp', Path(tmp) / 'partial_launch'
+            src.write_text(harness)
+            subprocess.run(['g++', '-std=c++17', '-O2', str(src), '-o', str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
 if __name__ == '__main__':
     unittest.main()

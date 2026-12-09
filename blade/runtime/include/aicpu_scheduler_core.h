@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <mutex>
 #include <vector>
 
 namespace mk::sched {
@@ -15,6 +16,68 @@ enum class LaunchMode : uint8_t {
     PureAiv = 1,
     Mix = 2,
 };
+
+struct LaunchLayout {
+    LaunchMode mode{LaunchMode::Mix};
+    uint32_t blockDim{0};
+    uint32_t aicCnt{0};
+    uint32_t aivCnt{0};
+    uint32_t vdc{0};
+    uint32_t hsStart{0};
+    uint32_t hsEnd{0};
+    uint32_t expectedParticipants{0};
+    bool valid{false};
+};
+
+inline LaunchLayout computeLaunchLayout(uint32_t kernelType, uint32_t blockDim,
+                                        uint32_t aicCnt, uint32_t aivCnt) {
+    LaunchLayout layout{};
+    layout.blockDim = blockDim;
+    layout.aicCnt = aicCnt;
+    layout.aivCnt = aivCnt;
+    if (kernelType == 0U) {
+        layout.mode = LaunchMode::PureCube;
+        layout.vdc = 0;
+        layout.hsStart = 0;
+        layout.hsEnd = blockDim;
+        layout.expectedParticipants = blockDim;
+        layout.valid = (blockDim >= 1U && blockDim <= aicCnt);
+    } else if (kernelType == 1U) {
+        layout.mode = LaunchMode::PureAiv;
+        layout.vdc = 1U;
+        layout.hsStart = blockDim;
+        layout.hsEnd = blockDim * 2U;
+        layout.expectedParticipants = blockDim;
+        layout.valid = (blockDim >= 1U && blockDim <= aivCnt);
+    } else {
+        layout.mode = LaunchMode::Mix;
+        layout.vdc = (aicCnt > 0U) ? (aivCnt / aicCnt) : 0U;
+        layout.hsStart = 0;
+        layout.hsEnd = blockDim + blockDim * layout.vdc;
+        layout.expectedParticipants = layout.hsEnd;
+        layout.valid = (blockDim >= 1U && blockDim <= aicCnt && layout.vdc >= 1U);
+    }
+    return layout;
+}
+
+inline uint16_t threadIdForGlobalBlock(uint16_t blockId, uint32_t totalDim,
+                                       uint32_t vdc, uint32_t totalThread,
+                                       LaunchMode mode) {
+    if (totalDim == 0 || totalThread == 0) {
+        return 0;
+    }
+    const uint32_t coreNum = (totalDim + totalThread - 1U) / totalThread;
+    if (mode == LaunchMode::PureAiv) {
+        if (blockId < totalDim) {
+            return 0;
+        }
+        return static_cast<uint16_t>((blockId - totalDim) / coreNum);
+    }
+    if (mode == LaunchMode::PureCube || vdc == 0 || blockId < totalDim) {
+        return static_cast<uint16_t>(blockId / coreNum);
+    }
+    return static_cast<uint16_t>((blockId - totalDim) / (coreNum * vdc));
+}
 
 constexpr uint16_t kInvalidMixSlot = 0xFFFFU;
 constexpr uint8_t kInvalidMixRole = 0xFFU;
@@ -567,6 +630,97 @@ private:
     LaunchMode mode_{LaunchMode::Mix};
     uint32_t perCoreRingLimit_{kTaskRingUsable};
     std::vector<CoreGroupState> groups_;
+};
+
+// Pointer-stable task storage (replacing fixed wrap-around g_tasks[4096 * cpuDim]):
+// std::deque never relocates existing elements on push_back/emplace_back, so queued
+// TaskEle* pointers stored in rte_ring or overflow deques remain valid past 4096 tasks.
+// Completed dequeued entries are returned via release() for lock-safe slot recycling.
+template <typename T>
+class PointerStableTaskPool {
+public:
+    template <typename... Args>
+    T *allocate(Args &&...args) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (!freeList_.empty()) {
+            T *slot = freeList_.back();
+            freeList_.pop_back();
+            *slot = T(std::forward<Args>(args)...);
+            return slot;
+        }
+        items_.emplace_back(std::forward<Args>(args)...);
+        return &items_.back();
+    }
+
+    void release(T *slot) {
+        if (slot == nullptr) {
+            return;
+        }
+        std::lock_guard<std::mutex> lk(mtx_);
+        freeList_.push_back(slot);
+    }
+
+    void clear() {
+        std::lock_guard<std::mutex> lk(mtx_);
+        freeList_.clear();
+        items_.clear();
+    }
+
+    size_t size() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return items_.size();
+    }
+
+    size_t freeCount() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return freeList_.size();
+    }
+
+    size_t liveCount() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return items_.size() - freeList_.size();
+    }
+
+private:
+    mutable std::mutex mtx_;
+    std::deque<T> items_;
+    std::vector<T *> freeList_;
+};
+
+// Coordinates timed STAGE_QUIT handshaking across all AICPU threads without
+// returning early before pthread_barrier_wait or releasing/acking hung cores.
+class QuitCoordinator {
+public:
+    void reset(uint32_t coreSlotCount) {
+        quitError_.store(0, std::memory_order_release);
+        coreQuitOk_.assign(coreSlotCount, 0);
+    }
+
+    void recordCoreQuitOk(uint32_t cid) {
+        if (cid < coreQuitOk_.size()) {
+            __atomic_store_n(&coreQuitOk_[cid], static_cast<uint8_t>(1), __ATOMIC_RELEASE);
+        }
+    }
+
+    void recordError(int err) {
+        if (err == 0) {
+            return;
+        }
+        int expected = 0;
+        quitError_.compare_exchange_strong(expected, err, std::memory_order_acq_rel);
+    }
+
+    bool shouldAckCore(uint32_t cid) const {
+        return cid < coreQuitOk_.size() &&
+               __atomic_load_n(&coreQuitOk_[cid], __ATOMIC_ACQUIRE) != 0;
+    }
+
+    int error() const { return quitError_.load(std::memory_order_acquire); }
+    size_t size() const { return coreQuitOk_.size(); }
+
+private:
+    std::atomic<int> quitError_{0};
+    std::vector<uint8_t> coreQuitOk_;
 };
 
 } // namespace mk::sched

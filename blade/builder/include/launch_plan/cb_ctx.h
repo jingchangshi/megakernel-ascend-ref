@@ -6,6 +6,7 @@
 #include <type_traits>
 #include <vector>
 #include "logger.h"
+#include "common/cache_ops.h"
 #include <cstring>
 #include <string>
 
@@ -251,7 +252,9 @@ inline std::vector<uint8_t> CbCtxBase::serialize() const {
 
 inline void CbCtxBase::SetCounterSyncInfo()
 {
-    std::memcpy(counters, countersCopy, totalTileCount * COUNTER_INTERVAL);
+    const size_t counterBytes = static_cast<size_t>(totalTileCount) * COUNTER_INTERVAL;
+    std::memcpy(counters, countersCopy, counterBytes);
+    mk::cache::civac_range(counters, counterBytes);
     // myCounter/depList 保持相对 counters 首地址的字节偏移, 不再在此重定位为绝对地址;
     // AI Core 通过 AicCtx.countersBase + offset 重建计数器绝对地址.
 #ifdef DEBUG
