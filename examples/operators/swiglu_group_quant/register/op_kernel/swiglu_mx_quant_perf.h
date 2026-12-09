@@ -68,12 +68,20 @@ public:
                             tilingData->rowFactor * RoundUp<T1>(tilingData->dFactor) * sizeof(T1));
         // scale 在ub内连续写，拷出时采用Compact模式进行搬出
         int64_t scaleColNum = CeilDiv(tilingData->dFactor, PER_MX_FP16);
-        tBufPool.InitBuffer(scaleQue, DOUBLE_BUFFER_NUM, RoundUp<T2>(tilingData->rowFactor * scaleColNum) * sizeof(T2));
+        int64_t scaleColAlign = RoundUp<uint16_t>(scaleColNum);
+        int64_t rawScaleSlotBytes =
+            static_cast<int64_t>(RoundUp<T2>(tilingData->rowFactor * scaleColAlign)) * sizeof(T2);
+        int64_t repeatBytes = static_cast<int64_t>(REPEAT_SIZE);
+        int64_t scaleSlotBytes = (rawScaleSlotBytes > repeatBytes) ? rawScaleSlotBytes : repeatBytes;
+        tBufPool.InitBuffer(scaleQue, DOUBLE_BUFFER_NUM, scaleSlotBytes);
 
         tBufPool.InitBuffer(yFp32Buf, tilingData->rowFactor * RoundUp<float>(tilingData->dFactor) * sizeof(float));
-        tBufPool.InitBuffer(invScaleBuf, tilingData->rowFactor *
-                                             RoundUp<float>(CeilDiv(tilingData->dFactor, BLOCK_SIZE / sizeof(float))) *
-                                             sizeof(float));
+        int64_t invScaleRawBytes = tilingData->rowFactor *
+                                   RoundUp<float>(CeilDiv(tilingData->dFactor, BLOCK_SIZE / sizeof(float))) *
+                                   static_cast<int64_t>(sizeof(float));
+        int64_t ocpScratchBytes = 2LL * tilingData->rowFactor * scaleColAlign * static_cast<int64_t>(sizeof(uint16_t));
+        int64_t invScaleBytes = (invScaleRawBytes > ocpScratchBytes) ? invScaleRawBytes : ocpScratchBytes;
+        tBufPool.InitBuffer(invScaleBuf, invScaleBytes);
 
         yFp32Local = yFp32Buf.template Get<float>();
         invScaleLocal = invScaleBuf.template Get<float>();

@@ -70,12 +70,16 @@ int64_t AddYOriginSize(int64_t totalSize, int64_t rowFactor, int64_t dFactor, in
 int64_t CalcMxQuantTotalSize(int64_t rowFactor, int64_t dFactor, int64_t splitFactor, int64_t outputOrigin, int64_t hasWeight)
 {
     int64_t tryScaleCol = CeilDiv(dFactor, splitFactor); // 8/32 = 1
+    int64_t scaleColAlign = RoundUp(tryScaleCol, B16_ALIGN_NUM);
     int64_t x0Size = rowFactor * RoundUp(dFactor, B16_ALIGN_NUM) * B16_BYTES * DOUBLE_BUFFER;
     int64_t x1Size = rowFactor * RoundUp(dFactor, B16_ALIGN_NUM) * B16_BYTES * DOUBLE_BUFFER;
     int64_t ySize = rowFactor * RoundUp(dFactor, FP8_ALIGN_NUM) * FP8_BYTES * DOUBLE_BUFFER;
-    int64_t scaleSize = RoundUp(rowFactor * tryScaleCol, FP8_ALIGN_NUM) * FP8_BYTES * DOUBLE_BUFFER;
+    int64_t scaleSlotBytes = std::max(RoundUp(rowFactor * scaleColAlign, FP8_ALIGN_NUM) * FP8_BYTES, REPEAT_SIZE);
+    int64_t scaleSize = scaleSlotBytes * DOUBLE_BUFFER;
     int64_t yFp32Size = rowFactor * RoundUp(dFactor, B32_ALIGN_NUM) * B32_BYTES;
-    int64_t invScaleSize = rowFactor * RoundUp(CeilDiv(dFactor, B32_ALIGN_NUM), B32_ALIGN_NUM) * B32_BYTES;
+    int64_t invScaleRaw = rowFactor * RoundUp(CeilDiv(dFactor, B32_ALIGN_NUM), B32_ALIGN_NUM) * B32_BYTES;
+    int64_t ocpScratchSize = 2 * rowFactor * scaleColAlign * B16_BYTES;
+    int64_t invScaleSize = std::max(invScaleRaw, ocpScratchSize);
     int64_t totalSize = x0Size + x1Size + ySize + scaleSize + yFp32Size + invScaleSize;
     totalSize = AddWeightSize(totalSize, rowFactor, hasWeight);
     return AddYOriginSize(totalSize, rowFactor, dFactor, outputOrigin);
@@ -172,6 +176,7 @@ SwigluGroupQuantTilingData DoOpTiling(int64_t row, int64_t col, int64_t hasWeigh
     tilingData.rowLoopOfFormerBlock = rowLoopOfFormerBlock;
     tilingData.rowLoopOfTailBlock = rowLoopOfTailBlock;
     tilingData.rowFactor = rowFactor;
+    tilingData.dFactor = splitD;
     tilingData.roundScale = 1;
     // The schema always exposes yOrigin and the A5 kernel writes it. Include
     // its queue in the UB calculation so row/dimension tiling remains valid.
