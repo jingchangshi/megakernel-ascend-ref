@@ -57,7 +57,7 @@ extern "C" __attribute__((noinline)) __aicore__ void matmul_mxfp8_impl(
     __gm__ uint8_t *tilePtrB = B + k * startCol;    // nz
     __gm__ uint8_t *tileDequantScaleA = DequantScaleA + startRow * k / 32;
     __gm__ uint8_t *tileDequantScaleB = DequantScaleB + k / 32 * startCol;
-    __gm__ uint8_t *tilePtrC = C + startCol * sizeof(float);
+    __gm__ uint8_t *tilePtrC = C + (startRow * n + startCol) * sizeof(float);
     TPipe pipe;
     MatmulQuant<FP8E4M3, float, FP8E8M0> matmulMxfp8Kernel(&pipe);
     matmulMxfp8Kernel.Init(tilePtrC, tilePtrA, tilePtrB, tileDequantScaleA, tileDequantScaleB);
