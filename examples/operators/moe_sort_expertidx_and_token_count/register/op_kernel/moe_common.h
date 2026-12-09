@@ -248,6 +248,10 @@ __aicore__ inline void InitTilingData(const __gm__ uint8_t *tiling, MoeSortExper
      const_data->expertTokensCountParamsOp.lastCorePerLoopElements = src->expertTokensCountParamsOp.lastCorePerLoopElements;
      const_data->expertTokensCountParamsOp.lastCoreLastLoopElements = src->expertTokensCountParamsOp.lastCoreLastLoopElements;
 
+     const_data->enableMoeSortHistogram = src->enableMoeSortHistogram;
+     const_data->enableMoeSortVecCumsum = src->enableMoeSortVecCumsum;
  }
+static_assert(sizeof(TileOps::MoeSortExpertIdxAndTokenCountTilingData) == 408,
+              "MoeSortExpertIdxAndTokenCountTilingData ABI size must remain 408 bytes");
 } // namespace MoeSortExpertIdxAndTokenCount
 #endif // MOE_COMMON_H

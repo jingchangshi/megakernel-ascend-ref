@@ -132,6 +132,9 @@ struct MoeSortExpertIdxAndTokenCountOpArgs {
     SortOutComputeTilingData sortOutComputeParamsOp;
     MoeExpertTokensCountTilingData expertTokensCountParamsOp;
     int64_t tilingkey = 0;
+    int64_t enableMoeSortHistogram = 0;
+    // Packed vector-walk phase selection, see the op_host tiling header.
+    int64_t enableMoeSortVecCumsum = 0;
 };
 #pragma pack()
 

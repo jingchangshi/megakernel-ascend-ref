@@ -1,7 +1,5 @@
-// #include "moe_sort_one_core.h"
-// #include "moe_src_to_dst_op.h"
 #include "moe_v3_gather_mxfp8_quant.h"
-// #include "moe_expert_tokens_count.h"
+#include "moe_v3_token_scatter.h"
 #include "moe_common.h"
 #include "mk_sync.h"
 
@@ -13,11 +11,6 @@ using namespace TileOps;
 extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
     __gm__ uint8_t* ios, __gm__ uint8_t* args, uint16_t tileIdx, uint16_t tileNum, MkSyncCtx syncCtx)
 {
-    // ios layout (schema inputs x, expertIdx, expandedRowIdx, sort scratch;
-    // outputs expandedX and expandedScale):
-    //   io[0]=x, io[1]=expertIdx, io[2]=expandedRowIdx, io[3]=sort scratch,
-    //   io[4]=expandedX, io[5]=expandedScale
-    // assist is read from moe_common.h __gm__ const (only used by tilingkey=1/3)
     __gm__ uint64_t *ios_ptr = (__gm__ uint64_t*)ios;
     GM_ADDR x = (GM_ADDR)(ios_ptr[0]);
     GM_ADDR expertIdx = (GM_ADDR)(ios_ptr[1]);
@@ -30,22 +23,20 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_init_routing_v3_impl(
         return;
     }
 
-    __gm__ MoeInitRoutingV3TilingData *tilingData_ptr = (__gm__ MoeInitRoutingV3TilingData *)args;
-
     MoeInitRoutingV3TilingData tilingData;
     InitTilingData(args, &tilingData);
     const MoeInitRoutingV3TilingData *tilingDataConstPtr = &tilingData;
-    pipe_barrier(PIPE_ALL);
     TPipe pipe;
 
-    // Native GLM-5.2 quantizes the routed BF16 rows with
-    // npu_dynamic_mx_quant(scaleAlg=0), whose OCP path does not clamp amax.
     MK_SYNC_WAIT(syncCtx);
     MoeGatherOutMxfp8Quant<bfloat16_t, fp8_e4m3fn_t, false> gatherMxfp8QuantOp;
-    gatherMxfp8QuantOp.Init(x, sortExpertAndTokenCount, expandedRowIdx, expandedX, expandedScale, tilingDataConstPtr, &pipe, tileIdx, tileNum);
+    gatherMxfp8QuantOp.Init(x, sortExpertAndTokenCount, expandedX, expandedScale, tilingDataConstPtr, &pipe, tileIdx, tileNum);
+#ifdef ENABLE_PLATFORM_A5
+    gatherMxfp8QuantOp.ProcessTokenScatter(expandedRowIdx);
+#else
     gatherMxfp8QuantOp.Process();
+#endif
     pipe_barrier(PIPE_ALL);
-
 }
 
 extern "C" __global__ __aicore__ void moe_init_routing_v3()

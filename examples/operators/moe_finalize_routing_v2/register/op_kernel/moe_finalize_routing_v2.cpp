@@ -28,6 +28,7 @@
 
 #include "kernel_operator.h"
 #include "../op_host/moe_finalize_routing_v2_tiling.h"
+#include "moe_finalize_routing_v2_full_hidden.h"
 #include "mk_sync.h"
 
 #define TILING_KEY_DTYPE_FLOAT_BIG_K_V2 20000
@@ -136,6 +137,9 @@ extern "C" __attribute__((noinline)) __aicore__ void moe_finalize_routing_v2_imp
     // 获取Tiling数据：使用GET_TILING_DATA(tilingData, tiling)宏获取Tiling数据，这些数据用于配置计算任务。
     MoeFinalizeRoutingV2TilingData tilingData;
     InitTilingData((const __gm__ MoeFinalizeRoutingV2TilingData*)args, tilingData);
+#ifdef ENABLE_PLATFORM_A5
+    ConfigureMoeFinalizeFullHidden(tilingData);
+#endif
     //return;
 
     if (TilingKeyIs(tilingData, TILING_KEY_DTYPE_FLOAT_BIG_K_V2)) {

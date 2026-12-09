@@ -85,6 +85,8 @@ static inline void CopyTilingFromTileOps(
     dst.expertTokensCountParamsOp.lastCoreLastLoopElements = src.expertTokensCountParamsOp.lastCoreLastLoopElements;
 
     dst.tilingkey = src.tilingkey;
+    dst.enableMoeSortHistogram = src.enableMoeSortHistogram;
+    dst.enableMoeSortVecCumsum = src.enableMoeSortVecCumsum;
 }
 
 std::vector<mk::TileSize> MoeSortExpertIdxAndTokenCountTilingFunc(

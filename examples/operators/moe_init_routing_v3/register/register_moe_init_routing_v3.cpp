@@ -12,12 +12,7 @@ mk::SchemaBuilder defineMoeInitRoutingV3Schema() {
         .inputs("x", "expertIdx", "expandedRowIdx", "sortExpertAndTokenCount")
         .outputs("expandedX", "expandedScale");
     op.output("expandedX").shape({dim("expertIdx", 0) * dim("expertIdx", 1), dim("x", 1)}).dtype(DType::FP8_E4M3).poolHint(MemoryPool::Recyclable);
-    op.output("expandedScale")
-        .shape({dim("expertIdx", 0) * dim("expertIdx", 1),
-            ((dim("x", 1) + cst(31)) / cst(32) + cst(1)) / cst(2),
-            cst(2)})
-        .dtype(DType::FP8_E8M0)
-        .poolHint(MemoryPool::Recyclable);
+    op.output("expandedScale").shape({dim("expertIdx", 0) * dim("expertIdx", 1), (dim("x", 1) + cst(63)) / cst(64), cst(2)}).dtype(DType::FP8_E8M0).poolHint(MemoryPool::Recyclable);
     op.coarse();
     op.inlineSync();
     return op;
@@ -99,8 +94,7 @@ std::vector<mk::TileSize> MoeInitRoutingV3TilingFunc(
     int64_t cols = ctx.inputs[0].shape[1];  // x cols (= hidden_size)
     int64_t totalLength = n * k;
     int64_t expertNum = ctx.attrs.get<int64_t>("num_experts", 0);
-    int64_t scaleBlocks = (cols + 31) / 32;
-    int64_t scaleCols = (scaleBlocks + 1) / 2;
+    int64_t scaleCols = (cols + 63) / 64;
     const int64_t alignedRows = ((totalLength + 7) / 8) * 8;
     const int64_t alignedExperts = ((expertNum + 7) / 8) * 8;
     const int64_t minScratchElements =
@@ -122,11 +116,13 @@ std::vector<mk::TileSize> MoeInitRoutingV3TilingFunc(
 
     // active_rows: number of active tokens, derived from expertIdx.shape[0]
     int64_t activeRows = ctx.inputs[1].shape[0];
+    const int64_t requestedLanes = ctx.attrs.get<int64_t>("lane_count", 56);
+    const uint32_t aivLanes = static_cast<uint32_t>(requestedLanes > 0 ? requestedLanes : 56);
     ::TileOps::MoeInitRoutingV3TilingData fullTiling;
     ::TileOps::MoeInitRoutingTilingBase tilingBase;
     if (tilingBase.DoTiling(&fullTiling, "moe_init_routing_v3",
             expertNum, static_cast<size_t>(activeRows), inputShapes,
-            outputShapes) != ::TileOps::TilingStatus::TILING_SUCCESS) {
+            outputShapes, aivLanes) != ::TileOps::TilingStatus::TILING_SUCCESS) {
         throw std::runtime_error("moe_init_routing_v3 tiling failed");
     }
 

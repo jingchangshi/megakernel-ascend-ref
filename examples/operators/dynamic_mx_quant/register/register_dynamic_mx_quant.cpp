@@ -6,6 +6,8 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 namespace TileOps {
 
@@ -52,8 +54,9 @@ std::vector<mk::TileSize> DynamicMxQuantTiling(
     int64_t rowBlockLoopNum = CeilDiv(rowNum, DIGIT_ONE);
     int64_t colBlockLoopNum = CeilDiv(colNum, COL_BLOCK_SIZE);
 
-    // Core assignment: get total available cores
-    int64_t totalCoreNum = 24; // match dynamic_quant_v2 MAX_CORES and test blockDim
+    // Core assignment: use lane_count attr if provided, else default A5 56 AIV lanes.
+    const int64_t attrLanes = ctx.attrs.get<int64_t>("lane_count", 0);
+    int64_t totalCoreNum = attrLanes > 0 ? attrLanes : 56;
     int64_t usedCoreNum = std::min(totalCoreNum, rowBlockLoopNum * colBlockLoopNum);
     if (usedCoreNum == 0) usedCoreNum = 1;
 
@@ -71,15 +74,25 @@ std::vector<mk::TileSize> DynamicMxQuantTiling(
         rowTailLen = rowNormalBlockNum;
         colTailLen = colNum;
     } else {
-        // 2D: split rows only
-        rowTileNum = std::min(usedCoreNum, rowBlockLoopNum);
-        colTileNum = 1;
+        const char *splitEnv = std::getenv("MK_DYNAMIC_MX_QUANT_2D_COL_SPLIT");
+        const bool enable2dColSplit = (splitEnv != nullptr && std::string(splitEnv) == "1");
+        rowTileNum = std::min(totalCoreNum, rowBlockLoopNum);
         rowNormalBlockNum = CeilDiv(rowBlockLoopNum, rowTileNum);
-        colNormalBlockNum = CeilDiv(colBlockLoopNum, colTileNum);
-        // Recalculate tile counts to avoid zero-sized tiles (ops-nn AutoTiling)
+        // Recalculate tile count to avoid zero-sized tiles (ops-nn AutoTiling)
         rowTileNum = CeilDiv(rowBlockLoopNum, rowNormalBlockNum);
-        colTileNum = CeilDiv(colBlockLoopNum, colNormalBlockNum);
         rowTailLen = rowNum - (rowNormalBlockNum * DIGIT_ONE * (rowTileNum - 1));
+
+        colTileNum = 1;
+        colNormalBlockNum = colBlockLoopNum;
+        if (enable2dColSplit && rowTileNum < totalCoreNum && colBlockLoopNum > 1) {
+            int64_t colTileBudget = std::max<int64_t>(1, totalCoreNum / rowTileNum);
+            colNormalBlockNum = CeilDiv(colBlockLoopNum, colTileBudget);
+            // Keep each col tile's scale write 32B-aligned (4 * 8B) to avoid cross-core contention.
+            if (colBlockLoopNum >= 4) {
+                colNormalBlockNum = CeilDiv(colNormalBlockNum, 4) * 4;
+            }
+            colTileNum = CeilDiv(colBlockLoopNum, colNormalBlockNum);
+        }
         colTailLen = colNum - (colNormalBlockNum * COL_BLOCK_SIZE * (colTileNum - 1));
     }
     usedCoreNum = rowTileNum * colTileNum;
@@ -132,20 +145,36 @@ std::vector<mk::TileSize> DynamicMxQuantTiling(
         };
     }
 
-    // 2D: split rows across cores, each tile covers rowNormalBlockNum rows
+    // 2D: split rows (and columns when 2D col split is enabled)
     std::vector<int64_t> rowSplits;
     rowSplits.reserve(rowTileNum);
     for (int64_t i = 0; i < rowTileNum - 1; ++i)
         rowSplits.push_back(rowNormalBlockNum);
     rowSplits.push_back(rowTailLen);
 
+    std::vector<int64_t> colSplits;
+    colSplits.reserve(colTileNum);
+    for (int64_t i = 0; i < colTileNum - 1; ++i)
+        colSplits.push_back(colNormalBlockNum * COL_BLOCK_SIZE);
+    colSplits.push_back(colTailLen);
+
+    std::vector<int64_t> scaleSplits;
+    scaleSplits.reserve(colTileNum);
+    int64_t usedScaleCols = 0;
+    for (int64_t i = 0; i < colTileNum - 1; ++i) {
+        int64_t sc = colNormalBlockNum * (COL_BLOCK_SIZE / MX_BLOCK_SIZE / DIGIT_TWO);
+        scaleSplits.push_back(sc);
+        usedScaleCols += sc;
+    }
+    scaleSplits.push_back(scaleDim - usedScaleCols);
+
     return {
         mk::TileSize{"y", std::vector<std::vector<int64_t>>{
             rowSplits,
-            {static_cast<int64_t>(colNum)}}},
+            colSplits}},
         mk::TileSize{"scale", std::vector<std::vector<int64_t>>{
             rowSplits,
-            {scaleDim},
+            scaleSplits,
             {static_cast<int64_t>(2)}}},
     };
 }

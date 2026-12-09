@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -79,6 +80,40 @@ uint32_t ParseKeyLayout(const std::string &layout)
     }
     throw std::runtime_error(
         "KvQuantSparseFlashAttention MK decode/target-verification path supports BSND or PA_BSND key layout.");
+}
+
+uint32_t SelectHeadsPerTile(uint32_t headNum)
+{
+    const char *value = std::getenv("MK_SFA_HEADS_PER_TILE");
+    uint32_t limit = 0;
+    if (value != nullptr) {
+        if (*value == '\0') {
+            throw std::invalid_argument(
+                "MK_SFA_HEADS_PER_TILE must be 0 or a power of two in [1, 64].");
+        }
+        for (const char *p = value; *p != '\0'; ++p) {
+            if (*p < '0' || *p > '9') {
+                throw std::invalid_argument(
+                    "MK_SFA_HEADS_PER_TILE must be 0 or a power of two in [1, 64].");
+            }
+            limit = limit * 10 + static_cast<uint32_t>(*p - '0');
+            if (limit > MAX_HEADS_PER_TILE) {
+                throw std::invalid_argument(
+                    "MK_SFA_HEADS_PER_TILE must be 0 or a power of two in [1, 64].");
+            }
+        }
+        if (limit != 0 && (limit & (limit - 1)) != 0) {
+            throw std::invalid_argument(
+                "MK_SFA_HEADS_PER_TILE must be 0 or a power of two in [1, 64].");
+        }
+    }
+    const uint32_t headsPerTile = std::min(
+        headNum, limit == 0 ? MAX_HEADS_PER_TILE : limit);
+    if (headNum % headsPerTile != 0) {
+        throw std::invalid_argument(
+            "MK_SFA_HEADS_PER_TILE must divide the query head count after clamping.");
+    }
+    return headsPerTile;
 }
 
 } // namespace
@@ -208,7 +243,7 @@ std::vector<mk::TileSize> KvQuantSparseFlashAttentionTilingFunc(
             "KvQuantSparseFlashAttention MK only supports Ascend950 MLA-absorb decode/target verification, combine scales, tile128 and token-wise sparse mode.");
     }
 
-    const uint32_t headsPerTile = std::min(headNum, MAX_HEADS_PER_TILE);
+    const uint32_t headsPerTile = SelectHeadsPerTile(headNum);
     const uint32_t headTilesPerBatch = (headNum + headsPerTile - 1) / headsPerTile;
 
     tiling.baseParams.batchSize = 1;
