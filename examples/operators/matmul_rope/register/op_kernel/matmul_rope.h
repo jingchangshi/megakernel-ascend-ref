@@ -50,6 +50,8 @@ __aicore__ inline void Matmul::Init(__gm__ uint8_t *OutMatmul, __gm__ uint8_t *X
 }
 
 __aicore__ inline void Matmul::CubeBufferInit() {
+    // Clear any residual layout transform left by prior cube operators.
+    AscendC::SetMMLayoutTransform(false);
     // cube相关Buffer初始化
     pipe_->InitBuffer(aBufL1_, L1_A_SIZE * 2);
     pipe_->InitBuffer(bBufL1_, L1_B_SIZE * 2);

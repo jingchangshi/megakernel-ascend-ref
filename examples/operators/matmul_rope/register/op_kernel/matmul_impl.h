@@ -72,6 +72,67 @@ __aicore__ inline void CopyNZGmToL1(LocalTensor<T> &l1Tensor, const GlobalTensor
     DataCopy(l1Tensor, gmSrcTensor, param);
 }
 
+// L1A NZ footprint after ND2NZ (nValue=bs, dstNzC0Stride=Align(bs)): each
+// K-C0 column is Align(bs) contiguous 32B blocks; only the first `bs` are
+// written. LoadData l1H/mExtension use Align(bs) so every L0A fractal row the
+// CUBE can fetch is written; with L1 pads zeroed below and 16-aligned Mmad m,
+// extra C rows carry defined zeros that fixpipe (mSize = bs) never publishes.
+constexpr uint16_t L1A_INIT_CONST_MAX_BLOCKS = 255;
+
+template <typename T>
+__aicore__ inline void ZeroL1APing(LocalTensor<T> &aL1, uint32_t mInput, uint32_t k)
+{
+    const uint32_t mAligned = Align(mInput, BLOCK_CUBE_SIZE);
+    if (mAligned <= mInput) {
+        return;
+    }
+    const uint32_t kC0 = CeilDivT(k, GetC0Num<T>());
+    uint32_t blocks = mAligned * kC0;
+    const uint32_t maxBlocks = static_cast<uint32_t>(L1_A_SIZE >> 5);
+    if (blocks > maxBlocks) {
+        blocks = maxBlocks;
+    }
+    LocalTensor<half> aL1Half = aL1.template ReinterpretCast<half>();
+    uint32_t offsetBlocks = 0;
+    while (blocks > 0) {
+        const uint16_t chunk = blocks > L1A_INIT_CONST_MAX_BLOCKS
+            ? L1A_INIT_CONST_MAX_BLOCKS
+            : static_cast<uint16_t>(blocks);
+        InitConstValueParams<half> initParams;
+        initParams.repeatTimes = 1;
+        initParams.blockNum = chunk;
+        initParams.dstGap = 0;
+        initParams.initValue = 0;
+        InitConstValue(aL1Half[offsetBlocks * 16U], initParams);
+        offsetBlocks += chunk;
+        blocks -= chunk;
+    }
+    PipeBarrier<PIPE_MTE2>();
+}
+
+template <typename T>
+__aicore__ inline void ZeroL1ANzPadRows(LocalTensor<T> &aL1, uint32_t mInput, uint32_t k)
+{
+    const uint32_t mAligned = Align(mInput, BLOCK_CUBE_SIZE);
+    if (mAligned <= mInput) {
+        return;
+    }
+    PipeBarrier<PIPE_MTE2>();
+    const uint16_t padM = static_cast<uint16_t>(mAligned - mInput);
+    const uint32_t kC0 = CeilDivT(k, GetC0Num<T>());
+    LocalTensor<half> aL1Half = aL1.template ReinterpretCast<half>();
+    for (uint32_t c0 = 0; c0 < kC0; ++c0) {
+        const uint32_t halfOff = (c0 * mAligned + mInput) * 16U;
+        InitConstValueParams<half> initParams;
+        initParams.repeatTimes = 1;
+        initParams.blockNum = padM;
+        initParams.dstGap = 0;
+        initParams.initValue = 0;
+        InitConstValue(aL1Half[halfOff], initParams);
+    }
+    PipeBarrier<PIPE_MTE2>();
+}
+
 template <typename T, bool preload = false>
 __aicore__ inline void LoadL1A(const GlobalTensor<T> &tensorAGm, const uint32_t mInput, const uint32_t k,
     const uint32_t tokenInStride, MMBufParams &bufParam)
@@ -86,7 +147,13 @@ __aicore__ inline void LoadL1A(const GlobalTensor<T> &tensorAGm, const uint32_t 
 
     WaitFlag<HardEvent::MTE1_MTE2>(A_EVENT0 + (bufIter & 1u));
     LocalTensor<T> aL1 = aL1Tensor[(bufIter & 1u) * aL1Offset];
+    if (Align(mInput, BLOCK_CUBE_SIZE) > mInput) {
+        ZeroL1APing(aL1, mInput, k);
+    }
     CopyNDGmToL1(aL1, tensorAGm, mInput, k, tokenInStride);
+    if (Align(mInput, BLOCK_CUBE_SIZE) > mInput) {
+        ZeroL1ANzPadRows(aL1, mInput, k);
+    }
     SetFlag<HardEvent::MTE2_MTE1>(A_EVENT0 + (bufIter & 1u));
 }
 
