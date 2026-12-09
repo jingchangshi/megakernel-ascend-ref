@@ -268,18 +268,26 @@ static BuiltCbCtxData buildCbCtxData(
             uint32_t dstOpId = storage.tilesBuf[postTileId].opId;
             const bool isDstVirtualNode = dstOpId == UINT16_MAX;
             if (isDstVirtualNode) {
-                // 如果是虚拟节点, 进一步看虚拟节点的后向依赖op是不是skip
+                // If a virtual node fans out to a mix of skipPreDispatch and
+                // normal consumers, notify it whenever ANY non-skip consumer
+                // awaits it; suppress notifications ONLY if ALL consumers skip.
                 const auto &nextPostTiles = tileToPostTiles[postTileId];
+                bool anySkip = false;
+                bool anyNonSkip = false;
                 for (const uint32_t nextPostTileId : nextPostTiles) {
                     uint32_t nextDstOpId = storage.tilesBuf[nextPostTileId].opId;
-                    if (!staticScheduling && g.ops[nextDstOpId].skipPreDispatch) {
-                        info.nextTileSkipPreDispatch = 1;
-                        curTileSkip = true;
-                        break;
+                    if (!staticScheduling && nextDstOpId < g.ops.size() && g.ops[nextDstOpId].skipPreDispatch) {
+                        anySkip = true;
+                    } else {
+                        anyNonSkip = true;
                     }
                 }
-            } else{
-                if (!staticScheduling && g.ops[dstOpId].skipPreDispatch) {
+                if (anySkip) {
+                    info.nextTileSkipPreDispatch = 1;
+                }
+                curTileSkip = (anySkip && !anyNonSkip);
+            } else {
+                if (!staticScheduling && dstOpId < g.ops.size() && g.ops[dstOpId].skipPreDispatch) {
                     info.nextTileSkipPreDispatch = 1;
                     curTileSkip = true;
                 }
@@ -343,11 +351,12 @@ static BuiltCbCtxData buildCbCtxData(
         mk_debug("%s", depStr.c_str());
     }
     mk_debug("maxMyCount: %d, maxDepCount: %d", maxMyCount, maxDepCount);
+#endif
 
     {
-        // 拷贝一份 countersBuf 用于模拟
+        // Unconditionally validate that every counter slot awaited by any
+        // non-skip real tile (including virtual star nodes) depletes to 0.
         std::vector<int32_t> remainCounters = storage.countersBuf;
-        // 遍历每个 tile 的 depList 模拟减 counter
         for (uint32_t i = 0; i < nodeCount; ++i) {
             const auto &info = storage.counterSyncInfoBuf[i];
             if (info.depCount == 0) continue;
@@ -360,33 +369,32 @@ static BuiltCbCtxData buildCbCtxData(
                 remainCounters[dst] -= decrement;
             }
         }
-        // 检查每个 tile 的 remainCounters 是否归零
         bool allZero = true;
         std::vector<bool> checked(nodeCount, false);
         for (uint32_t i = 0; i < nodeCount; ++i) {
+            if (storage.tilesBuf[i].opId == UINT16_MAX ||
+                storage.counterSyncInfoBuf[i].skipPreDispatch != 0) {
+                continue;
+            }
             for (int idx = 0; idx < storage.counterSyncInfoBuf[i].myCount; idx++) {
-                uint32_t counterSlot = static_cast<uint32_t>(storage.counterSyncInfoBuf[i].myCounter[idx] / COUNTER_INTERVAL);
+                uint32_t counterSlot = static_cast<uint32_t>(
+                    storage.counterSyncInfoBuf[i].myCounter[idx] / COUNTER_INTERVAL);
                 if (counterSlot >= nodeCount || checked[counterSlot]) continue;
                 checked[counterSlot] = true;
-                const auto &counterTile = storage.tilesBuf[counterSlot];
-                if (counterTile.opId == UINT16_MAX ||
-                    storage.counterSyncInfoBuf[counterSlot].skipPreDispatch != 0) {
-                    continue;
-                }
                 int32_t val = remainCounters[counterSlot];
                 if (val != 0) {
                     const auto &tile = storage.tilesBuf[counterSlot];
-                    mk_err("[PID %d] VALIDATION FAILED: myCounter/%d=%d (opId=%d, tileId=%d, globalTileId=%d), remainCounters=%d (expected 0)",
-                           pid, COUNTER_INTERVAL, counterSlot, tile.opId, tile.tileId, counterSlot, val);
+                    mk_err("[PID %d] VALIDATION FAILED: myCounter/%d=%d (opId=%d, tileId=%d, awaitedBy=%u), remainCounters=%d (expected 0)",
+                           pid, COUNTER_INTERVAL, counterSlot, tile.opId, tile.tileId, i, val);
                     allZero = false;
                 }
             }
         }
-        if (allZero) {
-            mk_info("[PID %d] VALIDATION PASSED: all counters depleted to 0, COUNTER_INTERVAL=%d", pid, COUNTER_INTERVAL);
+        if (!allZero) {
+            throw std::runtime_error("pre-dispatch counter depletion validation failed");
         }
+        mk_info("[PID %d] VALIDATION PASSED: all counters depleted to 0, COUNTER_INTERVAL=%d", pid, COUNTER_INTERVAL);
     }
-#endif
 
 #ifndef ENABLE_PLATFORM_A5
 	// 展开 countersBuf 为 nodeCount*16 格式，满足运行时 cacheline 对齐要求
@@ -817,5 +825,30 @@ LaunchPlan<> LaunchPlanner::buildLaunchPlanBase(OpGraph g, const CompileOptions 
 
     return plan;
 }
+
+namespace detail {
+bool validateMixedSkipVirtualCbCtxForTest(
+    const OpGraph &g,
+    const TileGraph &tg,
+    const std::vector<std::pair<uint32_t, uint32_t>> &opTileRanges,
+    uint32_t virtualNodeIdx,
+    uint32_t producerNodeIdx) {
+    std::vector<OpTileMeta> meta(g.ops.size());
+    auto data = buildCbCtxData(g, tg, opTileRanges, meta, false);
+    if (producerNodeIdx >= data.counterSyncInfoBuf.size()) {
+        return false;
+    }
+    const auto &info = data.counterSyncInfoBuf[producerNodeIdx];
+    const uint32_t depListBaseOffset = 2U * static_cast<uint32_t>(tg.nodes.size()) * COUNTER_INTERVAL;
+    const uint32_t depListStart = (info.depListOffset - depListBaseOffset) / sizeof(uint32_t);
+    bool foundVirtual = false;
+    for (uint32_t j = 0; j < info.depCount; ++j) {
+        if (data.counterDepListBuf[depListStart + j] / COUNTER_INTERVAL == virtualNodeIdx) {
+            foundVirtual = true;
+        }
+    }
+    return foundVirtual && (info.nextTileSkipPreDispatch == 1);
+}
+} // namespace detail
 
 } // namespace mk

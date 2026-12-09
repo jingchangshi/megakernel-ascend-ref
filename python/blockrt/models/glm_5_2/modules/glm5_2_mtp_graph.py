@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+import os
 from typing import Any
 
 import torch
@@ -123,7 +124,7 @@ class Glm52MTPGraphRunner(nn.Module):
         *,
         device_id: int | None = None,
         num_experts: int = 256,
-        skip_steps: int = 2,
+        skip_steps: int | None = None,
         cache_capacity: int = 16,
     ) -> None:
         super().__init__()
@@ -132,6 +133,9 @@ class Glm52MTPGraphRunner(nn.Module):
             torch.npu.current_device() if device_id is None else device_id
         )
         self.num_experts = num_experts
+        if skip_steps is None:
+            fused_gateup = os.getenv("MK_GLM52_FUSED_GATEUP_SWIGLU", "1").strip().lower() not in {"0", "false", "off"}
+            skip_steps = 1 if fused_gateup else 2
         self.skip_steps = skip_steps if num_experts else 0
         self.graph_cache = ModelCache(capacity=cache_capacity)
         self._outputs: dict[int, Glm52MTPDraftOutput] = {}

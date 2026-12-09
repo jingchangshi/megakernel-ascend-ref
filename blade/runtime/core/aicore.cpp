@@ -90,8 +90,13 @@ inline[aicore] void RunDynamicTaskLoop(__gm__ AicCtx *ctx, __gm__ AicLocal *lctx
                 ctx, task, metrics, state, start)) {
             break;
         }
-        NotifyScheduler<kPreDispatch>(state, lastCond);
+        // Publish downstream scoreboard decrements and barrier BEFORE advertising
+        // completion (+1 or +2) to the scheduler via condAddr / set_cond.
         PublishTile<PROFILE_AICORE>(ctx, state, metrics);
+        if (state.depCount > 0) {
+            pipe_barrier(PIPE_ALL);
+        }
+        NotifyScheduler<kPreDispatch>(state, lastCond);
     }
     if constexpr (PROFILE_AICORE) {
         FlushMetricStatistic(metrics);

@@ -1,3 +1,4 @@
+import os
 from blockrt.scheduling import moe_callback_options
 from dataclasses import dataclass
 
@@ -497,7 +498,9 @@ class Glm52MegaKernel:
         has_moe = (num_experts > 0 and
                    len(self.model.model.layers) >
                    self.model.model_args.first_k_dense_replace)
-        callback_options = dict(moe_callback_options(num_experts))
+        fused_gateup = os.getenv("MK_GLM52_FUSED_GATEUP_SWIGLU", "1").strip().lower() not in {"0", "false", "off"}
+        skip_steps = (1 if fused_gateup else 2) if has_moe else 0  # fused=1, unfused=2
+        callback_options = dict(moe_callback_options(num_experts, skip_steps=skip_steps))
 
         # EP GMM consumes Dispatch output; use ordinary tile scheduling.
         if self.topology.ep_size > 1 or not has_moe:
@@ -1649,11 +1652,12 @@ class Glm52MTPMegaKernel(Glm52MegaKernel):
             token_embedder=self.model.embed_tokens,
         )
         num_experts = int(getattr(model_args, "n_routed_experts", 0))
+        fused_gateup = os.getenv("MK_GLM52_FUSED_GATEUP_SWIGLU", "1").strip().lower() not in {"0", "false", "off"}
         self._mtp_graph_runner = Glm52MTPGraphRunner(
             proposer=self._mtp_proposer,
             device_id=self.device_id,
             num_experts=num_experts,
-            skip_steps=2 if num_experts else 0,
+            skip_steps=(1 if fused_gateup else 2) if num_experts else 0,
             cache_capacity=16,
         )
         self._all_token_indices = {}

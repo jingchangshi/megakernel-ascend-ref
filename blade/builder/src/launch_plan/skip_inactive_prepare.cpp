@@ -44,9 +44,13 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
     auto *activeAddrs = reinterpret_cast<uint64_t *>(storage.data() + activeExpertOffset);
     auto *gmmForProducer = reinterpret_cast<uint32_t *>(storage.data() + gmmByProducerOffset);
     std::fill(gmmForProducer, gmmForProducer + count, std::numeric_limits<uint32_t>::max());
+    auto isGateupOp = [&](uint32_t opId) {
+        return opTypeIs(opId, "tiled_grouped_matmul_gateup_w4a8") ||
+               opTypeIs(opId, "tiled_grouped_matmul_gateup_swiglu_w4a8");
+    };
     uint32_t moeOpCount = 0;
     for (size_t opId = 0; opId < opHandles.size(); ++opId) {
-        bool isUpGateW4A8 = opTypeIs(static_cast<uint32_t>(opId), "tiled_grouped_matmul_gateup_w4a8");
+        bool isUpGateW4A8 = isGateupOp(static_cast<uint32_t>(opId));
         if (isUpGateW4A8) {
             activeAddrs[opId] = reinterpret_cast<uint64_t>(opHandles[opId].io[5]);
             ++moeOpCount;
@@ -61,7 +65,7 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
     // Search only preceding ops and keep the nearest match, which avoids
     // picking an earlier layer when recyclable buffers reuse an address.
     for (size_t gmmOp = 0; gmmOp < count; ++gmmOp) {
-        if (!opTypeIs(static_cast<uint32_t>(gmmOp), "tiled_grouped_matmul_gateup_w4a8")) {
+        if (!isGateupOp(static_cast<uint32_t>(gmmOp))) {
             continue;
         }
         const auto x = opHandles[gmmOp].io[0];
@@ -91,6 +95,16 @@ void SkipInactiveCtx::prepare(CbCtxPrepareContext &pctx) {
             gmmForProducer[initRoutingOp] != invalid) {
             mk_debug("[skip_inactive.prepare] active dispatch disabled gmm=%zu init=%u groupListProducer=%u",
                    gmmOp, initRoutingOp, groupListProducerOp);
+            continue;
+        }
+
+        const uint32_t downOp = static_cast<uint32_t>(gmmOp) + skipSteps;
+        if (skipSteps == 0 || downOp >= count ||
+            !opTypeIs(downOp, "tiled_grouped_matmul_down_w4a8") ||
+            (opTypeIs(static_cast<uint32_t>(gmmOp), "tiled_grouped_matmul_gateup_swiglu_w4a8") &&
+             skipSteps != 1)) {
+            mk_err("[skip_inactive.prepare] invalid skipSteps=%u for gmm=%zu (opCount=%zu)",
+                   skipSteps, gmmOp, count);
             continue;
         }
 

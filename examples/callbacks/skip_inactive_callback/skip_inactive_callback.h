@@ -111,6 +111,9 @@ struct SkipInactiveCtx : CbCtxBase {
             cursor = alignUp(cursor, alignof(uint32_t));
             producerTileReadyCount = reinterpret_cast<uint32_t *>(
                 const_cast<uint8_t *>(bytes + cursor));
+            if (producerTileReadyCount != nullptr) {
+                std::memset(producerTileReadyCount, 0, static_cast<size_t>(opCount) * sizeof(uint32_t));
+            }
         } else {
             activeExpertAddrs = nullptr;
             gmmByProducer = nullptr;

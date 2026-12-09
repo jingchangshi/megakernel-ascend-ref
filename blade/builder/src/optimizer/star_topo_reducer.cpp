@@ -15,26 +15,31 @@ void StarTopologyReducer::optimizeBetweenOps(OpGraph &g, TileGraph &tg, std::vec
         std::set<uint32_t> edgeSrcs;
         std::set<uint32_t> edgeDsts;
         auto &edges = op2OpTables_[std::make_pair(static_cast<uint16_t>(bind.first), static_cast<uint16_t>(bind.second))];
+        EdgeOrigin fusedOrigin = EdgeOrigin::Exact;
+        bool hasNonHidden = false;
         for (auto index : edges) {
             if (tg.edges[index].origin == EdgeOrigin::Hidden) {
-                break;
+                continue;
             }
+            if (tg.edges[index].origin == EdgeOrigin::Conservative) {
+                fusedOrigin = EdgeOrigin::Conservative;
+            }
+            hasNonHidden = true;
             edgeSrcs.insert(tg.edges[index].src);
             edgeDsts.insert(tg.edges[index].dst);
         }
         auto fuseChecker = checkAndFuse(g, tg, bind, edgeSrcs, edgeDsts);
-        if (!fuseChecker.first) {
+        if (!hasNonHidden || !fuseChecker.first) {
             continue;
         }
         delayEraseEdges.insert(edges.begin(), edges.end());
         auto virtualNodeIndex = static_cast<uint32_t>(tg.nodes.size());
         tg.nodes.push_back(TileNode{virtualNodeIndex, UINT16_MAX, fuseChecker.second, 0});
-        auto origin = tg.edges[*edges.begin()].origin;
         for (auto src : edgeSrcs) {
-            tg.edges.push_back(TileEdge{src, virtualNodeIndex, origin});
+            tg.edges.push_back(TileEdge{src, virtualNodeIndex, fusedOrigin});
         }
         for (auto dst : edgeDsts) {
-            tg.edges.push_back(TileEdge{virtualNodeIndex, dst, origin});
+            tg.edges.push_back(TileEdge{virtualNodeIndex, dst, fusedOrigin});
         }
     }
     std::vector<TileEdge> optEgdes;
@@ -67,7 +72,14 @@ std::pair<bool, uint32_t> StarTopologyReducer::checkAndFuse(OpGraph &g, TileGrap
             continue;
         }
         auto &edges = op2OpTables_[std::make_pair(static_cast<uint16_t>(preOpId), static_cast<uint16_t>(bind.second))];
-        if (!edges.empty() && tg.edges[*edges.begin()].origin == EdgeOrigin::Hidden) {
+        bool allHidden = !edges.empty();
+        for (auto edgeIdx : edges) {
+            if (tg.edges[edgeIdx].origin != EdgeOrigin::Hidden) {
+                allHidden = false;
+                break;
+            }
+        }
+        if (allHidden) {
             continue;
         }
         preOpIds.insert(preOpId);

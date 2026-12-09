@@ -12,8 +12,58 @@ void EdgePruner::optimize(OpGraph &g, TileGraph &tg, std::vector<std::pair<int, 
     buildOutTensor2Op(g);
     buildOpLifeTables(g, coarseBinding);
     buildOp2OpTables(tg);
+
+    auto isSkipOp = [&](uint16_t opId) -> bool {
+        return opId < g.ops.size() && g.ops[opId].skipPreDispatch;
+    };
+
+    // Build tile-level adjacency for reachability proofs, excluding already-Hidden
+    // edges and any edges incident to skipPreDispatch ops.
+    const uint32_t nodeCount = static_cast<uint32_t>(tg.nodes.size());
+    std::vector<std::vector<std::pair<uint32_t, int>>> adj(nodeCount);
+    for (int edgeIdx = 0; edgeIdx < static_cast<int>(tg.edges.size()); ++edgeIdx) {
+        const auto &e = tg.edges[edgeIdx];
+        if (e.origin == EdgeOrigin::Hidden || e.src >= nodeCount || e.dst >= nodeCount) {
+            continue;
+        }
+        if (isSkipOp(tg.nodes[e.src].opId) || isSkipOp(tg.nodes[e.dst].opId)) {
+            continue;
+        }
+        adj[e.src].push_back({e.dst, edgeIdx});
+    }
+
+    auto isReachableWithout = [&](uint32_t src, uint32_t dst, int excludedEdgeIdx) -> bool {
+        if (src >= nodeCount || dst >= nodeCount || src == dst) {
+            return src == dst;
+        }
+        std::vector<uint8_t> visited(nodeCount, 0);
+        std::queue<uint32_t> q;
+        visited[src] = 1;
+        q.push(src);
+        while (!q.empty()) {
+            const uint32_t cur = q.front();
+            q.pop();
+            for (const auto &[nxt, edgeIdx] : adj[cur]) {
+                if (edgeIdx == excludedEdgeIdx || tg.edges[edgeIdx].origin == EdgeOrigin::Hidden) {
+                    continue;
+                }
+                if (nxt == dst) {
+                    return true;
+                }
+                if (!visited[nxt]) {
+                    visited[nxt] = 1;
+                    q.push(nxt);
+                }
+            }
+        }
+        return false;
+    };
+
     std::map<int, std::set<int>> hideOpsEdges;
     for (const auto &op : g.ops) {
+        if (op.skipPreDispatch) {
+            continue;
+        }
         std::set<int> preOpIds;
         for (auto inTensor : op.inputs) {
             if (!outTensor2Op_.count(inTensor)) {
@@ -26,16 +76,34 @@ void EdgePruner::optimize(OpGraph &g, TileGraph &tg, std::vector<std::pair<int, 
             preOpIds.insert(preOpId);
         }
         for (auto preOpId1 : preOpIds) {
+            if (g.ops[preOpId1].skipPreDispatch) {
+                continue;
+            }
             for (auto preOpId2 : preOpIds) {
-                if (preOpId1 == preOpId2) {
+                if (preOpId1 == preOpId2 || g.ops[preOpId2].skipPreDispatch) {
                     continue;
                 }
                 if (opLifeTables_[preOpId1].count(preOpId2)) {
-                    for (auto edgeIndex : op2OpTables_[std::make_pair(static_cast<uint16_t>(preOpId2), static_cast<uint16_t>(op.id))]) {
-                        tg.edges[edgeIndex].origin = EdgeOrigin::Hidden;
-                  
+                    const auto &candEdges = op2OpTables_[std::make_pair(
+                        static_cast<uint16_t>(preOpId2), static_cast<uint16_t>(op.id))];
+                    if (candEdges.empty()) {
+                        continue;
                     }
-                    hideOpsEdges[op.id].insert(preOpId2);
+                    bool allHidden = true;
+                    for (auto edgeIndex : candEdges) {
+                        if (tg.edges[edgeIndex].origin == EdgeOrigin::Hidden) {
+                            continue;
+                        }
+                        const auto &edge = tg.edges[edgeIndex];
+                        if (isReachableWithout(edge.src, edge.dst, edgeIndex)) {
+                            tg.edges[edgeIndex].origin = EdgeOrigin::Hidden;
+                        } else {
+                            allHidden = false;
+                        }
+                    }
+                    if (allHidden) {
+                        hideOpsEdges[op.id].insert(preOpId2);
+                    }
                 }
             }
         }

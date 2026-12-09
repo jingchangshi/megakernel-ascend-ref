@@ -12,6 +12,7 @@
 #include "logger.h"
 
 extern "C" {
+#ifndef MK_CALLBACK_CUSTOM_HOOKS
 __attribute__((weak)) int lazyTileLaunch(int opId, int tileId, int tileCnt, void *data, void *dependInfo) {
     return 0;
 }
@@ -23,6 +24,11 @@ __attribute__((weak)) int dispatchTask(int opId, int tileId, int tileCnt, void *
 __attribute__((weak)) int notifyDispatch(int requireThreadId) {
     return 0;
 }
+#else
+int lazyTileLaunch(int opId, int tileId, int tileCnt, void *data, void *dependInfo);
+int dispatchTask(int opId, int tileId, int tileCnt, void *data, void *dependInfo);
+int notifyDispatch(int requireThreadId);
+#endif
 }
 
 namespace mk {
@@ -120,6 +126,10 @@ inline bool initGlobalParams(const void *rawCtx, int opId, int totalThread) {
     }
     g_scoreboard<Ctx> = g_ctx<Ctx>.scoreboard;
     g_scoreboardProgress<Ctx> = g_ctx<Ctx>.scoreboardProgress;
+    if (g_scoreboardProgress<Ctx> && g_ctx<Ctx>.totalTileCount > 0) {
+        std::memset(g_scoreboardProgress<Ctx>, 0,
+                    static_cast<size_t>(g_ctx<Ctx>.totalTileCount) * sizeof(int32_t));
+    }
     g_runtimes<Ctx>.resize(totalThread);
     return true;
 }
@@ -163,12 +173,12 @@ inline void satisfyOutgoing(int tileGlobal, std::vector<uint32_t> &readyTiles, b
         }
         const int target = scoreboard[to];
         if (target == 1 || target == atomic_add(g_scoreboardProgress<Ctx> + to, 1)) {
-        	if (tiles[to].opId != UINT16_MAX) {
+            __atomic_store_n(scoreboardProgress + to, 0, __ATOMIC_RELEASE);
+            if (tiles[to].opId != UINT16_MAX) {
                 readyTiles.push_back(to);
             } else {
                 satisfyOutgoing<Ctx>(to, readyTiles, tiles[to].tileId == 1);
             }
-            scoreboardProgress[to] = 0;
         }
     }
 }
